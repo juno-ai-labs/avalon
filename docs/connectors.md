@@ -601,7 +601,7 @@ shortened text does not discard following rows.
 
 Every Google tool parses its arguments with a strict schema, so an undeclared key is an error naming the key rather than a silently dropped intent, and every list-shaped result returns `items` with an optional `nextPageToken` so one tool's shape generalizes to the rest. Header hydration degrades per hit: a message that cannot be fetched — deleted or refused — keeps its identifiers and reports `headersUnavailable`, so one rate-limited hit in a fan-out of up to fifty costs that row rather than the whole search. A revoked grant is the exception and is raised, because reporting it per row would read as an empty mailbox rather than a connection to reconnect. Address headers are truncated at the end of the last address that fits, never mid-address, because a fragment cut inside a domain still parses as an address and would be reported as a real correspondent.
 
-A Google rate limit is named as one: a 429, or a 403 whose `errors[].reason` is `rateLimitExceeded` or `userRateLimitExceeded`, fails with `reason: "rate_limited"`, `retryable`, and `retryAfterMs` from `retry-after`, and the diagnostic code reads `provider_error:http_403:rate_limited`. It is not a resource access refusal, so a rate-limited Drive, Docs or Sheets read does not fall over to another Google connection.
+A Google rate limit is named as one: a 429, or a 403 whose `errors[].reason` is `rateLimitExceeded` or `userRateLimitExceeded`, fails with `reason: "rate_limited"` and `retryAfterMs` from `retry-after`, and a failed operation logs `diagnostic_code: provider_error:http_<status>:rate_limited` beside its `code`. Only a limited `GET` is `retryable` and told to retry once: a write tool can make several requests, and one limited after an earlier one landed must not be repeated blindly. A rate limit is not a resource access refusal, so a rate-limited Drive, Docs or Sheets read does not fall over to another Google connection. A caller that passes 403 as an allowed status still reads a rate-limited 403 as its own refusal.
 
 Google always exposes two logical plugins: **Google Mail + Calendar** and
 **Google Drive + Docs + Sheets**. A credential granting both bundles produces
@@ -1798,7 +1798,8 @@ surface that tells somebody about connector activity reads
 ### 2026-11-29 — A Google rate limit tells the run to slow down
 
 **What changed:** A Google 429, or a 403 naming a rate-limit reason, fails as
-`rate_limited` with Google's wait instead of a bare `Google API failed (403)`.
+`rate_limited` with Google's wait instead of a bare `Google API failed (403)`,
+and a failed connector operation logs `diagnostic_code` beside `code`.
 
 **Why:** Production logs showed a Sidekick's parallel `gmail.read_thread`
 fan-out getting a burst of Gmail 403s three times a day, while the same
@@ -1815,12 +1816,16 @@ reason can serialize its own calls. Treating every 403 as a rate limit, as
 GitHub's adapter can from its headers: Google uses the same status for real
 refusals.
 
-**Consequences:** A rate-limited Drive, Docs or Sheets read is no longer
-marked `connectorResourceAccessRefused`, so the host no longer retries it on
-the run's next Google connection. It used to be, only because
-`withGoogleReadAccess` read `error.code: 403` from the raw body this error
-carried. A rate limit is not an access refusal, and falling over to another
-connection only moved the load. Do not restore it by putting the body back.
+**Consequences:** Only a limited read is `retryable`. A write tool such as
+`docs.create_document` makes several requests, and telling the run to repeat
+one whose first request landed would create a second document. A
+rate-limited Drive, Docs or Sheets read is no longer marked
+`connectorResourceAccessRefused`, so it no longer falls over to the run's next
+Google connection; `withGoogleReadAccess` now says so explicitly rather than
+relying on the missing raw body. Callers that pass 403 as an allowed status
+(`googleDriveFileType`, `assertGoogleDriveFileWritable`, `probeResourceAccess`)
+still read a rate-limited 403 as their own refusal; that is a per-caller
+decision left open.
 
 PR: [#1711](https://github.com/juno-ai-labs/avalon/pull/1711).
 

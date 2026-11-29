@@ -70,6 +70,18 @@ export function connectorDiagnosticCode(error: ConnectorError): string {
   return `${code}${http}${rateLimited === true ? ":rate_limited" : ""}`;
 }
 
+/**
+ * The finer code beside `code` on a failed operation's log line, when it says
+ * more: `provider_error` alone is what a Google rate limit, a 404 and a 500 all
+ * log, and the HTTP status and rate-limit flag the adapter recorded tell them
+ * apart. Kept out of `code`, which other paths compare.
+ */
+function failureDiagnosticField(error: unknown): { diagnostic_code?: string } {
+  if (!(error instanceof ConnectorError)) return {};
+  const diagnostic = connectorDiagnosticCode(error);
+  return diagnostic === connectorObservationErrorCode(error) ? {} : { diagnostic_code: diagnostic };
+}
+
 export function connectorObservationFailureLevel(error: unknown): ConnectorLogLevel {
   if (!(error instanceof ConnectorError)) return "error";
   return error.code === "invalid_configuration" ? "error" : "warn";
@@ -219,6 +231,7 @@ async function observeAsync<T>(
       operation,
       outcome: "failed",
       code: connectorObservationErrorCode(error),
+      ...failureDiagnosticField(error),
       duration_ms: Date.now() - startedAt,
       ...fields,
     });
@@ -263,6 +276,7 @@ function observeSync<T>(
       operation,
       outcome: "failed",
       code: connectorObservationErrorCode(error),
+      ...failureDiagnosticField(error),
       duration_ms: Date.now() - startedAt,
       ...fields,
     });

@@ -1480,6 +1480,10 @@ function googleExportRejection(payload: Record<string, unknown>): { reason: stri
   }
   return null;
 }
+function isRateLimitedError(error: ConnectorError): boolean {
+  const details = error.details;
+  return typeof details === "object" && details !== null && (details as { reason?: unknown }).reason === "rate_limited";
+}
 /** Rate-limit reasons Google sends with a 403; `quotaExceeded` is excluded because waiting does not lift it. */
 const GOOGLE_RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
 function isGoogleRateLimit(status: number, payload: Record<string, unknown>): boolean {
@@ -1679,15 +1683,23 @@ export function createGoogleConnector(config: GoogleConnectorConfig): ConnectorA
           { reason: exportRejection.reason, field: exportRejection.field, error: { code: response.status } });
         if (isGoogleRateLimit(response.status, details)) {
           const retryAfterMs = googleRetryAfterMs(response.headers.get("retry-after"));
+          // Only a read is safe to repeat. A write tool can make several
+          // requests, and one limited after an earlier one landed would repeat
+          // that write — a second document, or an event emailed to attendees twice.
+          const read = (init.method ?? "GET").toUpperCase() === "GET";
           throw new ConnectorError(
             "provider_error",
-            "Google rate-limited this account: too many requests at once or in a short time. Wait, then retry the calls that failed one at a time rather than in parallel.",
+            read
+              ? "Google is limiting requests to this connection. Retry each failed call once, one at a time rather than in parallel. If it fails again, stop and tell the person to try again later."
+              : "Google is limiting requests to this connection. Part of this change may already have been made: check before trying it again, and do not repeat it in parallel. If it fails again, stop and tell the person to try again later.",
             {
               reason: "rate_limited",
-              retryable: true,
+              ...(read ? { retryable: true } : {}),
               status: response.status,
               rateLimited: true,
-              ...(retryAfterMs != null ? { retryAfterMs } : {}),
+              // The failure contract rejects a wait over a day, and with it every
+              // other forwarded detail, so a longer one is left out rather than sent.
+              ...(retryAfterMs != null && retryAfterMs <= 86_400_000 ? { retryAfterMs } : {}),
             },
           );
         }
@@ -1915,7 +1927,7 @@ export function createGoogleConnector(config: GoogleConnectorConfig): ConnectorA
     try {
       return await read();
     } catch (error) {
-      if (!(error instanceof ConnectorError) || error.code === "unauthorized") throw error;
+      if (!(error instanceof ConnectorError) || error.code === "unauthorized" || isRateLimitedError(error)) throw error;
       if (!context.connection.grantedScopes.includes("drive.read")) throw error;
       const actual = await googleDriveFileType(context, fileId);
       if (!actual || actual === expected) throw error;
@@ -1934,6 +1946,8 @@ export function createGoogleConnector(config: GoogleConnectorConfig): ConnectorA
       return await read();
     } catch (error) {
       if (!(error instanceof ConnectorError) || error.code !== "provider_error") throw error;
+      // A rate limit is not a refusal of access: trying another connection only moves the load.
+      if (isRateLimitedError(error)) throw error;
       const status = readNestedNumber(error.details, "error", "code");
       if (status !== 403 && status !== 404) throw error;
       // The failure is unchanged apart from the mark: same code, same message,
