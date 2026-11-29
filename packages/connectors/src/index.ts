@@ -1480,21 +1480,12 @@ function googleExportRejection(payload: Record<string, unknown>): { reason: stri
   }
   return null;
 }
-/**
- * Google reports a per-user or per-project rate limit as a 403 whose
- * `errors[].reason` names it — the same status as a permission refusal — and
- * sometimes as a 429. Read from the reason, never the status alone, so a 403
- * that is a real refusal keeps its generic `provider_error`. A daily
- * `quotaExceeded` is deliberately not matched: waiting a few seconds does not
- * lift it, and telling a run to retry would waste its turn.
- */
+/** Rate-limit reasons Google sends with a 403; `quotaExceeded` is excluded because waiting does not lift it. */
 const GOOGLE_RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
 function isGoogleRateLimit(status: number, payload: Record<string, unknown>): boolean {
   if (status === 429) return true;
   if (status !== 403) return false;
-  const error = readRecord(payload, "error") ?? {};
-  if (readString(error, "status") === "RESOURCE_EXHAUSTED") return true;
-  return recordArray(error, "errors").some((entry) => GOOGLE_RATE_LIMIT_REASONS.has(readString(entry, "reason") ?? ""));
+  return recordArray(readRecord(payload, "error") ?? {}, "errors").some((entry) => GOOGLE_RATE_LIMIT_REASONS.has(readString(entry, "reason") ?? ""));
 }
 const GOOGLE_TOOL_GMAIL_MESSAGES = 25;
 const GOOGLE_TOOL_HEADER_CONCURRENCY = 5;

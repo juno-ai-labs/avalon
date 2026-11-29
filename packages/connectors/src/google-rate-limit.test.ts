@@ -6,13 +6,14 @@ const workspaceId = asWorkspaceId("11111111-1111-4111-8111-111111111111");
 function context(): ConnectorToolContext {
   return { signal: new AbortController().signal, principal: { type: "workspace", workspaceId },
     connection: authorizedConnection({ id: "connection", workspaceId, scope: "workspace", ownerUserId: null,
-      grantedScopes: ["gmail.read"], credentials: { accessToken: "test" }, cursor: {}, config: {} }) };
+      grantedScopes: ["gmail.read", "docs.read"], credentials: { accessToken: "test" }, cursor: {}, config: {} }) };
 }
-function readThread(response: () => Response) {
+function call(tool: string, args: Record<string, unknown>, response: () => Response) {
   return createGoogleConnector({ clientId: "test", clientSecret: "test", redirectUri: "https://example.test/oauth", fetch: async () => response() })
-    .executeTool("gmail.read_thread", { threadId: "thread" }, context())
+    .executeTool(tool, args, context())
     .catch((error: unknown) => error);
 }
+const readThread = (response: () => Response) => call("gmail.read_thread", { threadId: "thread" }, response);
 
 describe("Google rate limits", () => {
   it("names a 403 rateLimitExceeded as a retryable rate limit with Google's wait, without the provider's text", async () => {
@@ -30,15 +31,24 @@ describe("Google rate limits", () => {
   });
 
   it("names a 429 as a rate limit", async () => {
-    const error = await readThread(() => Response.json({ error: { code: 429, status: "RESOURCE_EXHAUSTED" } }, { status: 429 }));
-    expect(error).toMatchObject({ details: { reason: "rate_limited", rateLimited: true } });
+    const error = await readThread(() => Response.json({ error: { code: 429 } }, { status: 429 }));
+    expect(error).toMatchObject({ details: { reason: "rate_limited", rateLimited: true, status: 429 } });
   });
 
-  it("leaves a 403 permission refusal and a daily quota as the generic provider error", async () => {
+  it("does not mark a rate-limited Docs read as an access refusal, so it is not retried on another connection", async () => {
+    const error = await call("docs.read_document", { documentId: "file" }, () => Response.json(
+      { error: { code: 403, errors: [{ reason: "userRateLimitExceeded" }] } }, { status: 403 },
+    ));
+    expect(error).toMatchObject({ code: "provider_error", details: { reason: "rate_limited" } });
+    expect((error as { details: Record<string, unknown> }).details).not.toHaveProperty("resourceAccessRefused");
+  });
+
+  it("leaves a 403 permission refusal and a daily quota as the generic provider error with Google's body", async () => {
     for (const reason of ["insufficientPermissions", "quotaExceeded"]) {
-      const error = await readThread(() => Response.json({ error: { code: 403, errors: [{ reason }] } }, { status: 403 }));
-      expect(error).toMatchObject({ code: "provider_error" });
-      expect((error as { details?: { reason?: unknown } }).details?.reason).not.toBe("rate_limited");
+      const body = { error: { code: 403, errors: [{ reason }] } };
+      const error = await readThread(() => Response.json(body, { status: 403 }));
+      expect(error).toMatchObject({ code: "provider_error", message: "Google API failed (403)" });
+      expect((error as { details: unknown }).details).toEqual(body);
     }
   });
 });
