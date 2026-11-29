@@ -1823,6 +1823,8 @@ refusals.
 `status` and `rateLimited` serve the diagnostic code and are not forwarded.
 A future Google limit reason has to be added to `GOOGLE_RATE_LIMIT_REASONS`.
 
+PR: [#1711](https://github.com/juno-ai-labs/avalon/pull/1711).
+
 ### 2026-11-27 — A poll refused on its grant completes instead of failing the Workflow
 
 **What changed:** `poll-and-persist-provider-page` returns a
