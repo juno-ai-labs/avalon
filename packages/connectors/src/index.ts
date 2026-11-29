@@ -1654,7 +1654,9 @@ export function createGoogleConnector(config: GoogleConnectorConfig): ConnectorA
         }
       });
       if (!response.ok && !allowedErrorStatuses.includes(response.status)) {
-        const details = await safeJsonBounded(response, 256_000);
+        // A 429 is a rate limit whatever its body says, and Google's front end
+        // can answer one with HTML; parsing it would report invalid JSON instead.
+        const details = response.status === 429 ? {} : await safeJsonBounded(response, 256_000);
         if (response.status === 401) {
           throw new ConnectorError("unauthorized", "Google connection needs reconnecting", {
             reconnectRequired: true,

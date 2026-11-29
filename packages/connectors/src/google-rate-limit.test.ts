@@ -35,6 +35,11 @@ describe("Google rate limits", () => {
     expect(error).toMatchObject({ details: { reason: "rate_limited", rateLimited: true, status: 429 } });
   });
 
+  it("names a 429 with an HTML body as a rate limit rather than invalid JSON", async () => {
+    const error = await readThread(() => new Response("<html>Too Many Requests</html>", { status: 429, headers: { "retry-after": "2" } }));
+    expect(error).toMatchObject({ details: { reason: "rate_limited", retryAfterMs: 2000 } });
+  });
+
   it("does not mark a rate-limited Docs read as an access refusal, so it is not retried on another connection", async () => {
     const error = await call("docs.read_document", { documentId: "file" }, () => Response.json(
       { error: { code: 403, errors: [{ reason: "userRateLimitExceeded" }] } }, { status: 403 },
