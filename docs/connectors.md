@@ -601,6 +601,8 @@ shortened text does not discard following rows.
 
 Every Google tool parses its arguments with a strict schema, so an undeclared key is an error naming the key rather than a silently dropped intent, and every list-shaped result returns `items` with an optional `nextPageToken` so one tool's shape generalizes to the rest. Header hydration degrades per hit: a message that cannot be fetched — deleted or refused — keeps its identifiers and reports `headersUnavailable`, so one rate-limited hit in a fan-out of up to fifty costs that row rather than the whole search. A revoked grant is the exception and is raised, because reporting it per row would read as an empty mailbox rather than a connection to reconnect. Address headers are truncated at the end of the last address that fits, never mid-address, because a fragment cut inside a domain still parses as an address and would be reported as a real correspondent.
 
+A Google rate limit is named as one. Google answers a per-user or per-project limit with a 403 whose `errors[].reason` is `rateLimitExceeded` or `userRateLimitExceeded` — the same status as a permission refusal — or with a 429, and `isGoogleRateLimit` reads the reason rather than the status. The tool fails with `reason: "rate_limited"`, `retryable: true`, Google's `retry-after` as `retryAfterMs` when it sent one, and a message telling the model to retry the failed calls one at a time; the operator diagnostic code reads `provider_error:http_403:rate_limited`. A daily `quotaExceeded` keeps the generic error, because waiting does not lift it.
+
 Google always exposes two logical plugins: **Google Mail + Calendar** and
 **Google Drive + Docs + Sheets**. A credential granting both bundles produces
 both catalog entries, each with its own instructions, tools, trigger descriptors,
@@ -1792,6 +1794,34 @@ surface that tells somebody about connector activity reads
 [Declaring what a digest may read](#declaring-what-a-digest-may-read).
 
 ## Changelog
+
+### 2026-11-29 — A Google rate limit tells the run to slow down
+
+**What changed:** The Google adapter's request helper classifies a 429, or a
+403 naming `rateLimitExceeded`, `userRateLimitExceeded` or
+`RESOURCE_EXHAUSTED`, as `provider_error` with `reason: "rate_limited"`,
+`retryable`, `retryAfterMs` from `retry-after`, and `status` with
+`rateLimited` for `connectorDiagnosticCode`. Every other non-OK status keeps
+the generic `Google API failed (status)`.
+
+**Why:** Production logs showed a Sidekick's parallel `gmail.read_thread`
+fan-out getting a burst of Gmail 403s three times a day, while the same
+connection, which holds `gmail.read`, completed about fifteen reads for each
+failure. Each refusal reached the model as `Google API failed (403)` with no
+reason and the log as a bare `provider_error`. That reads like a permission
+problem, so neither the run nor an operator could tell it to back off. The
+response bodies were not logged, so it is inferred from the pattern rather
+than read that these 403s were Gmail's concurrency limit.
+
+**Considered and rejected:** Retrying inside the adapter. A retry loop needs a
+count and a delay that are the team's to set, and a run that is told the
+reason can serialize its own calls. Treating every 403 as a rate limit, as
+GitHub's adapter can from its headers: Google uses the same status for real
+refusals.
+
+**Consequences:** Only the allowlisted failure keys reach the model, so
+`status` and `rateLimited` serve the diagnostic code and are not forwarded.
+A future Google limit reason has to be added to `GOOGLE_RATE_LIMIT_REASONS`.
 
 ### 2026-11-27 — A poll refused on its grant completes instead of failing the Workflow
 

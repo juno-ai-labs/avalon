@@ -1480,6 +1480,22 @@ function googleExportRejection(payload: Record<string, unknown>): { reason: stri
   }
   return null;
 }
+/**
+ * Google reports a per-user or per-project rate limit as a 403 whose
+ * `errors[].reason` names it — the same status as a permission refusal — and
+ * sometimes as a 429. Read from the reason, never the status alone, so a 403
+ * that is a real refusal keeps its generic `provider_error`. A daily
+ * `quotaExceeded` is deliberately not matched: waiting a few seconds does not
+ * lift it, and telling a run to retry would waste its turn.
+ */
+const GOOGLE_RATE_LIMIT_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded"]);
+function isGoogleRateLimit(status: number, payload: Record<string, unknown>): boolean {
+  if (status === 429) return true;
+  if (status !== 403) return false;
+  const error = readRecord(payload, "error") ?? {};
+  if (readString(error, "status") === "RESOURCE_EXHAUSTED") return true;
+  return recordArray(error, "errors").some((entry) => GOOGLE_RATE_LIMIT_REASONS.has(readString(entry, "reason") ?? ""));
+}
 const GOOGLE_TOOL_GMAIL_MESSAGES = 25;
 const GOOGLE_TOOL_HEADER_CONCURRENCY = 5;
 /** What a reader needs to see of a recipient list. */
@@ -1668,6 +1684,20 @@ export function createGoogleConnector(config: GoogleConnectorConfig): ConnectorA
         if (exportRejection) throw new ConnectorError("provider_error",
           `${exportRejection.field}: ${exportRejection.message}`,
           { reason: exportRejection.reason, field: exportRejection.field, error: { code: response.status } });
+        if (isGoogleRateLimit(response.status, details)) {
+          const retryAfterMs = googleRetryAfterMs(response.headers.get("retry-after"));
+          throw new ConnectorError(
+            "provider_error",
+            "Google rate-limited this account: too many requests at once or in a short time. Wait, then retry the calls that failed one at a time rather than in parallel.",
+            {
+              reason: "rate_limited",
+              retryable: true,
+              status: response.status,
+              rateLimited: true,
+              ...(retryAfterMs != null ? { retryAfterMs } : {}),
+            },
+          );
+        }
         throw new ConnectorError(
           "provider_error",
           rejectedArgument
