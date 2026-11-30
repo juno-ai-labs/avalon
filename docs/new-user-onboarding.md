@@ -3,8 +3,7 @@
 Rally guides each person through personal appearance and connecting Gmail and
 Google Drive, then helps organization creators add teammates. When Gmail is
 connected, a last step asks what Rally should show from the person's mail and
-starts that page as their first Canvas, the start the public site promises
-("Connect Gmail. Get a dashboard of your leads in five minutes."). Existing accounts are exempted when the migration runs. This
+starts that page as their first Canvas. Existing accounts are exempted when the migration runs. This
 ships directly for newly created accounts, with no feature flag.
 
 ## Where the code lives
@@ -243,8 +242,7 @@ entry also rejected a client-only screen because it would not resume after a
 restart. Here that costs one click: a restart returns to the step before,
 whose Continue or Add later leads straight back. A seed that builds from mail,
 rejected because a seed runs at Organization creation before Gmail is
-connected, has no run of its own, and is always shared with the whole
-Organization, while a page from someone's inbox is the creator's to share.
+connected, and has no run of its own.
 
 **Consequences:** The Canvas opens with the Organization's Default Editor
 Audience, which is everyone unless an administrator chose otherwise

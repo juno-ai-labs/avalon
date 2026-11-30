@@ -22,6 +22,7 @@ import type { Workspace } from '../lib/types';
 import { CanvasTemplateCard } from '../components/canvas-template-picker';
 import { CANVAS_TEMPLATES } from '../lib/canvas-templates';
 import { useCreateCanvas } from '../lib/canvases';
+import { isComposingKeyEvent } from '../lib/ime';
 import { InviteEmailField, failuresNotice, inviteEmailsProblem, inviteMembers, unemailedNotice, useInviteEmails } from '../components/invite-emails';
 
 const AccountLoadingContext = createContext(false);
@@ -218,8 +219,6 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
   // connection state rather than drawing its cards as Unavailable first. These
   // are the keys the cards and Settings read, so the entries are shared.
   const nearGoogleStep = Boolean(api && workspace && eligible) && (journey.data?.stage === 'profile' || journey.data?.stage === 'connectors');
-  // Read through the last step too: whether Gmail is connected decides if the
-  // first-page step follows it.
   const connections = useQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal),
     enabled: Boolean(api && workspace && eligible) && journey.data !== undefined && journey.data.stage !== 'complete' });
   const catalog = useQuery({ queryKey: ['connector-catalog'], queryFn: ({ signal }) => api!.getAvailableConnectorTypes(signal), enabled: nearGoogleStep, staleTime: 30_000 });
@@ -261,23 +260,15 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
     // behind for Back.
     if (!KEPT_ROUTE.test(location.pathname)) openLanding();
   };
-  // The last step leads to the first-page step when Gmail is connected, which
-  // is the start the public site promises. Someone already opening a Canvas,
-  // Sidekick or template is going somewhere, and someone who skipped Gmail has
-  // no mail for the page, so both finish as before. The step is held here, not
-  // stored: reopening the app returns to the step before it, which is cheap to
-  // pass again, and keeps the journey's stored stages as they are.
+  // Client state, not a stored stage: a new stage needs a CHECK rebuild in every Organization object.
   const afterLastStep = async (): Promise<void> => {
     if (KEPT_ROUTE.test(location.pathname)) return finishOnboarding();
-    // Awaited, so a click that lands before the read does not skip the step.
-    // A failed read finishes as a person without Gmail would.
     const list = connections.data ?? await queryClient.fetchQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal) }).catch(() => []);
     if (connectorScopeStates('google', list, 'google-mail-calendar')[0].status === 'healthy') setChoosingFirstPage(true);
     else await finishOnboarding();
   };
   const startFirstPage = async (prompt: string): Promise<void> => {
     await advance('complete');
-    // `replace`, so Back does not return to a finished journey.
     createCanvas(prompt, { replace: true });
   };
   const afterConnectors = (): Promise<void> => state.path === 'creator' ? advance('people') : afterLastStep();
@@ -373,7 +364,7 @@ function FirstPageStep({ busy, error, onStart, onSkip }: { busy: boolean; error:
     <Button disabled={busy} onClick={onSkip}>Skip for now</Button>
   </>}>
     <label className="guided-email-field">In your own words<input value={sentence} disabled={busy} placeholder="Show me every order in my inbox on a board." onChange={(event) => setSentence(event.target.value)}
-      onKeyDown={(event) => { if (event.key === 'Enter' && sentence.trim() && !busy) onStart(sentence); }} /></label>
+      onKeyDown={(event) => { if (isComposingKeyEvent(event.nativeEvent)) return; if (event.key === 'Enter' && sentence.trim() && !busy) onStart(sentence); }} /></label>
     <ul className="guided-first-pages" aria-label="Pages Rally can build from your mail">
       {MAIL_TEMPLATES.map((template) => <li key={template.slug}><CanvasTemplateCard compact disabled={busy} onStart={onStart} template={template} /></li>)}
     </ul>

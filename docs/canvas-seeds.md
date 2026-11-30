@@ -199,16 +199,9 @@ joins later a Canvas of their own.
 
 ### 2026-11-30 — New Organizations are seeded with nothing
 
-The owner asked for a getting started closer to the current marketing, which
-sells a page built from your mail that updates itself. The guide is a team
-idea wall and never touches mail. A seed could not take over the job: it runs
-when the Organization is created, before Gmail is connected; Rally's opening
-message is written in advance, with no run; and it is shared with the whole
-Organization, while a page from someone's inbox is the creator's to share. So the
-first page comes from onboarding's last step instead
-([`new-user-onboarding.md`](new-user-onboarding.md#changelog)), and the seed
-list is empty. The mechanism, the guide and its tests stay: the creation test
-proves the send against a list of one, and a future seed needs only an entry.
+The seed list is empty: a person's first Canvas now comes from onboarding's
+last step, and the reasons are in [`new-user-onboarding.md`](new-user-
+onboarding.md#changelog). The mechanism and the guide stay for a future seed.
 
 ### 2026-11-11 — The Chat opens on the creator's request
 

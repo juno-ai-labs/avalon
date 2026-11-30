@@ -253,9 +253,34 @@ describe('new-account learning paths', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Add later' }));
     await screen.findByRole('heading', { name: 'What should Rally show you from your mail?' });
     expect(screen.getByRole('button', { name: 'Build my page' })).toBeDisabled();
-    fireEvent.change(screen.getByRole('textbox', { name: 'In your own words' }), { target: { value: 'Show me every invoice on a table.' } });
+    const field = screen.getByRole('textbox', { name: 'In your own words' });
+    fireEvent.change(field, { target: { value: 'Show me every invoice on a table.' } });
+    // Enter that confirms an IME composition is not a send.
+    fireEvent.keyDown(field, { key: 'Enter', keyCode: 229 });
+    expect(state.updateJourney).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Build my page' }));
     await waitFor(() => expect(state.createCanvas).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.objectContaining({ text: 'Show me every invoice on a table.' }) })));
+  });
+  it('waits for connections that have not arrived, so a fast click does not skip the first-page step', async () => {
+    let resolve: (value: unknown[]) => void = () => undefined;
+    state.connections.mockReturnValue(new Promise((done) => { resolve = done; }));
+    state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });
+    state.updateJourney.mockResolvedValue({ path: 'creator', stage: 'complete', revision: 3, connectorIds: [] });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add later' }));
+    resolve([GMAIL]);
+    await screen.findByRole('heading', { name: 'What should Rally show you from your mail?' });
+    expect(state.updateJourney).not.toHaveBeenCalled();
+  });
+  it('leaves a person on the Canvas they were opening, without the first-page step, even with Gmail connected', async () => {
+    state.connections.mockResolvedValue([GMAIL]);
+    state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });
+    state.updateJourney.mockResolvedValue({ path: 'creator', stage: 'complete', revision: 3, connectorIds: [] });
+    show(undefined, '/canvases/00000000-0000-7000-8000-000000000c61');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add later' }));
+    await screen.findByText('Ordinary organization');
+    expect(screen.queryByRole('heading', { name: 'What should Rally show you from your mail?' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('route')).toHaveTextContent(/^POP \/canvases\/00000000-0000-7000-8000-000000000c61$/u);
   });
   it('lets the first-page step be skipped to the Canvases home', async () => {
     state.connections.mockResolvedValue([GMAIL]);
