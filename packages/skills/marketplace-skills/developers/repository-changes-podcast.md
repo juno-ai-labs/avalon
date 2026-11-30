@@ -17,4 +17,4 @@ Use one episode per day of changes. Rank the changes by user impact, operational
 
 Backfill the previous three completed days in my timezone now. Create an episode only for each day with confirmed changes. Then schedule a Sidekick to cover the previous completed day each morning. Use a stable episode ID for each date so retries update the same entry. If a repository cannot be read, report the coverage gap for that day.
 
-Generate playable audio and add it to the feed with an RSS enclosure when the audio and a feed URL can be served to a podcast client. Keep private repository details within the authorized audience. If RSS subscription or audio generation is unavailable, say which part is missing and keep the show notes and any playable audio in the Canvas.
+Generate playable audio and add it to the feed with an RSS enclosure when the audio and a feed URL can be served to a podcast client. If RSS subscription or audio generation is unavailable, say which part is missing and keep the show notes and any playable audio in the Canvas.
