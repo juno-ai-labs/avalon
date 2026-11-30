@@ -1613,6 +1613,8 @@ diff, since an empty capture records nothing; that is one restore, thirty days
 after last use. Why that Sidekick's earliest deadline read as 1970-01-01 was not
 investigated; under this design an instant of 0 is simply due.
 
+PR: [#1712](https://github.com/juno-ai-labs/avalon/pull/1712).
+
 ### 2026-11-25 — Checkout can repair a clone that stopped before its checkout
 
 **What changed:** When the selected repository never checked out in the
