@@ -1,8 +1,9 @@
 import "../../../tests/isolated-region";
 import { asUserId, asWorkspaceId } from "@rally/contracts";
 import type { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as CanvasSeedsModule from "../src/canvas-seeds";
 import type { Env } from "../src/env";
 import { sha256 } from "../src/lib/crypto";
 import { RegionalOnboardingService } from "../src/services/platform-onboarding-service";
@@ -20,6 +21,13 @@ import { migratedSqliteDatabase, sqliteD1 } from "./helpers/sqlite-d1";
  * creator's session in one batch, then initializes the object once. Nobody is
  * seated anywhere: there is no General or Personal Channel any more.
  */
+
+// A new Organization ships with no seeded Canvas today (`docs/canvas-seeds.md`),
+// so the send is proved against a list of one rather than the shipped list.
+vi.mock("../src/canvas-seeds", async (importOriginal) => {
+  const actual = await importOriginal<typeof CanvasSeedsModule>();
+  return { ...actual, NEW_ORGANIZATION_CANVAS_SEEDS: [actual.CANVAS_SEEDS["getting-started-with-canvases"]] };
+});
 
 const platformUserId = asUserId("00000000-0000-7000-8000-00000000c001");
 const workspaceId = asWorkspaceId("00000000-0000-7000-8000-00000000c002");
@@ -129,7 +137,7 @@ describe("creating an Organization in its region", () => {
     expect(initialized).toEqual([[workspaceId, "wnam"]]);
   });
 
-  it("asks for the Getting Started guide, with the creator as its owner, and asks again when the creation is replayed", async () => {
+  it("asks for each seeded Canvas, with the creator as its owner, and asks again when the creation is replayed", async () => {
     openAuthority();
     const guide = {
       kind: "canvas_seed", workspaceId, creatorUserId: platformUserId,

@@ -2,8 +2,12 @@
 
 A **Canvas seed** is a Canvas Rally copies into an Organization rather than a
 person starting it: a title and a look, the two messages that open its Chat,
-and one site. There is one, **Getting Started with Canvases**, the guide every new
-Organization is given.
+and one site. There is one, **Getting Started with Canvases**, a guide to using
+a Canvas together. Since 2026-11-30 no new Organization is given it: the list
+of seeds a new Organization gets (`NEW_ORGANIZATION_CANVAS_SEEDS`) is empty,
+and a person's first Canvas is the page from their mail that onboarding starts
+([`new-user-onboarding.md`](new-user-onboarding.md)). The guide stays in
+`CANVAS_SEEDS`, so a job queued before then still finds it.
 
 A seed is data, and copying it is the product's own paths called in order. A
 seeded Canvas is an ordinary Canvas afterwards. Read this before changing the
@@ -181,8 +185,9 @@ joins later a Canvas of their own.
 
 ## Open questions
 
-- **Organizations that already exist** have no guide. A `canvas_seed` job for
-  each would do it; nobody has decided to.
+- **Where the guide goes now.** It teaches comments, publishing and working
+  with teammates, which the first page from mail does not. Offering it later
+  (from the Canvases home, or once a teammate joins) has not been decided.
 - **Getting a site's README to Rally.** Nothing hands it over; the request
   stands in for it in this one Canvas, until the Chat is compacted. A general
   answer (a site's instruction file, or an artifact's description in the
@@ -191,6 +196,19 @@ joins later a Canvas of their own.
   steps 2 and 3 correctly without it.
 
 ## Changelog
+
+### 2026-11-30 — New Organizations are seeded with nothing
+
+The owner asked for a getting started closer to the current marketing, which
+sells a page built from your mail that updates itself. The guide is a team
+idea wall and never touches mail. A seed could not take over the job: it runs
+when the Organization is created, before Gmail is connected; Rally's opening
+message is written in advance, with no run; and it is shared with the whole
+Organization, while a page from someone's inbox is the creator's to share. So the
+first page comes from onboarding's last step instead
+([`new-user-onboarding.md`](new-user-onboarding.md#changelog)), and the seed
+list is empty. The mechanism, the guide and its tests stay: the creation test
+proves the send against a list of one, and a future seed needs only an entry.
 
 ### 2026-11-11 — The Chat opens on the creator's request
 

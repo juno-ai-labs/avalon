@@ -1,8 +1,10 @@
 # New-user onboarding
 
 Rally guides each person through personal appearance and connecting Gmail and
-Google Drive, then helps organization creators add teammates. Adding teammates finishes creator
-setup and open the main app at New. Existing accounts are exempted when the migration runs. This
+Google Drive, then helps organization creators add teammates. When Gmail is
+connected, a last step asks what Rally should show from the person's mail and
+starts that page as their first Canvas, the start the public site promises
+("Connect Gmail. Get a dashboard of your leads in five minutes."). Existing accounts are exempted when the migration runs. This
 ships directly for newly created accounts, with no feature flag.
 
 ## Where the code lives
@@ -65,22 +67,31 @@ before this step gives, personal setup moves to the stage after it instead.
 The store names its two refusals apart, and the API reports them as
 `onboarding_revision_conflict` (another session moved first) and
 `onboarding_stage_not_allowed` (the stage cannot follow the current one).
+
+The last stored step (`people` for a creator, `connectors` for a member) leads
+to the **first-page step** when the person's Gmail is connected and the route
+under the journey is not one it keeps (below). The step is client state, not a
+stage: it offers the Marketplace templates whose `connectors` include
+`google-mail-and-calendar` as `CanvasTemplateCard`s, and a one-sentence field.
+Either one saves `complete` and then calls `useCreateCanvas` with that prompt
+and `replace`, the start `TemplateStartScreen` gives a template link, so the
+template's own words build the page from mail and set up its Sidekick. Skip
+finishes as below. The decision waits for `['connections']` if it has not
+arrived, so a fast click does not skip the step; a failed read finishes as a
+person without Gmail would.
+
 Finishing saves `complete` and then leaves for the Canvases home through
 `useOpenLanding`, replacing the journey's entry, unless the route under the
 journey opens one Canvas or one Sidekick by its id (a shared link, or a
 template that started a Canvas) or is a template's `/marketplace/<slug>`, which
-starts its Canvas once it mounts: the person stays there. No Canvas, conversation or
-agent run is created by onboarding. The unshipped starter columns and removed first-task stages are not part of the schema.
+starts its Canvas once it mounts: the person stays there. Apart from the
+first-page step, onboarding creates no Canvas, conversation or agent run. The unshipped starter columns and removed first-task stages are not part of the schema.
 
 Joining an organization, as its creator or an added member, seats the person
 nowhere: General and the Personal Channel went with Channels. The journey ends
-on the Canvases home. Creating the Organization asks for one Canvas, the
-**Getting Started with Canvases** guide, which a queued job makes with the
-creator as its owner and the whole Organization as its audience
-([`canvas-seeds.md`](canvas-seeds.md)); it is in the list, unread, by the time
-the journey ends, and people open it themselves. The home's empty state,
-**Start from a prompt**, is therefore what an Organization shows only until
-that job lands, or when the guide is archived and nothing else exists.
+on the first Canvas or the Canvases home. Creating an Organization seeds no
+Canvas today ([`canvas-seeds.md`](canvas-seeds.md)), so someone who skips the
+first-page step meets the home's empty state, **Start from a prompt**.
 
 Creating an organization prefills its name. `GET /onboarding/organization-suggestion`
 takes the domain of the signed-in person's email and fetches `https://<domain>/`,
@@ -136,7 +147,8 @@ the same notice for anyone whose email could not be sent.
   create sets it again, so a write that failed the first time is repaired.
 - The workspace object owns progress. Generic SQL cannot address its typed-only
   onboarding table.
-- Finishing onboarding saves completion before opening New; it never creates a workstream or sends an agent prompt. The guide Canvas is asked for by creating the Organization, not by the journey, and no model runs to make it.
+- Finishing onboarding saves completion before it opens anything. Only the first-page step creates a Canvas, and only with a prompt the person chose: a template's or their own sentence.
+- The first-page step offers only templates that read Gmail, and appears only once Gmail is connected; a page from mail is the promise, and without mail there is nothing to build it from.
 - The visible email list and Add action authorize adding through the existing workspace service.
 - `connectors` means the Google step after personal setup. Before WorkspaceDO
   migration 155 it meant the retired picker before personal setup; that
@@ -203,11 +215,45 @@ cover existing authentication and activation behavior.
 
 Visual verification uses the isolated local Electron window. The reference
 inventory is [the PRD motion audit](PRDs/2026-09-05_new-user-onboarding/motion-reference.md).
-Onboarding starts no agent run; the Google step starts a connector
+Onboarding starts an agent run only when the person picks a page or sends a
+sentence at the first-page step; the Google step starts a connector
 authorization only when the person presses Connect. A local stack without a
 Google OAuth client shows both cards as Unavailable.
 
 ## Changelog
+
+### 2026-11-30 — A first page from mail ends the journey
+
+**What changed:** Once Gmail is connected, the last step asks "What should
+Rally show you from your mail?" and starts the picked template, or the
+person's own sentence, as their first Canvas. New Organizations no longer get
+the seeded **Getting Started with Canvases** guide
+([`canvas-seeds.md`](canvas-seeds.md#changelog)).
+
+**Why:** The owner asked for a getting started closer to the current
+marketing. The site sells one loop (connect Gmail, say what you want to see,
+the page updates itself) and the audience pages already deliver it through
+template links. People who signed up from the home page got a team idea wall
+that never touched their mail. The template is the existing building block, so
+the step reuses it rather than adding a second way to start a page.
+
+**Considered and rejected:** A new stored stage, rejected for the reason the
+2026-11-24 entry gives (a `CHECK` rebuild in every Organization object). That
+entry also rejected a client-only screen because it would not resume after a
+restart. Here that costs one click: a restart returns to the step before,
+whose Continue or Add later leads straight back. A seed that builds from mail,
+rejected because a seed runs at Organization creation before Gmail is
+connected, has no run of its own, and is always shared with the whole
+Organization, while a page from someone's inbox is the creator's to share.
+
+**Consequences:** The Canvas opens with the Organization's Default Editor
+Audience, which is everyone unless an administrator chose otherwise
+([`canvases.md`](canvases.md)), so a page of one person's mail is visible to
+the Organization by default. Whether this step should start the Canvas at
+`creator` is open. If this step ever has to resume across restarts or be
+reported on, it needs a stage, and with it the `CHECK` rebuild. The offered
+list is whatever the Marketplace tags with Gmail, so a new Gmail template
+appears here by construction.
 
 ### 2026-11-24 — Connect Gmail and Google Drive after personal setup
 

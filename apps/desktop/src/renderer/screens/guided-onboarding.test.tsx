@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
   account: { eligible: true, introduced: true, presentation: null, revision: 0 },
   getAccount: vi.fn(), saveAccount: vi.fn(), journey: vi.fn(), updateJourney: vi.fn(),
   invitations: vi.fn(), invite: vi.fn(), members: vi.fn(), connections: vi.fn(), connectors: vi.fn(),
-  openSettings: vi.fn(), openExternal: vi.fn(), startProviderConnection: vi.fn(),
+  openSettings: vi.fn(), openExternal: vi.fn(), startProviderConnection: vi.fn(), createCanvas: vi.fn(),
 }));
 vi.mock('../lib/platform', () => ({
   desktopBridge: () => ({
@@ -54,7 +54,7 @@ function show(onRecoveryReady?: () => void, route = '/onboarding', seed?: (clien
     workspace: { id: 'workspace-1', name: 'Team', region: 'global', role: 'member' } };
   // The connection cards read this API; the journey's own calls go through the mocked app session.
   const api = Object.assign(new RallyApi(session.apiBaseUrl, session),
-    { getConnections: state.connections, getAvailableConnectorTypes: state.connectors, startProviderConnection: state.startProviderConnection });
+    { getConnections: state.connections, getAvailableConnectorTypes: state.connectors, startProviderConnection: state.startProviderConnection, createCanvas: state.createCanvas });
   render(<ErrorNoticeProvider><MemoryRouter initialEntries={[route]}><QueryClientProvider client={client}><CollaborationSessionProvider api={api} session={session} connectorSetup={setup}><AccountOnboardingGate {...(onRecoveryReady ? { onRecoveryReady } : {})}><WorkspaceOnboardingJourney workspace={workspace}><WorkspaceView /></WorkspaceOnboardingJourney></AccountOnboardingGate></CollaborationSessionProvider></QueryClientProvider><Route /></MemoryRouter></ErrorNoticeProvider>);
   return client;
 }
@@ -72,7 +72,10 @@ beforeEach(() => {
   state.members.mockResolvedValue([]); state.connections.mockResolvedValue([]); state.connectors.mockResolvedValue(['google']);
   state.journey.mockResolvedValue({ path: 'member', stage: 'profile', revision: 0, connectorIds: [] });
   state.startProviderConnection.mockResolvedValue({ attemptId: 'attempt-1', url: 'https://provider.example/authorize' });
+  state.createCanvas.mockResolvedValue(undefined);
 });
+const GMAIL = { id: 'connection-1', modelPluginId: 'google', connectorType: 'google', scope: 'you', status: 'healthy', displayName: 'Google · person@example.com',
+  capabilities: ['gmail.read', 'calendar.read'] };
 describe('new-account learning paths', () => {
   it('goes straight to sign-in without fetching private account data', () => {
     state.signedIn = false;
@@ -223,12 +226,48 @@ describe('new-account learning paths', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Connect Google Mail + Calendar' }));
     await waitFor(() => expect(state.startProviderConnection).toHaveBeenCalledWith('google', 'you', expect.arrayContaining([expect.stringMatching(/^gmail\./u)])));
     expect(screen.getByRole('button', { name: 'Skip for now' })).toBeInTheDocument();
-    state.connections.mockResolvedValue([{ id: 'connection-1', modelPluginId: 'google', connectorType: 'google', scope: 'you', status: 'healthy', displayName: 'Google · person@example.com',
-      capabilities: ['gmail.read', 'calendar.read'] }]);
+    state.connections.mockResolvedValue([GMAIL]);
     await act(async () => { await client.invalidateQueries({ queryKey: ['connections'] }); });
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
-    await screen.findByText('Ordinary organization');
+    await screen.findByRole('heading', { name: 'What should Rally show you from your mail?' });
+    expect(state.updateJourney).not.toHaveBeenCalled();
+  });
+  it('once Gmail is connected, starts the page the person picks as their first Canvas', async () => {
+    state.connections.mockResolvedValue([GMAIL]);
+    state.journey.mockResolvedValue({ path: 'member', stage: 'connectors', revision: 1, connectorIds: [] });
+    state.updateJourney.mockResolvedValue({ path: 'member', stage: 'complete', revision: 2, connectorIds: [] });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Order board/u }));
+    await waitFor(() => expect(state.createCanvas).toHaveBeenCalledWith({ canvasId: expect.any(String),
+      prompt: { text: expect.stringMatching(/^Build an order board in this Canvas from my email\./u), clientMessageId: expect.any(String) } }));
     expect(state.updateJourney).toHaveBeenCalledWith({ expectedRevision: 1, stage: 'complete' });
+    const { canvasId } = state.createCanvas.mock.calls[0]![0] as { canvasId: string };
+    await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent(new RegExp(`^REPLACE /canvases/${canvasId}$`, 'u')));
+  });
+  it('sends a sentence of the person\'s own as the first Canvas', async () => {
+    state.connections.mockResolvedValue([GMAIL]);
+    state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });
+    state.updateJourney.mockResolvedValue({ path: 'creator', stage: 'complete', revision: 3, connectorIds: [] });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add later' }));
+    await screen.findByRole('heading', { name: 'What should Rally show you from your mail?' });
+    expect(screen.getByRole('button', { name: 'Build my page' })).toBeDisabled();
+    fireEvent.change(screen.getByRole('textbox', { name: 'In your own words' }), { target: { value: 'Show me every invoice on a table.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Build my page' }));
+    await waitFor(() => expect(state.createCanvas).toHaveBeenCalledWith(expect.objectContaining({ prompt: expect.objectContaining({ text: 'Show me every invoice on a table.' }) })));
+  });
+  it('lets the first-page step be skipped to the Canvases home', async () => {
+    state.connections.mockResolvedValue([GMAIL]);
+    state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });
+    state.updateJourney.mockResolvedValue({ path: 'creator', stage: 'complete', revision: 3, connectorIds: [] });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add later' }));
+    await screen.findByRole('heading', { name: 'What should Rally show you from your mail?' });
+    fireEvent.click(screen.getByRole('button', { name: 'Skip for now' }));
+    await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent(/^REPLACE \/canvases$/u));
+    expect(state.updateJourney).toHaveBeenCalledWith({ expectedRevision: 2, stage: 'complete' });
+    expect(state.createCanvas).not.toHaveBeenCalled();
   });
   it('opens a restored organization before account lookup and keeps it mounted when details arrive', async () => {
     let resolveLookup!: (account: typeof state.account) => void;

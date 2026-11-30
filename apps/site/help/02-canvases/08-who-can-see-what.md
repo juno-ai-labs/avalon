@@ -18,11 +18,11 @@ in [What a Sidekick is](../03-sidekicks/01-what-a-sidekick-is.md#who-a-sidekick-
 
 | Setting | Who can open it |
 | --- | --- |
-| **Only you** (**Only the creator**, to anyone else) | The person who created it. This is where every new Canvas starts. |
+| **Only you** (**Only the creator**, to anyone else) | The person who created it. |
 | **Specific people** | The creator and the people chosen, guests among them. |
 | **Everyone in the Organization** | Every member of the Organization, and any guests you add. |
 
-To check, click **Share** at the top right of the Canvas. The **Share Canvas**
+A new Canvas starts open to **Everyone in the Organization**, unless an administrator changed that default under **Settings → Organization preferences**. To check, click **Share** at the top right of the Canvas. The **Share Canvas**
 dialog shows the editor audience and a separate artifact audience.
 
 Whoever can open a Canvas can read all of it: the conversation, every version

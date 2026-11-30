@@ -19,6 +19,9 @@ import { connectorScopeStates } from '../lib/connector-presentation';
 import { ConnectorConnectionCard, ConnectorConnectionsProvider } from '../components/connector-mentions';
 import { useWorkspaceMembers } from '../lib/workspace-members';
 import type { Workspace } from '../lib/types';
+import { CanvasTemplateCard } from '../components/canvas-template-picker';
+import { CANVAS_TEMPLATES } from '../lib/canvas-templates';
+import { useCreateCanvas } from '../lib/canvases';
 import { InviteEmailField, failuresNotice, inviteEmailsProblem, inviteMembers, unemailedNotice, useInviteEmails } from '../components/invite-emails';
 
 const AccountLoadingContext = createContext(false);
@@ -215,13 +218,18 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
   // connection state rather than drawing its cards as Unavailable first. These
   // are the keys the cards and Settings read, so the entries are shared.
   const nearGoogleStep = Boolean(api && workspace && eligible) && (journey.data?.stage === 'profile' || journey.data?.stage === 'connectors');
-  useQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal), enabled: nearGoogleStep });
+  // Read through the last step too: whether Gmail is connected decides if the
+  // first-page step follows it.
+  const connections = useQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal),
+    enabled: Boolean(api && workspace && eligible) && journey.data !== undefined && journey.data.stage !== 'complete' });
   const catalog = useQuery({ queryKey: ['connector-catalog'], queryFn: ({ signal }) => api!.getAvailableConnectorTypes(signal), enabled: nearGoogleStep, staleTime: 30_000 });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const invite = useInviteEmails();
   const [sent, setSent] = useState<string[]>([]);
   const [unemailed, setUnemailed] = useState<string | null>(null);
+  const [choosingFirstPage, setChoosingFirstPage] = useState(false);
+  const createCanvas = useCreateCanvas();
   const advance = async (stage: OnboardingJourney['stage']) => {
     if (!journey.data) return;
     const updated = await api!.updateOnboardingJourney({ expectedRevision: journey.data.revision, stage });
@@ -253,7 +261,26 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
     // behind for Back.
     if (!KEPT_ROUTE.test(location.pathname)) openLanding();
   };
-  const afterConnectors = (): Promise<void> => state.path === 'creator' ? advance('people') : finishOnboarding();
+  // The last step leads to the first-page step when Gmail is connected, which
+  // is the start the public site promises. Someone already opening a Canvas,
+  // Sidekick or template is going somewhere, and someone who skipped Gmail has
+  // no mail for the page, so both finish as before. The step is held here, not
+  // stored: reopening the app returns to the step before it, which is cheap to
+  // pass again, and keeps the journey's stored stages as they are.
+  const afterLastStep = async (): Promise<void> => {
+    if (KEPT_ROUTE.test(location.pathname)) return finishOnboarding();
+    // Awaited, so a click that lands before the read does not skip the step.
+    // A failed read finishes as a person without Gmail would.
+    const list = connections.data ?? await queryClient.fetchQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal) }).catch(() => []);
+    if (connectorScopeStates('google', list, 'google-mail-calendar')[0].status === 'healthy') setChoosingFirstPage(true);
+    else await finishOnboarding();
+  };
+  const startFirstPage = async (prompt: string): Promise<void> => {
+    await advance('complete');
+    // `replace`, so Back does not return to a finished journey.
+    createCanvas(prompt, { replace: true });
+  };
+  const afterConnectors = (): Promise<void> => state.path === 'creator' ? advance('people') : afterLastStep();
   const toGoogleStep = async (): Promise<void> => {
     // A deployment with no Google client has nothing for the step to connect.
     if (catalog.data && !catalog.data.includes('google')) return afterConnectors();
@@ -264,6 +291,7 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
       await afterConnectors();
     }
   };
+  if (choosingFirstPage) return <FirstPageStep busy={busy} error={error} onStart={(prompt) => void perform(() => startFirstPage(prompt))} onSkip={() => void perform(finishOnboarding)} />;
   if (state.stage === 'profile') return <OnboardingPage title="This is you in Rally"><PersonalSetup onSaved={toGoogleStep} /></OnboardingPage>;
   if (state.stage === 'connectors') return <ConnectGoogleStep busy={busy} error={error} onContinue={() => void perform(afterConnectors)} />;
   const inviteAddresses = invite.addresses;
@@ -282,10 +310,10 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
         // Continue moves on once they have read it: they are members, only untold.
         setUnemailed(unemailed.length ? unemailedNotice(unemailed) : null);
         if (failures.length) throw new Error(failuresNotice(failures));
-        if (!unemailed.length) await finishOnboarding();
+        if (!unemailed.length) await afterLastStep();
       });
     }}>{busy ? 'Adding…' : inviteAddresses.length ? `Add ${inviteAddresses.length} ${inviteAddresses.length === 1 ? 'teammate' : 'teammates'}` : 'Add teammates'}</Button>
-    <Button disabled={busy} onClick={() => void perform(finishOnboarding)}>{sent.length ? 'Continue' : 'Add later'}</Button>
+    <Button disabled={busy} onClick={() => void perform(afterLastStep)}>{sent.length ? 'Continue' : 'Add later'}</Button>
   </>}>
     <InviteEmailField invite={invite} disabled={busy} />
     {sent.length > 0 && <p role="status">Added: {sent.join(', ')}</p>}
@@ -324,6 +352,31 @@ function ConnectGoogleStep({ busy, error, onContinue }: { busy: boolean; error: 
       : connections.isError
         ? <><ErrorNotice occurrence={connections.error}>Rally couldn't load your connections.</ErrorNotice><Button onClick={() => void connections.refetch()}>Retry</Button></>
         : <p role="status">Checking your connections…</p>}
+    {error && <ErrorNotice occurrence={error}>{error.message}</ErrorNotice>}
+  </OnboardingPage>;
+}
+
+/** The Marketplace templates that read Gmail, in catalog order: what the first-page step offers. */
+const MAIL_TEMPLATES = CANVAS_TEMPLATES.filter((template) => template.connectors.includes('google-mail-and-calendar'));
+
+/**
+ * The last step, once Gmail is connected: pick a page Rally builds from the
+ * mail, or say it in a sentence. Either one starts a Canvas with that as its
+ * first message, the same start a template link from the public site gives,
+ * so the person's first Canvas is the page the site promised. It can be
+ * skipped, to the Canvases home.
+ */
+function FirstPageStep({ busy, error, onStart, onSkip }: { busy: boolean; error: Error | null; onStart: (prompt: string) => void; onSkip: () => void }): React.JSX.Element {
+  const [sentence, setSentence] = useState('');
+  return <OnboardingPage title="What should Rally show you from your mail?" subtitle="Pick a page, or say what you want in one sentence. Rally reads your mail, builds the page, and keeps it up to date as new mail arrives." footer={<>
+    <Button className="button-primary" disabled={busy || !sentence.trim()} onClick={() => onStart(sentence)}>{busy ? 'Starting…' : 'Build my page'}</Button>
+    <Button disabled={busy} onClick={onSkip}>Skip for now</Button>
+  </>}>
+    <label className="guided-email-field">In your own words<input value={sentence} disabled={busy} placeholder="Show me every order in my inbox on a board." onChange={(event) => setSentence(event.target.value)}
+      onKeyDown={(event) => { if (event.key === 'Enter' && sentence.trim() && !busy) onStart(sentence); }} /></label>
+    <ul className="guided-first-pages" aria-label="Pages Rally can build from your mail">
+      {MAIL_TEMPLATES.map((template) => <li key={template.slug}><CanvasTemplateCard compact disabled={busy} onStart={onStart} template={template} /></li>)}
+    </ul>
     {error && <ErrorNotice occurrence={error}>{error.message}</ErrorNotice>}
   </OnboardingPage>;
 }

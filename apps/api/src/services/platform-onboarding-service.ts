@@ -555,8 +555,8 @@ export class RegionalOnboardingService implements RegionalIdentityBridgeBinding 
   }
 
   /**
-   * Ask for the Canvases a new Organization starts with: today the Getting
-   * Started guide (`docs/canvas-seeds.md`). A queued job each, so creation
+   * Ask for the Canvases a new Organization starts with, if any
+   * (`docs/canvas-seeds.md`; none today). A queued job each, so creation
    * waits on a send; billing provisioning continues in the background. Sent again on a replay of the
    * creation, because the first attempt may have stopped before this line;
    * a job that finds its Canvas already seeded does nothing.
