@@ -3760,10 +3760,11 @@ function normalizeGmailActivity(
   const deleted = change.kind === "deleted";
   const messageHistoryId = readString(message, "historyId");
   // The identity names the history record and the message state it was read
-  // at, because the content draws on both. See docs/connectors.md#google.
-  const identity = messageHistoryId && messageHistoryId !== change.historyId
-    ? `gmail:${change.historyId}@${messageHistoryId}:${change.kind}:${change.messageId}`
-    : `gmail:${change.historyId}:${change.kind}:${change.messageId}`;
+  // at, because the content draws on both. A reconciliation's own history id
+  // is not content, so a read message keys on the state alone there.
+  // See docs/connectors.md#google.
+  const record = reconciledAfterHistoryGap && messageHistoryId ? "reconcile" : change.historyId;
+  const identity = `gmail:${record}@${messageHistoryId ?? ""}:${change.kind}:${change.messageId}`;
   return {
     ...googleActivityScope(connection),
     provider: "google",

@@ -479,6 +479,7 @@ describe("connectors", () => {
           history: [
             { id: "201", labelsRemoved: [{ message: { id: "message-1", threadId: "thread-1" }, labelIds: ["INBOX"] }] },
             { id: "202", labelsRemoved: [{ message: { id: "message-1", threadId: "thread-1" }, labelIds: ["UNREAD"] }] },
+            { id: "203", messagesDeleted: [{ message: { id: "message-2", threadId: "thread-2" } }] },
           ],
         });
       }
@@ -497,7 +498,8 @@ describe("connectors", () => {
       activity.metadata.changedLabelIds,
     ])).toEqual([
       ["gmail:201@202:labels_removed:message-1", "gmail:201@202:labels_removed:message-1", ["INBOX"]],
-      ["gmail:202:labels_removed:message-1", "gmail:202:labels_removed:message-1", ["UNREAD"]],
+      ["gmail:202@202:labels_removed:message-1", "gmail:202@202:labels_removed:message-1", ["UNREAD"]],
+      ["gmail:203@:deleted:message-2", "gmail:203@:deleted:message-2", []],
     ]);
   });
 
@@ -658,6 +660,7 @@ describe("connectors", () => {
     expect(result.activities).toHaveLength(1);
     expect(result.activities[0]).toMatchObject({
       eventType: "email.updated",
+      providerEventId: "gmail:reconcile@message-history-current:added:message-current",
       providerResourceId: "thread-current",
       metadata: { reconciledAfterHistoryGap: true }
     });
