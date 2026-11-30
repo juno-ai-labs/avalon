@@ -7339,7 +7339,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
       // pass reads the row again itself and acts only on what it finds due.
       const outcome = terminalLifecycleDueAt(this.state.storage.sql) === null
         ? undefined
-        : await this.advanceDueTerminalSandbox();
+        : await this.advanceDueTerminalSandbox(alarm.attempt);
       this.state.storage.transactionSync(() => this.syncTerminalAlarms());
       return outcome;
     }
@@ -7456,7 +7456,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
    * endpoints, so each write commits with the row's projection and re-arms
    * these entries in the same transaction.
    */
-  private async advanceDueTerminalSandbox(): Promise<ScheduledAlarmOutcome> {
+  private async advanceDueTerminalSandbox(failedAttempts: number): Promise<ScheduledAlarmOutcome> {
     const identity = this.objectStore.identity();
     if (!identity) return;
     const substreamId = this.externalSubstreamId();
@@ -7471,6 +7471,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
       workstreamId: identity.parentId,
       substreamId,
       now: new Date(),
+      failedAttempts,
     });
   }
 

@@ -28,6 +28,28 @@ import { createTerminalProviderRpcClient } from "./provider-rpc-client";
  */
 const TERMINAL_HELD_SANDBOX_RECHECK_MS = 60_000;
 
+/**
+ * How many lifecycle passes in a row may fail before expiry stops insisting on
+ * a full final diff.
+ *
+ * Set 2026-11-30 by the team (ten), not derived here; see
+ * docs/adding-security-defensive-and-other-limits.md.
+ *
+ * Bounds: how long a sandbox whose diff cannot be taken is kept past expiry.
+ * Without it: a capture that always fails (a timeout on a huge tree, a broken
+ *   repository) keeps the sandbox, and retries, for good.
+ * Direction: upper bound on failed passes; the value that restores the
+ *   earlier behavior is `Infinity`.
+ * Trips: from that pass on, expiry takes only the list of changed files when
+ *   the full diff fails, and deletes anyway when that fails too, logging
+ *   `terminal_final_diff_summary_only` (warn) or `terminal_final_diff_abandoned`
+ *   (error).
+ * Derive from: the entry's backoff reaches its thirty-minute ceiling after a
+ *   few attempts, so ten failed passes is a few hours of retrying a sandbox
+ *   nobody has used for thirty days.
+ */
+export const TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK = 10;
+
 export interface ConversationTerminalLifecycleInput {
   /** Logs and telemetry. */
   env: Env;
@@ -41,13 +63,15 @@ export interface ConversationTerminalLifecycleInput {
   workstreamId: string;
   substreamId: string;
   now: Date;
+  /** How many passes on this entry have failed in a row (the alarm's `attempt`). */
+  failedAttempts: number;
 }
 
 /** Advance this conversation's sandbox to whatever state is now due. */
 export async function advanceConversationTerminalSandbox(
   input: ConversationTerminalLifecycleInput,
 ): Promise<ScheduledAlarmOutcome> {
-  const { env, executionEnv, workspaceId, workstreamId, substreamId, now } = input;
+  const { env, executionEnv, workspaceId, workstreamId, substreamId, now, failedAttempts } = input;
   const configuration = parseTerminalRegionConfiguration(env);
   if (configuration.capability !== "supported") throw new Error("terminal_provider_unavailable");
   // Disposed when the pass ends: the object never ends the context that would
@@ -62,7 +86,9 @@ export async function advanceConversationTerminalSandbox(
       workspaceId,
       workstreamId,
       now,
-      createTerminalFinalDiffPreserver(executionEnv, provider, workspaceId, workstreamId, substreamId),
+      createTerminalFinalDiffPreserver(executionEnv, provider, workspaceId, workstreamId, substreamId, {
+        lastResort: failedAttempts >= TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK,
+      }),
       undefined,
       substreamId,
     );

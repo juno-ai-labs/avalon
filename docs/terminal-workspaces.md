@@ -680,7 +680,12 @@ repository with no commit has nothing to take. A capture that exits non-zero
 throws `terminal_final_diff_failed:exit_<n>` rather than reading as empty, so
 expiry stops the sandbox again if it started it, keeps it, and retries on its
 entry's backoff; a warm stop, which deletes nothing, passes over that failure
-and stops the sandbox anyway. A
+and stops the sandbox anyway. After `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK`
+(ten, the team's number) failed passes in a row, expiry stops insisting: when
+the full diff fails it keeps only the list of changed files, and when that fails
+too it deletes the sandbox anyway, logging `terminal_final_diff_abandoned` at
+error. A child conversation's diff is linked to that conversation, which records
+it. A
 sandbox Daytona reports unrecoverable is deleted and settled by whichever
 transition was due: expiry clears it, and a warm stop or archive retires the
 generation so the next Terminal call starts fresh, as acquisition does. A
@@ -1300,7 +1305,11 @@ pass that keeps throwing backs off on the entry's own gate and is reported as
 `substream_scheduled_alarm_failed` with its code. WorkspaceDO migration 156's
 one-time handoff logs `terminal_lifecycle_handoff_finished` with how many
 conversations it asked and how many refused, and each refusal as
-`terminal_lifecycle_handoff_failed` with the conversation and code.
+`terminal_lifecycle_handoff_failed` with the conversation and code; a pass with
+any refusal throws `terminal_lifecycle_handoff_incomplete:<n>` and is retried
+whole. An expiry that gave up on the full diff logs
+`terminal_final_diff_summary_only` (warn), and one that saved nothing
+`terminal_final_diff_abandoned` (error).
 
 See [`runbook.md`](runbook.md#terminal-provider-activation-and-recovery) for
 activation and recovery. Structured events are
@@ -1582,9 +1591,9 @@ before, which would have deleted the backlog's unsaved work.
 **Consequences:** No object other than the one holding a sandbox's row may
 schedule work on it; the directory's Terminal deadline only lists which
 conversations hold one. The pass runs inside the conversation's alarm, so a
-warm stop delays that object's other alarm work by its length. A capture that
-keeps failing retries without end on the entry's backoff; whether it needs an
-end state is the team's call.
+warm stop delays that object's other alarm work by its length. After ten
+failed passes in a row (the team's number) expiry falls back to the changed
+files, then deletes without a diff rather than keep a sandbox for good.
 
 PR: [#1712](https://github.com/juno-ai-labs/avalon/pull/1712).
 

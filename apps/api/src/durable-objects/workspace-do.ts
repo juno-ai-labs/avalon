@@ -4156,7 +4156,8 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
    * else wakes: archived conversations, which are not observed, and any not
    * woken since its status check moved into it on 2026-09-28. Each ask is one
    * RPC that reads only that conversation's row, so the list is not paged. A
-   * refusal is logged and passed over. Rollout scaffolding; see
+   * refusal is logged, and the pass throws once the list is done so the entry
+   * retries it. Rollout scaffolding; see
    * `AgentLoopDO.armTerminalAlarms` for when to remove it.
    */
   private async handTerminalLifecycleToConversations(workspaceId: string): Promise<void> {
@@ -4188,6 +4189,9 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
       conversations: conversations.length,
       failed,
     });
+    // Every ask is idempotent, so a partial handoff is retried whole on the
+    // entry's backoff: an archived conversation has nothing else to wake it.
+    if (failed > 0) throw new Error(`terminal_lifecycle_handoff_incomplete:${failed}`);
   }
 
   private scheduleContext(workspaceId: string): WorkspaceScheduleContext {

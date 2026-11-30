@@ -2944,9 +2944,19 @@ describe("a conversation's own Terminal lifecycle entry", () => {
         WORKSTREAM_ID, substreamId,
         JSON.stringify({ kind: "directory_common", nextTerminalActionAt: new Date(T + 600_000).toISOString() }),
       );
-      await (instance as unknown as {
+      // A second conversation the handoff cannot reach: its id names no
+      // conversation object.
+      state.storage.sql.exec(
+        `INSERT INTO sidekick_child_projections (sidekick_id, substream_id, source_version, payload_hash, effect_json, updated_at)
+         VALUES (?, 'not-a-conversation', 1, 'hash', ?, 1)`,
+        WORKSTREAM_ID,
+        JSON.stringify({ kind: "directory_common", nextTerminalActionAt: new Date(T + 600_000).toISOString() }),
+      );
+      // The reachable conversation is armed, and the pass throws so the
+      // entry's retry reaches the other.
+      await expect((instance as unknown as {
         handTerminalLifecycleToConversations(workspaceId: string): Promise<void>;
-      }).handTerminalLifecycleToConversations(WORKSPACE_ID);
+      }).handTerminalLifecycleToConversations(WORKSPACE_ID)).rejects.toThrow("terminal_lifecycle_handoff_incomplete:1");
     });
     expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
   });
