@@ -468,6 +468,39 @@ describe("connectors", () => {
     expect(requested.find((url) => url.pathname.endsWith("/history"))?.searchParams.get("startHistoryId")).toBe("100");
   });
 
+  it("gives each Gmail history record its own identity when one message state answers several", async () => {
+    // Archive, then mark read: two `labels_removed` records, both hydrated from
+    // the message as it now stands, whose `historyId` is the later one.
+    const adapter = googleAdapter(async (input) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/history")) {
+        return googleJson({
+          historyId: "203",
+          history: [
+            { id: "201", labelsRemoved: [{ message: { id: "message-1", threadId: "thread-1" }, labelIds: ["INBOX"] }] },
+            { id: "202", labelsRemoved: [{ message: { id: "message-1", threadId: "thread-1" }, labelIds: ["UNREAD"] }] },
+          ],
+        });
+      }
+      if (url.pathname.endsWith("/messages/message-1")) {
+        return googleJson({
+          id: "message-1", threadId: "thread-1", historyId: "202", internalDate: "1722513600000",
+          labelIds: ["IMPORTANT"], payload: { headers: [{ name: "Subject", value: "Quarterly planning" }] },
+        });
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+    const result = await adapter.poll!(googleConnection(["gmail.read"], { gmail: { historyId: "200" } }), neverAborts());
+    expect(result.activities.map((activity) => [
+      activity.providerEventId,
+      activity.dedupeKey,
+      activity.metadata.changedLabelIds,
+    ])).toEqual([
+      ["gmail:201@202:labels_removed:message-1", "gmail:201@202:labels_removed:message-1", ["INBOX"]],
+      ["gmail:202:labels_removed:message-1", "gmail:202:labels_removed:message-1", ["UNREAD"]],
+    ]);
+  });
+
   it("preserves 10,000 combined Gmail people and deduplicates To and Cc recipients", async () => {
     const recipients = Array.from({ length: 9_998 }, (_, index) => `guest${index}@example.com`);
     const adapter = googleAdapter(async (input) => {
