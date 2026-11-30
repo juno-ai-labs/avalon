@@ -32,11 +32,12 @@ scroll, in the order they happened. When someone new joins next week, you share
 the Canvas with them and they can read the whole story instead of asking you
 to catch them up.
 
-## Yours until you share it
+## Who can see it
 
-A new Canvas is private to whoever made it. You decide when to bring other
-people in: a few named teammates, a guest from outside your Organization, or
-everyone in the Organization at once. People who have the Canvas open show up
+A new Canvas starts open to everyone in your Organization, unless an
+administrator changed that default. You can narrow it to yourself or a few
+named teammates, or bring in a guest from outside your Organization, with
+**Share**. People who have the Canvas open show up
 at the top of the page and in the sidebar, so you can tell when somebody is
 looking at the draft you just asked Rally to rewrite.
 

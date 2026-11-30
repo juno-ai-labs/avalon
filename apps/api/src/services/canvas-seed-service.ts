@@ -67,26 +67,6 @@ export const CanvasSeedQueueSchema = z.strictObject({
 export type CanvasSeedQueueMessage = z.infer<typeof CanvasSeedQueueSchema>;
 
 /**
- * Ask for a seed to be copied into an Organization, and walk away.
- *
- * A queue rather than a call: creating an Organization must not wait on a
- * Canvas, a publish and a message, and the queue owns the retry. A send that
- * fails is logged and swallowed, because the Organization exists either way
- * and a person must not be refused their Organization over a missing guide.
- */
-export async function enqueueCanvasSeed(env: Env, input: { workspaceId: string; creatorUserId: string; seedKey: string }): Promise<void> {
-  try {
-    await env.ACTIVITY_QUEUE.send(CanvasSeedQueueSchema.parse({ kind: "canvas_seed", ...input, region: env.AVALON_REGION }));
-  } catch (error) {
-    logError(env, "canvas_seed_enqueue_failed", {
-      workspace_id: input.workspaceId,
-      seed_key: input.seedKey,
-      error_code: diagnosticErrorCode(error, "canvas_seed_enqueue_failed"),
-    });
-  }
-}
-
-/**
  * A UUID that is the same every time for the same name, so a retried seed
  * finds what its first attempt made rather than making a second.
  */

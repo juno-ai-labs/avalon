@@ -7,7 +7,7 @@ import stylesCss from "../../../../canvas-seeds/getting-started-with-canvases/si
 import type { CanvasSeed } from "../services/canvas-seed-service";
 
 /**
- * The guide every new Organization finds in its Canvases list.
+ * A guide to using a Canvas together. No new Organization is given it today.
  *
  * The site's files are the ones under `canvas-seeds/`, imported as text; this
  * file adds only what a directory cannot say: the Canvas's name and look, the

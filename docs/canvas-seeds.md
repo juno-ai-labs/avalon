@@ -2,8 +2,13 @@
 
 A **Canvas seed** is a Canvas Rally copies into an Organization rather than a
 person starting it: a title and a look, the two messages that open its Chat,
-and one site. There is one, **Getting Started with Canvases**, the guide every new
-Organization is given.
+and one site. There is one, **Getting Started with Canvases**, a guide to using
+a Canvas together. Since 2026-11-30 nothing sends a seed: creating an
+Organization asks for none, and a person's first Canvas is the page from their
+mail that onboarding starts ([`new-user-onboarding.md`](new-user-onboarding.md)).
+The copy below, the `canvas_seed` consumer branch and `CANVAS_SEEDS` stay until
+no `canvas_seed` job is queued or dead-lettered; after that they can go, unless
+a new way of asking for a seed has been built by then.
 
 A seed is data, and copying it is the product's own paths called in order. A
 seeded Canvas is an ordinary Canvas afterwards. Read this before changing the
@@ -17,17 +22,15 @@ guide, adding a seed, or changing what a new Organization starts with.
 | `canvas-seeds/getting-started-with-canvases/preview/` | A local Worker that hosts the site: `pnpm preview:canvas-guide`, then `/__preview`. Ships nowhere. |
 | `apps/api/src/canvas-seeds/` | The seed (the site's files as text, the title, the look, the creator's request, Rally's answer) and the registry of seeds. |
 | `apps/api/src/services/canvas-seed-service.ts` | `CanvasSeed`, the `canvas_seed` job, and `seedCanvas`. The one implementation of the copy. |
-| `apps/api/src/services/platform-onboarding-service.ts` | `seedNewOrganization`: where creating an Organization asks for its seeds. |
 | `apps/api/src/queues/activity-consumer.ts` | The `canvas_seed` branch of the activity queue's consumer. |
 
 ## How it works
 
-**Asking.** `seedNewOrganization` runs in `createOwnedWorkspace`, the one place
-the desktop, the browser and the engineering MCP's `create_org` share, after
-the creation batch commits. It sends one `canvas_seed` job per seed to
-`ACTIVITY_QUEUE` (`workspaceId`, `creatorUserId`, `seedKey`, `region`), and
-both regional replay branches send it again. It is a queue because creating an
-Organization must not wait on a Canvas, a publish and a message
+**Asking.** A `canvas_seed` job on `ACTIVITY_QUEUE` (`workspaceId`,
+`creatorUserId`, `seedKey`, `region`) asks for one seed. Until 2026-11-30,
+creating an Organization sent one per seed after its batch committed, and its
+replay branches sent it again. Nothing sends one now. It was a queue because
+creating an Organization must not wait on a Canvas, a publish and a message
 ([`choosing-queues-or-rpc.md`](choosing-queues-or-rpc.md)).
 
 **Copying.** `seedCanvas` calls, in order: `createCanvas` (the owner as
@@ -145,9 +148,6 @@ joins later a Canvas of their own.
 
 ## Failure modes and limits
 
-- **The queue refuses the job:** logged as `canvas_seed_enqueue_failed`, and
-  the Organization is created without its guide. A replay of the creation
-  sends it again.
 - **A step of the copy fails:** the consumer throws, the queue retries, then
   the dead-letter queue holds it. A retry resumes where the last one stopped.
 - **The job names a seed this Worker does not carry:** `canvas_seed_unknown`,
@@ -170,8 +170,6 @@ joins later a Canvas of their own.
   through `ArtifactHostDO`. It initializes the Organization's object first, as
   creation does; without that the resource insert is refused as
   `workspace_identity_mismatch`.
-- `apps/api/test/regional-workspace-create.test.ts` covers the send, the
-  replay and a refused send.
 - A real model can be run against the guide on the local stack
   ([`dev-environment.md`](dev-environment.md#what-cannot-be-verified-in-a-sandbox)).
   Steps 2, 3 and 4 were run that way when the request was added; the record
@@ -181,8 +179,9 @@ joins later a Canvas of their own.
 
 ## Open questions
 
-- **Organizations that already exist** have no guide. A `canvas_seed` job for
-  each would do it; nobody has decided to.
+- **Where the guide goes now.** It teaches comments, publishing and working
+  with teammates, which the first page from mail does not. Offering it later
+  (from the Canvases home, or once a teammate joins) has not been decided.
 - **Getting a site's README to Rally.** Nothing hands it over; the request
   stands in for it in this one Canvas, until the Chat is compacted. A general
   answer (a site's instruction file, or an artifact's description in the
@@ -191,6 +190,15 @@ joins later a Canvas of their own.
   steps 2 and 3 correctly without it.
 
 ## Changelog
+
+### 2026-11-30 — New Organizations are seeded with nothing
+
+Creating an Organization no longer asks for a seed, and the send is deleted: a
+person's first Canvas now comes from onboarding's last step, and the reasons
+are in [`new-user-onboarding.md`](new-user-onboarding.md#changelog). The send
+was kept briefly for a future seed, but its only test had to mock a seed back
+into the list, a sign the path was dead. The copy and the consumer stay only
+until jobs already queued or dead-lettered drain.
 
 ### 2026-11-11 — The Chat opens on the creator's request
 

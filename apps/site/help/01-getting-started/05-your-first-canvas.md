@@ -1,9 +1,11 @@
 ---
 title: Your first Canvas
-description: Start a Canvas, ask Rally to make something, and watch it appear beside the conversation.
+description: Watch Rally build a page from your mail, keep it up to date, and change it when you ask.
 ---
 
-Time to give Rally a job. A Canvas is one piece of work, so the first thing to decide is what that work is. It can be small. "A packing list for the team offsite" is a Canvas. So is "a one-page budget for the March launch".
+If you picked a page at the end of the [guided setup](03-guided-setup.md), your first Canvas is already open and Rally is already at work on it. This page explains what you are looking at. If you skipped that step, start one now as described below.
+
+A Canvas is one piece of work: a conversation with Rally on one side and the thing Rally makes on the other. Your first one is probably a page built from your mail, but a Canvas can hold anything. "A packing list for the team offsite" is a Canvas. So is "a one-page budget for the March launch".
 
 ## Start a Canvas
 
@@ -14,17 +16,21 @@ There are two ways in, and both end in the same place.
 
 <kbd>⇧ Shift</kbd> <kbd>Return</kbd> gives you a new line instead of sending.
 
-A new Canvas is yours alone. Nobody else in your Organization can see it until you share it, which you do with the **Share** button at the top right (see [Who can see what](../02-canvases/08-who-can-see-what.md)). That makes a fresh Canvas a fine place to try out an idea before anyone else has an opinion about it.
+A new Canvas starts open to everyone in your Organization, unless an administrator changed that default. To keep one to yourself, or to a few people, use the **Share** button at the top right (see [Who can see what](../02-canvases/08-who-can-see-what.md)).
 
 You can attach files to your first message, just as you would to any other. [Attaching files](../02-canvases/03-attaching-files.md) has the details.
 
 ### What to ask
 
-Write to Rally the way you would write to a capable colleague: say what you want and what it is for. If you are stuck for a first request, try something like this:
+Write to Rally the way you would write to a capable colleague: say what you want to see and what it is for. One sentence is enough. If your work arrives as email, start there:
+
+> Show me every order in my inbox on a board, with a column for each stage.
+
+Rally reads your mail, builds the page, and keeps it up to date (see [A page that keeps itself up to date](#a-page-that-keeps-itself-up-to-date) below). Under the message box, a new Canvas also offers ready-made requests for common jobs. Click one to send it.
+
+If you have not connected Gmail, try something that needs only the web:
 
 > Find out what the three most popular project management apps charge for a team of ten, and make me a one-page comparison as a document.
-
-That sends Rally to the web, has it read and compare, and ends with a document, which shows off a good deal of what it does in one go. None of it needs a connection to your other tools. Once you have connected some, try asking about your own calendar, issues or files instead.
 
 ## Watch Rally work
 
@@ -51,6 +57,14 @@ Ask for a change in the conversation ("make the second section shorter", "add a 
 
 If you have an opinion about one particular sentence or cell, you do not have to describe where it is. Point at it and leave a comment, as [Comments](../02-canvases/06-comments.md) explains.
 
+## A page that keeps itself up to date
+
+A page built from your mail does not go stale. When Rally builds it, it also sets up a [Sidekick](../03-sidekicks/index.md), an agent that keeps doing one job, whose job is to read each new email and update the page. You never refresh it or fill it in. Rally tells you how often the page really updates. Some changes, such as a reply you send, are picked up on a schedule rather than the moment they happen.
+
+Want it to look different? Say so in the conversation, such as "group the cards by customer" or "show only what is overdue", and Rally changes the page. Want your teammates' inboxes on it too? Ask Rally what each of them needs to do. Nobody's mail is read until they connect it themselves.
+
+Rally publishes a page built from connected data so everyone in your Organization can open it, then ends its reply by saying who can open it and asking whether you want that changed. To keep the page to yourself, say so, or click **Share** and choose **Only you** under **Who can edit** and **Editors only** under **Who can interact with artifacts**.
+
 ## Names
 
 You did not give your Canvas a name, and you do not need to. Rally names it for you from your opening request: a short name of a few words, in the language you wrote in. Until it arrives, a shimmering grey bar sits where the name will go. If Rally cannot come up with one, the Canvas keeps the name **Untitled Canvas** until you give it one.
@@ -59,6 +73,6 @@ Renaming a Canvas yourself settles the matter: Rally never overwrites a name a p
 
 ## Where to go from here
 
-That is the whole loop: say what you need, look at what Rally made, and ask for the next version.
+That is the whole loop: say what you want to see, look at what Rally made, and ask for the next version. For a page from your mail, there is one more part: Rally keeps it current for you.
 
 The next chapter, [Canvases](../02-canvases/index.md), is about doing that well: writing messages, attaching files, steering Rally while it works, leaving comments, and bringing your teammates in.

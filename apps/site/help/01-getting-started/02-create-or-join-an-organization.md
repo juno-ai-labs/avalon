@@ -67,6 +67,4 @@ As a guest you see the Canvases shared with you and little else, which is the po
 
 ## What comes next
 
-If you created the Organization, Rally now walks you through a short [guided setup](03-guided-setup.md): choosing how you look and inviting your team.
-
-If you joined someone else's, you get one step of it, choosing how you look, which is described in [This is you in Rally](03-guided-setup.md#this-is-you-in-rally). Then Rally takes you into the Organization, and you can skip ahead to [A tour of Rally](04-a-tour-of-the-window.md).
+Rally now walks you through a short [guided setup](03-guided-setup.md): choosing how you look, connecting Gmail, and saying what you want to see from your mail. If you created the Organization, it also asks you to add your team.

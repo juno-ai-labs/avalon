@@ -15,4 +15,4 @@ Build an issue dashboard in this Canvas from notifications delivered to my email
 
 Group repeat alerts under one issue using the source's incident ID, issue link, or alert fingerprint when available. Update the existing issue with its latest status, last occurrence, count, and source links. Stack-rank open issues by impact and urgency, using recency to break ties. Show the reason for the rank and keep resolved issues out of the open queue.
 
-Backfill the dashboard from matching email and attach a Sidekick to process new notifications as they arrive. Use an incoming-mail trigger if the connection supports one. If it only supports scheduled checks, state the actual refresh cadence. Keep the dashboard within this Canvas's audience and update the issue rows in place as each notification is processed.
+Backfill the dashboard from matching email and attach a Sidekick to process new notifications as they arrive. Use an incoming-mail trigger if the connection supports one. If it only supports scheduled checks, state the actual refresh cadence. Update the issue rows in place as each notification is processed.
