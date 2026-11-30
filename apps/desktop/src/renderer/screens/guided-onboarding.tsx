@@ -361,12 +361,12 @@ const MAIL_TEMPLATES = CANVAS_TEMPLATES.filter((template) => template.connectors
  */
 function FirstPageStep({ busy, error, onStart, onSkip }: { busy: boolean; error: Error | null; onStart: (prompt: string) => void; onSkip: () => void }): React.JSX.Element {
   const [sentence, setSentence] = useState('');
-  return <OnboardingPage title="What should Rally show you from your mail?" subtitle="Pick a page, or say what you want in one sentence. Rally reads your mail, builds the page, and can keep it up to date as new mail arrives." footer={<>
-    <Button className="button-primary" disabled={busy || !sentence.trim()} onClick={() => onStart(sentence)}>{busy ? 'Starting…' : 'Build my page'}</Button>
-    <Button disabled={busy} onClick={onSkip}>Skip for now</Button>
-  </>}>
-    <label className="guided-email-field">In your own words<input value={sentence} disabled={busy} placeholder="Show me every order in my inbox on a board." onChange={(event) => setSentence(event.target.value)}
-      onKeyDown={(event) => { if (isComposingKeyEvent(event.nativeEvent)) return; if (event.key === 'Enter' && sentence.trim() && !busy) onStart(sentence); }} /></label>
+  return <OnboardingPage title="What should Rally show you from your mail?" subtitle="Pick a page, or say what you want in one sentence. Rally reads your mail, builds the page, and can keep it up to date as new mail arrives." footer={<Button disabled={busy} onClick={onSkip}>Skip for now</Button>}>
+    <div className="guided-sentence">
+      <label className="guided-email-field">In your own words<input value={sentence} disabled={busy} placeholder="Show me every order in my inbox on a board." onChange={(event) => setSentence(event.target.value)}
+        onKeyDown={(event) => { if (isComposingKeyEvent(event.nativeEvent)) return; if (event.key === 'Enter' && sentence.trim() && !busy) onStart(sentence); }} /></label>
+      <Button className="button-primary" disabled={busy || !sentence.trim()} onClick={() => onStart(sentence)}>{busy ? 'Starting…' : 'Build my page'}</Button>
+    </div>
     <ul className="guided-first-pages" aria-label="Pages Rally can build from your mail">
       {MAIL_TEMPLATES.map((template) => <li key={template.slug}><CanvasTemplateCard compact disabled={busy} onStart={onStart} template={template} /></li>)}
     </ul>

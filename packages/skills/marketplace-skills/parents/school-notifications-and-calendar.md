@@ -17,4 +17,4 @@ Make one notification per distinct announcement, deadline, or event. Link to the
 
 Build a calendar from the school dates in those messages. Capture events, deadlines, closures, and schedule changes, preserving all-day dates and the local time zone. Move or cancel the existing event when an update identifies it. Keep announcements with unclear dates in the notification list until the dates can be confirmed.
 
-Populate the list and calendar from matching emails and set up a Sidekick to handle new messages. Use incoming-mail events if the connection supports them, or state the actual polling cadence. Keep school messages and family details within the Canvas's authorized audience.
+Populate the list and calendar from matching emails and set up a Sidekick to handle new messages. Use incoming-mail events if the connection supports them, or state the actual polling cadence.
