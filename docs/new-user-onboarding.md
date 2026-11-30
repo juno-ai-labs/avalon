@@ -68,18 +68,12 @@ The store names its two refusals apart, and the API reports them as
 `onboarding_stage_not_allowed` (the stage cannot follow the current one).
 
 The last stored step (`people` for a creator, `connectors` for a member) leads
-to the **first-page step** when one personal Google connection is healthy and
-grants `gmail.read` (the combined Mail + Calendar status can be healthy from
-calendar alone), and the route
-under the journey is not one it keeps (below). The step is client state, not a
-stage: it offers the Marketplace templates whose `connectors` include
-`google-mail-and-calendar` as `CanvasTemplateCard`s, and a one-sentence field.
-Either one saves `complete` and then calls `useCreateCanvas` with that prompt
-and `replace`, the start `TemplateStartScreen` gives a template link, so the
-template's own words build the page from mail and set up its Sidekick. Skip
-finishes as below. The decision waits for `['connections']` if it has not
-arrived, so a fast click does not skip the step; a failed read finishes as a
-person without Gmail would.
+to the **first-page step**, held in client state, when one personal Google
+connection is healthy and grants `gmail.read` (the combined Mail + Calendar
+status can be healthy from calendar alone) and the route under the journey is
+not one it keeps (below). Picking a Gmail template or sending a sentence
+finishes the journey and starts that Canvas as a template link does. Skip
+finishes as below.
 
 Finishing saves `complete` and then leaves for the Canvases home through
 `useOpenLanding`, replacing the journey's entry, unless the route under the
@@ -173,6 +167,8 @@ regional workspace credentials can update only their own eligible journey.
 
 ## Failure modes and limits
 
+The first-page step is not stored: closing the app on it returns to the step
+before, whose Continue or Add later leads back to it.
 Failed saves preserve the current screen and offer retry. Competing revisions
 refresh the appearance draft before another save. A failed identity lookup does
 not lock out a valid regional workspace session. A restored workspace opens
@@ -246,16 +242,14 @@ whose Continue or Add later leads straight back. A seed that builds from mail,
 rejected because a seed runs at Organization creation before Gmail is
 connected, and has no run of its own.
 
-**Consequences:** The Canvas opens with the Organization's Default Editor
-Audience, which is everyone unless an administrator chose otherwise
-([`canvases.md`](canvases.md)), so a page of one person's mail is visible to
-the Organization by default. That is deliberate: templates trust the
-platform's sharing defaults rather than telling Rally to keep a page private,
-and an administrator who wants new Canvases private sets the default to
-Creator. If this step ever has to resume across restarts or be
-reported on, it needs a stage, and with it the `CHECK` rebuild. The offered
-list is whatever the Marketplace tags with Gmail, so a new Gmail template
-appears here by construction.
+**Consequences:** This makes a page of one person's mail, and the Sidekick
+that runs on their Gmail, every new user's first run. Who can open them is the
+platform's to decide: the Canvas takes the Default Editor Audience, and
+`building-live-sites` publishes connector data to the Organization and asks
+the person whether to change that. Templates no longer override it
+([`writing-skills.md`](writing-skills.md)). If this step ever has to resume
+across restarts or be reported on, it needs a stage, and with it the `CHECK`
+rebuild.
 
 ### 2026-11-24 — Connect Gmail and Google Drive after personal setup
 

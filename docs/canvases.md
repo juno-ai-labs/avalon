@@ -287,9 +287,9 @@ refuses a malformed id as `canvas_id_invalid:id:<issue>`, through
 `namedZValidator`, each with a sentence the client shows; a well-formed id
 that names no Canvas is `canvas_not_found`.
 
-One Canvas is made by nobody typing: the guide a new Organization is given,
-which `seedCanvas` makes through `createCanvas` with the owner as its creator
-([`canvas-seeds.md`](canvas-seeds.md)).
+One kind of Canvas is made by nobody typing: a seed, which `seedCanvas` makes
+through `createCanvas` with the owner as its creator. New Organizations are
+given none today ([`canvas-seeds.md`](canvas-seeds.md)).
 
 ### Choosing what a Canvas looks like
 

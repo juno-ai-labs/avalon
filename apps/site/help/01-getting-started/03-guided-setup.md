@@ -33,8 +33,8 @@ Your look belongs to your account, not to this browser, so it follows you to you
 
 This is the step that makes the rest work. Rally can only build a page from your mail once it can read your mail.
 
-1. Click **Connect Google Mail + Calendar**. Google asks you to choose an account and approve access once.
-2. If you want Rally to work with your files too, click **Connect Google Drive + Docs + Sheets** and do the same.
+1. On the **Google Mail + Calendar** card, click **Connect**. Google asks you to choose an account and approve access once.
+2. If you want Rally to work with your files too, click **Connect** on the **Google Drive + Docs + Sheets** card and do the same.
 3. Click **Continue**.
 
 Once an account is connected, its card lists it and offers **Add another account**, so you can connect a second inbox here too.
@@ -71,6 +71,6 @@ You only see this step if you connected Gmail. If you came to Rally from a link 
 
 ## When setup is done
 
-Rally opens a new Canvas with your request as its first message and gets to work. It may ask one or two questions it cannot answer from your mail, such as which senders send you orders. Then it reads your recent mail, builds the page, and sets up a Sidekick that updates it as new mail arrives.
+If you picked a page or wrote a sentence, Rally opens a new Canvas with your request as its first message and gets to work. It may ask one or two questions it cannot answer from your mail, such as which senders send you orders. Then it reads your recent mail and builds the page. A page you picked also gets a Sidekick that updates it as new mail arrives. For a page in your own words, ask Rally to keep it up to date.
 
-[Your first Canvas](05-your-first-canvas.md) explains what you are looking at. If you want to know where everything is first, take [a tour of the window](04-a-tour-of-the-window.md).
+If you skipped the last step, Rally takes you to the Canvases home instead. [Your first Canvas](05-your-first-canvas.md) explains what you are looking at. If you want to know where everything is first, take [a tour of the window](04-a-tour-of-the-window.md).

@@ -219,7 +219,7 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
   // connection state rather than drawing its cards as Unavailable first. These
   // are the keys the cards and Settings read, so the entries are shared.
   const nearGoogleStep = Boolean(api && workspace && eligible) && (journey.data?.stage === 'profile' || journey.data?.stage === 'connectors');
-  const connections = useQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal),
+  useQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal),
     enabled: Boolean(api && workspace && eligible) && journey.data !== undefined && journey.data.stage !== 'complete' });
   const catalog = useQuery({ queryKey: ['connector-catalog'], queryFn: ({ signal }) => api!.getAvailableConnectorTypes(signal), enabled: nearGoogleStep, staleTime: 30_000 });
   const [busy, setBusy] = useState(false);
@@ -263,7 +263,7 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
   // Client state, not a stored stage: a new stage needs a CHECK rebuild in every Organization object.
   const afterLastStep = async (): Promise<void> => {
     if (KEPT_ROUTE.test(location.pathname)) return finishOnboarding();
-    const list = connections.data ?? await queryClient.fetchQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal) }).catch(() => []);
+    const list = await queryClient.ensureQueryData({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal), retry: false }).catch(() => []);
     // One personal connection that is healthy and reads mail: the combined Mail + Calendar status can be healthy from calendar alone.
     if (list.some((connection) => connection.connectorType === 'google' && connection.scope === 'you' && connection.status === 'healthy'
       && (connection.capabilities ?? []).includes('gmail.read'))) setChoosingFirstPage(true);
@@ -361,7 +361,7 @@ const MAIL_TEMPLATES = CANVAS_TEMPLATES.filter((template) => template.connectors
  */
 function FirstPageStep({ busy, error, onStart, onSkip }: { busy: boolean; error: Error | null; onStart: (prompt: string) => void; onSkip: () => void }): React.JSX.Element {
   const [sentence, setSentence] = useState('');
-  return <OnboardingPage title="What should Rally show you from your mail?" subtitle="Pick a page, or say what you want in one sentence. Rally reads your mail, builds the page, and keeps it up to date as new mail arrives." footer={<>
+  return <OnboardingPage title="What should Rally show you from your mail?" subtitle="Pick a page, or say what you want in one sentence. Rally reads your mail, builds the page, and can keep it up to date as new mail arrives." footer={<>
     <Button className="button-primary" disabled={busy || !sentence.trim()} onClick={() => onStart(sentence)}>{busy ? 'Starting…' : 'Build my page'}</Button>
     <Button disabled={busy} onClick={onSkip}>Skip for now</Button>
   </>}>

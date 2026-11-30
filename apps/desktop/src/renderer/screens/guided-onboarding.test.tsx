@@ -272,6 +272,15 @@ describe('new-account learning paths', () => {
     await screen.findByRole('heading', { name: 'What should Rally show you from your mail?' });
     expect(state.updateJourney).not.toHaveBeenCalled();
   });
+  it('finishes as a person without Gmail would when the connections cannot be read', async () => {
+    state.connections.mockRejectedValue(new Error('Service unavailable'));
+    state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });
+    state.updateJourney.mockResolvedValue({ path: 'creator', stage: 'complete', revision: 3, connectorIds: [] });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add later' }));
+    await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent(/^REPLACE \/canvases$/u));
+    expect(state.updateJourney).toHaveBeenCalledWith({ expectedRevision: 2, stage: 'complete' });
+  });
   it('leaves a person on the Canvas they were opening, without the first-page step, even with Gmail connected', async () => {
     state.connections.mockResolvedValue([GMAIL]);
     state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });

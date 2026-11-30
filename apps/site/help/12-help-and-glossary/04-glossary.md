@@ -49,7 +49,8 @@ Canvases. Breakouts were removed with Threads. See [Canvas](#c).
 
 **Canvas.** One piece of work: a conversation with Rally and the people you
 share it with, and the things Rally makes there, shown in the panel on the
-right. Private to its creator until shared. See
+right. Starts open to the Organization unless an administrator changed
+that default. See
 [What a Canvas is](../02-canvases/01-what-a-canvas-is.md).
 
 **Canvases home page.** The page that shows every Canvas you can open, with

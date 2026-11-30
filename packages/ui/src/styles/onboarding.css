@@ -108,7 +108,6 @@ html[data-personal-color] {
 .guided-starters button { flex: 1; text-align: left; border: 0; border-radius: 14px; padding: 14px; background: var(--av-sys-color-surface-subtle); color: var(--av-sys-color-text-muted); }
 .guided-connections { width: min(100%, 640px); display: flex; flex-direction: column; gap: 12px; }
 .guided-first-pages { width: min(100%, 720px); display: grid; gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; }
-.guided-first-pages .canvas-template-card { width: 100%; height: 100%; }
 .onboarding-teammates { width: min(100%, 510px); display: flex; flex-direction: column; gap: 12px; font-size: var(--av-sys-type-callout); }
 .onboarding-teammates p { margin: 0; color: var(--av-sys-color-text-muted); }
 .onboarding-date-range { display: flex; gap: 12px; }

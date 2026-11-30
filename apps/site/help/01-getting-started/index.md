@@ -16,7 +16,7 @@ The agent inside Rally is also called Rally. That sounds confusing for about a d
 A handful of words come up on nearly every page of this book. Here they are.
 
 - An **Organization** is your team's home in Rally. Its members, its connections to other tools and all of its work live inside it.
-- A **Canvas** is one piece of work: a conversation with Rally, and whatever Rally makes in it. Documents, spreadsheets, images, PDFs and small websites all live in Canvases. A new Canvas is yours alone until you share it.
+- A **Canvas** is one piece of work: a conversation with Rally, and whatever Rally makes in it. Documents, spreadsheets, images, PDFs and small websites all live in Canvases. A new Canvas starts open to everyone in your Organization, unless an administrator changed that default.
 - A **Sidekick** is an AI agent your team shares. You describe a job once, and it does that job on a schedule, when something happens in another tool, or whenever someone asks it to. Each Sidekick has one conversation that everyone it is shared with can join.
 - A **run** is one stretch of work by Rally or a Sidekick, from the request to the answer.
 

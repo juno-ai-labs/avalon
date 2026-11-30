@@ -63,7 +63,7 @@ A page built from your mail does not go stale. When Rally builds it, it also set
 
 Want it to look different? Say so in the conversation, such as "group the cards by customer" or "show only what is overdue", and Rally changes the page. Want your teammates' inboxes on it too? Ask Rally what each of them needs to do. Nobody's mail is read until they connect it themselves.
 
-Like any new Canvas, the page starts open to everyone in your Organization unless an administrator changed that default. If it shows mail your teammates should not see, click **Share** and choose **Only you** or **Specific people**.
+Rally publishes a page built from connected data so everyone in your Organization can open it, then ends its reply by saying who can open it and asking whether you want that changed. To keep the page to yourself, say so, or click **Share** and choose **Only you** under **Who can edit** and **Editors only** under **Who can interact with artifacts**.
 
 ## Names
 
