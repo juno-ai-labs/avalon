@@ -1828,7 +1828,7 @@ filter absorbs them rather than storing them again. A record and the message
 state it reads must stay in the identity together while the content carries
 fields from both.
 
-PR: pending.
+PR: [#1713](https://github.com/juno-ai-labs/avalon/pull/1713).
 
 ### 2026-11-29 — A Google rate limit tells the run to slow down
 
