@@ -1271,7 +1271,7 @@ Connector adapters add two deliberately redundant structured layers:
 | Event | Level and meaning | Useful fields |
 | --- | --- | --- |
 | `connector_operation_started` | `debug`; an adapter lifecycle branch was entered | `connector_type`, `operation`, IDs relevant to the branch |
-| `connector_operation_finished` | `info` for success, `warn` for expected refusal/degraded health, `error` for unexpected failure | preceding fields plus `outcome`, `code`, `duration_ms`, and bounded counts or provider operation ID |
+| `connector_operation_finished` | `info` for success, `warn` for expected refusal/degraded health, `error` for unexpected failure | preceding fields plus `outcome`, `code`, on a failure whose status or rate limit says more a `diagnostic_code` such as `provider_error:http_429:rate_limited`, `duration_ms`, and bounded counts or provider operation ID |
 | `connector_provider_request_started` | `debug`; the shared provider transport was entered | `connector_type`, `provider_origin`, `method` |
 | `connector_provider_request_finished` | `info` for HTTP success, `warn` for non-5xx provider refusal, `error` for 5xx or transport failure | preceding fields plus `outcome`, `status` or `code`, and `duration_ms` |
 | `connector_credential_reauthorization_started` / `connector_credential_reauthorization_finished` | `warn` when a fresh credential is refused; `info` when refresh and retry recover it; `warn` or `error` when they do not | connector and connection IDs, `outcome`, `code`, `rotation_source` |
