@@ -2790,6 +2790,12 @@ describe("a conversation's own Terminal lifecycle entry", () => {
     await runInDurableObject(stub, (_instance, state) => {
       seedWorkstreamRoot(state);
       seedRunRow(state, RUN_A, "running");
+      // Observed, and not due again for a day: a sandbox never observed is due
+      // a check at once, and that alarm pass would re-arm the lifecycle entry
+      // from the row behind a test's back.
+      state.storage.sql.exec(`INSERT INTO terminal_provider_observation
+          (id, sandbox_id, generation, request_id, requested_at, next_observe_at)
+        VALUES (1, 'daytona-lifecycle', 1, 'seeded', ?, ?)`, T, T + DAY);
     });
     await reserve(stub, RUN_A, {
       now: T, operationLeaseExpiresAt: T + 60_000, idleExpiresAt: T + 600_000,
