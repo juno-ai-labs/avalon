@@ -369,23 +369,63 @@ describe("Terminal scheduled lifecycle", () => {
     expect(provider.stopSandbox).not.toHaveBeenCalled();
   });
 
-  it("archives stopped state and expires archived state without polling", async () => {
+  it("archives a stopped sandbox when its archive deadline comes", async () => {
     const stopped = fixture("stopped", {
       warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
     });
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(stopped.objectStore), testTerminalPortFactory(stopped.objectStore), stopped.provider, W, S, NOW)).resolves.toEqual({ transition: "archived" });
     expect(stopped.provider.archiveSandbox).toHaveBeenCalledWith("provider-1");
+  });
 
+  it("restores an archive no warm stop saved, and saves its diff before expiry deletes it", async () => {
+    // Daytona archived this sandbox on its own, so no warm stop ran and no
+    // final diff was saved. Deleting it now would lose its unsaved work.
     const archived = fixture("archived", {
       warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:30:00.000Z", expire: "2026-08-13T11:59:00.000Z",
     });
-    const preserveFinalDiff = vi.fn(async () => undefined);
+    const calls: string[] = [];
+    vi.mocked(archived.provider.startSandbox).mockImplementation(async () => { calls.push("start"); });
+    vi.mocked(archived.provider.deleteSandbox).mockImplementation(async () => { calls.push("delete"); });
+    const preserveFinalDiff = vi.fn(async () => { calls.push("preserve"); });
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(archived.objectStore), testTerminalPortFactory(archived.objectStore), archived.provider, W, S, NOW, preserveFinalDiff)).resolves.toEqual({ transition: "expired" });
-    expect(preserveFinalDiff).not.toHaveBeenCalled();
+    expect(calls).toEqual(["start", "preserve", "delete"]);
     expect(archived.provider.clearGitHubReadAccess).toHaveBeenCalledWith("provider-1");
-    expect(archived.provider.deleteSandbox).toHaveBeenCalledWith("provider-1");
     expect(workstreamObjectGet(archived.objectStore, "SELECT lifecycle_state, sandbox_id FROM terminal_workspace WHERE id = 1"))
       .toEqual({ lifecycle_state: "expired", sandbox_id: null });
+  });
+
+  it("expires an archive whose diff a warm stop already saved without restoring it", async () => {
+    const archived = fixture("archived", {
+      warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:30:00.000Z", expire: "2026-08-13T11:59:00.000Z",
+    });
+    workstreamObjectRun(archived.objectStore, `UPDATE terminal_workspace SET final_diff_resource_id = 'saved-diff' WHERE id = 1`);
+    const preserveFinalDiff = vi.fn(async () => undefined);
+    await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(archived.objectStore), testTerminalPortFactory(archived.objectStore), archived.provider, W, S, NOW, preserveFinalDiff)).resolves.toEqual({ transition: "expired" });
+    expect(archived.provider.startSandbox).not.toHaveBeenCalled();
+    expect(preserveFinalDiff).not.toHaveBeenCalled();
+    expect(archived.provider.deleteSandbox).toHaveBeenCalledWith("provider-1");
+  });
+
+  it("keeps a sandbox whose final diff could not be taken rather than expire it unsaved", async () => {
+    const { objectStore, provider } = fixture("archived", {
+      warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:30:00.000Z", expire: "2026-08-13T11:59:00.000Z",
+    });
+    const preserveFinalDiff = vi.fn(async () => { throw new Error("terminal_final_diff_failed:exit_128"); });
+    await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW, preserveFinalDiff))
+      .rejects.toThrow("terminal_final_diff_failed:exit_128");
+    expect(provider.deleteSandbox).not.toHaveBeenCalled();
+    expect(workstreamObjectGet(objectStore, "SELECT generation, sandbox_id, lifecycle_claim_id FROM terminal_workspace WHERE id = 1"))
+      .toEqual({ generation: 1, sandbox_id: "provider-1", lifecycle_claim_id: null });
+  });
+
+  it("still stops a sandbox whose final diff could not be taken, since a stop deletes nothing", async () => {
+    const { objectStore, provider } = fixture("running", {
+      warm: "2026-08-13T11:55:00.000Z", archive: "2026-08-13T13:00:00.000Z", expire: "2026-09-12T12:00:00.000Z",
+    });
+    const preserveFinalDiff = vi.fn(async () => { throw new Error("terminal_final_diff_failed:exit_128"); });
+    await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW, preserveFinalDiff))
+      .resolves.toEqual({ transition: "stopped" });
+    expect(provider.stopSandbox).toHaveBeenCalledWith("provider-1");
   });
 
   it("defers a yielded run's lifecycle until its retained command deadline", async () => {

@@ -51,10 +51,6 @@ function scheduleRunnerFor(fixture: Fixture) {
     env,
     workspaceEnv: env,
     workspaceId: WORKSPACE_ID,
-    directory: {
-      workstreamScheduleTargets: async () => ({ items: [] }),
-    },
-    dueTerminalSubstreams: async () => [],
     notificationIntents: {
       notificationIntentMaintenanceTarget: async () => ({ dueAt: null }),
       reapSettledWorkstreamNotificationIntents: async () => ({ reapedIntentIds: [] }),

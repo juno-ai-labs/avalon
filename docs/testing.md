@@ -1051,7 +1051,7 @@ The remaining methods without a workerd RPC exercise are:
 
 | Object | Unexercised |
 | --- | --- |
-| `WorkspaceDO` | `notificationDirectoryState`, `workstreamScheduleTargets` |
+| `WorkspaceDO` | `notificationDirectoryState` |
 | `AgentLoopDO` | `publishEvent` |
 
 **Uncovered here does not mean untested** — several have Node suites over their

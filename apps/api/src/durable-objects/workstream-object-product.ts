@@ -92,6 +92,7 @@ import {
   ensureStorageAlarmNoLaterThan,
 } from "./scheduled-alarms";
 import { WorkstreamIdentityStorage } from "./workstream-identity-storage";
+import { terminalLifecycleDeadline } from "./workstream-terminal-storage";
 import { enqueueSemanticRealtimeReference } from "./workstream-semantic-realtime-outbox";
 import { admitsOrganizationWide } from "../services/authorization-policy";
 import { substreamLoopId, workspaceDOName } from "./names";
@@ -2870,38 +2871,12 @@ export class WorkstreamObjectProductService {
       `SELECT due_at, prompt FROM workstream_wakeups
         WHERE status = 'pending' ORDER BY due_at, wakeup_id LIMIT 1`,
     ));
-    // These four were `json_extract` calls against `lifecycle_json` until the
-    // Terminal lifecycle was promoted to real columns in schema version 12.
-    // They are already epoch milliseconds, so the `Date.parse` that used to
-    // wrap each one is gone with the strings it parsed.
-    const terminal = first(this.storage.sql.exec<{
-      lifecycle_state: string;
-      sandbox_id: string | null;
-      idle_expires_at: number | null;
-      archive_due_at: number | null;
-      expire_due_at: number | null;
-      lifecycle_claim_expires_at: number | null;
-    }>(
-      `SELECT lifecycle_state, sandbox_id, idle_expires_at, archive_due_at,
-              expire_due_at, lifecycle_claim_expires_at
-         FROM terminal_workspace WHERE id = 1`,
-    ));
-    // A claim keeps projecting the deadline it claimed (see "Invariants" in
-    // docs/terminal-workspaces.md); its own expiry stays as a floor in case a
-    // claimed deadline is pushed out mid-claim. The provider-observation
-    // deadline is deliberately absent: it moves on every check, and this
-    // object's own alarm runs the check, so projecting it only made each check
-    // a directory write that changed nothing else.
-    const terminalCandidates = terminal?.sandbox_id
-      ? [
-          ["running", "stopping"].includes(terminal.lifecycle_state) ? terminal.idle_expires_at : null,
-          ["stopped", "archiving"].includes(terminal.lifecycle_state) ? terminal.archive_due_at : null,
-          terminal.expire_due_at,
-          ["stopping", "archiving", "expiring"].includes(terminal.lifecycle_state)
-            ? terminal.lifecycle_claim_expires_at
-            : null,
-        ].filter((value): value is number => value !== null && Number.isFinite(value))
-      : [];
+    // The parent reads this to list which of its conversations hold a
+    // sandbox; the conversation's own alarm, not the parent, acts on it. The
+    // provider-observation deadline is deliberately absent: it moves on every
+    // check, and projecting it made each check a directory write that changed
+    // nothing else.
+    const terminalDeadline = terminalLifecycleDeadline(this.storage.sql);
     // Bounded to the envelope contract's maximum so an effect this object can
     // commit is always one the parent will accept — an unbounded selection
     // could exceed the contract and permanently poison the outbox retry. Past
@@ -3014,9 +2989,7 @@ export class WorkstreamObjectProductService {
       unreadTrackingStartOrdinal: root.unread_tracking_start_ordinal,
       nextWakeupDueAt: wakeup ? iso(wakeup.due_at) : null,
       nextWakeupPrompt: wakeup ? truncateUtf16Safe(wakeup.prompt, 500) : null,
-      nextTerminalActionAt: terminalCandidates.length > 0
-        ? iso(Math.min(...terminalCandidates))
-        : null,
+      nextTerminalActionAt: terminalDeadline === null ? null : iso(terminalDeadline),
       resourceLinks,
       ...(stepCount !== undefined ? { stepCount } : {}),
       ...(attachmentReservationReleases.length > 0 ? { attachmentReservationReleases } : {}),

@@ -88,7 +88,6 @@ const DISPATCHED_OPERATIONS = [
   "beginProviderObservation",
   "settleProviderObservation",
   "nextProviderObservationAt",
-  "republishDeadline",
   "reserveFirstGeneration",
   "claimOperation",
   "releaseOperation",

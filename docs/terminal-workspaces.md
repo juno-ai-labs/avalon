@@ -23,7 +23,7 @@ sandbox is allocated only when one of those tools executes.
 | `apps/api/src/services/terminal/instruction-files.ts`, `instructions.ts` | Discovery of a checkout's own `AGENTS.md` files: the candidate chain, the probe a sandbox command carries, and the glue that records what it found in the context-residency ledger ([`resident-context.md`](resident-context.md)). |
 | `apps/api/src/services/terminal/repository.ts`, `repository-selection.ts`, `workstream-state.ts` | Model-driven GitHub App repository selection, recovery backup, scoped credential bootstrap, prepared conversation branch, optional typed publisher, and conversation state API. |
 | `apps/api/src/services/terminal/network-policy.ts`, `settings.ts` | Trusted-only policy compiler and preview/confirm workspace settings transition. |
-| `apps/api/src/services/terminal/lifecycle.ts`, `apps/api/src/services/workspace-schedule-execution.ts` | Stop, archive, expiry, final-diff preservation, claims, retries, and the `terminal` alarm target WorkspaceDO drains. |
+| `apps/api/src/services/terminal/lifecycle.ts`, `lifecycle-alarm.ts` | Stop, archive, expiry, final-diff preservation, claims and retries, and the pass a conversation's own `terminal_lifecycle` alarm entry runs. |
 | `apps/api/src/services/terminal/snapshot-manifest.ts`, `apps/api/scripts/verify-terminal-provider.ts` | Executable snapshot contract and real-provider acceptance probe. |
 | `apps/api/scripts/build-terminal-snapshot.ts`, `terminal-snapshot-acceptance.ts` | Builds the Rally-owned snapshot by baking the runtime bootstrap into the image, so the four managed capabilities are preinstalled rather than installed per sandbox, and refuses one Daytona built smaller than requested. Does not adopt it; the acceptance probe above is still the gate. |
 | `apps/api/src/services/terminal/snapshot-manifest.ts` (`TERMINAL_SNAPSHOT_RESOURCES`) | The one source of how large every Terminal sandbox is. Checked in rather than configured, because the weekly rebuild builds from the repository — read the Operations section before moving it to a GitHub variable. |
@@ -517,48 +517,53 @@ for the organization: a run already holding the sandbox sees its claim go
 stale, and the next acquisition reapplies the policy, reads it back, and only
 then stamps the revision and resumes. A failure never deletes a sandbox.
 
-The workspace's alarm stops an idle running sandbox after five minutes,
-archives it after sixty minutes, and deletes it after thirty days. Idle means
-no tool call in the window: every lease claim stamps `last_command_at`, and
-the sweep holds a running sandbox whose stamp is inside the warm window
-whether or not anyone holds the lease at that instant, since a busy run holds
-nothing between two of its calls. Daytona's
-15-minute auto-stop is only a provider backstop. Due transitions use a bounded
+**The conversation that holds a sandbox's row runs its lifecycle.** Its
+`AgentLoopDO` stops an idle running sandbox after five minutes, archives it
+after sixty minutes, and deletes it after thirty days, on one
+`terminal_lifecycle` entry in its own alarm store, keyed `sandbox`, due at
+`terminalLifecycleDueAt`. That function is the one derivation of the instant:
+the idle deadline for a running sandbox, the archive deadline for a stopped
+one, the expiry deadline always, and a live claim's own expiry in an
+intermediate state. Idle means no tool call in the window: every lease claim
+stamps `last_command_at`, and a running sandbox is not due before five minutes
+after it, so a busy sandbox is not woken only to be held. `syncTerminalAlarms`
+reconciles the entry inside the transaction of every Terminal write and after
+each pass, so the deadline the row holds is the alarm the object arms, and
+nothing outside the object schedules work on its sandbox. When the entry runs,
+`advanceConversationTerminalSandbox` (`lifecycle-alarm.ts`) runs the pass
+through the conversation's own resident endpoints. Daytona's 15-minute
+auto-stop is only a provider backstop. Due transitions use a bounded
 object-local claim that outlives the provider request limit and reconcile
-observed provider state after ambiguous calls. The workspace directory carries
-one Terminal deadline per conversation: the earliest across every conversation
-under it, which the conversation's parent in `WorkspaceDO` folds into the main
-conversation's projection (see
-[`hosted-conversation-parents.md`](hosted-conversation-parents.md)). When that
-entry comes due the sweep asks the conversation's parent which
-conversations are due (`childTerminalDeadlines`) and reconciles each one's
-sandbox on its own row; a conversation that lists none is treated as the main
-conversation's, as every conversation was before conversations reported their
-own. A policy change enumerates the same way and always asks the main
-conversation whatever the parent lists, because the list is a projection that
-lands after a sandbox exists; a child conversation's sandbox created inside that gap
-is missed by the application and converges at its next claim, which finds the
-row's applied revision behind the workspace's and re-runs readiness against
-the new policy. A sandbox whose lease holder ran in another conversation is
-held while that conversation says the run is active.
+observed provider state after ambiguous calls. An archived conversation keeps
+its lifecycle entry, so its sandbox is still stopped, archived and expired.
+
+The directory still carries each conversation's lifecycle deadline
+(`terminalLifecycleDeadline`, the same instant without the warm-window
+refinement, which would move on every tool call). Nothing schedules from it:
+the parent reads it to list which of its conversations hold a sandbox
+(`childTerminalDeadlines`). A policy change enumerates that way and always asks
+the main conversation whatever the parent lists, because the list is a
+projection that lands after a sandbox exists; a child conversation's sandbox
+created inside that gap is missed by the application and converges at its next
+claim, which finds the row's applied revision behind the workspace's and
+re-runs readiness against the new policy. A sandbox whose lease holder ran in
+another conversation is held while that conversation says the run is active.
 
 A row a child conversation or background agent reserved before a sandbox belonged to
 a conversation names the main conversation's sandbox under the conversation's
 one name. Readiness recognises such a row by its name, drops it without a
-provider call and reserves the conversation's own name; the sweep and the
-policy application, which now reach every conversation's row, refuse to act
-through it. The main conversation's derivation is unchanged, so its rows never
+provider call and reserves the conversation's own name; the lifecycle pass and
+the policy application refuse to act through it. The main conversation's derivation is unchanged, so its rows never
 match.
 
-None of that reaches a sandbox under a Sidekick. Its parent projects no
-Terminal deadline into the workspace directory, so the sweep and workspace
-policy-change walk do not reach its sandbox. The provider retires it instead:
-Daytona auto-stops it after fifteen idle minutes and deletes it thirty days
-after that stop. Later activations reopen the same sandbox while it is available;
-acquisition rechecks permissions and network policy before reuse. Existing
-per-activation sandboxes from before sharing retain their provider cleanup
-policy; they are not copied into the shared wizard sandbox. Published resources
-remain the recovery source for missing files. No migration changes their identity.
+A sandbox under a Sidekick follows the same lifecycle on its conversation's
+own entry. Daytona's auto-delete, set at creation (Daytona deletes it thirty
+days after it stops), stays as a backstop. Later activations reopen the same
+sandbox while it is available; acquisition rechecks permissions and network
+policy before reuse. Existing per-activation sandboxes from before sharing
+retain their provider cleanup policy; they are not copied into the shared
+wizard sandbox. Published resources remain the recovery source for missing
+files. No migration changes their identity.
 
 **Daytona owns provider state; Rally owns identity, authority, leases, and
 retention intent.** Acquisition reads metadata before reusing the recorded
@@ -634,9 +639,10 @@ answer within it. The start is *sent*; it is not guaranteed to be accepted, and
 nothing re-issues it. What makes that safe is not the floor but
 `resumeProviderSandbox` re-observing provider state afterwards, which it does
 whether the wait succeeded, timed out, or threw. A caller with no deadline of
-its own — only the lifecycle alarm now — passes none and gets the SDK's own
-default; that path never starts an archived sandbox, so it cannot reach the
-restore measurement.
+its own — only the lifecycle pass now — passes none and gets the SDK's own
+default. That pass starts an archived sandbox only at expiry, and only when no
+warm stop saved its final diff; such a restore is not in the restore
+measurement.
 
 A start or recovery timeout does not establish loss. Acquisition reads metadata
 again and accepts a completed start, waits out a transition, or replaces only
@@ -661,8 +667,14 @@ If Daytona already archived the sandbox, Rally records `archived` without
 attempting a toolbox command. Daytona SDK `archive()` only accepts the operation;
 Rally retains the due archive deadline on its last stable `stopped` intent
 and uses the existing scheduled retry until metadata confirms completion, even
-when an accepted archive request still reads back as stopped. Expiry recovers
-a recoverable failed sandbox before attempting final-diff preservation. A
+when an accepted archive request still reads back as stopped. **Expiry never
+deletes a sandbox whose work was not saved.** When no warm stop saved a final
+diff (Daytona stopped or archived the sandbox first), expiry starts it,
+restoring an archive, or recovers a recoverable failed one, and saves the diff
+before deleting. A capture that exits non-zero throws
+`terminal_final_diff_failed:exit_<n>` rather than reading as an empty diff, so
+expiry keeps the sandbox and retries on its entry's backoff; a warm stop, which
+deletes nothing, passes over that failure and stops the sandbox anyway. A
 sandbox Daytona reports unrecoverable is deleted and settled by whichever
 transition was due: expiry clears it, and a warm stop or archive retires the
 generation so the next Terminal call starts fresh, as acquisition does. A
@@ -685,8 +697,8 @@ These semantics were verified against the installed SDK 0.204.0 and Daytona's
 [recovery guidance](https://www.daytona.io/docs/en/troubleshooting/).
 
 Provider state is persisted separately in `terminal_provider_observation`.
-Acquisition, signed Daytona events, and WorkspaceDO's existing Terminal alarm
-all use `refreshTerminalProviderObservation`. Each read reserves an object-owned
+Acquisition, signed Daytona events, and the conversation's own observation
+entry all use `refreshTerminalProviderObservation`. Each read reserves an object-owned
 request token before calling Daytona; settlement checks that token, sandbox ID,
 and generation. Polling never takes a mutation lease or extends retention. A
 failed lookup preserves the last successful observation and records
@@ -698,7 +710,7 @@ sandbox its runs reuse) keeps one `terminal_observation` entry in its
 `ScheduledAlarmStore`, keyed `sandbox`, due at
 `terminal_provider_observation.next_observe_at`
 (`WorkstreamTerminalStorage.nextProviderObservationAt`; a sandbox never observed
-is due at once). `AgentLoopDO.syncTerminalObservationAlarm` reconciles the entry
+is due at once). `AgentLoopDO.syncTerminalAlarms` reconciles the entry
 inside the transaction of every Terminal write, and on each alarm pass so a
 sandbox opened before this entry existed is picked up; with no open sandbox
 (none, or `expired`), or once the conversation is archived, it removes the
@@ -720,8 +732,10 @@ The interval written into `next_observe_at` is sixty seconds for a running
 sandbox (and one in any state other than stopped or archived,
 `TERMINAL_PROVIDER_OBSERVATION_INTERVAL_MS`) and ten minutes for a stopped or
 archived one (`TERMINAL_STOPPED_SANDBOX_OBSERVATION_INTERVAL_MS`, a number the
-team set, recorded in the changelog), chosen from Rally's lifecycle intent when
-the read is reserved; both are the team's numbers, carried unchanged from the
+team set, recorded in the changelog), chosen when the read is reserved. A
+sandbox counts as stopped or archived when Rally's lifecycle intent says so, or
+when the last observation of the same sandbox and generation says so: Daytona's
+auto-stop can get there before Rally records it. Both are the team's numbers, carried unchanged from the
 Thread host's check. A missed webhook therefore leaves the view stale for at
 most one interval. The state API exposes `providerObservation` with `observedAt`,
 `nextObserveAt`, recovery verdict, and error code; its existing `state` field
@@ -742,7 +756,8 @@ Daytona documents `sandbox.created` and `sandbox.state.updated`, not a separate
 sandbox-deleted subscription.
 
 Before stopping a running sandbox Rally captures a bounded Git diff where
-possible. It cannot capture a fresh diff from an archive without restoring it.
+possible. It cannot capture a fresh diff from an archive without restoring it,
+which expiry does when nothing was saved.
 Daytona retains the full archived filesystem; published resources are separate
 Rally objects, and unpublished files must not be presumed expendable.
 
@@ -888,12 +903,17 @@ personless; it is not duplicated into these product events.
   the holder having no unsettled task on the generation; a lease nobody held
   over a retained command would be one no successor could recover from, and
   the holder itself reattaches past its own unsettled task.
-- **A sandbox the workspace sweep cannot reach carries its retention from
-  creation.** The sweep finds sandboxes through the Terminal deadlines a work
-  stream's parent projects; an automation projects none, so a sandbox under
-  one is created with Daytona's auto-delete set, and a new kind of
-  conversation parent must either project a deadline or do the same. A
-  sandbox with neither is one Rally pays for until somebody finds it by hand.
+- **The object that holds a sandbox's row schedules its lifecycle.** A
+  conversation's `terminal_lifecycle` entry is reconciled from its own row in
+  the same transaction as every Terminal write; no other object holds a
+  deadline for that sandbox or acts on it from a copy. A new kind of
+  conversation that owns a sandbox gets this by holding its row in an
+  `AgentLoopDO`. A schedule that lives on another object breaks silently when
+  the copy it reads stops being written, which is how every Canvas and Sidekick
+  sandbox went unswept after Threads were retired.
+- **Expiry saves a sandbox's work before deleting it.** It deletes only after a
+  warm stop saved the final diff, or after it has taken the diff itself; a
+  failed capture keeps the sandbox.
 - **A stopped parent does not strand its in-flight tool receipt.** The live
   lease owner settles that receipt before terminalizing the run, retaining
   ambiguity for an interrupted command rather than guessing whether it ran.
@@ -1128,13 +1148,20 @@ in `terminal-runtime.test.ts`; an import judged by its own conversation and
 an agent refusing rather than replacing its owner's sandbox are in
 `terminal-coordinator.test.ts`; an unresolved authority taking only Terminal
 away, and a background agent composed onto its owner's object, are in
-`terminal-plugin-integration.test.ts`; the sweep reconciling two conversations
-the parent lists, and asking Daytona nothing when no lifecycle action is due,
-is in `terminal-webhook.test.ts`. On real workerd,
+`terminal-plugin-integration.test.ts`; each conversation's lifecycle pass
+advancing its own sandbox, asking Daytona nothing when no lifecycle action is
+due, and a failed diff capture throwing its exit code are in
+`terminal-webhook.test.ts`; expiry restoring an archive no warm stop saved,
+skipping the restore when one did, and keeping a sandbox whose capture failed
+are in `terminal-lifecycle.test.ts`. On real workerd,
 `test-workers/terminal-authority.test.ts` also proves a check publishes no
-directory effect while the directory carries the lifecycle deadline, and that a
-stopped sandbox is checked on its own object's alarm at the ten-minute
-interval.
+directory effect, that a stopped sandbox, or one Daytona reports stopped, is
+checked on its own object's alarm at the ten-minute interval, and that the
+`terminal_lifecycle` entry is armed at the row's deadline, moves past the warm
+window on a tool call, survives the conversation's archive, goes with the
+sandbox's expiry, runs the pass behind its own retry gate, and is armed by the
+Organization's handoff. `test-workers/terminal-lifecycle-handoff-migration.test.ts`
+upgrades a populated WorkspaceDO through migration 156.
 Run the API set with:
 
 ```text
@@ -1259,22 +1286,18 @@ extension, size, source) when a site file cannot be stored, and
 `site_served_manifest_unreadable` when a live manifest cannot be read, after
 which every file of that publish streams.
 
-A sandbox's warm-stop, archive, and expiry deadlines are workspace alarm
-entries derived from `next_terminal_action_at` in the workspace directory
-([`durable-object-alarms.md`](durable-object-alarms.md)); its provider
-observation is its own conversation object's alarm, above. When the pass finds
-the sandbox held by a live run it is re-checked a minute later; after a
-transition it is re-checked thirty seconds later, which is how long the
-directory effect takes to land off the Queue. A pass that finds another pass's
-lifecycle claim still live waits a minute the same way. None of these counts
-toward the stall report; a deadline the pass finds nothing to do for does, and
-the pass also republishes that conversation's deadline (`republishDeadline`),
-which the object skips when the projection has not changed. A deadline that
-stays stale therefore keeps backing off and reporting rather than polling
-quietly. The republish is rollout scaffolding for the observation deadlines an
-older version stamped into the directory; remove it once this version has run
-in every region for a day, by which time every such entry has come due and been
-corrected.
+A sandbox's warm-stop, archive, and expiry deadlines are its own
+conversation's `terminal_lifecycle` alarm entry, and its provider observation
+is the same object's `terminal_observation` entry
+([`durable-object-alarms.md`](durable-object-alarms.md)). When the pass finds
+the sandbox held by a live run, or another pass's lifecycle claim still live,
+it is re-checked a minute later without counting toward the stall report. A
+transition moves the row, and the entry re-derives from it in the same pass. A
+pass that keeps throwing backs off on the entry's own gate and is reported as
+`substream_scheduled_alarm_failed` with its code. WorkspaceDO migration 156's
+one-time handoff logs `terminal_lifecycle_handoff_finished` with how many
+conversations it asked and how many refused, and each refusal as
+`terminal_lifecycle_handoff_failed` with the conversation and code.
 
 See [`runbook.md`](runbook.md#terminal-provider-activation-and-recovery) for
 activation and recovery. Structured events are
@@ -1527,6 +1550,66 @@ warm, restore, failure-rate, snapshot-build/activation maintenance, and managed
 update lag before changing the default.
 
 ## Changelog
+
+### 2026-11-30 — Each conversation runs its own sandbox's lifecycle
+
+**What changed:** The `AgentLoopDO` that holds a sandbox's row arms a
+`terminal_lifecycle` alarm entry at `terminalLifecycleDueAt`, reconciled in the
+same transaction as every Terminal write, and runs the warm stop, archive or
+expiry itself (`advanceConversationTerminalSandbox`). The WorkspaceDO
+`terminal` alarm kind, `workstreamScheduleTargets`, `dueTerminalSubstreams`,
+the Organization's lifecycle pass and `republishDeadline` are deleted.
+WorkspaceDO migration 156 removes leftover `terminal` entries and queues a
+one-time handoff that asks every conversation whose projection names a
+Terminal deadline to arm its entry (`armTerminalAlarms`). Expiry now restores
+an archive no warm stop saved and takes its diff before deleting it, and a
+failed capture throws instead of reading as an empty diff. A sandbox Daytona
+reports stopped or archived is checked every ten minutes even while Rally's
+intent still says running. A running sandbox's entry waits out the warm window
+after its last tool call rather than waking to be held.
+
+**Why:** Since Threads were retired, `workstreamScheduleTargets` answered `[]`,
+so no Canvas or Sidekick sandbox had a Rally warm stop, archive or expiry.
+Daytona's own auto-stop and auto-archive hid it from users. Every conversation
+that ever opened a sandbox kept a `running` intent, so its status check ran
+every minute for good; one Canvas Chat logged
+`substream_loop_parked_with_queued_input` about 730 times in three hours (found
+by the scheduled log check, 2026-11-19). Canvas sandboxes have no Daytona
+auto-delete, so they were never cleaned up. The internal Organization alone had
+376 overdue deadlines, 301 of them under one deleted Sidekick. The cause is
+structural, not the one missing read: the deadline lived on the conversation's
+row, was copied through the directory projection and the Queue to the parent,
+scheduled on the Organization's alarm, and acted on by an RPC back into the
+same conversation. Cutting any link of that chain fails silently, as "nothing
+due". The status check had already moved into the conversation on 2026-09-28
+for the same reason; the lifecycle had not.
+
+**Considered and rejected:** Restoring the missing link (closed #1670): it
+repaired the read but kept the chain, needed a new index on a 48 MB projection
+table, and put every overdue sandbox of a parent behind one Organization entry,
+ahead of that Organization's Sidekick schedules; how to drain 301 of them there
+was the open question that held it. A per-pass cap on that entry: a defensive
+limit whose number is the team's, guarding a fan-in this design does not have.
+Projecting the warm-window refinement into the directory: every tool call moves
+`last_command_at`, which is the per-call directory churn the 2026-09-28 change
+removed. Deleting an unsaved archive at expiry, as before: with the lifecycle
+running again, every backlog archive would have been deleted with its work.
+
+**Consequences:** Nothing outside a conversation's object may hold a schedule
+for its sandbox; the directory's Terminal deadline is now only how a parent
+lists conversations that hold one (policy application, and migration 156's
+handoff). A new kind of conversation that owns a sandbox gets the lifecycle by
+holding its row in an `AgentLoopDO`. At rollout each conversation the handoff
+reaches comes due on its own alarm, spread across objects rather than queued in
+one; the deleted Sidekick's 301 run sandboxes each restore once at expiry if
+Daytona still holds them, or settle as missing if Daytona's auto-delete already
+removed them. A sandbox whose diff capture keeps failing is kept and retried on
+its entry's thirty-minute backoff ceiling; it shows as
+`substream_scheduled_alarm_failed` with `terminal_final_diff_failed:exit_<n>`. A
+restore at expiry happens for every sandbox whose warm stop found an empty
+diff, since an empty capture records nothing; that is one restore, thirty days
+after last use. Why that Sidekick's earliest deadline read as 1970-01-01 was not
+investigated; under this design an instant of 0 is simply due.
 
 ### 2026-11-25 — Checkout can repair a clone that stopped before its checkout
 

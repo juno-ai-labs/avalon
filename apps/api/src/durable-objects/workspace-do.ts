@@ -276,14 +276,10 @@ import {
   WorkspaceLinkTitleRequestSchema,
   WorkspaceDirectoryNotificationRequestSchema,
   WorkspaceDirectoryNotificationStateSchema,
-  WorkspaceDirectoryScheduleTargetsRequestSchema,
-  WorkspaceDirectoryScheduleTargetsResultSchema,
   type WorkspaceAttentionRequest,
   type WorkspaceAttentionResult,
   type WorkspaceDirectoryNotificationRequest,
   type WorkspaceDirectoryNotificationState,
-  type WorkspaceDirectoryScheduleTargetsRequest,
-  type WorkspaceDirectoryScheduleTargetsResult,
 } from "./workspace-directory-protocol";
 
 import {
@@ -917,6 +913,12 @@ export const WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET = 2;
 /** The one-shot entry a migrating object uses to reconcile itself once. */
 const SCHEDULE_BOOTSTRAP_ALARM_KIND = "schedule_bootstrap";
 /**
+ * The one-shot entry migration 156 writes: ask every conversation this
+ * object's projections say holds a Terminal sandbox to arm its own lifecycle
+ * entry (`AgentLoopDO.armTerminalAlarms`).
+ */
+const TERMINAL_LIFECYCLE_HANDOFF_ALARM_KIND = "terminal_lifecycle_handoff";
+/**
  * `_internal_durable_alarms` kinds whose work is retired, answered with
  * nothing to do: suggested work's scheduler (`product`), migration 103's
  * Personal Channel seating (`personal_channel_backfill`), and a Thread's or
@@ -932,7 +934,7 @@ const RETIRED_ALARM_KINDS: ReadonlySet<string> = new Set([
  */
 const WORKSPACE_DISPATCHED_ALARM_KINDS: ReadonlySet<string> = new Set([
   CANVAS_ARTIFACT_ACCESS_ALARM, ...HOSTED_SIDEKICK_ALARM_KINDS, ...RETIRED_ALARM_KINDS, ...WORKSPACE_SCHEDULE_ALARM_KINDS,
-  SCOPE_INVITATION_INDEX_ALARM, SCOPE_INVITATION_DELIVERY_ALARM, SCHEDULE_BOOTSTRAP_ALARM_KIND, CANVAS_NAMING_ALARM_KIND, CANVAS_ARCHIVE_CONVERSATION_ALARM, CANVAS_ARCHIVE_ARTIFACT_ALARM,
+  SCOPE_INVITATION_INDEX_ALARM, SCOPE_INVITATION_DELIVERY_ALARM, SCHEDULE_BOOTSTRAP_ALARM_KIND, TERMINAL_LIFECYCLE_HANDOFF_ALARM_KIND, CANVAS_NAMING_ALARM_KIND, CANVAS_ARCHIVE_CONVERSATION_ALARM, CANVAS_ARCHIVE_ARTIFACT_ALARM,
   CANVAS_DISCARD_ERASE_ALARM, REPLY_BATCH_ALARM_KIND, CANVAS_SHARE_FEDERATION_ALARM,
 ]);
 
@@ -4016,6 +4018,10 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
           await this.refreshSchedule(workspaceId);
           return;
         }
+        if (alarm.kind === TERMINAL_LIFECYCLE_HANDOFF_ALARM_KIND) {
+          await this.handTerminalLifecycleToConversations(workspaceId);
+          return;
+        }
         if (!isWorkspaceScheduleAlarmKind(alarm.kind)) {
           throw new Error(`workspace_object_unknown_alarm_kind:${alarm.kind}`);
         }
@@ -4145,25 +4151,46 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
   }
 
   /**
-   * Re-derive the Terminal deadlines alone.
+   * Ask each conversation that holds a Terminal sandbox to arm its own
+   * lifecycle entry, once (migration 156).
    *
-   * Only this kind: the other three read tables a directory effect never
-   * touches, and a full refresh on the hottest write path this object has
-   * would put ten queries behind every directory publish. The source is the
-   * same method the full reconcile reads, so there is still one derivation of
-   * when a sandbox is due.
+   * The list is every conversation whose latest projection names a Terminal
+   * deadline, which is how this object knows a conversation holds a sandbox.
+   * Each ask is one cheap RPC that reads only that conversation's own row, so
+   * the pass runs the whole list rather than paging it. A conversation that
+   * refuses is logged by name and code and passed over: this is a one-shot
+   * catch-up, and every conversation arms its entry again on its next
+   * Terminal write.
    */
-  private async refreshTerminalSchedule(): Promise<void> {
-    const workspaceId = this.workspaceId();
-    if (!workspaceId) return;
-    const targets = await this.workstreamScheduleTargets({ workspaceId });
-    await this.reconcileScheduledAlarms(
-      "terminal",
-      targets.items
-        .filter((target) => target.kind === "terminal")
-        .map((target) => ({ key: target.workstreamId, dueAt: Date.parse(target.dueAt) }))
-        .filter((target) => Number.isFinite(target.dueAt)),
-    );
+  private async handTerminalLifecycleToConversations(workspaceId: string): Promise<void> {
+    const conversations = this.state.storage.sql.exec<{ parent_id: string; substream_id: string }>(
+      `SELECT sidekick_id AS parent_id, substream_id FROM sidekick_child_projections
+        WHERE json_extract(effect_json, '$.kind') = 'directory_common'
+          AND json_extract(effect_json, '$.nextTerminalActionAt') IS NOT NULL
+        ORDER BY sidekick_id, substream_id`,
+    ).toArray();
+    let failed = 0;
+    for (const conversation of conversations) {
+      try {
+        const stub = await durableObjectStubForWorkspace(this.env, this.env.SUBSTREAM_AGENTS, asWorkspaceId(workspaceId),
+          conversationObjectName(this.env.AVALON_REGION, asWorkspaceId(workspaceId), conversation.parent_id,
+            conversation.substream_id === "0" ? "0" : asSubstreamId(conversation.substream_id)));
+        await stub.armTerminalAlarms({ workspaceId, parentId: conversation.parent_id });
+      } catch (error) {
+        failed += 1;
+        logWarn(this.env, "terminal_lifecycle_handoff_failed", {
+          workspace_id: workspaceId,
+          workstream_id: conversation.parent_id,
+          substream_id: conversation.substream_id,
+          code: diagnosticErrorCode(error, "terminal_lifecycle_handoff_failed"),
+        });
+      }
+    }
+    logInfo(this.env, "terminal_lifecycle_handoff_finished", {
+      workspace_id: workspaceId,
+      conversations: conversations.length,
+      failed,
+    });
   }
 
   private scheduleContext(workspaceId: string): WorkspaceScheduleContext {
@@ -4171,22 +4198,7 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
       env: this.env,
       workspaceEnv: this.localWorkspaceEnv(workspaceId),
       workspaceId,
-      directory: this,
       notificationIntents: this,
-      // The directory row carries one deadline per parent; which
-      // conversation it belongs to is the hosted parent's knowledge, read
-      // from its rows in this object. A retired Thread has none.
-      dueTerminalSubstreams: async (workstreamId, through) => {
-        const parent = await this.hostedConversationParent(workstreamId, workspaceId);
-        if (!parent) return [];
-        const { items } = parent.childTerminalDeadlines({
-          workspaceId: asWorkspaceId(workspaceId),
-          parentId: workstreamId,
-        });
-        return items
-          .filter((item) => Date.parse(item.nextTerminalActionAt) <= through.getTime())
-          .map((item) => item.substreamId);
-      },
     };
   }
 
@@ -7731,21 +7743,6 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
        UNION ALL SELECT 'automation', automation_id, title FROM automation_directory WHERE lifecycle <> 'deleted'
        ORDER BY id`,
     ).toArray().map((row) => ({ parentKind: row.kind, workstreamId: row.id, title: row.title }));
-  }
-
-  async workstreamScheduleTargets(
-    input: WorkspaceDirectoryScheduleTargetsRequest,
-  ): Promise<WorkspaceDirectoryScheduleTargetsResult> {
-    await this.initialized;
-    const request = WorkspaceDirectoryScheduleTargetsRequestSchema.parse(input);
-    this.assertWorkspace(request.workspaceId);
-    // The only targets were a Thread's Terminal deadlines, read from its
-    // `channels` row. Threads are retired (plan step C-7) and their objects
-    // refuse to open, so nothing is due here. A Sidekick child's deadline
-    // (`HostedConversation.childTerminalDeadlines`) was never enumerated by
-    // this read, before or after; whether it should be is an open question
-    // recorded in docs/workspace-retirement.md, not a change made here.
-    return WorkspaceDirectoryScheduleTargetsResultSchema.parse({ items: [] });
   }
 
   async readSearchAuthorizationSnapshots(input: unknown) {

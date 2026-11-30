@@ -3509,4 +3509,27 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
   statements: [
     `UPDATE onboarding_journeys SET stage = 'profile', revision = revision + 1 WHERE stage = 'connectors'`,
   ],
+}, {
+  version: 156,
+  description: "hand each conversation's Terminal sandbox lifecycle to the conversation's own alarm",
+  // The Organization no longer schedules Terminal work: each conversation
+  // arms a `terminal_lifecycle` entry from its own sandbox row (AgentLoopDO).
+  // A conversation that opened its sandbox before that, and that nothing has
+  // woken since, has no such entry, so this object asks each one that its
+  // projections say holds a sandbox to arm it, once. Any `terminal` entry left
+  // in this index is removed with the kind; it has had no source since
+  // Threads were retired. See docs/terminal-workspaces.md.
+  statements: [
+    `DELETE FROM _internal_durable_alarms WHERE kind = 'terminal'`,
+    `INSERT INTO _internal_durable_alarms
+       (kind, alarm_key, due_at, repeat_every_ms, retry_at, attempt, payload_json,
+        created_at, updated_at)
+     SELECT 'terminal_lifecycle_handoff', 'workspace', unixepoch() * 1000, NULL, 0, 0, NULL,
+            unixepoch() * 1000, unixepoch() * 1000
+      WHERE EXISTS (SELECT 1 FROM workspace_identity WHERE id = 1)
+        AND EXISTS (
+          SELECT 1 FROM sidekick_child_projections
+           WHERE json_extract(effect_json, '$.nextTerminalActionAt') IS NOT NULL)
+     ON CONFLICT(kind, alarm_key) DO NOTHING`,
+  ],
 }];

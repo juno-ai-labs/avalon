@@ -146,6 +146,8 @@ import {
 } from "../runtime/local-authorities";
 import { createTerminalObjectPort, TerminalObjectPortError } from "../services/terminal/object-port";
 import { parseTerminalRegionConfiguration } from "../services/terminal/contract";
+import { advanceConversationTerminalSandbox } from "../services/terminal/lifecycle-alarm";
+import { withWorkspaceRuntimeDatabase } from "../services/workspace-runtime-database";
 import { refreshTerminalProviderObservation } from "../services/terminal/observation";
 import { createTerminalProviderRpcClient } from "../services/terminal/provider-rpc-client";
 import { fireWorkstreamWakeup } from "../services/workstream-service";
@@ -166,7 +168,7 @@ import {
 import { conversationObjectName, substreamLoopId } from "./names";
 import { HostedConversationParentKindSchema, WorkstreamObjectStore } from "./workstream-object-storage";
 import type { SequencedSemanticRealtimeReference } from "./workstream-semantic-realtime-outbox";
-import { WorkstreamTerminalStorage } from "./workstream-terminal-storage";
+import { terminalLifecycleDueAt, WorkstreamTerminalStorage } from "./workstream-terminal-storage";
 import { WorkstreamToolReceiptStorage } from "./workstream-tool-receipt-storage";
 import {
   type ToolReceiptOperationRequest,
@@ -260,6 +262,7 @@ import {
 import {
   ScheduledDurableObject,
   type ScheduledAlarm,
+  type ScheduledAlarmOutcome,
 } from "./scheduled-alarms";
 import {
   applyRetirementGate,
@@ -687,7 +690,15 @@ const AGENT_TIMER_ALARM_KIND = "agent_timer";
  * observation row after every Terminal write and every check.
  */
 const TERMINAL_OBSERVATION_ALARM_KIND = "terminal_observation";
-const TERMINAL_OBSERVATION_ALARM_KEY = "sandbox";
+/**
+ * The one entry that advances this conversation's Terminal sandbox through its
+ * lifecycle (warm stop, archive, expiry), at `terminalLifecycleDueAt`. Its own
+ * entry rather than the observation's, so a lifecycle pass that keeps failing
+ * backs off without holding the status check back, and the reverse.
+ */
+const TERMINAL_LIFECYCLE_ALARM_KIND = "terminal_lifecycle";
+/** Both Terminal entries' key: a conversation owns at most one sandbox. */
+const TERMINAL_SANDBOX_ALARM_KEY = "sandbox";
 const RETIRED_MERGE_SUGGESTION_ALARM_KIND = "merge_suggestion";
 /**
  * Bound on the entries one sync writes.
@@ -3084,18 +3095,17 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
     let value: unknown;
     try {
       // Through `commitRuntimeMutation`, not directly, for the same reason
-      // Typed mutation endpoints do: a write that moves a Terminal deadline has to
-      // enqueue the `directory_common` effect, because
-      // `channels.next_terminal_action_at` is the only
-      // thing the workspace's alarm reads to decide a sandbox is due, and that
-      // effect is its only writer. Calling the storage method on its own
+      // typed mutation endpoints do: a write that moves a Terminal deadline has
+      // to enqueue the `directory_common` effect, which is how the parent
+      // learns this conversation holds a sandbox (its policy application
+      // lists conversations from it). Calling the storage method on its own
       // committed the row and told nobody.
       value = await this.product.commitRuntimeMutation(
         () => {
           const result = method.apply(this.terminal, input.args);
-          // The observation deadline this write may have moved is this
-          // object's own alarm entry, committed with the row.
-          this.syncTerminalObservationAlarm();
+          // The observation and lifecycle deadlines this write may have moved
+          // are this object's own alarm entries, committed with the row.
+          this.syncTerminalAlarms();
           return result;
         },
         terminalOperationAffectsDirectory(operation),
@@ -7311,7 +7321,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
    * code, so a timer that cannot fire is a reported failure rather than a
    * silent stall.
    */
-  protected override async runScheduledAlarm(alarm: ScheduledAlarm): Promise<void> {
+  protected override async runScheduledAlarm(alarm: ScheduledAlarm): Promise<ScheduledAlarmOutcome> {
     // Suggestions are retired; a merge-result judgement a Thread armed before
     // then has nothing left to judge.
     if (alarm.kind === RETIRED_MERGE_SUGGESTION_ALARM_KIND) return;
@@ -7321,8 +7331,17 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
       if (this.nextTerminalObservationAt() !== null) await this.observeDueTerminalSandbox();
       // The check moved `next_observe_at` before it crossed the provider
       // boundary, whatever the provider answered; this re-arms the entry there.
-      this.state.storage.transactionSync(() => this.syncTerminalObservationAlarm());
+      this.state.storage.transactionSync(() => this.syncTerminalAlarms());
       return;
+    }
+    if (alarm.kind === TERMINAL_LIFECYCLE_ALARM_KIND) {
+      // A deadline that moved since the entry was armed has nothing due; the
+      // pass reads the row again itself and acts only on what it finds due.
+      const outcome = terminalLifecycleDueAt(this.state.storage.sql) === null
+        ? undefined
+        : await this.advanceDueTerminalSandbox();
+      this.state.storage.transactionSync(() => this.syncTerminalAlarms());
+      return outcome;
     }
     if (alarm.kind !== AGENT_TIMER_ALARM_KIND) {
       throw new Error(`substream_unknown_alarm_kind:${alarm.kind}`);
@@ -7378,8 +7397,9 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
    *
    * A Canvas's Chat and a Sidekick's conversation each own their sandbox (a
    * run reuses its Sidekick's), so the object holding the sandbox row is the
-   * one that checks it. An archived conversation is not observed: its sandbox
-   * is retired by the provider's own auto-delete.
+   * one that checks it. An archived conversation is not observed: nobody is
+   * looking at its status. Its lifecycle still runs, so its sandbox is still
+   * stopped, archived and expired.
    */
   private nextTerminalObservationAt(): number | null {
     if (!this.objectStore.identity()) return null;
@@ -7391,18 +7411,69 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
   }
 
   /**
-   * Make the `terminal_observation` entry match the sandbox's observation
-   * deadline: one entry at `next_observe_at` while a sandbox is open, none
-   * otherwise. Called inside the transaction of every Terminal write (which is
-   * also what the check's own `beginProviderObservation` is) and after each
-   * check, so the deadline the storage wrote is the alarm the object arms.
+   * Make both Terminal entries match the sandbox row: `terminal_observation`
+   * at its `next_observe_at`, and `terminal_lifecycle` at its next lifecycle
+   * deadline, each removed when there is nothing to wait for. Called inside
+   * the transaction of every Terminal write and after each pass, so the
+   * deadline the storage wrote is the alarm the object arms; the object that
+   * holds the row is the only thing that schedules work on it.
    */
-  private syncTerminalObservationAlarm(): void {
-    const dueAt = this.nextTerminalObservationAt();
+  private syncTerminalAlarms(): void {
+    const observeAt = this.nextTerminalObservationAt();
     this.scheduledAlarms.reconcile(
       TERMINAL_OBSERVATION_ALARM_KIND,
-      dueAt === null ? [] : [{ key: TERMINAL_OBSERVATION_ALARM_KEY, dueAt }],
+      observeAt === null ? [] : [{ key: TERMINAL_SANDBOX_ALARM_KEY, dueAt: observeAt }],
     );
+    const lifecycleAt = this.objectStore.identity() ? terminalLifecycleDueAt(this.state.storage.sql) : null;
+    this.scheduledAlarms.reconcile(
+      TERMINAL_LIFECYCLE_ALARM_KIND,
+      lifecycleAt === null ? [] : [{ key: TERMINAL_SANDBOX_ALARM_KEY, dueAt: lifecycleAt }],
+    );
+  }
+
+  /**
+   * Arm this conversation's Terminal entries from its sandbox row.
+   *
+   * For the Organization's one-time handoff (WorkspaceDO migration 156): a
+   * conversation whose sandbox was opened before it armed its own lifecycle
+   * entry, and which nothing has woken since, has no entry until something
+   * asks. Arming is idempotent and reads nothing outside this object.
+   */
+  async armTerminalAlarms(input: { workspaceId: string; parentId: string }): Promise<void> {
+    await this.initialized;
+    const request = parseRpcInput(
+      z.strictObject({ workspaceId: WorkspaceIdSchema, parentId: IdSchema }), input, "arm_terminal_alarms",
+    );
+    const identity = this.objectStore.identity();
+    if (!identity) return;
+    if (identity.workspaceId !== request.workspaceId || identity.parentId !== request.parentId) {
+      throw new Error("terminal_alarm_identity_mismatch");
+    }
+    this.state.storage.transactionSync(() => this.syncTerminalAlarms());
+    await this.armNextAlarm();
+  }
+
+  /**
+   * Run this conversation's due lifecycle step through its own resident
+   * endpoints, so each write commits with the row's projection and re-arms
+   * these entries in the same transaction.
+   */
+  private async advanceDueTerminalSandbox(): Promise<ScheduledAlarmOutcome> {
+    const identity = this.objectStore.identity();
+    if (!identity) return;
+    const substreamId = this.externalSubstreamId();
+    return advanceConversationTerminalSandbox({
+      env: this.env,
+      // `DB` routed to the Organization: the final diff is a resource row there.
+      executionEnv: withWorkspaceRuntimeDatabase(
+        this.localRuntimeEnvironment(identity.workspaceId, identity.parentId, substreamId),
+        identity.workspaceId,
+      ),
+      workspaceId: identity.workspaceId,
+      workstreamId: identity.parentId,
+      substreamId,
+      now: new Date(),
+    });
   }
 
   /**
@@ -7492,7 +7563,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
     // A timer that fired above may have left the index behind the table.
     this.syncAgentTimerAlarms();
     // A sandbox opened before its writes armed this entry gets it here.
-    this.state.storage.transactionSync(() => this.syncTerminalObservationAlarm());
+    this.state.storage.transactionSync(() => this.syncTerminalAlarms());
     // Started here and joined below: the attempt is two reads and at most one
     // Queue send, and must not wait behind the run lane.
     const memorySweep = this.memorySweepDue(now) ? this.attemptDueMemorySweep() : null;

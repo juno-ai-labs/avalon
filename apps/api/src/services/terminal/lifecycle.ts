@@ -4,7 +4,7 @@ import {
   type TerminalPortFactory,
 } from "./object-port";
 import type { TerminalObjectPort } from "../../durable-objects/workstream-terminal-protocol";
-import { TERMINAL_OPERATION_LEASE_MS } from "../../durable-objects/workstream-terminal-storage";
+import { TERMINAL_OPERATION_LEASE_MS, TERMINAL_WARM_STOP_MS } from "../../durable-objects/workstream-terminal-storage";
 
 import type { Env } from "../../env";
 import { sha256Hex } from "../../lib/crypto";
@@ -19,7 +19,7 @@ import {
   stopTerminalSandbox,
   type TerminalSandboxProvider,
 } from "./provider-contract";
-import { isLegacyTerminalAliasRow, PUBLICATION_BUILD_HOLDER, TERMINAL_WARM_STOP_MS } from "./coordinator";
+import { isLegacyTerminalAliasRow, PUBLICATION_BUILD_HOLDER } from "./coordinator";
 import { TerminalToolError } from "./tools";
 import type { HarnessRunPortFactory } from "../../runtime/harness-run-port";
 import { putStagedResourceObject } from "../resource-object-cleanup";
@@ -37,6 +37,12 @@ export interface TerminalWorkspaceBackup {
 }
 
 export type TerminalLifecycleTransition = "none" | "deferred" | "stopped" | "archived" | "expired";
+
+const FINAL_DIFF_CAPTURE_FAILED = "terminal_final_diff_failed";
+
+function isFinalDiffCaptureFailure(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith(`${FINAL_DIFF_CAPTURE_FAILED}:`);
+}
 
 function isDue(value: number | null, now: Date): boolean {
   return value !== null && value <= now.getTime();
@@ -278,7 +284,11 @@ export async function reconcileDueTerminalSandbox(
         providerStopped = false;
       }
       await renewClaim();
-      await preserveBeforeExpiry?.(claimedSandboxId, row.generation);
+      // A warm stop deletes nothing, so a capture that fails is not a reason
+      // to keep the sandbox running: expiry finds no saved diff and tries again.
+      await preserveBeforeExpiry?.(claimedSandboxId, row.generation).catch((error: unknown) => {
+        if (!isFinalDiffCaptureFailure(error)) throw error;
+      });
       if (!providerStopped) {
         await renewClaim();
         await provider.stopSandbox(claimedSandboxId);
@@ -294,20 +304,21 @@ export async function reconcileDueTerminalSandbox(
       if (!archived || archived.state === "expired") return await settleMissingSandbox(archived?.state === "expired");
       if (archived.state !== "archived") throw new Error("terminal_lifecycle_archive_pending");
     } else {
-      // The final diff was captured before the sandbox was stopped. Daytona
-      // archives cannot execute commands, so expiry only deletes them.
-      if (observed.state !== "archived") {
-        if (preserveBeforeExpiry && observed.state === "failed" && observed.recoverable === true) {
+      // Expiry deletes the sandbox, so its work is saved first unless a warm
+      // stop already saved it. A sandbox Daytona stopped or archived on its
+      // own never had that chance, and an archive runs no command, so it is
+      // restored to take the diff. A capture that fails throws, and the
+      // sandbox is kept for the next attempt rather than deleted unsaved.
+      if (preserveBeforeExpiry && !row.finalDiffResourceId) {
+        if (observed.state === "failed" && observed.recoverable === true) {
           await renewClaim();
           await provider.recoverSandbox(claimedSandboxId);
-        }
-        if (providerStopped && preserveBeforeExpiry) {
+        } else if (observed.state !== "running") {
           await renewClaim();
           await provider.startSandbox(claimedSandboxId);
-          providerStopped = false;
         }
         await renewClaim();
-        await preserveBeforeExpiry?.(claimedSandboxId, row.generation);
+        await preserveBeforeExpiry(claimedSandboxId, row.generation);
       }
       await renewClaim();
       await provider.clearGitHubReadAccess(claimedSandboxId).catch(() => undefined);
@@ -390,7 +401,10 @@ export function createTerminalFinalDiffPreserver(
         "if [ \"$(wc -c < \"$tmp\")\" -le 10485760 ]; then cat \"$tmp\"; else printf 'AVALON_DIFF_SUMMARY\\n'; git diff --stat --no-ext-diff HEAD | sed -n '1,2000p'; fi",
       ].join("\n"),
     });
-    if (result.exitCode !== 0 || !result.stdout) return;
+    // A failed capture is not an empty one: expiry deletes on the strength of
+    // this returning, so it throws a code the warm stop knows to pass over.
+    if (result.exitCode !== 0) throw new Error(`${FINAL_DIFF_CAPTURE_FAILED}:exit_${result.exitCode}`);
+    if (!result.stdout) return;
     const summaryOnly = result.stdout.startsWith("AVALON_DIFF_SUMMARY\n");
     const content = summaryOnly ? result.stdout.slice("AVALON_DIFF_SUMMARY\n".length) : result.stdout;
     const bytes = new TextEncoder().encode(content);

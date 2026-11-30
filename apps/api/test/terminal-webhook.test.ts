@@ -1,5 +1,6 @@
 import { terminalSandboxStableName } from "../src/services/terminal/coordinator";
-import { runWorkspaceScheduleTarget } from "../src/services/workspace-schedule-execution";
+import { advanceConversationTerminalSandbox } from "../src/services/terminal/lifecycle-alarm";
+import { createTerminalFinalDiffPreserver } from "../src/services/terminal/lifecycle";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
@@ -95,26 +96,17 @@ describe("Daytona webhook reconciliation", () => {
     f.env.AVALON_REGION = "eu";
     expect(await (await f.send(event)).json()).toEqual({ accepted: true, ignored: true });
   });
-  it("the workspace scheduler leaves provider observation to the conversation and waits out a stale deadline", async () => {
+  it("a conversation's lifecycle pass leaves provider observation to its own entry and acts on nothing not due", async () => {
     const f = fixture();
-    const unused = async (): Promise<never> => { throw new Error("unrelated scheduler operation"); };
-    const context = { env: f.env, workspaceEnv: f.env, workspaceId: W,
-      directory: { workstreamScheduleTargets: unused },
-      notificationIntents: { notificationIntentMaintenanceTarget: unused, reapSettledWorkstreamNotificationIntents: unused },
-      // The work stream's parent is not built here; the main conversation is
-      // the one this fixture's sandbox row belongs to.
-      dueTerminalSubstreams: async () => [] };
-    const target = { kind: "terminal" as const, id: S, dueAt: new Date(0).toISOString() };
-    // Nothing is due on this row, so the entry that woke the sweep is stale:
-    // it reports no wait and asks Daytona nothing — the object's own alarm
-    // owns observation. That it republishes the deadline needs the object's
-    // projection, so it is proved on workerd in `terminal-authority.test.ts`.
-    expect(await runWorkspaceScheduleTarget(context, target, new Date())).toBeUndefined();
+    // Nothing is due on this row: the pass reports no wait and asks Daytona
+    // nothing. Observation is the conversation's other entry.
+    expect(await advanceConversationTerminalSandbox({ env: f.env, executionEnv: f.env, workspaceId: W,
+      workstreamId: S, substreamId: "0", now: new Date() })).toBeUndefined();
     expect(f.getSandbox).not.toHaveBeenCalled();
     expect(await f.terminal.providerObservation()).toBeNull();
   });
 
-  it("the workspace scheduler reconciles every conversation the parent lists as due", async () => {
+  it("a conversation's lifecycle pass advances its own sandbox, whichever conversation of the Canvas it is", async () => {
     const f = fixture();
     const thread = "00000000-0000-4000-8000-000000000077";
     const threadStore = testWorkstreamObjectStore();
@@ -129,18 +121,25 @@ describe("Daytona webhook reconciliation", () => {
     // both, so each pass settles its own row without a provider mutation.
     f.store.exec("UPDATE terminal_workspace SET lifecycle_state = 'stopped', archive_due_at = 1 WHERE id = 1");
     f.getSandbox.mockImplementation(async (id) => ({ ok: true, value: { ...f.snapshot, id, labels: { ...f.snapshot.labels, ...(id === "sandbox-2" ? { "rally.substream": thread } : {}) } } }));
-    const unused = async (): Promise<never> => { throw new Error("unrelated scheduler operation"); };
-    const context = { env: f.env, workspaceEnv: f.env, workspaceId: W,
-      directory: { workstreamScheduleTargets: unused },
-      notificationIntents: { notificationIntentMaintenanceTarget: unused, reapSettledWorkstreamNotificationIntents: unused },
-      // The parent lists both conversations as due; each is reconciled on its own row.
-      dueTerminalSubstreams: async () => ["0", thread] };
-    const target = { kind: "terminal" as const, id: S, dueAt: new Date(0).toISOString() };
 
-    await runWorkspaceScheduleTarget(context, target, new Date());
+    for (const substreamId of ["0", thread]) {
+      expect(await advanceConversationTerminalSandbox({ env: f.env, executionEnv: f.env, workspaceId: W,
+        workstreamId: S, substreamId, now: new Date() })).toBeUndefined();
+    }
     expect(await f.terminal.sandbox()).toMatchObject({ sandboxId: "sandbox-1", lifecycleState: "archived" });
     expect(await testTerminalPortFactory(threadStore)(W, S, thread).sandbox())
       .toMatchObject({ sandboxId: "sandbox-2", lifecycleState: "archived" });
+  });
+
+  it("a final diff capture that fails says so rather than returning as if there were nothing to save", async () => {
+    const f = fixture();
+    const capture = (exitCode: number) => createTerminalFinalDiffPreserver(f.env, {
+      runUtilityCommand: async () => ({ exitCode, stdout: "", stderr: "fatal: not a git repository" }),
+    }, W, S);
+    await expect(capture(128)("sandbox-1", 1)).rejects.toThrow("terminal_final_diff_failed:exit_128");
+    // An empty diff is a capture that succeeded with nothing to keep.
+    await expect(capture(0)("sandbox-1", 1)).resolves.toBeUndefined();
+    expect(await f.terminal.sandbox()).toMatchObject({ finalDiffResourceId: null });
   });
 
   it("keeps the last observation on provider failure and can observe deletion without a webhook", async () => {

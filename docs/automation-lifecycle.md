@@ -834,10 +834,11 @@ run.
 
 A run that loads Terminal reuses the sandbox owned by its Sidekick's wizard.
 All activations and background agents share its files and mutation lease, while
-run transcripts and resource permissions remain separate. The Sidekick projects
-no Terminal deadline for the workspace sweep, so the shared sandbox is created
-with Daytona's auto-delete set and retired by the provider alone;
-[`terminal-workspaces.md`](terminal-workspaces.md) owns that mechanism.
+run transcripts and resource permissions remain separate. The conversation
+that holds the sandbox's row stops, archives and expires it on its own alarm,
+as every conversation does; the sandbox is also created with Daytona's
+auto-delete set, as a backstop. [`terminal-workspaces.md`](terminal-workspaces.md)
+owns that mechanism.
 
 The run reports its state the way every conversation does: its
 `directory_common` effect reaches the parent through the child effect leg, and

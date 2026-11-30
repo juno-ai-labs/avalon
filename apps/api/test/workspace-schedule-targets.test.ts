@@ -19,7 +19,6 @@ import {
 } from "../src/durable-objects/workspace-notification-intent-storage";
 import {
   runWorkspaceScheduleTarget,
-  terminalReconcileOutcome,
   workspaceScheduleTargets,
   type WorkspaceScheduleContext,
   type WorkspaceScheduleTarget,
@@ -83,16 +82,12 @@ function scheduleContext(database: DatabaseSync): WorkspaceScheduleContext {
     env,
     workspaceEnv: env,
     workspaceId: WORKSPACE_ID,
-    directory: {
-      workstreamScheduleTargets: async () => ({ items: [] }),
-    },
     notificationIntents: {
       notificationIntentMaintenanceTarget: async (input) =>
         workspaceNotificationIntentMaintenanceTarget(storage, input.workspaceId),
       reapSettledWorkstreamNotificationIntents: async (input) =>
         reapSettledWorkspaceNotificationIntents(storage, input, Date.now()),
     },
-    dueTerminalSubstreams: async () => [],
   };
 }
 
@@ -299,13 +294,4 @@ describe("what a maintenance pass tells the stall check", () => {
       .toEqual([{ intent_id: "00000000-0000-7000-8000-0000000000f2" }]);
   });
 
-  it("holds a Terminal deadline the pass could not act on, and stalls one it found nothing for", () => {
-    // The provider-backed half of the reconcile stays untested here; this is
-    // the policy the alarm reads, which is what a false page would come from.
-    expect(terminalReconcileOutcome("deferred")).toEqual({ waitMs: 60_000 });
-    expect(terminalReconcileOutcome("stopped")).toEqual({ waitMs: 30_000 });
-    expect(terminalReconcileOutcome("archived")).toEqual({ waitMs: 30_000 });
-    expect(terminalReconcileOutcome("expired")).toEqual({ waitMs: 30_000 });
-    expect(terminalReconcileOutcome("none")).toBeUndefined();
-  });
 });

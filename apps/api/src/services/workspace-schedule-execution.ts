@@ -25,14 +25,9 @@ import {
   type ConnectorPollWorkflowInput,
 } from "@rally/contracts";
 import { platformErrorCode } from "@rally/contracts/platform-diagnostics";
-import { newId } from "@rally/db";
 import { z } from "zod";
 
 import type { ScheduledAlarmOutcome } from "../durable-objects/scheduled-alarms";
-import type {
-  WorkspaceDirectoryScheduleTargetsRequest,
-  WorkspaceDirectoryScheduleTargetsResult,
-} from "../durable-objects/workspace-directory-protocol";
 import type {
   WorkspaceNotificationIntentMaintenanceRequest,
   WorkspaceNotificationIntentMaintenanceTarget,
@@ -44,31 +39,12 @@ import type { Env } from "../env";
 import { nextRRuleOccurrence } from "../lib/recurrence";
 import { uuidV7 } from "../lib/uuid-v7";
 import { diagnosticErrorCode, logStructuredEvent } from "../observability/logger";
-import { createHarnessRunPortFactory } from "../runtime/harness-run-port";
-import { emitProductUsageTelemetry } from "../telemetry/product-usage";
 import {
   reapDeletedResourceObjects,
   reapExpiredDraftResources,
 } from "./resource-object-cleanup";
 import { backfillResourceSlugs } from "./resource-slug";
 import { SLACK_LINK_CHALLENGE_GRACE_MS, SlackAgentService } from "./slack-agent-service";
-import { parseTerminalRegionConfiguration } from "./terminal/contract";
-import type { TerminalLifecycleTransition } from "./terminal/lifecycle";
-import { createTerminalFinalDiffPreserver, reconcileDueTerminalSandbox } from "./terminal/lifecycle";
-import { createTerminalPortFactory } from "./terminal/object-port";
-import { createTerminalProviderRpcClient } from "./terminal/provider-rpc-client";
-
-/**
- * The directory reads a schedule needs, satisfied without an RPC hop.
- *
- * WorkspaceDO implements this by being itself; anything outside the object
- * passes its stub. Typed structurally so neither side has to import the other.
- */
-export interface WorkspaceScheduleDirectory {
-  workstreamScheduleTargets(
-    input: WorkspaceDirectoryScheduleTargetsRequest,
-  ): Promise<WorkspaceDirectoryScheduleTargetsResult>;
-}
 
 export interface WorkspaceScheduleNotificationIntents {
   notificationIntentMaintenanceTarget(
@@ -85,21 +61,14 @@ export interface WorkspaceScheduleContext {
   /** The same environment with `DB` pointed at this workspace's database. */
   workspaceEnv: Env;
   workspaceId: string;
-  directory: WorkspaceScheduleDirectory;
   notificationIntents: WorkspaceScheduleNotificationIntents;
-  /**
-   * The conversations of one work stream whose Terminal deadline has come
-   * due, earliest first. The directory carries one deadline per work stream;
-   * the work stream's own object knows which of its conversations it is.
-   */
-  dueTerminalSubstreams(workstreamId: string, through: Date): Promise<string[]>;
 }
 
 /** Every kind of thing a workspace alarm can be waiting on. */
-export type WorkspaceScheduleTargetKind = "schedule" | "watch" | "maintenance" | "terminal";
+export type WorkspaceScheduleTargetKind = "schedule" | "watch" | "maintenance";
 
 export const WORKSPACE_SCHEDULE_ALARM_KINDS: readonly WorkspaceScheduleTargetKind[] = [
-  "schedule", "watch", "maintenance", "terminal",
+  "schedule", "watch", "maintenance",
 ];
 
 /** Every compatibility-port source declares its complete set, including cascades. */
@@ -387,10 +356,8 @@ export const SCHEDULE_TARGET_QUERIES: readonly { kind: WorkspaceScheduleTargetKi
 /**
  * Everything this workspace's alarm is waiting on, with its due instant.
  *
- * The work-stream half comes from the directory rather than from a table here:
- * a Terminal sandbox's deadline is written by the work stream that owns it and
- * republished into `channels`, which is the only index
- * the workspace has of when a sandbox is next due.
+ * Terminal sandboxes are not here: each conversation's own alarm acts on its
+ * sandbox (`services/terminal/lifecycle-alarm.ts`).
  */
 export async function workspaceScheduleTargets(
   ctx: WorkspaceScheduleContext,
@@ -406,21 +373,11 @@ export async function workspaceScheduleTargets(
       return result.results.map((row) => ({ kind: query.kind, id: row.id, dueAt: row.due_at }));
     }),
   );
-  const [workstreamTargets, notificationTarget] = await Promise.all([
-    kinds.includes("terminal")
-      ? ctx.directory.workstreamScheduleTargets({ workspaceId: ctx.workspaceId })
-      : { items: [] },
-    kinds.includes("maintenance")
-      ? ctx.notificationIntents.notificationIntentMaintenanceTarget({ workspaceId: asWorkspaceId(ctx.workspaceId) })
-      : { dueAt: null },
-  ]);
+  const notificationTarget = kinds.includes("maintenance")
+    ? await ctx.notificationIntents.notificationIntentMaintenanceTarget({ workspaceId: asWorkspaceId(ctx.workspaceId) })
+    : { dueAt: null };
   return [
     ...workspaceTargets.flat(),
-    ...workstreamTargets.items.map((target) => ({
-      kind: target.kind as WorkspaceScheduleTargetKind,
-      id: target.workstreamId,
-      dueAt: target.dueAt,
-    })),
     ...(notificationTarget.dueAt === null ? [] : [{
       kind: "maintenance" as const,
       id: "notification_intents",
@@ -468,8 +425,6 @@ export async function runWorkspaceScheduleTarget(
     await runResourceWatch(ctx, watch, now);
     return;
   }
-
-  return reconcileTerminalSandbox(ctx, target.id, now);
 }
 
 /**
@@ -503,148 +458,6 @@ export async function recordWorkspaceScheduleFailure(
       ? diagnosticErrorCode(error, "workspace_schedule_target_failed")
       : error instanceof Error ? error.message : "unknown_error",
   });
-}
-
-/**
- * How long a Terminal deadline the pass could not act on is held.
- *
- * Its due time is `next_terminal_action_at` in the workspace directory, which
- * only the work stream's own directory effect moves, off the Queue. A sandbox
- * a live run holds keeps its deadline until the run settles; a transition this
- * pass just made keeps it until that effect lands; a transition another pass
- * has claimed keeps it until that claim settles or lapses. Each re-derives the
- * identical instant, and none is a stall: a held entry is re-checked rather than
- * counted, and the first reconcile after the directory moves clears the hold.
- */
-const TERMINAL_HELD_SANDBOX_RECHECK_MS = 60_000;
-const TERMINAL_DIRECTORY_CATCHUP_MS = 30_000;
-
-/** What the alarm's stall check is told after one Terminal lifecycle pass. */
-export function terminalReconcileOutcome(transition: TerminalLifecycleTransition): ScheduledAlarmOutcome {
-  if (transition === "deferred") return { waitMs: TERMINAL_HELD_SANDBOX_RECHECK_MS };
-  if (transition === "none") return;
-  return { waitMs: TERMINAL_DIRECTORY_CATCHUP_MS };
-}
-
-/**
- * Advance every due Terminal sandbox under one work stream to whatever state
- * it is now due for: a warm stop, an archive, or an expiry that preserves the
- * final diff.
- *
- * A work stream's directory entry is the earliest deadline of its
- * conversations, so one due entry can mean several due sandboxes — the main
- * conversation's and a side thread's — and each is its own object's row,
- * reconciled on its own. The strictest outcome wins: a sandbox this pass had
- * to hold decides the re-check for the entry, whatever the others did.
- */
-async function reconcileTerminalSandbox(
-  ctx: WorkspaceScheduleContext,
-  workstreamId: string,
-  now: Date,
-): Promise<ScheduledAlarmOutcome> {
-  const configuration = parseTerminalRegionConfiguration(ctx.env);
-  if (configuration.capability !== "supported") throw new Error("terminal_provider_unavailable");
-  // Disposed when the pass ends: WorkspaceDO never ends the context that would
-  // release the provider session for it.
-  const provider = createTerminalProviderRpcClient(ctx.env.TERMINAL_PROVIDER, configuration);
-  try {
-    // A work stream created before conversations reported their own deadlines
-    // lists none; its sandbox, if any, is the main conversation's.
-    const due = await ctx.dueTerminalSubstreams(workstreamId, now);
-    const substreams = due.length > 0 ? due : ["0"];
-    let outcome: ScheduledAlarmOutcome = undefined;
-    for (const substreamId of substreams) {
-      outcome = soonerTerminalOutcome(
-        outcome,
-        await reconcileConversationTerminalSandbox(ctx, provider, workstreamId, substreamId, now),
-      );
-    }
-    return outcome;
-  } finally {
-    provider[Symbol.dispose]();
-  }
-}
-
-/** The outcome that re-checks first; a Terminal pass only ever answers with a wait. */
-function soonerTerminalOutcome(
-  current: ScheduledAlarmOutcome,
-  next: ScheduledAlarmOutcome,
-): ScheduledAlarmOutcome {
-  if (!next || !("waitMs" in next)) return current;
-  if (!current || !("waitMs" in current)) return next;
-  return next.waitMs < current.waitMs ? next : current;
-}
-
-async function reconcileConversationTerminalSandbox(
-  ctx: WorkspaceScheduleContext,
-  provider: ReturnType<typeof createTerminalProviderRpcClient>,
-  workstreamId: string,
-  substreamId: string,
-  now: Date,
-): Promise<ScheduledAlarmOutcome> {
-  const executionEnv = ctx.workspaceEnv;
-  // Provider observation is not this pass's: each conversation's object runs
-  // its own on its own alarm. This pass is lifecycle only, and it reads the
-  // row once, inside `reconcileDueTerminalSandbox`.
-  const port = createTerminalPortFactory(executionEnv, undefined, substreamId);
-  const terminal = port(ctx.workspaceId, workstreamId);
-  const result = await reconcileDueTerminalSandbox(
-    createHarnessRunPortFactory(executionEnv),
-    port,
-    provider,
-    ctx.workspaceId,
-    workstreamId,
-    now,
-    createTerminalFinalDiffPreserver(executionEnv, provider, ctx.workspaceId, workstreamId, substreamId),
-    undefined,
-    substreamId,
-  );
-  if (result.lostSandbox) {
-    // A deleted workspace is a loss someone should see, not a routine transition.
-    logStructuredEvent(ctx.env, "warn", "terminal_sandbox_retired_after_loss", {
-      workspace_id: ctx.workspaceId,
-      workstream_id: workstreamId,
-      substream_id: substreamId,
-      transition: result.transition,
-    });
-  }
-  if (result.transition !== "none") {
-    logStructuredEvent(ctx.env, "info", "terminal_sandbox_lifecycle_transition", {
-      workspace_id: ctx.workspaceId,
-      workstream_id: workstreamId,
-      substream_id: substreamId,
-      transition: result.transition,
-    });
-  }
-  if (result.transition === "none") {
-    // The entry came due with nothing due behind it, so the deadline the
-    // directory holds is stale: one left by the version that projected the
-    // observation deadline. Nothing else would move it, so republish it; the
-    // object skips a projection whose hash has not moved. Rollout scaffolding,
-    // removable with `republishDeadline` (see when there). The pass still
-    // reports as a stall, deliberately: a deadline this cannot correct keeps
-    // backing off and keeps being reported rather than polling quietly.
-    await terminal.republishDeadline();
-    return terminalReconcileOutcome(result.transition);
-  }
-  if (result.transition !== "expired") return terminalReconcileOutcome(result.transition);
-  const repository = await terminal.selectedRepository();
-  emitProductUsageTelemetry(ctx.env, {
-    workspaceId: asWorkspaceId(ctx.workspaceId),
-    name: "terminal_workspace_terminal",
-    properties: {
-      workstreamId,
-      action: "expire",
-      result: "success",
-      duration: "unknown",
-      repositorySelected: repository !== null,
-      connectorType: repository ? "github" : "none",
-      localFilesRetained: false,
-    },
-    operationId: workstreamId,
-    eventId: newId(),
-  });
-  return terminalReconcileOutcome(result.transition);
 }
 
 async function runSchedule(

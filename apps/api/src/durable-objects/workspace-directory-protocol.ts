@@ -2,8 +2,6 @@ import { IdSchema, WorkspaceAttentionSchema } from "@rally/contracts";
 import { z } from "zod";
 import { deferredZodSchema } from "@rally/contracts/deferred-zod-schema";
 
-const TimestampSchema = z.string().datetime({ offset: true });
-
 export const WorkspaceAttentionRequestSchema = deferredZodSchema(() => z.strictObject({
   workspaceId: IdSchema,
   userId: IdSchema,
@@ -38,21 +36,7 @@ export const WorkspaceLinkTitleRequestSchema = deferredZodSchema(() => z.strictO
 }));
 export type WorkspaceLinkTitleRequest = z.infer<typeof WorkspaceLinkTitleRequestSchema>;
 
-export const WorkspaceDirectoryScheduleTargetsRequestSchema = deferredZodSchema(() => z.strictObject({
-  workspaceId: IdSchema,
-}));
-
-export const WorkspaceDirectoryScheduleTargetsResultSchema = deferredZodSchema(() => z.strictObject({
-  items: z.array(z.strictObject({
-    kind: z.enum(["wakeup", "terminal"]),
-    workstreamId: IdSchema,
-    dueAt: TimestampSchema,
-  })).max(20_000),
-}));
-
 export type WorkspaceAttentionRequest = z.infer<typeof WorkspaceAttentionRequestSchema>;
 export type WorkspaceAttentionResult = z.infer<typeof WorkspaceAttentionResultSchema>;
 export type WorkspaceDirectoryNotificationRequest = z.infer<typeof WorkspaceDirectoryNotificationRequestSchema>;
 export type WorkspaceDirectoryNotificationState = z.infer<typeof WorkspaceDirectoryNotificationStateSchema>;
-export type WorkspaceDirectoryScheduleTargetsRequest = z.infer<typeof WorkspaceDirectoryScheduleTargetsRequestSchema>;
-export type WorkspaceDirectoryScheduleTargetsResult = z.infer<typeof WorkspaceDirectoryScheduleTargetsResultSchema>;
