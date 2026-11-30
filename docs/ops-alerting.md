@@ -133,8 +133,12 @@ Cloudflare administration credentials never become Worker variables
   access is full ([`sandbox.md`](sandbox.md)) and a `.dev.vars` file can carry
   them, so neither the host nor the secrets' absence protects the channel; the
   `APP_ENV` guard does. A local Worker answers `"skipped"` with both set.
-- **A handler's error is not a code.** The failure report carries the thrown
-  message on the log row, but the notice carries it only when it has the shape
+- **A handler's error is not a code.** The log row's `code` is the thrown
+  message when that message is code-shaped; otherwise it is a code naming the
+  failure (`handler_error:<ErrorClass>`, or the provider's or runtime's own code
+  where `diagnosticErrorCode` knows one, `handler_error:DaytonaError`), and the
+  message goes beside it in `error_message`, so `code` still groups. The notice
+  carries the message only when it has the shape
   of a code — `isCodeShaped` from `@rally/contracts`, the one class every such
   field shares; a parse error quoting a row becomes `handler_error:<ErrorClass>`.
   A Zod issue list is the exception with structure worth keeping: the notice
@@ -184,6 +188,28 @@ pnpm exec dotenv -e .env.local -- pnpm --filter @rally/api exec wrangler secret 
 ```
 
 ## Changelog
+
+### 2026-11-30 — A log row's `code` stays a code; the message moves beside it
+
+**What changed:** `reportScheduledAlarmAttempt` logs a code-shaped message as
+`code`, as before, and anything else as a code naming the failure with the
+text in `error_message` (`scheduledAlarmLogError`, over the logger's new
+`diagnosticErrorFields`). The notice is unchanged.
+
+**Why:** After the Terminal lifecycle moved into each conversation, a failed
+pass logged Daytona's sentence, sandbox id included, as its `code`, so every
+such failure was a group of one and could not be counted by cause. The same
+week the Organization's handoff logged only its bare fallback for a refusal
+that crossed an RPC hop with no code in it, which said nothing.
+
+**Considered and rejected:** Dropping the message from the row: Workers Logs are
+private, and the operator reading one failure needs it. Admitting every
+code-shaped message through `diagnosticErrorCode`'s stricter rule: it reduces
+`terminal_final_diff_failed:exit_128` to its fallback, which groups worse than
+the message did.
+
+**Consequences:** A query that matched a failure's text in `code` matches it in
+`error_message` now. Anything that leaves Avalon still carries the code alone.
 
 ### 2026-08-22 — Created
 

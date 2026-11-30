@@ -16,7 +16,7 @@ import { codeShaped, describeZodIssues, isCodeShaped } from "@rally/contracts/zo
 import { z } from "zod";
 
 import type { Env } from "../env";
-import { logError, logWarn } from "../observability/logger";
+import { diagnosticErrorFields, logError, logWarn } from "../observability/logger";
 import { notifyOps } from "../observability/ops-slack-notifier";
 
 /**
@@ -47,7 +47,7 @@ export interface ScheduledAlarmAttemptReport {
  * A thrown message is a code in the cases that matter — `terminal_provider_unavailable`,
  * `r2_delete_failed` — but nothing guarantees it: a Zod issue list, a V8 parse
  * error quoting a stored row, a provider SDK's prose all arrive the same way.
- * The log row keeps the message; the notice carries it only when it has the
+ * The log row keeps the message (`scheduledAlarmLogError`); the notice carries it only when it has the
  * shape of a code, and names the error class otherwise.
  *
  * A schema rejection is the one exception with structure worth keeping. A
@@ -66,15 +66,31 @@ export function scheduledAlarmErrorCode(error: unknown): string {
   return error instanceof Error && /^[A-Za-z]{1,60}$/u.test(error.name) ? `handler_error:${error.name}` : "handler_error";
 }
 
+/**
+ * A handler's error as log-row fields.
+ *
+ * A code-shaped message is the code, as the notice already reads it
+ * (`terminal_final_diff_failed:exit_128` groups as itself). Anything else is a
+ * sentence, a provider's or the runtime's, and goes beside a code rather than
+ * in it: `diagnosticErrorFields` names the failure's class and keeps the text
+ * in `error_message`, so the row still says what happened and `code` still
+ * groups.
+ */
+export function scheduledAlarmLogError(error: unknown): { code: string; error_message?: string } {
+  const message = error instanceof Error ? error.message.trim() : "";
+  if (isCodeShaped(message)) return { code: message };
+  return diagnosticErrorFields(error, "handler_error");
+}
+
 export function reportScheduledAlarmAttempt(
   env: Env,
   waitUntil: (promise: Promise<unknown>) => void,
   report: ScheduledAlarmAttemptReport & { error?: unknown },
 ): void {
   const { error, ...rest } = report;
-  // The row gets the message; the notice gets a code. Only a failure carries
-  // an error at all.
-  const logged = { ...rest.fields, attempt: rest.attempt, ...(error === undefined ? {} : { code: error instanceof Error ? error.message : "unknown_error" }) };
+  // The row gets a code and, beside it, the message; the notice gets the
+  // code alone. Only a failure carries an error at all.
+  const logged = { ...rest.fields, attempt: rest.attempt, ...(error === undefined ? {} : scheduledAlarmLogError(error)) };
   const noticed = { ...rest.fields, attempt: rest.attempt, ...(error === undefined ? {} : { code: scheduledAlarmErrorCode(error) }) };
   if (rest.attempt < SCHEDULED_ALARM_ALERT_ATTEMPT) {
     logWarn(env, rest.event, logged);

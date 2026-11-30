@@ -157,7 +157,7 @@ describe("a workspace alarm target the gate is holding", () => {
 
   it("carries a thrown message to the channel only when it has the shape of a code", async () => {
     // A handler can throw a Zod issue list, a parse error quoting a row, or a
-    // provider SDK's prose. The log row keeps the message; the notice gets a
+    // provider SDK's prose. The log row keeps the message in its own field; the notice gets a
     // code or the error's class, and nothing that Slack would read as markup.
     const posted = capturePosts();
     const failure = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -172,10 +172,12 @@ describe("a workspace alarm target the gate is holding", () => {
     expect(posted[0]).toContain("• code: handler_error:SyntaxError");
     expect(posted[0]).not.toContain("<!channel>");
     expect(posted[0]).not.toContain("received");
+    // The row keeps the message too, beside a code that groups.
     expect(failure).toHaveBeenCalledWith(expect.objectContaining({
       event: "workspace_scheduled_alarm_failed",
       attempt: 3,
-      code: '<!channel> {"received": "user"} is not valid JSON',
+      code: "handler_error:SyntaxError",
+      error_message: '<!channel> {"received": "user"} is not valid JSON',
     }));
   });
 
