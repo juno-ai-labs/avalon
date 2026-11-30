@@ -157,7 +157,7 @@ describe("a workspace alarm target the gate is holding", () => {
 
   it("carries a thrown message to the channel only when it has the shape of a code", async () => {
     // A handler can throw a Zod issue list, a parse error quoting a row, or a
-    // provider SDK's prose. The log row keeps the message; the notice gets a
+    // provider SDK's prose. The log row keeps the message in `detail`; the notice gets a
     // code or the error's class, and nothing that Slack would read as markup.
     const posted = capturePosts();
     const failure = vi.spyOn(console, "error").mockImplementation(() => undefined);
@@ -172,10 +172,12 @@ describe("a workspace alarm target the gate is holding", () => {
     expect(posted[0]).toContain("• code: handler_error:SyntaxError");
     expect(posted[0]).not.toContain("<!channel>");
     expect(posted[0]).not.toContain("received");
+    // The row carries the same code, and the text beside it in `detail`.
     expect(failure).toHaveBeenCalledWith(expect.objectContaining({
       event: "workspace_scheduled_alarm_failed",
       attempt: 3,
-      code: '<!channel> {"received": "user"} is not valid JSON',
+      code: "handler_error:SyntaxError",
+      detail: '<!channel> {"received": "user"} is not valid JSON',
     }));
   });
 
@@ -186,7 +188,7 @@ describe("a workspace alarm target the gate is holding", () => {
     // the class and nothing else. The path is schema shape and crosses; the
     // rejected value is member content and does not.
     const posted = capturePosts();
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const failure = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const workspace = await bootWorkspace();
     const rejection = z.strictObject({
       triggers: z.array(z.strictObject({ connectorType: z.enum(["slack", "linear"]) })),
@@ -200,6 +202,13 @@ describe("a workspace alarm target the gate is holding", () => {
     expect(posted[0]).toContain("• code: handler_error:ZodError:triggers.0.connectorType:invalid_value");
     expect(posted[0]).not.toContain("fireflies");
     expect(posted[0]).not.toContain("<!channel>");
+    // The row carries the very code the notice did, so a code pasted from
+    // the channel finds the row.
+    expect(failure).toHaveBeenCalledWith(expect.objectContaining({
+      event: "workspace_scheduled_alarm_failed",
+      attempt: 3,
+      code: "handler_error:ZodError:triggers.0.connectorType:invalid_value",
+    }));
   });
 
   it("notifies once for an episode that mixes throws and stalls", async () => {

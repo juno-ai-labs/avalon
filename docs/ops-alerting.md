@@ -17,7 +17,7 @@ contain, or changing how the channel is reached.
 | --- | --- |
 | `apps/api/src/observability/ops-slack-notifier.ts` | `notifyOps`: the one place a notice is rendered and posted. The single source. |
 | `apps/api/src/env.ts` | `OPS_SLACK_BOT_TOKEN` and `OPS_SLACK_CHANNEL_ID`, the optional per-region pair. |
-| `apps/api/src/durable-objects/scheduled-alarm-report.ts` | `reportScheduledAlarmAttempt`: the one policy for a gated alarm entry — which attempt warns, errors, and notifies — and `scheduledAlarmErrorCode`, which reduces a thrown error to what may leave. |
+| `apps/api/src/durable-objects/scheduled-alarm-report.ts` | `reportScheduledAlarmAttempt`: the one policy for a gated alarm entry — which attempt warns, errors, and notifies — and `scheduledAlarmErrorCode`, the one code both its log row and its notice carry. |
 | `apps/api/src/durable-objects/workspace-do.ts`, `agent-loop-do.ts` | The failure and stall hooks, each reporting through that policy with its own identity fields. |
 | `apps/api/src/services/slack-agent-service.ts` | The exhausted-ingress-job notice, in `processQueuedIngress`. |
 | `apps/api/src/routes/health.ts` | `opsNotifications` — configured, half configured, or not, never required. |
@@ -133,14 +133,13 @@ Cloudflare administration credentials never become Worker variables
   access is full ([`sandbox.md`](sandbox.md)) and a `.dev.vars` file can carry
   them, so neither the host nor the secrets' absence protects the channel; the
   `APP_ENV` guard does. A local Worker answers `"skipped"` with both set.
-- **A handler's error is not a code.** The failure report carries the thrown
-  message on the log row, but the notice carries it only when it has the shape
-  of a code — `isCodeShaped` from `@rally/contracts`, the one class every such
-  field shares; a parse error quoting a row becomes `handler_error:<ErrorClass>`.
-  A Zod issue list is the exception with structure worth keeping: the notice
-  names its failing paths and issue codes, `handler_error:ZodError:<path>:<code>`,
-  and never the rejected values
-  ([`naming-a-schema-failure.md`](naming-a-schema-failure.md)).
+- **A handler throws something that is not a code.** `scheduledAlarmErrorCode`
+  gives the row and the notice one code: a typed one where the error has it
+  (the provider's `handler_error:DaytonaError`, a runtime failure, a schema
+  rejection's paths and issue codes, never the rejected values,
+  [`naming-a-schema-failure.md`](naming-a-schema-failure.md)), then a
+  code-shaped message, then `handler_error:<ErrorClass>`. The row keeps the
+  thrown text beside it in `detail`; the notice never carries it.
 - **A stall resolves and recurs.** The alarm gate resets when the entry's
   instant moves, so a new episode notifies again at its own third attempt.
   That is the intended reading: each message is one continuous stall.
@@ -157,7 +156,10 @@ Cloudflare administration credentials never become Worker variables
   exactly once, an episode that mixes throws and stalls posts once, a
   thrown message that is not a code reaches the channel as the error's class,
   and a handler's own schema rejection reaches it naming the field and not
-  the value.
+  the value, each with the same code on the log row.
+- `apps/api/test/scheduled-alarm-log-error.test.ts` — `scheduledAlarmErrorCode`
+  over a provider failure, a code-shaped message, a runtime failure, a schema
+  rejection and a non-error.
 - The exhausted-ingress-job notice in `processQueuedIngress` lost its test when
   `apps/api/test/slack-workspace-assignment.test.ts` was deleted in plan step
   C-2; nothing now proves it posts once at the ceiling and not on a redelivery.
@@ -184,6 +186,27 @@ pnpm exec dotenv -e .env.local -- pnpm --filter @rally/api exec wrangler secret 
 ```
 
 ## Changelog
+
+### 2026-11-30 — One code for the row and the notice; the text in `detail`
+
+**What changed:** `scheduledAlarmErrorCode` reads typed codes first
+(`diagnosticErrorCode`), and the gated-alarm log row carries the same code the
+notice does, with the thrown text in `detail` instead of in `code`.
+
+**Why:** A failed Terminal lifecycle pass logged Daytona's sentence, sandbox id
+included, as its `code`, so every such failure was a group of one, and the
+row and the notice named the same failure differently.
+
+**Considered and rejected:** A general logger helper that puts a failure's text
+beside its code: it would bring provider text into rows that carry only a
+vetted code today.
+
+**Consequences:** Saved queries on these rows change: prose that sat in `code`
+is in `detail`, a provider failure groups by the provider's code, and a
+non-error throw logs `handler_error` where it logged `unknown_error`. The text
+still reaches Workers Logs and its PostHog export, as it did in `code`.
+
+Shipped in #1715.
 
 ### 2026-08-22 — Created
 
