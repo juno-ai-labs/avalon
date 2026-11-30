@@ -1,20 +1,9 @@
 /**
- * One conversation's Terminal lifecycle pass, run by that conversation's own
- * alarm.
- *
- * The object that holds a sandbox's row also arms the alarm that acts on it
- * (`AgentLoopDO`'s `terminal_lifecycle` entry, at `terminalLifecycleDueAt`),
- * and this is what the entry runs: a warm stop, an archive, or an expiry that
- * saves the final diff first. Every Terminal read and write here goes through
- * the conversation's own resident endpoint, so it commits with the row's
- * directory projection and re-arms the entry in the same transaction.
- *
- * Why the conversation and not the Organization: the Organization's alarm used
- * to hold these deadlines, fed by the directory projection, and asked the
- * conversation back over RPC when one came due. When Threads were retired that
- * feed returned nothing, and no Canvas or Sidekick sandbox had a Rally warm
- * stop, archive or expiry from then until this module replaced it.
- * docs/terminal-workspaces.md records the change.
+ * One conversation's Terminal lifecycle pass: what its `terminal_lifecycle`
+ * alarm entry runs (a warm stop, an archive, or an expiry that takes the final
+ * diff first). Every Terminal read and write goes through the conversation's
+ * own resident endpoint, so it commits with the row and re-arms the entry in
+ * the same transaction. docs/terminal-workspaces.md owns the mechanism.
  */
 import { asWorkspaceId } from "@rally/contracts";
 import { newId } from "@rally/db";
@@ -37,7 +26,7 @@ import { createTerminalProviderRpcClient } from "./provider-rpc-client";
  * how that is told apart from a stall. The number predates this module: it is
  * the Organization sweep's, carried over unchanged.
  */
-export const TERMINAL_HELD_SANDBOX_RECHECK_MS = 60_000;
+const TERMINAL_HELD_SANDBOX_RECHECK_MS = 60_000;
 
 export interface ConversationTerminalLifecycleInput {
   /** Logs and telemetry. */

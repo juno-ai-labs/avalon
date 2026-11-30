@@ -4151,16 +4151,13 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
   }
 
   /**
-   * Ask each conversation that holds a Terminal sandbox to arm its own
-   * lifecycle entry, once (migration 156).
-   *
-   * The list is every conversation whose latest projection names a Terminal
-   * deadline, which is how this object knows a conversation holds a sandbox.
-   * Each ask is one cheap RPC that reads only that conversation's own row, so
-   * the pass runs the whole list rather than paging it. A conversation that
-   * refuses is logged by name and code and passed over: this is a one-shot
-   * catch-up, and every conversation arms its entry again on its next
-   * Terminal write.
+   * Ask each conversation whose projection names a Terminal deadline to arm
+   * its own lifecycle entry, once (migration 156). It reaches the ones nothing
+   * else wakes: archived conversations, which are not observed, and any not
+   * woken since its status check moved into it on 2026-09-28. Each ask is one
+   * RPC that reads only that conversation's row, so the list is not paged. A
+   * refusal is logged and passed over. Rollout scaffolding; see
+   * `AgentLoopDO.armTerminalAlarms` for when to remove it.
    */
   private async handTerminalLifecycleToConversations(workspaceId: string): Promise<void> {
     const conversations = this.state.storage.sql.exec<{ parent_id: string; substream_id: string }>(

@@ -406,7 +406,19 @@ describe("Terminal scheduled lifecycle", () => {
     expect(archived.provider.deleteSandbox).toHaveBeenCalledWith("provider-1");
   });
 
-  it("keeps a sandbox whose final diff could not be taken rather than expire it unsaved", async () => {
+  it("expires an archive whose diff was taken and empty without restoring it", async () => {
+    const archived = fixture("archived", {
+      warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:30:00.000Z", expire: "2026-08-13T11:59:00.000Z",
+    });
+    workstreamObjectRun(archived.objectStore, `UPDATE terminal_workspace SET final_diff_captured_at = 1 WHERE id = 1`);
+    const preserveFinalDiff = vi.fn(async () => undefined);
+    await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(archived.objectStore), testTerminalPortFactory(archived.objectStore), archived.provider, W, S, NOW, preserveFinalDiff)).resolves.toEqual({ transition: "expired" });
+    expect(archived.provider.startSandbox).not.toHaveBeenCalled();
+    expect(preserveFinalDiff).not.toHaveBeenCalled();
+    expect(archived.provider.deleteSandbox).toHaveBeenCalledWith("provider-1");
+  });
+
+  it("keeps a sandbox whose final diff could not be taken, stopped again, rather than expire it unsaved", async () => {
     const { objectStore, provider } = fixture("archived", {
       warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:30:00.000Z", expire: "2026-08-13T11:59:00.000Z",
     });
@@ -414,6 +426,9 @@ describe("Terminal scheduled lifecycle", () => {
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW, preserveFinalDiff))
       .rejects.toThrow("terminal_final_diff_failed:exit_128");
     expect(provider.deleteSandbox).not.toHaveBeenCalled();
+    // The pass restored the archive to take the diff; it does not leave it running.
+    expect(provider.startSandbox).toHaveBeenCalledWith("provider-1");
+    expect(provider.stopSandbox).toHaveBeenCalledWith("provider-1");
     expect(workstreamObjectGet(objectStore, "SELECT generation, sandbox_id, lifecycle_claim_id FROM terminal_workspace WHERE id = 1"))
       .toEqual({ generation: 1, sandbox_id: "provider-1", lifecycle_claim_id: null });
   });

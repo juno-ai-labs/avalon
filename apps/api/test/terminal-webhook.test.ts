@@ -1,3 +1,7 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { terminalSandboxStableName } from "../src/services/terminal/coordinator";
 import { advanceConversationTerminalSandbox } from "../src/services/terminal/lifecycle-alarm";
 import { createTerminalFinalDiffPreserver } from "../src/services/terminal/lifecycle";
@@ -137,9 +141,50 @@ describe("Daytona webhook reconciliation", () => {
       runUtilityCommand: async () => ({ exitCode, stdout: "", stderr: "fatal: not a git repository" }),
     }, W, S);
     await expect(capture(128)("sandbox-1", 1)).rejects.toThrow("terminal_final_diff_failed:exit_128");
-    // An empty diff is a capture that succeeded with nothing to keep.
-    await expect(capture(0)("sandbox-1", 1)).resolves.toBeUndefined();
-    expect(await f.terminal.sandbox()).toMatchObject({ finalDiffResourceId: null });
+    // A failed capture records nothing, so expiry takes the diff again.
+    expect(await f.terminal.sandbox()).toMatchObject({ finalDiffResourceId: null, finalDiffCapturedAt: null });
+  });
+
+  it.skipIf(process.platform !== "linux")("records a final diff taken with nothing to keep, run in real Git, so expiry need not restore for it", async () => {
+    const gitEnv = {
+      ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const root = mkdtempSync(join(tmpdir(), "rally-terminal-final-diff-"));
+    try {
+      const git = (cwd: string, ...args: string[]) => {
+        const result = spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnv });
+        if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+      };
+      const workspaces = {
+        noRepository: join(root, "plain"),
+        noCommit: join(root, "unborn"),
+        clean: join(root, "clean"),
+      };
+      for (const dir of Object.values(workspaces)) mkdirSync(dir);
+      writeFileSync(join(workspaces.noRepository, "notes.txt"), "notes\n");
+      git(workspaces.noCommit, "init", "-q", "-b", "main");
+      writeFileSync(join(workspaces.noCommit, "draft.txt"), "draft\n");
+      git(workspaces.clean, "init", "-q", "-b", "main");
+      writeFileSync(join(workspaces.clean, "one.txt"), "one\n");
+      git(workspaces.clean, "add", "one.txt");
+      git(workspaces.clean, "commit", "-q", "-m", "one");
+
+      for (const cwd of Object.values(workspaces)) {
+        const f = fixture();
+        const capture = createTerminalFinalDiffPreserver(f.env, {
+          runUtilityCommand: async (_sandboxId, command) => {
+            const result = spawnSync("bash", ["-c", command.command], { cwd, encoding: "utf8", env: gitEnv });
+            return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+          },
+        }, W, S);
+        await expect(capture("sandbox-1", 1)).resolves.toBeUndefined();
+        expect(await f.terminal.sandbox()).toMatchObject({ finalDiffResourceId: null, finalDiffCapturedAt: expect.any(Number) });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps the last observation on provider failure and can observe deletion without a webhook", async () => {

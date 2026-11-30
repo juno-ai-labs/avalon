@@ -109,7 +109,7 @@ const DISPATCHED_OPERATIONS = [
   "failLifecycleClaim",
   "settleLifecycleTransition",
   "finalDiffResourceId",
-  "setFinalDiffResourceId",
+  "recordFinalDiffCapture",
   "settlePolicyTransition",
   "policyTarget",
   "taskByEffect",

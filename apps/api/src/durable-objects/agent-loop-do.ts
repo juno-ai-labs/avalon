@@ -7432,12 +7432,10 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
   }
 
   /**
-   * Arm this conversation's Terminal entries from its sandbox row.
-   *
-   * For the Organization's one-time handoff (WorkspaceDO migration 156): a
-   * conversation whose sandbox was opened before it armed its own lifecycle
-   * entry, and which nothing has woken since, has no entry until something
-   * asks. Arming is idempotent and reads nothing outside this object.
+   * Arm this conversation's Terminal entries from its sandbox row, for
+   * WorkspaceDO migration 156's one-time handoff. Rollout scaffolding: remove
+   * it, the `terminal_lifecycle_handoff` kind and its WorkspaceDO handler once
+   * the migration tracker shows every WorkspaceDO past version 156.
    */
   async armTerminalAlarms(input: { workspaceId: string; parentId: string }): Promise<void> {
     await this.initialized;

@@ -53,7 +53,6 @@ import {
 } from "./provider-contract";
 import { TerminalToolError } from "./tools";
 
-/** The warm window `idle_expires_at` is derived from; the storage owns it, since its lifecycle deadline reads it too. */
 const WARM_STOP_MINUTES = TERMINAL_WARM_STOP_MS / 60_000;
 const ARCHIVE_MINUTES = 60;
 const EXPIRE_DAYS = 30;

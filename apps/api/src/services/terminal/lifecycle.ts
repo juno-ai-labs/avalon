@@ -304,21 +304,26 @@ export async function reconcileDueTerminalSandbox(
       if (!archived || archived.state === "expired") return await settleMissingSandbox(archived?.state === "expired");
       if (archived.state !== "archived") throw new Error("terminal_lifecycle_archive_pending");
     } else {
-      // Expiry deletes the sandbox, so its work is saved first unless a warm
-      // stop already saved it. A sandbox Daytona stopped or archived on its
-      // own never had that chance, and an archive runs no command, so it is
-      // restored to take the diff. A capture that fails throws, and the
-      // sandbox is kept for the next attempt rather than deleted unsaved.
-      if (preserveBeforeExpiry && !row.finalDiffResourceId) {
+      // Expiry deletes the sandbox, so its diff is taken first unless a warm
+      // stop already took it. An archive runs no command, so it is restored
+      // for this. A capture that fails keeps the sandbox for the next attempt,
+      // stopped again if this pass started it.
+      if (preserveBeforeExpiry && !row.finalDiffResourceId && row.finalDiffCapturedAt === null) {
+        const started = observed.state !== "running";
         if (observed.state === "failed" && observed.recoverable === true) {
           await renewClaim();
           await provider.recoverSandbox(claimedSandboxId);
-        } else if (observed.state !== "running") {
+        } else if (started) {
           await renewClaim();
           await provider.startSandbox(claimedSandboxId);
         }
         await renewClaim();
-        await preserveBeforeExpiry(claimedSandboxId, row.generation);
+        try {
+          await preserveBeforeExpiry(claimedSandboxId, row.generation);
+        } catch (error) {
+          if (started) await provider.stopSandbox(claimedSandboxId).catch(() => undefined);
+          throw error;
+        }
       }
       await renewClaim();
       await provider.clearGitHubReadAccess(claimedSandboxId).catch(() => undefined);
@@ -386,7 +391,8 @@ export function createTerminalFinalDiffPreserver(
   return async (providerSandboxId, generation) => {
     const workspace = env.DB;
     const terminal = createTerminalPortFactory(env)(workspaceId, workstreamId, substreamId);
-    if (await terminal.finalDiffResourceId()) return;
+    const existing = await terminal.sandbox();
+    if (existing?.finalDiffResourceId || existing?.finalDiffCapturedAt != null) return;
     const result = await provider.runUtilityCommand(providerSandboxId, {
       operation: "lifecycle.final_diff",
       cwd: "/workspace",
@@ -394,6 +400,8 @@ export function createTerminalFinalDiffPreserver(
       command: [
         "set -euo pipefail",
         "git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0",
+        // No commit yet: nothing a diff against HEAD could keep.
+        "git rev-parse --verify -q HEAD >/dev/null || exit 0",
         "tmp=$(mktemp)",
         "trap 'rm -f \"$tmp\"' EXIT",
         "git diff --binary --no-ext-diff HEAD > \"$tmp\"",
@@ -404,7 +412,12 @@ export function createTerminalFinalDiffPreserver(
     // A failed capture is not an empty one: expiry deletes on the strength of
     // this returning, so it throws a code the warm stop knows to pass over.
     if (result.exitCode !== 0) throw new Error(`${FINAL_DIFF_CAPTURE_FAILED}:exit_${result.exitCode}`);
-    if (!result.stdout) return;
+    // Taken, with nothing to keep: recorded, so expiry does not restore the
+    // sandbox to look again.
+    if (!result.stdout) {
+      await terminal.recordFinalDiffCapture(null, Date.now());
+      return;
+    }
     const summaryOnly = result.stdout.startsWith("AVALON_DIFF_SUMMARY\n");
     const content = summaryOnly ? result.stdout.slice("AVALON_DIFF_SUMMARY\n".length) : result.stdout;
     const bytes = new TextEncoder().encode(content);
@@ -473,7 +486,7 @@ export function createTerminalFinalDiffPreserver(
       relationshipType: "generated",
     });
     await cleanupStatement.run().catch(() => undefined);
-    await terminal.setFinalDiffResourceId(resourceId, Date.now());
+    await terminal.recordFinalDiffCapture(resourceId, Date.now());
   };
 }
 

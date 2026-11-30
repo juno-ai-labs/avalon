@@ -170,6 +170,11 @@ export interface TerminalSandboxRecord {
   archiveDueAt: number | null;
   expireDueAt: number | null;
   finalDiffResourceId: string | null;
+  /**
+   * When this sandbox's final diff was last taken since it last ran, whether
+   * or not there was anything to keep; `null` when it was not taken.
+   */
+  finalDiffCapturedAt: number | null;
   failureCode: string | null;
   /**
    * Whose GitHub credentials this generation's sandbox may hold, as an
@@ -205,6 +210,7 @@ interface SandboxRow extends Record<string, SqlStorageValue> {
   archive_due_at: number | null;
   expire_due_at: number | null;
   final_diff_resource_id: string | null;
+  final_diff_captured_at: number | null;
   failure_code: string | null;
   credential_principal_key: string | null;
   created_at: number;
@@ -216,7 +222,8 @@ const SANDBOX_COLUMNS = `lifecycle_state, stable_name, sandbox_id, generation,
   operation_run_substream_id,
   operation_lease_expires_at, lifecycle_claim_id, lifecycle_claim_expires_at,
   last_command_at, idle_expires_at, archive_due_at, expire_due_at,
-  final_diff_resource_id, failure_code, credential_principal_key, created_at, updated_at`;
+  final_diff_resource_id, final_diff_captured_at, failure_code, credential_principal_key,
+  created_at, updated_at`;
 
 /**
  * Whether the lease holder is still running, as this object can tell.
@@ -268,6 +275,7 @@ function toSandbox(row: SandboxRow): TerminalSandboxRecord {
     archiveDueAt: row.archive_due_at,
     expireDueAt: row.expire_due_at,
     finalDiffResourceId: row.final_diff_resource_id,
+    finalDiffCapturedAt: row.final_diff_captured_at,
     failureCode: row.failure_code,
     credentialPrincipalKey: row.credential_principal_key,
     createdAt: row.created_at,
@@ -851,7 +859,7 @@ export class WorkstreamTerminalStorage {
                 operation_lease_expires_at = ?, last_command_at = ?,
                 idle_expires_at = ?, archive_due_at = ?, expire_due_at = ?,
                 lifecycle_claim_id = NULL, lifecycle_claim_expires_at = NULL,
-                final_diff_resource_id = NULL, failure_code = NULL,
+                final_diff_resource_id = NULL, final_diff_captured_at = NULL, failure_code = NULL,
                 credential_principal_key = NULL,
                 version = version + 1, updated_at = ?
           WHERE id = 1 AND generation = ? AND sandbox_id = ?
@@ -901,7 +909,7 @@ export class WorkstreamTerminalStorage {
                 lifecycle_state = 'starting', idle_expires_at = NULL,
                 archive_due_at = NULL, expire_due_at = NULL,
                 lifecycle_claim_id = NULL, lifecycle_claim_expires_at = NULL,
-                final_diff_resource_id = NULL, failure_code = NULL,
+                final_diff_resource_id = NULL, final_diff_captured_at = NULL, failure_code = NULL,
                 credential_principal_key = NULL,
                 version = version + 1, updated_at = ?
           WHERE id = 1 AND generation = ? AND sandbox_id = ?
@@ -974,7 +982,7 @@ export class WorkstreamTerminalStorage {
       `UPDATE terminal_workspace
           SET sandbox_id = ?, lifecycle_state = ?, idle_expires_at = ?,
               archive_due_at = ?, expire_due_at = ?, last_command_at = ?,
-              failure_code = NULL, final_diff_resource_id = NULL,
+              failure_code = NULL, final_diff_resource_id = NULL, final_diff_captured_at = NULL,
               version = version + 1, updated_at = ?
         WHERE id = 1 AND generation = ?`,
       input.sandboxId,
@@ -1020,7 +1028,7 @@ export class WorkstreamTerminalStorage {
       `UPDATE terminal_workspace
           SET lifecycle_state = 'running', last_command_at = ?, idle_expires_at = ?,
               archive_due_at = ?, expire_due_at = ?, failure_code = NULL,
-              final_diff_resource_id = NULL, version = version + 1, updated_at = ?
+              final_diff_resource_id = NULL, final_diff_captured_at = NULL, version = version + 1, updated_at = ?
         WHERE id = 1 AND generation = ?`,
       input.now,
       input.idleExpiresAt,
@@ -1108,7 +1116,7 @@ export class WorkstreamTerminalStorage {
                 operation_run_substream_id = ?,
                 operation_lease_expires_at = ?, last_command_at = ?,
                 idle_expires_at = ?, archive_due_at = ?, expire_due_at = ?,
-                final_diff_resource_id = NULL, failure_code = NULL,
+                final_diff_resource_id = NULL, final_diff_captured_at = NULL, failure_code = NULL,
                 credential_principal_key = NULL,
                 version = version + 1, updated_at = ?
           WHERE id = 1 AND generation = ?`,
@@ -1287,10 +1295,14 @@ export class WorkstreamTerminalStorage {
     return this.sandbox()?.finalDiffResourceId ?? null;
   }
 
-  setFinalDiffResourceId(resourceId: string, now: number): void {
+  /** Record a taken final diff: its resource, or `null` when there was nothing to keep. */
+  recordFinalDiffCapture(resourceId: string | null, now: number): void {
     this.sql.exec(
-      `UPDATE terminal_workspace SET final_diff_resource_id = ?, updated_at = ? WHERE id = 1`,
+      `UPDATE terminal_workspace
+          SET final_diff_resource_id = COALESCE(?, final_diff_resource_id), final_diff_captured_at = ?, updated_at = ?
+        WHERE id = 1`,
       resourceId,
+      now,
       now,
     );
   }
