@@ -165,12 +165,13 @@ export function isTerminalOperation(value: string): value is TerminalOperation {
 /**
  * Operations that cannot change what the workspace directory publishes.
  *
- * `channels.next_terminal_action_at` is the only input
- * WorkspaceDO's alarm has for Terminal work, and the `directory_common`
- * regional effect is its only writer. That effect is enqueued from
+ * The `directory_common` effect carries the sandbox's lifecycle deadline, which
+ * is how the conversation's parent lists the conversations that hold a
+ * sandbox (its policy application reads it). That effect is enqueued from
  * `commitRuntimeMutation`, so an operation that moves a deadline in
- * `terminal_workspace` and does not enqueue one leaves the sweep with nothing
- * to run on — and nothing else ever clears a stale value.
+ * `terminal_workspace` and does not enqueue one leaves the parent's list
+ * stale. The lifecycle itself does not depend on it: the conversation's own
+ * `terminal_lifecycle` entry is armed from the row.
  *
  * Reads are listed because they mutate nothing at all. The task, import, and
  * publication writes are listed because they touch tables the directory
