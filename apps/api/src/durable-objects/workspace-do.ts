@@ -175,7 +175,7 @@ import { judgeUnheardSockets, nextFirstFrameDeadline, type UnheardSocket } from 
 import { parseRpcInput } from "../lib/rpc-input";
 import { uuidV7 } from "../lib/uuid-v7";
 
-import { diagnosticErrorCode, diagnosticErrorFields, logError, logInfo, logWarn } from "../observability/logger";
+import { diagnosticErrorCode, logError, logInfo, logWarn } from "../observability/logger";
 import {
   publishAccessRevocation,
   revocationClosesSession,
@@ -4180,7 +4180,7 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
           workspace_id: workspaceId,
           workstream_id: conversation.parent_id,
           substream_id: conversation.substream_id,
-          ...diagnosticErrorFields(error, "terminal_lifecycle_handoff_failed"),
+          code: diagnosticErrorCode(error, "terminal_lifecycle_handoff_failed"),
         });
       }
     }

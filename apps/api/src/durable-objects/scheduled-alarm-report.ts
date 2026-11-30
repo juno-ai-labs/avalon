@@ -16,7 +16,7 @@ import { codeShaped, describeZodIssues, isCodeShaped } from "@rally/contracts/zo
 import { z } from "zod";
 
 import type { Env } from "../env";
-import { diagnosticErrorFields, logError, logWarn } from "../observability/logger";
+import { diagnosticErrorCode, logError, logWarn } from "../observability/logger";
 import { notifyOps } from "../observability/ops-slack-notifier";
 
 /**
@@ -67,19 +67,29 @@ export function scheduledAlarmErrorCode(error: unknown): string {
 }
 
 /**
- * A handler's error as log-row fields.
+ * A handler's error as log-row fields: a `code` that groups, and the thrown
+ * message beside it in `error_message` when the message is not that code.
  *
- * A code-shaped message is the code, as the notice already reads it
- * (`terminal_final_diff_failed:exit_128` groups as itself). Anything else is a
- * sentence, a provider's or the runtime's, and goes beside a code rather than
- * in it: `diagnosticErrorFields` names the failure's class and keeps the text
- * in `error_message`, so the row still says what happened and `code` still
- * groups.
+ * Local to this report on purpose. Its row has always carried the thrown
+ * message; this only moves the text out of `code`, where a provider's
+ * sentence with a sandbox id in it made every failure its own group. It is
+ * not a general way to log a failure: `docs/naming-a-schema-failure.md` keeps
+ * runtime and provider text out of indexed fields everywhere else, and a row
+ * that carried only a vetted code must not start carrying text through this.
+ *
+ * A code-shaped message is the code, as the notice reads it. That keeps
+ * `terminal_final_diff_failed:exit_128` grouping as itself, and it is not a
+ * bound: the code-shaped messages that carry a value (a column name, a key)
+ * group per value, as they always did here. Anything else is named by
+ * `diagnosticErrorCode`, the provider's or runtime's own code where it knows
+ * one, and otherwise by the notice's `handler_error:<ErrorClass>`.
  */
 export function scheduledAlarmLogError(error: unknown): { code: string; error_message?: string } {
   const message = error instanceof Error ? error.message.trim() : "";
   if (isCodeShaped(message)) return { code: message };
-  return diagnosticErrorFields(error, "handler_error");
+  const diagnostic = diagnosticErrorCode(error, "handler_error");
+  const code = diagnostic === "handler_error" ? scheduledAlarmErrorCode(error) : diagnostic;
+  return message ? { code, error_message: message } : { code };
 }
 
 export function reportScheduledAlarmAttempt(

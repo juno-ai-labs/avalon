@@ -122,27 +122,6 @@ export function diagnosticErrorCode(error: unknown, fallback: string): string {
   return platform ? `${fallback}:${platform}` : fallback;
 }
 
-/**
- * A failure as log-row fields: a `code` that groups, and the thrown message
- * beside it in `error_message` when the message is not already that code.
- *
- * `code` is `diagnosticErrorCode`'s, except that its bare fallback is
- * followed by the error's class (`terminal_lifecycle_handoff_failed:Error`),
- * so a failure that carried no code still says what kind of failure it was.
- * The message stays on the row because Workers Logs are private and an
- * operator reading one failure needs it, but in its own field: in `code` a
- * provider's sentence, with the sandbox id in it, made every failure its own
- * group. Use this for a log row only; anything that leaves Avalon carries the
- * code alone.
- */
-export function diagnosticErrorFields(error: unknown, fallback: string): { code: string; error_message?: string } {
-  const diagnostic = diagnosticErrorCode(error, fallback);
-  const name = error instanceof Error && /^[A-Za-z]{1,60}$/u.test(error.name) ? error.name : null;
-  const code = diagnostic === fallback && name ? `${fallback}:${name}` : diagnostic;
-  const message = error instanceof Error ? error.message.trim() : "";
-  return message && message !== code ? { code, error_message: message } : { code };
-}
-
 export function logEvent(
   c: Context<HonoAppEnv>,
   level: LogLevel,
