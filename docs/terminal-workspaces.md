@@ -1158,7 +1158,9 @@ are in `terminal-lifecycle.test.ts`. On real workerd,
 directory effect, that a stopped sandbox, or one Daytona reports stopped, is
 checked on its own object's alarm at the ten-minute interval, and that the
 `terminal_lifecycle` entry is armed at the row's deadline, moves past the warm
-window on a tool call, survives the conversation's archive, goes with the
+window on a tool call, including a background agent's call from its own
+conversation's object through the factory bound to its owner (which arms
+nothing in the agent's object), survives the conversation's archive, goes with the
 sandbox's expiry, runs the pass behind its own retry gate, and is armed by the
 Organization's handoff. `test-workers/terminal-lifecycle-handoff-migration.test.ts`
 upgrades a populated WorkspaceDO through migration 156.

@@ -2874,6 +2874,60 @@ describe("a conversation's own Terminal lifecycle entry", () => {
     expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
   });
 
+  it("moves the owner's entry when a background agent in another conversation uses the shared sandbox", async () => {
+    // The owner: the conversation that started the agent, and the one object
+    // that holds the shared sandbox's row. Its id is fixed by the work stream,
+    // so clear what an earlier test in this file left in it.
+    const owner = mainAgent();
+    await boot(owner);
+    await runInDurableObject(owner, (_instance, state) => {
+      seedWorkstreamRoot(state);
+      state.storage.sql.exec(`DELETE FROM terminal_tasks`);
+      state.storage.sql.exec(`DELETE FROM terminal_workspace`);
+      state.storage.sql.exec(`DELETE FROM runs WHERE run_id = ?`, RUN_A);
+      seedRunRow(state, RUN_A, "running");
+    });
+    // The owner's run held the lease once; it lapsed at T + 60s.
+    await reserve(owner, RUN_A, {
+      now: T, operationLeaseExpiresAt: T + 60_000, idleExpiresAt: T + 600_000,
+      archiveDueAt: T + 3_600_000, expireDueAt: T + 30 * DAY,
+    });
+    await terminal(owner, "attachProviderSandbox", {
+      generation: 1, sandboxId: "daytona-shared", lifecycleState: "running",
+      idleExpiresAt: T + 600_000, archiveDueAt: T + 3_600_000, expireDueAt: T + 30 * DAY, now: T,
+    });
+    expect(await lifecycleEntries(owner)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
+
+    // The agent runs in its own conversation's object, with the Terminal
+    // factory a background agent is composed with: bound to its owner.
+    const worker = agent();
+    const workerSubstream = "00000000-0000-7000-8000-0000000000a9";
+    await boot(worker);
+    const claimed = await runInDurableObject(worker, async (instance, state) => {
+      seedWorkstreamRoot(state);
+      state.storage.sql.exec(
+        `INSERT OR REPLACE INTO substream_agent_identity (id, external_substream_id, created_at, updated_at)
+         VALUES (1, ?, 1, 1)`,
+        workerSubstream,
+      );
+      const execution = (instance as unknown as {
+        localRuntimeEnvironment(workspaceId: string, workstreamId: string, substreamId: string): Env;
+      }).localRuntimeEnvironment(WORKSPACE_ID, WORKSTREAM_ID, workerSubstream);
+      // One tool call's lease claim, five minutes before the idle deadline.
+      return createTerminalPortFactory(execution, undefined, "0")(WORKSPACE_ID, WORKSTREAM_ID).claimOperation({
+        runId: RUN_B, runSubstreamId: workerSubstream, generation: 1,
+        leaseExpiresAt: T + 900_000, now: T + 500_000,
+      });
+    });
+    expect(claimed).toMatchObject({ operationRunId: RUN_B, operationRunSubstreamId: workerSubstream });
+
+    // The agent's call kept the shared sandbox warm: the owner's entry moved
+    // to five minutes after it. The agent's own object holds no row, so it
+    // arms nothing for a sandbox it only uses.
+    expect(await lifecycleEntries(owner)).toEqual([{ alarm_key: "sandbox", due_at: T + 800_000 }]);
+    expect(await entries(worker)).toEqual([]);
+  });
+
   it("is armed by the Organization's one-time handoff for each conversation its projections list", async () => {
     const stub = await running();
     const substreamId = `00000000-0000-7000-8000-${String(unique).padStart(12, "0")}`;
