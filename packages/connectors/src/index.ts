@@ -3759,16 +3759,8 @@ function normalizeGmailActivity(
   const received = change.kind === "added" && labelIds.includes("INBOX") && !reconciledAfterHistoryGap;
   const deleted = change.kind === "deleted";
   const messageHistoryId = readString(message, "historyId");
-  // The identity names both the history record and the message state it was
-  // read at, because the content carries both: `changedLabelIds` and
-  // `reconciledAfterHistoryGap` come from the record, everything else from the
-  // message. A message's `historyId` is its latest change, so two records of
-  // one kind for one message — archive then mark read are two
-  // `labels_removed` — read the same message state; keyed on that alone they
-  // shared an identity with different content, and ingest refused the second.
-  // A re-read of the same record at a newer state is a new identity whose
-  // repeated content the workspace's latest-content filter absorbs.
-  // See docs/connectors.md#google.
+  // The identity names the history record and the message state it was read
+  // at, because the content draws on both. See docs/connectors.md#google.
   const identity = messageHistoryId && messageHistoryId !== change.historyId
     ? `gmail:${change.historyId}@${messageHistoryId}:${change.kind}:${change.messageId}`
     : `gmail:${change.historyId}:${change.kind}:${change.messageId}`;
