@@ -68,7 +68,9 @@ The store names its two refusals apart, and the API reports them as
 `onboarding_stage_not_allowed` (the stage cannot follow the current one).
 
 The last stored step (`people` for a creator, `connectors` for a member) leads
-to the **first-page step** when the person's Gmail is connected and the route
+to the **first-page step** when one personal Google connection is healthy and
+grants `gmail.read` (the combined Mail + Calendar status can be healthy from
+calendar alone), and the route
 under the journey is not one it keeps (below). The step is client state, not a
 stage: it offers the Marketplace templates whose `connectors` include
 `google-mail-and-calendar` as `CanvasTemplateCard`s, and a one-sentence field.

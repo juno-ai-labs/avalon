@@ -264,7 +264,9 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
   const afterLastStep = async (): Promise<void> => {
     if (KEPT_ROUTE.test(location.pathname)) return finishOnboarding();
     const list = connections.data ?? await queryClient.fetchQuery({ queryKey: ['connections'], queryFn: ({ signal }) => api!.getConnections(signal) }).catch(() => []);
-    if (connectorScopeStates('google', list, 'google-mail-calendar')[0].status === 'healthy') setChoosingFirstPage(true);
+    // One personal connection that is healthy and reads mail: the combined Mail + Calendar status can be healthy from calendar alone.
+    if (list.some((connection) => connection.connectorType === 'google' && connection.scope === 'you' && connection.status === 'healthy'
+      && (connection.capabilities ?? []).includes('gmail.read'))) setChoosingFirstPage(true);
     else await finishOnboarding();
   };
   const startFirstPage = async (prompt: string): Promise<void> => {

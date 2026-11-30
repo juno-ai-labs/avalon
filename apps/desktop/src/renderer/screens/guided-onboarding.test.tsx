@@ -282,6 +282,16 @@ describe('new-account learning paths', () => {
     expect(screen.queryByRole('heading', { name: 'What should Rally show you from your mail?' })).not.toBeInTheDocument();
     expect(screen.getByTestId('route')).toHaveTextContent(/^POP \/canvases\/00000000-0000-7000-8000-000000000c61$/u);
   });
+  it('finishes without the first-page step when the healthy Google connection cannot read mail', async () => {
+    state.connections.mockResolvedValue([{ ...GMAIL, capabilities: ['calendar.read'] },
+      { ...GMAIL, id: 'connection-2', status: 'reconnect_required', capabilities: ['gmail.read'] }]);
+    state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });
+    state.updateJourney.mockResolvedValue({ path: 'creator', stage: 'complete', revision: 3, connectorIds: [] });
+    show();
+    fireEvent.click(await screen.findByRole('button', { name: 'Add later' }));
+    await waitFor(() => expect(screen.getByTestId('route')).toHaveTextContent(/^REPLACE \/canvases$/u));
+    expect(screen.queryByRole('heading', { name: 'What should Rally show you from your mail?' })).not.toBeInTheDocument();
+  });
   it('lets the first-page step be skipped to the Canvases home', async () => {
     state.connections.mockResolvedValue([GMAIL]);
     state.journey.mockResolvedValue({ path: 'creator', stage: 'people', revision: 2, connectorIds: [] });
