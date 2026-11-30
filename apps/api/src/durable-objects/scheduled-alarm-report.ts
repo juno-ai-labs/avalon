@@ -42,54 +42,23 @@ export interface ScheduledAlarmAttemptReport {
 }
 
 /**
- * A handler's error, reduced to something that may leave Avalon.
+ * A handler's error as one code, for the log row and the notice alike.
  *
- * A thrown message is a code in the cases that matter — `terminal_provider_unavailable`,
- * `r2_delete_failed` — but nothing guarantees it: a Zod issue list, a V8 parse
- * error quoting a stored row, a provider SDK's prose all arrive the same way.
- * The log row keeps the message (`scheduledAlarmLogError`); the notice carries it only when it has the
- * shape of a code, and names the error class otherwise.
- *
- * A schema rejection is the one exception with structure worth keeping. A
- * handler that parses a stored row — an accepted definition, a schedule's
- * JSON — against a schema that has since moved throws a `ZodError` on this
- * side of any hop, issues intact. Its message is a JSON blob the notice
- * cannot carry; its paths and issue codes are schema shape, not member data,
- * and are what an operator needs. The class name stays in front so the notice
- * still reads as the error it was, with the field appended where before there
- * was nothing.
+ * Typed codes come first, so a provider's own code is never displaced by its
+ * text: a schema rejection names its paths and issue codes, and anything
+ * `diagnosticErrorCode` can name (an `ApiError`, an object port's refusal,
+ * `TerminalProviderError`'s `DaytonaError:503`, a runtime failure) is named
+ * that way. Then a code-shaped message is the code, value and all; those that
+ * carry a column name or a key group per value, as they always did. Anything
+ * else is `handler_error:<ErrorClass>`.
  */
 export function scheduledAlarmErrorCode(error: unknown): string {
   if (error instanceof z.ZodError) return codeShaped(`handler_error:ZodError:${describeZodIssues(error)}`);
-  const message = error instanceof Error ? error.message : "";
+  const typed = diagnosticErrorCode(error, "handler_error");
+  if (typed !== "handler_error") return typed;
+  const message = error instanceof Error ? error.message.trim() : "";
   if (isCodeShaped(message)) return message;
   return error instanceof Error && /^[A-Za-z]{1,60}$/u.test(error.name) ? `handler_error:${error.name}` : "handler_error";
-}
-
-/**
- * A handler's error as log-row fields: a `code` that groups, and the thrown
- * message beside it in `error_message` when the message is not that code.
- *
- * Local to this report on purpose. Its row has always carried the thrown
- * message; this only moves the text out of `code`, where a provider's
- * sentence with a sandbox id in it made every failure its own group. It is
- * not a general way to log a failure: `docs/naming-a-schema-failure.md` keeps
- * runtime and provider text out of indexed fields everywhere else, and a row
- * that carried only a vetted code must not start carrying text through this.
- *
- * A code-shaped message is the code, as the notice reads it. That keeps
- * `terminal_final_diff_failed:exit_128` grouping as itself, and it is not a
- * bound: the code-shaped messages that carry a value (a column name, a key)
- * group per value, as they always did here. Anything else is named by
- * `diagnosticErrorCode`, the provider's or runtime's own code where it knows
- * one, and otherwise by the notice's `handler_error:<ErrorClass>`.
- */
-export function scheduledAlarmLogError(error: unknown): { code: string; error_message?: string } {
-  const message = error instanceof Error ? error.message.trim() : "";
-  if (isCodeShaped(message)) return { code: message };
-  const diagnostic = diagnosticErrorCode(error, "handler_error");
-  const code = diagnostic === "handler_error" ? scheduledAlarmErrorCode(error) : diagnostic;
-  return message ? { code, error_message: message } : { code };
 }
 
 export function reportScheduledAlarmAttempt(
@@ -98,10 +67,13 @@ export function reportScheduledAlarmAttempt(
   report: ScheduledAlarmAttemptReport & { error?: unknown },
 ): void {
   const { error, ...rest } = report;
-  // The row gets a code and, beside it, the message; the notice gets the
-  // code alone. Only a failure carries an error at all.
-  const logged = { ...rest.fields, attempt: rest.attempt, ...(error === undefined ? {} : scheduledAlarmLogError(error)) };
-  const noticed = { ...rest.fields, attempt: rest.attempt, ...(error === undefined ? {} : { code: scheduledAlarmErrorCode(error) }) };
+  // One code for both; the row alone keeps the thrown text, in `detail`
+  // (docs/runbook.md, "Log shape"). Only a failure carries an error at all.
+  const code = error === undefined ? null : scheduledAlarmErrorCode(error);
+  const detail = error instanceof Error ? error.message.trim() : "";
+  const failure = code === null ? {} : { code, ...(detail && detail !== code ? { detail } : {}) };
+  const logged = { ...rest.fields, attempt: rest.attempt, ...failure };
+  const noticed = { ...rest.fields, attempt: rest.attempt, ...(code === null ? {} : { code }) };
   if (rest.attempt < SCHEDULED_ALARM_ALERT_ATTEMPT) {
     logWarn(env, rest.event, logged);
     return;

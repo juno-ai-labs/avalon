@@ -174,7 +174,7 @@ batch-update and search-projection entry points), the conversation parent's
 `listChildren`, and
 `InternallyInspectableDurableObject.runInspectionSql`. A rejection at any of
 those still crosses the hop as a bare `Error`; the reporters above then carry
-its empty message as `""`, `handler_error:Error`, or the caller's fallback.
+its empty message as `handler_error:Error` or the caller's fallback.
 
 Known and not yet converted:
 
