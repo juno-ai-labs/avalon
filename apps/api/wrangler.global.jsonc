@@ -35,7 +35,7 @@
     "DAYTONA_TARGET": "us",
     // See docs/runbook.md, "Turning on content-addressed site storage".
     "ARTIFACT_BLOB_STORE": "on",
-    "DAYTONA_TERMINAL_SNAPSHOT": "rally-terminal-20261026-0610",
+    "DAYTONA_TERMINAL_SNAPSHOT": "rally-terminal-20261130-1743",
     "TERMINAL_REGION_CAPABILITY": "supported",
     "TERMINAL_EMERGENCY_DISABLED": "false",
     "LINEAR_NATIVE_AGENT_ENABLED": "false",
