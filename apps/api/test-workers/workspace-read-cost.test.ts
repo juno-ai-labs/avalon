@@ -111,7 +111,6 @@ it('refreshes only a runtime write source kind and preserves unrelated alarms an
       (kind, alarm_key, due_at, repeat_every_ms, retry_at, attempt, payload_json, created_at, updated_at)
       VALUES ('maintenance', 'resource_slugs', 4000000000000, NULL, 4000000001000, 2, NULL, 0, 0)`);
     const spy = vi.spyOn(sql, 'exec');
-    const directory = vi.spyOn(instance, 'workstreamScheduleTargets');
     const notifications = vi.spyOn(instance, 'notificationIntentMaintenanceTarget');
     try {
       await instance.executeRuntimeSql({ workspaceId, requestId: '00000000-0000-7000-8000-000000009d02',
@@ -120,11 +119,10 @@ it('refreshes only a runtime write source kind and preserves unrelated alarms an
       await vi.waitFor(() => expect(spy.mock.calls.some(([query]) => query.includes('DELETE FROM _internal_durable_alarms'))).toBe(true), { timeout: 10_000 });
       expect(spy.mock.calls.some(([query]) => query.includes("'expired_drafts' AS id"))).toBe(false);
       expect(spy.mock.calls.some(([query]) => query.includes('FROM resource_watches'))).toBe(false);
-      expect(directory).not.toHaveBeenCalled();
       expect(notifications).not.toHaveBeenCalled();
       expect(sql.exec("SELECT attempt, retry_at FROM _internal_durable_alarms WHERE kind = 'maintenance' AND alarm_key = 'resource_slugs'").one())
         .toEqual({ attempt: 2, retry_at: 4000000001000 });
-    } finally { spy.mockRestore(); directory.mockRestore(); notifications.mockRestore(); }
+    } finally { spy.mockRestore(); notifications.mockRestore(); }
   });
 });
 

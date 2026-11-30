@@ -91,9 +91,9 @@ export interface CreateTerminalSandboxInput {
   environment: Record<string, string>;
   /**
    * Have the provider delete the sandbox this many minutes after it stops.
-   * Absent, the provider never deletes on its own and Rally's lifecycle sweep
-   * is the only thing that retires the sandbox; set for a sandbox no sweep
-   * reaches, which today is any under an automation.
+   * Absent, the provider never deletes on its own and the owning
+   * conversation's lifecycle entry is the only thing that retires the
+   * sandbox; set, as a backstop, for any sandbox under an automation.
    */
   autoDeleteAfterStoppedMinutes?: number;
 }

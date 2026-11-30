@@ -1,5 +1,12 @@
+import { asSubstreamId, asWorkspaceId, asWorkstreamId } from "@rally/contracts";
+import { conversationObjectName } from "../src/durable-objects/names";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { terminalSandboxStableName } from "../src/services/terminal/coordinator";
-import { runWorkspaceScheduleTarget } from "../src/services/workspace-schedule-execution";
+import { advanceConversationTerminalSandbox } from "../src/services/terminal/lifecycle-alarm";
+import { createTerminalFinalDiffPreserver } from "../src/services/terminal/lifecycle";
 import type { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
@@ -7,8 +14,9 @@ import type { HonoAppEnv } from "../src/env";
 import type { TerminalProviderRpcBinding, TerminalProviderRpcSession } from "../src/services/terminal/provider-rpc-contract";
 import { daytonaWebhookRoutes } from "../src/routes/daytona";
 import { errorHandler } from "../src/middleware/errors";
-import { createTestEnv } from "./helpers/cloudflare-test";
+import { createCloudflareTestBinding, createTestEnv } from "./helpers/cloudflare-test";
 import { migratedSqliteDatabase, sqliteD1 } from "./helpers/sqlite-d1";
+import { workspaceObjectSqliteDatabase } from "./helpers/workspace-object-tables";
 import { seedWorkstreamObjectRoot, testSubstreamAgentsBinding, testTerminalPortFactory, testWorkstreamObjectStore } from "./helpers/durable-authority";
 import { signedDaytonaHeaders } from "../scripts/daytona-webhook-provisioning";
 import { refreshTerminalProviderObservation } from "../src/services/terminal/observation";
@@ -95,26 +103,17 @@ describe("Daytona webhook reconciliation", () => {
     f.env.AVALON_REGION = "eu";
     expect(await (await f.send(event)).json()).toEqual({ accepted: true, ignored: true });
   });
-  it("the workspace scheduler leaves provider observation to the conversation and waits out a stale deadline", async () => {
+  it("a conversation's lifecycle pass leaves provider observation to its own entry and acts on nothing not due", async () => {
     const f = fixture();
-    const unused = async (): Promise<never> => { throw new Error("unrelated scheduler operation"); };
-    const context = { env: f.env, workspaceEnv: f.env, workspaceId: W,
-      directory: { workstreamScheduleTargets: unused },
-      notificationIntents: { notificationIntentMaintenanceTarget: unused, reapSettledWorkstreamNotificationIntents: unused },
-      // The work stream's parent is not built here; the main conversation is
-      // the one this fixture's sandbox row belongs to.
-      dueTerminalSubstreams: async () => [] };
-    const target = { kind: "terminal" as const, id: S, dueAt: new Date(0).toISOString() };
-    // Nothing is due on this row, so the entry that woke the sweep is stale:
-    // it reports no wait and asks Daytona nothing — the object's own alarm
-    // owns observation. That it republishes the deadline needs the object's
-    // projection, so it is proved on workerd in `terminal-authority.test.ts`.
-    expect(await runWorkspaceScheduleTarget(context, target, new Date())).toBeUndefined();
+    // Nothing is due on this row: the pass reports no wait and asks Daytona
+    // nothing. Observation is the conversation's other entry.
+    expect(await advanceConversationTerminalSandbox({ env: f.env, executionEnv: f.env, workspaceId: W,
+      workstreamId: S, substreamId: "0", now: new Date(), failedAttempts: 0 })).toBeUndefined();
     expect(f.getSandbox).not.toHaveBeenCalled();
     expect(await f.terminal.providerObservation()).toBeNull();
   });
 
-  it("the workspace scheduler reconciles every conversation the parent lists as due", async () => {
+  it("a conversation's lifecycle pass advances its own sandbox, whichever conversation of the Canvas it is", async () => {
     const f = fixture();
     const thread = "00000000-0000-4000-8000-000000000077";
     const threadStore = testWorkstreamObjectStore();
@@ -129,18 +128,162 @@ describe("Daytona webhook reconciliation", () => {
     // both, so each pass settles its own row without a provider mutation.
     f.store.exec("UPDATE terminal_workspace SET lifecycle_state = 'stopped', archive_due_at = 1 WHERE id = 1");
     f.getSandbox.mockImplementation(async (id) => ({ ok: true, value: { ...f.snapshot, id, labels: { ...f.snapshot.labels, ...(id === "sandbox-2" ? { "rally.substream": thread } : {}) } } }));
-    const unused = async (): Promise<never> => { throw new Error("unrelated scheduler operation"); };
-    const context = { env: f.env, workspaceEnv: f.env, workspaceId: W,
-      directory: { workstreamScheduleTargets: unused },
-      notificationIntents: { notificationIntentMaintenanceTarget: unused, reapSettledWorkstreamNotificationIntents: unused },
-      // The parent lists both conversations as due; each is reconciled on its own row.
-      dueTerminalSubstreams: async () => ["0", thread] };
-    const target = { kind: "terminal" as const, id: S, dueAt: new Date(0).toISOString() };
 
-    await runWorkspaceScheduleTarget(context, target, new Date());
+    for (const substreamId of ["0", thread]) {
+      expect(await advanceConversationTerminalSandbox({ env: f.env, executionEnv: f.env, workspaceId: W,
+        workstreamId: S, substreamId, now: new Date(), failedAttempts: 0 })).toBeUndefined();
+    }
     expect(await f.terminal.sandbox()).toMatchObject({ sandboxId: "sandbox-1", lifecycleState: "archived" });
     expect(await testTerminalPortFactory(threadStore)(W, S, thread).sandbox())
       .toMatchObject({ sandboxId: "sandbox-2", lifecycleState: "archived" });
+  });
+
+  it("a final diff capture that fails says so rather than returning as if there were nothing to save", async () => {
+    const f = fixture();
+    const capture = (exitCode: number) => createTerminalFinalDiffPreserver(f.env, {
+      runUtilityCommand: async () => ({ exitCode, stdout: "", stderr: "fatal: not a git repository" }),
+    }, W, S);
+    await expect(capture(128)("sandbox-1", 1)).rejects.toThrow("terminal_final_diff_failed:exit_128");
+    // A failed capture records nothing, so expiry takes the diff again.
+    expect(await f.terminal.sandbox()).toMatchObject({ finalDiffResourceId: null, finalDiffCapturedAt: null });
+  });
+
+  it("after too many failed passes, falls back to the changed files and then lets expiry go ahead", async () => {
+    const f = fixture();
+    const commands: string[] = [];
+    const lastResort = createTerminalFinalDiffPreserver(f.env, {
+      runUtilityCommand: async (_sandboxId, command) => {
+        commands.push(command.command);
+        return { exitCode: 124, stdout: "", stderr: "timed out" };
+      },
+    }, W, S, "0", { lastResort: true });
+    // Both the full diff and the changed-file list fail; the delete is let
+    // through rather than kept for good.
+    await expect(lastResort("sandbox-1", 1)).resolves.toBeUndefined();
+    expect(commands).toHaveLength(2);
+    expect(commands[0]).toContain("git diff --binary");
+    expect(commands[1]).not.toContain("git diff --binary");
+    expect(commands[1]).toContain("git diff --stat");
+    expect(await f.terminal.sandbox()).toMatchObject({ finalDiffResourceId: null, finalDiffCapturedAt: null });
+  });
+
+  it.skipIf(process.platform !== "linux")("records a final diff taken with nothing to keep, run in real Git, so expiry need not restore for it", async () => {
+    const gitEnv = {
+      ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const root = mkdtempSync(join(tmpdir(), "rally-terminal-final-diff-"));
+    try {
+      const git = (cwd: string, ...args: string[]) => {
+        const result = spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnv });
+        if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+      };
+      const workspaces = {
+        noRepository: join(root, "plain"),
+        noCommit: join(root, "unborn"),
+        clean: join(root, "clean"),
+      };
+      for (const dir of Object.values(workspaces)) mkdirSync(dir);
+      writeFileSync(join(workspaces.noRepository, "notes.txt"), "notes\n");
+      git(workspaces.noCommit, "init", "-q", "-b", "main");
+      writeFileSync(join(workspaces.noCommit, "draft.txt"), "draft\n");
+      git(workspaces.clean, "init", "-q", "-b", "main");
+      writeFileSync(join(workspaces.clean, "one.txt"), "one\n");
+      git(workspaces.clean, "add", "one.txt");
+      git(workspaces.clean, "commit", "-q", "-m", "one");
+
+      for (const cwd of Object.values(workspaces)) {
+        const f = fixture();
+        const capture = createTerminalFinalDiffPreserver(f.env, {
+          runUtilityCommand: async (_sandboxId, command) => {
+            const result = spawnSync("bash", ["-c", command.command], { cwd, encoding: "utf8", env: gitEnv });
+            return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+          },
+        }, W, S);
+        await expect(capture("sandbox-1", 1)).resolves.toBeUndefined();
+        expect(await f.terminal.sandbox()).toMatchObject({ finalDiffResourceId: null, finalDiffCapturedAt: expect.any(Number) });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(process.platform !== "linux")("links a child conversation's final diff to that conversation, which records it", async () => {
+    const gitEnv = {
+      ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1",
+      GIT_AUTHOR_NAME: "Test", GIT_AUTHOR_EMAIL: "test@example.com",
+      GIT_COMMITTER_NAME: "Test", GIT_COMMITTER_EMAIL: "test@example.com",
+    };
+    const root = mkdtempSync(join(tmpdir(), "rally-terminal-child-diff-"));
+    try {
+      const git = (...args: string[]) => {
+        const result = spawnSync("git", args, { cwd: root, encoding: "utf8", env: gitEnv });
+        if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+      };
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(root, "one.txt"), "one\n");
+      git("add", "one.txt");
+      git("commit", "-q", "-m", "one");
+      writeFileSync(join(root, "one.txt"), "one, edited\n");
+
+      const f = fixture();
+      const thread = "00000000-0000-4000-8000-000000000078";
+      const threadStore = testWorkstreamObjectStore();
+      databases.push(threadStore);
+      seedWorkstreamObjectRoot(threadStore, { workspaceId: W, workstreamId: S });
+      threadStore.exec(`INSERT INTO terminal_workspace
+        (id, provider, lifecycle_state, sandbox_id, generation, authority_fingerprint,
+         applied_network_revision, version, created_at, updated_at, expire_due_at)
+        VALUES (1, 'daytona', 'running', 'sandbox-2', 1, 'authority', 1, 1, 0, 0, 9999999999999)`);
+      f.objectStores.set(`${S}:${thread}`, threadStore);
+
+      // The diff's resource row is the Organization's; the link is the conversation's.
+      const workspace = workspaceObjectSqliteDatabase(W);
+      databases.push(workspace);
+      const attached: { object: string; resourceId: string }[] = [];
+      const agents = f.env.SUBSTREAM_AGENTS;
+      const named = new Map<DurableObjectId, string>();
+      const database = sqliteD1(workspace);
+      const payloads = createCloudflareTestBinding<R2Bucket>({ put: vi.fn(async () => undefined) });
+      const substreamAgents = createCloudflareTestBinding<DurableObjectNamespace>({
+        idFromName: (name: string) => { const id = agents.idFromName(name); named.set(id, name); return id; },
+        get: (id: DurableObjectId) => new Proxy(agents.get(id), {
+          get(target, property, receiver) {
+            if (property !== "attachRuntimeResource") return Reflect.get(target, property, receiver) as unknown;
+            return async (input: { resourceId: string }) => {
+              attached.push({ object: named.get(id) ?? "unnamed", resourceId: input.resourceId });
+              return { status: 200, bodyJson: "{}" };
+            };
+          },
+        }),
+      });
+      const env = new Proxy(f.env, {
+        get(target, property, receiver) {
+          if (property === "DB") return database;
+          if (property === "PAYLOADS") return payloads;
+          if (property === "SUBSTREAM_AGENTS") return substreamAgents;
+          return Reflect.get(target, property, receiver) as unknown;
+        },
+      });
+      await createTerminalFinalDiffPreserver(env, {
+        runUtilityCommand: async (_sandboxId, command) => {
+          const result = spawnSync("bash", ["-c", command.command], { cwd: root, encoding: "utf8", env: gitEnv });
+          return { exitCode: result.status ?? 1, stdout: result.stdout, stderr: result.stderr };
+        },
+      }, W, S, thread)("sandbox-2", 1);
+
+      const recorded = await testTerminalPortFactory(threadStore)(W, S, thread).sandbox();
+      expect(recorded).toMatchObject({ finalDiffResourceId: expect.any(String), finalDiffCapturedAt: expect.any(Number) });
+      // The double serves every conversation from one stub, so what proves the
+      // link's destination is the object name the attach was addressed to.
+      expect(attached).toEqual([{
+        object: conversationObjectName("global", asWorkspaceId(W), asWorkstreamId(S), asSubstreamId(thread)),
+        resourceId: recorded!.finalDiffResourceId,
+      }]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps the last observation on provider failure and can observe deletion without a webhook", async () => {

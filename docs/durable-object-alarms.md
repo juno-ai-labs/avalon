@@ -47,10 +47,10 @@ selection and the event cutoffs that unchanged rows preserve.
 | --- | --- |
 | `apps/api/src/durable-objects/scheduled-alarm-report.ts` | How a gated entry is reported, whichever object holds it: the attempt that warns, the one that logs an error, the one that notifies an operator, and what of a thrown error may leave. |
 | `apps/api/src/durable-objects/scheduled-alarms.ts` | The whole capability: the `_internal_durable_alarms` schema statements, `ScheduledAlarmStore`, and the `ScheduledDurableObject` base every scheduling object extends. |
-| `apps/api/src/durable-objects/workspace-do.ts` | Adopts it for a workspace: due schedules, resource watches, maintenance passes, Terminal deadlines, the opportunity/ranking product pass, and the three Space phases. Owns `refreshSchedule`. |
+| `apps/api/src/durable-objects/workspace-do.ts` | Adopts it for a workspace: due schedules, resource watches, maintenance passes, the opportunity/ranking product pass, and the three Space phases. Owns `refreshSchedule`. Terminal deadlines are not here: each conversation arms its own. |
 | `apps/api/src/durable-objects/workspace-alarm-instrumentation.ts` | Content-free WorkspaceDO alarm phase spans and structured rows: fixed phase/kind enums, elapsed times, and the slowest-phase summary. |
-| `apps/api/src/services/workspace-schedule-execution.ts` | What a workspace target actually *does* when it fires — connector polls, digests, watch polls, maintenance, Terminal lifecycle — as plain functions over a context. Automations are no longer among them; each has its own alarm. |
-| `apps/api/src/durable-objects/agent-loop-do.ts` | Adopts it for a conversation's agent: `agent_timer` entries index `workstream_wakeups`; one `terminal_observation` entry indexes its Terminal sandbox's `next_observe_at`; the retired `merge_suggestion` kind is named only so a leftover entry can be recognised. Execution, external settlement, projection, realtime, and keep-alive deadlines remain derived from their owning rows or lease. |
+| `apps/api/src/services/workspace-schedule-execution.ts` | What a workspace target actually *does* when it fires — connector polls, digests, watch polls, maintenance — as plain functions over a context. Automations and Terminal sandboxes are no longer among them; each has its own alarm. |
+| `apps/api/src/durable-objects/agent-loop-do.ts` | Adopts it for a conversation's agent: `agent_timer` entries index `workstream_wakeups`; one `terminal_observation` entry indexes its Terminal sandbox's `next_observe_at`, and one `terminal_lifecycle` entry its next warm stop, archive or expiry (`terminalLifecycleDueAt`), run by `services/terminal/lifecycle-alarm.ts`; the retired `merge_suggestion` kind is named only so a leftover entry can be recognised. Execution, external settlement, projection, realtime, and keep-alive deadlines remain derived from their owning rows or lease. |
 | `apps/api/src/durable-objects/hosted-sidekick.ts` | A hosted Sidekick's entries in `WorkspaceDO`'s store, each keyed `<sidekickId>:<key>`: `automation_schedule`, `automation_run`, `sidekick_review` (one per Sidekick, armed by run finishes; [`automation-lifecycle.md`](automation-lifecycle.md#scheduled-self-review)), `sidekick_run_row` (`<sidekickId>:<runId>`, armed by migration 136's triggers on `sidekick_runs`, handled by `projectRunRow`), `sidekick_memory_tables`, the delegation kinds, and `sidekick_delegation_sources`, which reconciles source registrations despite its stored name. |
 
 Canvas archive uses stored entries too: `canvas_archive_conversation`, keyed by
@@ -79,9 +79,10 @@ takes the earliest of both:
   regional-effect delivery and semantic-realtime publication outboxes
   independently, plus separate candidates
   for executable loop work and the oldest externally unsettled terminal run.
-  Its Terminal sandbox's next provider observation is a stored
-  `terminal_observation` entry instead, so a failing check backs off behind
-  its own gate ([`terminal-workspaces.md`](terminal-workspaces.md) owns it).
+  Its Terminal sandbox's next provider observation and next lifecycle step
+  are stored `terminal_observation` and `terminal_lifecycle` entries instead,
+  so a failing check or pass backs off behind its own gate without holding the
+  other back ([`terminal-workspaces.md`](terminal-workspaces.md) owns both).
   Every independent lane is returned so an overdue one cannot
   hide a real future deadline during the pre-work recovery arm.
 
@@ -240,8 +241,9 @@ cancelled schedule push it back out, without every writer knowing about
 `_internal_durable_alarms`.
 
 Two objects do this: `WorkspaceDO.refreshSchedule` (from
-`workspaceScheduleTargets`) and `SubstreamAgent.syncAgentTimerAlarms` (from its
-own pending wake-ups).
+`workspaceScheduleTargets`) and `AgentLoopDO`, whose `syncAgentTimerAlarms`
+reconciles its pending wake-ups and `syncTerminalAlarms` its two Terminal
+entries from the sandbox row.
 
 ### The workspace's schedule
 
@@ -249,21 +251,26 @@ own pending wake-ups).
 move a due time — including automatically from `executeRuntimeSql` when a
 statement touches one of the alarm-source tables. Automatic refreshes reconcile
 only the affected kinds, preserving unrelated entries; explicit repair and the
-post-drain refresh reconcile all four kinds:
+post-drain refresh reconcile all three kinds:
 
 | Kind | Key | Source |
 | --- | --- | --- |
 | `schedule` | schedule id | `schedules`, enabled with a `next_run_at` |
 | `watch` | watch id | `resource_watches`, enabled with a `next_poll_at` |
 | `maintenance` | task name | the oldest row of whichever tables that task still owes work on |
-| `terminal` | conversation id | `channels.next_terminal_action_at` |
 
 Runtime writes map `schedules` to `schedule`, `resource_watches` to `watch`,
 and `resources` to both `maintenance` and `watch` (deletion cascades).
 Resource versions and cleanup, note, and Slack outboxes map to
-`maintenance`. Digest RPCs select `schedule`; directory effects repair
-`terminal` on first application and replay. The source map next to schedule
+`maintenance`. Digest RPCs select `schedule`. The source map next to schedule
 derivation is the registry for compatibility-port writes.
+
+A `terminal` kind keyed by work stream used to sit here, fed from the
+directory's Terminal deadline. Migration 156 deleted it with any leftover
+entries: each conversation now arms its own `terminal_lifecycle` entry, and
+the same migration queues a one-shot `terminal_lifecycle_handoff` entry that
+asks each conversation the Organization's projections say holds a sandbox to
+arm it (`AgentLoopDO.armTerminalAlarms`).
 
 A fifth kind, `product`, is scheduled directly rather than reconciled: the
 opportunity and ranking pass wants its instant computed differently depending on
@@ -312,8 +319,9 @@ other entries.
 - Compatibility-port writers declare every affected kind in
   `WORKSPACE_ALARM_SOURCE_KINDS`, including foreign-key cascades. There is no
   default kind. Typed writers explicitly select their own kinds.
-- An exact directory replay repairs Terminal arming after a post-commit failure,
-  even when applying the directory row reports no change.
+- A conversation's Terminal entries commit in the same transaction as the
+  Terminal row they are derived from; nothing outside that object schedules
+  work on its sandbox.
 
 - **An object never derives its alarm outside this base.** A second derivation
   of "the earliest thing" will disagree with the base's, and the disagreement
@@ -461,10 +469,9 @@ time moved, go reconcile" entry points.
   count only work its pass will take.
 - **A handler legitimately cannot act yet.** It answers `{ waitMs }` and the
   entry is held that long with no attempt counted; the first reconcile after
-  its source moves clears the hold. A Terminal deadline does this while a live
-  run holds the sandbox or another pass's lifecycle claim is still live (one
-  minute), and after a transition whose directory effect is still on the Queue
-  (thirty seconds).
+  its source moves clears the hold. A conversation's Terminal lifecycle entry
+  does this while a live run holds the sandbox or another pass's lifecycle
+  claim is still live (one minute).
 - **A workspace target fails.** In addition to the gate, `schedule` and `watch`
   failures write a `schedule.failed` / `resource_watch.failed` audit event. That
   write is fire-and-forget: the gate is already durable, and losing the audit

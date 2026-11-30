@@ -36,9 +36,9 @@ import { durableObjectStubForWorkspace } from "../../lib/durable-object-namespac
  */
 export interface TerminalRunScope {
   /**
-   * What the conversation's parent is. A work stream's sandboxes are retired
-   * by the workspace's lifecycle sweep; an automation's are not reached by it,
-   * so the coordinator hands their retention to the provider at creation.
+   * What the conversation's parent is. Every sandbox is retired by the
+   * lifecycle entry of the conversation that holds its row; an automation's
+   * is also handed to the provider's auto-delete at creation, as a backstop.
    */
   parentKind: ConversationParentKind;
   /** Whether this run is a delegated worker, which cannot reset its owner's files. */

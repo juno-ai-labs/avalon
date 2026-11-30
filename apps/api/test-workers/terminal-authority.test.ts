@@ -28,7 +28,7 @@ import { asSubstreamId } from "@rally/contracts";
 import { createDaytonaTerminalProvider } from "../src/services/terminal/daytona-provider";
 import type { TerminalProviderRequestMeasurement } from "../src/services/terminal/tracing";
 
-import { conversationObjectName } from "../src/durable-objects/names";
+import { conversationObjectName, workspaceDOName } from "../src/durable-objects/names";
 import type { AgentLoopDO } from "../src/durable-objects/agent-loop-do";
 import type { TerminalOperation } from "../src/durable-objects/workstream-terminal-protocol";
 import type { WorkstreamTerminalStorage } from "../src/durable-objects/workstream-terminal-storage";
@@ -37,7 +37,6 @@ import {
   createTerminalPortFactory,
   type TerminalPortFactory,
 } from "../src/services/terminal/object-port";
-import { runWorkspaceScheduleTarget } from "../src/services/workspace-schedule-execution";
 import type { Env } from "../src/env";
 import {
   WORKSPACE_ID,
@@ -1370,7 +1369,7 @@ describe("Terminal authority on real workerd", () => {
         expireDueAt: 4_000_000,
         now: 1_000,
       });
-      await terminal(stub, "setFinalDiffResourceId", "pre-acceptance-retirement-diff", 1_001);
+      await terminal(stub, "recordFinalDiffCapture", "pre-acceptance-retirement-diff", 1_001);
       await terminal(stub, "insertTask", {
         taskId: TASK_A,
         runId: RUN_A,
@@ -1480,7 +1479,7 @@ describe("Terminal authority on real workerd", () => {
         expireDueAt: 4_000_000,
         now: 1_000,
       });
-      await terminal(stub, "setFinalDiffResourceId", "lifecycle-retirement-diff", 1_001);
+      await terminal(stub, "recordFinalDiffCapture", "lifecycle-retirement-diff", 1_001);
       await terminal(stub, "insertTask", {
         taskId: TASK_A,
         runId: RUN_A,
@@ -2678,7 +2677,6 @@ describe("provider observations", () => {
   });
   it("keeps the observation deadline out of the directory, and a check publishes nothing", async () => {
     const stub = await setup();
-    const expireDueAt = ((await terminal(stub, "sandbox")).value as { expireDueAt: number }).expireDueAt;
     // Reserving and settling a read are the whole of a check. Neither moves
     // anything the directory carries, so neither may enqueue a directory
     // effect: each used to, and together they were 99% of directory updates.
@@ -2687,7 +2685,6 @@ describe("provider observations", () => {
     });
     await clearOutbox();
     const begun = await terminalCommonEffects(stub, "beginProviderObservation", identity);
-    const observation = (await terminal(stub, "providerObservation")).value as { nextObserveAt: number };
     const requestId = await runInDurableObject(stub, (_instance, state) => state.storage.sql
       .exec<{ request_id: string }>("SELECT request_id FROM terminal_provider_observation WHERE id = 1")
       .toArray()[0]!.request_id);
@@ -2696,58 +2693,6 @@ describe("provider observations", () => {
     });
     expect((await terminal(stub, "providerObservation")).value).toMatchObject({ state: "archived" });
     expect([...begun, ...settled]).toEqual([]);
-    // What the directory does carry is the lifecycle deadline, here the
-    // thirty-day expiry, never the observation instant ten minutes out.
-    await clearOutbox();
-    // Forget the last published projection so the republish is not skipped
-    // as unchanged; what it projects is what is under test.
-    await runInDurableObject(stub, (_instance, state) => {
-      state.storage.sql.exec(`UPDATE projection_keys SET last_payload_hash = 'forgotten'`);
-    });
-    const republished = await terminalCommonEffects(stub, "republishDeadline");
-    expect(republished).toEqual([new Date(expireDueAt).toISOString()]);
-    expect(observation.nextObserveAt).toBeLessThan(expireDueAt);
-  });
-
-  it("republishes a stale directory deadline when the sweep finds nothing due behind it", async () => {
-    const stub = await setup();
-    const unused = async (): Promise<never> => { throw new Error("unrelated scheduler operation"); };
-    // One invocation, so nothing but the sweep can publish in between. The
-    // sweep reaches this object through its resident endpoint, the same one
-    // that commits the directory projection with the row for a routed call.
-    const { outcome, published, republished } = await runInDurableObject(stub, async (instance, state) => {
-      const projections = () => state.storage.sql
-        .exec<{ projection_key: string; last_payload_hash: string }>(
-          `SELECT projection_key, last_payload_hash FROM projection_keys ORDER BY projection_key`,
-        ).toArray();
-      const published = projections();
-      // What an older version left behind: it projected the observation
-      // deadline, so the last payload it published is not the one this
-      // version would, and the directory holds a deadline a minute out.
-      state.storage.sql.exec(`UPDATE projection_keys SET last_payload_hash = 'observation-deadline'`);
-      const workspaceEnv = residentExecutionEnvironment(instance);
-      const outcome = await runWorkspaceScheduleTarget({
-        // A configured region, so the sweep runs; nothing here reaches Daytona.
-        env: {
-          ...workspaceEnv, DAYTONA_API_KEY: "test-key", DAYTONA_API_URL: "https://app.daytona.io/api",
-          DAYTONA_TARGET: "us", DAYTONA_TERMINAL_SNAPSHOT: "snapshot", TERMINAL_REGION_CAPABILITY: "supported",
-        },
-        workspaceEnv,
-        workspaceId: WORKSPACE_ID,
-        directory: { workstreamScheduleTargets: unused },
-        notificationIntents: {
-          notificationIntentMaintenanceTarget: unused, reapSettledWorkstreamNotificationIntents: unused,
-        },
-        dueTerminalSubstreams: async () => ["0"],
-      }, { kind: "terminal", id: WORKSTREAM_ID, dueAt: new Date(0).toISOString() }, new Date());
-      return { outcome, published, republished: projections() };
-    });
-    // Nothing was due on the row, so the pass reports no transition, and the
-    // directory is handed back exactly what attaching the sandbox published:
-    // its lifecycle deadline, with no observation instant in it.
-    expect(outcome).toBeUndefined();
-    expect(published.length).toBeGreaterThan(0);
-    expect(republished).toEqual(published);
   });
 
   /** This object's `terminal_observation` entries, and the deadline they should match. */
@@ -2798,6 +2743,18 @@ describe("provider observations", () => {
     expect(entries).toEqual([{ alarm_key: "sandbox", due_at: observation!.next_observe_at }]);
   });
 
+  it("checks a sandbox Daytona already stopped every ten minutes, though Rally has not yet recorded the stop", async () => {
+    const stub = await setup();
+    // Daytona's own auto-stop got there first: Rally's intent still says
+    // running, and the last observation of this same sandbox says stopped.
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`UPDATE terminal_workspace SET lifecycle_state = 'running' WHERE id = 1`);
+      state.storage.sql.exec(`UPDATE terminal_provider_observation SET state = 'stopped', observed_at = 1 WHERE id = 1`);
+    });
+    const { observation } = await observedByAlarm(stub);
+    expect(observation!.next_observe_at - observation!.requested_at).toBe(10 * 60_000);
+  });
+
   it("arms no observation while no sandbox is open", async () => {
     const stub = agent();
     await boot(stub);
@@ -2810,4 +2767,203 @@ describe("provider observations", () => {
     expect(await observationAlarm(stub)).toEqual({ entries: [], observation: null });
   });
 
+});
+
+describe("a conversation's own Terminal lifecycle entry", () => {
+  /** Every deadline a day out, so nothing here comes due while the test runs. */
+  const T = Date.now() + 86_400_000;
+  const DAY = 86_400_000;
+
+  /** This object's Terminal entries, by kind. */
+  const entries = (stub: DurableObjectStub) => runInDurableObject(stub, (_instance, state) => state.storage.sql
+    .exec<{ kind: string; alarm_key: string; due_at: number; attempt: number }>(
+      `SELECT kind, alarm_key, due_at, attempt FROM _internal_durable_alarms
+        WHERE kind IN ('terminal_lifecycle', 'terminal_observation') ORDER BY kind`,
+    ).toArray());
+  const lifecycleEntries = async (stub: DurableObjectStub) =>
+    (await entries(stub)).filter((entry) => entry.kind === "terminal_lifecycle")
+      .map(({ alarm_key, due_at }) => ({ alarm_key, due_at }));
+
+  async function running(): Promise<DurableObjectStub> {
+    const stub = agent();
+    await boot(stub);
+    await runInDurableObject(stub, (_instance, state) => {
+      seedWorkstreamRoot(state);
+      seedRunRow(state, RUN_A, "running");
+      // Observed, and not due again for a day: a sandbox never observed is due
+      // a check at once, and that alarm pass would re-arm the lifecycle entry
+      // from the row behind a test's back.
+      state.storage.sql.exec(`INSERT INTO terminal_provider_observation
+          (id, sandbox_id, generation, request_id, requested_at, next_observe_at)
+        VALUES (1, 'daytona-lifecycle', 1, 'seeded', ?, ?)`, T, T + DAY);
+    });
+    await reserve(stub, RUN_A, {
+      now: T, operationLeaseExpiresAt: T + 60_000, idleExpiresAt: T + 600_000,
+      archiveDueAt: T + 3_600_000, expireDueAt: T + 30 * DAY,
+    });
+    await terminal(stub, "attachProviderSandbox", {
+      generation: 1, sandboxId: "daytona-lifecycle", lifecycleState: "running",
+      idleExpiresAt: T + 600_000, archiveDueAt: T + 3_600_000, expireDueAt: T + 30 * DAY, now: T,
+    });
+    return stub;
+  }
+
+  it("arms at the sandbox's next deadline, and a tool call moves it past the warm window", async () => {
+    const stub = await running();
+    // Attached at T with the idle deadline ten minutes out: the warm window
+    // after the attach (five minutes) has passed by then.
+    expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
+    // A tool call's lease claim stamps only `last_command_at`; the entry moves
+    // to five minutes after it, so a busy sandbox is not woken to be held.
+    const claimed = await terminal(stub, "claimOperation", {
+      runId: RUN_A, generation: 1, leaseExpiresAt: T + 900_000, now: T + 500_000,
+    });
+    expect(claimed.value).not.toBeNull();
+    expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 800_000 }]);
+  });
+
+  it("keeps the lifecycle of an archived conversation while it stops observing it", async () => {
+    const stub = await running();
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`UPDATE workstream SET archived_at = ? WHERE id = 1`, T);
+    });
+    // Any Terminal call re-derives both entries from the rows.
+    await terminal(stub, "sandbox");
+    expect((await entries(stub)).map(({ kind, due_at }) => ({ kind, due_at })))
+      .toEqual([{ kind: "terminal_lifecycle", due_at: T + 600_000 }]);
+  });
+
+  it("removes the entry when the sandbox expires", async () => {
+    const stub = await running();
+    const before = (await terminal(stub, "sandbox")).value as { version: number };
+    await terminal(stub, "claimLifecycleTransition", {
+      lifecycleState: "expiring", claimId: "claim-expire", claimExpiresAt: T + 31 * DAY,
+      generation: 1, version: before.version, now: T + 1_000,
+    });
+    // A claim keeps the deadline it claimed, and its own expiry as a floor.
+    expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 30 * DAY }]);
+    await terminal(stub, "settleLifecycleTransition", { lifecycleState: "expired", claimId: "claim-expire", now: T + 2_000 });
+    expect(await lifecycleEntries(stub)).toEqual([]);
+  });
+
+  it("runs the lifecycle pass when the entry comes due, behind its own retry gate", async () => {
+    const stub = await running();
+    // The pass itself, as the alarm dispatches it. This suite's region has no
+    // Terminal provider, so reaching the pass is what makes it throw this.
+    await expect(runInDurableObject(stub, (instance) => (instance as unknown as {
+      runScheduledAlarm(alarm: { kind: string; key: string; dueAt: number }): Promise<unknown>;
+    }).runScheduledAlarm({ kind: "terminal_lifecycle", key: "sandbox", dueAt: T + 600_000 })))
+      .rejects.toThrow("terminal_provider_unavailable");
+    // Made due, the object's own alarm runs it, and the failure is held on
+    // the lifecycle entry alone.
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`UPDATE terminal_workspace SET idle_expires_at = 0, last_command_at = 0 WHERE id = 1`);
+    });
+    await terminal(stub, "sandbox");
+    await expect.poll(async () => (await entries(stub)).find((entry) => entry.kind === "terminal_lifecycle")?.attempt ?? 0)
+      .toBeGreaterThan(0);
+    expect((await entries(stub)).find((entry) => entry.kind === "terminal_observation")?.attempt).toBe(0);
+  });
+
+  it("arms the entry on the Organization's handoff for a sandbox opened without one", async () => {
+    const stub = await running();
+    // What a conversation that opened its sandbox before it armed its own
+    // lifecycle entry looks like.
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`DELETE FROM _internal_durable_alarms WHERE kind = 'terminal_lifecycle'`);
+    });
+    expect(await lifecycleEntries(stub)).toEqual([]);
+    // The stub is untyped here; this file drives one class and it defines this.
+    await runInDurableObject(stub, (instance) => (instance as AgentLoopDO).armTerminalAlarms({
+      workspaceId: WORKSPACE_ID, parentId: WORKSTREAM_ID,
+    }));
+    expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
+  });
+
+  it("moves the owner's entry when a background agent in another conversation uses the shared sandbox", async () => {
+    // The owner: the conversation that started the agent, and the one object
+    // that holds the shared sandbox's row. Its id is fixed by the work stream,
+    // so clear what an earlier test in this file left in it.
+    const owner = mainAgent();
+    await boot(owner);
+    await runInDurableObject(owner, (_instance, state) => {
+      seedWorkstreamRoot(state);
+      state.storage.sql.exec(`DELETE FROM terminal_tasks`);
+      state.storage.sql.exec(`DELETE FROM terminal_workspace`);
+      state.storage.sql.exec(`DELETE FROM runs WHERE run_id = ?`, RUN_A);
+      seedRunRow(state, RUN_A, "running");
+    });
+    // The owner's run held the lease once; it lapsed at T + 60s.
+    await reserve(owner, RUN_A, {
+      now: T, operationLeaseExpiresAt: T + 60_000, idleExpiresAt: T + 600_000,
+      archiveDueAt: T + 3_600_000, expireDueAt: T + 30 * DAY,
+    });
+    await terminal(owner, "attachProviderSandbox", {
+      generation: 1, sandboxId: "daytona-shared", lifecycleState: "running",
+      idleExpiresAt: T + 600_000, archiveDueAt: T + 3_600_000, expireDueAt: T + 30 * DAY, now: T,
+    });
+    expect(await lifecycleEntries(owner)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
+
+    // The agent runs in its own conversation's object, with the Terminal
+    // factory a background agent is composed with: bound to its owner.
+    const worker = agent();
+    const workerSubstream = "00000000-0000-7000-8000-0000000000a9";
+    await boot(worker);
+    const claimed = await runInDurableObject(worker, async (instance, state) => {
+      seedWorkstreamRoot(state);
+      state.storage.sql.exec(
+        `INSERT OR REPLACE INTO substream_agent_identity (id, external_substream_id, created_at, updated_at)
+         VALUES (1, ?, 1, 1)`,
+        workerSubstream,
+      );
+      const execution = (instance as unknown as {
+        localRuntimeEnvironment(workspaceId: string, workstreamId: string, substreamId: string): Env;
+      }).localRuntimeEnvironment(WORKSPACE_ID, WORKSTREAM_ID, workerSubstream);
+      // One tool call's lease claim, five minutes before the idle deadline.
+      return createTerminalPortFactory(execution, undefined, "0")(WORKSPACE_ID, WORKSTREAM_ID).claimOperation({
+        runId: RUN_B, runSubstreamId: workerSubstream, generation: 1,
+        leaseExpiresAt: T + 900_000, now: T + 500_000,
+      });
+    });
+    expect(claimed).toMatchObject({ operationRunId: RUN_B, operationRunSubstreamId: workerSubstream });
+
+    // The agent's call kept the shared sandbox warm: the owner's entry moved
+    // to five minutes after it. The agent's own object holds no row, so it
+    // arms nothing for a sandbox it only uses.
+    expect(await lifecycleEntries(owner)).toEqual([{ alarm_key: "sandbox", due_at: T + 800_000 }]);
+    expect(await entries(worker)).toEqual([]);
+  });
+
+  it("is armed by the Organization's one-time handoff for each conversation its projections list", async () => {
+    const stub = await running();
+    const substreamId = `00000000-0000-7000-8000-${String(unique).padStart(12, "0")}`;
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(`DELETE FROM _internal_durable_alarms WHERE kind = 'terminal_lifecycle'`);
+    });
+    // The Organization knows this conversation holds a sandbox from the
+    // deadline its last projection named, and from nothing else.
+    const organization = env.WORKSPACE_DOS.getByName(workspaceDOName("global", WORKSPACE_ID));
+    await runInDurableObject(organization, async (instance, state) => {
+      state.storage.sql.exec(
+        `INSERT INTO sidekick_child_projections (sidekick_id, substream_id, source_version, payload_hash, effect_json, updated_at)
+         VALUES (?, ?, 1, 'hash', ?, 1)`,
+        WORKSTREAM_ID, substreamId,
+        JSON.stringify({ kind: "directory_common", nextTerminalActionAt: new Date(T + 600_000).toISOString() }),
+      );
+      // A second conversation the handoff cannot reach: its id names no
+      // conversation object.
+      state.storage.sql.exec(
+        `INSERT INTO sidekick_child_projections (sidekick_id, substream_id, source_version, payload_hash, effect_json, updated_at)
+         VALUES (?, 'not-a-conversation', 1, 'hash', ?, 1)`,
+        WORKSTREAM_ID,
+        JSON.stringify({ kind: "directory_common", nextTerminalActionAt: new Date(T + 600_000).toISOString() }),
+      );
+      // The reachable conversation is armed, and the pass throws so the
+      // entry's retry reaches the other.
+      await expect((instance as unknown as {
+        handTerminalLifecycleToConversations(workspaceId: string): Promise<void>;
+      }).handTerminalLifecycleToConversations(WORKSPACE_ID)).rejects.toThrow("terminal_lifecycle_handoff_incomplete:1");
+    });
+    expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
+  });
 });

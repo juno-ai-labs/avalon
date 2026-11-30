@@ -74,6 +74,64 @@ export const TERMINAL_PROVIDER_OBSERVATION_INTERVAL_MS = 60_000;
  */
 export const TERMINAL_STOPPED_SANDBOX_OBSERVATION_INTERVAL_MS = 10 * 60_000;
 
+/**
+ * How long a running sandbox may go without a tool call before its
+ * conversation stops it. Each start writes `idle_expires_at` this far out; a
+ * lease claim stamps only `last_command_at`, so the deadline below reads both.
+ */
+export const TERMINAL_WARM_STOP_MS = 5 * 60_000;
+
+/**
+ * When this conversation's sandbox is next due a lifecycle step, or `null`
+ * when it holds none: a warm stop, an archive, an expiry, or a re-check of a
+ * claim a crashed pass left behind.
+ *
+ * The one derivation of that instant. `terminalLifecycleDeadline` is the
+ * stable part, which the directory projection carries so the parent can list
+ * which of its conversations hold a sandbox. `terminalLifecycleDueAt` is what
+ * the conversation's own `terminal_lifecycle` alarm entry is armed at: the same
+ * instant, except that a running sandbox is not due before the warm window
+ * after its last tool call has passed, so a busy sandbox is not woken only to
+ * be held. The projection leaves that refinement out on purpose: every tool
+ * call moves `last_command_at`, and a directory value that moves on every call
+ * is the churn the 2026-09-28 change in docs/terminal-workspaces.md removed.
+ */
+export function terminalLifecycleDeadline(sql: SqlStorage): number | null {
+  return lifecycleDueAt(sql, false);
+}
+
+/** `terminalLifecycleDeadline`, held back until the warm window has passed. */
+export function terminalLifecycleDueAt(sql: SqlStorage): number | null {
+  return lifecycleDueAt(sql, true);
+}
+
+function lifecycleDueAt(sql: SqlStorage, warmWindow: boolean): number | null {
+  const row = first<{
+    lifecycle_state: string;
+    sandbox_id: string | null;
+    idle_expires_at: number | null;
+    archive_due_at: number | null;
+    expire_due_at: number | null;
+    lifecycle_claim_expires_at: number | null;
+    last_command_at: number | null;
+  }>(sql.exec(
+    `SELECT lifecycle_state, sandbox_id, idle_expires_at, archive_due_at, expire_due_at,
+            lifecycle_claim_expires_at, last_command_at
+       FROM terminal_workspace WHERE id = 1`,
+  ));
+  if (!row?.sandbox_id || row.lifecycle_state === "expired") return null;
+  const idle = row.idle_expires_at === null || row.last_command_at === null || !warmWindow
+    ? row.idle_expires_at
+    : Math.max(row.idle_expires_at, row.last_command_at + TERMINAL_WARM_STOP_MS);
+  const candidates = [
+    ["running", "stopping"].includes(row.lifecycle_state) ? idle : null,
+    ["stopped", "archiving"].includes(row.lifecycle_state) ? row.archive_due_at : null,
+    row.expire_due_at,
+    ["stopping", "archiving", "expiring"].includes(row.lifecycle_state) ? row.lifecycle_claim_expires_at : null,
+  ].filter((value): value is number => value !== null && Number.isFinite(value));
+  return candidates.length > 0 ? Math.min(...candidates) : null;
+}
+
 export interface TerminalProviderObservation {
   sandboxId: string;
   generation: number;
@@ -112,6 +170,11 @@ export interface TerminalSandboxRecord {
   archiveDueAt: number | null;
   expireDueAt: number | null;
   finalDiffResourceId: string | null;
+  /**
+   * When this sandbox's final diff was last taken since it last ran, whether
+   * or not there was anything to keep; `null` when it was not taken.
+   */
+  finalDiffCapturedAt: number | null;
   failureCode: string | null;
   /**
    * Whose GitHub credentials this generation's sandbox may hold, as an
@@ -147,6 +210,7 @@ interface SandboxRow extends Record<string, SqlStorageValue> {
   archive_due_at: number | null;
   expire_due_at: number | null;
   final_diff_resource_id: string | null;
+  final_diff_captured_at: number | null;
   failure_code: string | null;
   credential_principal_key: string | null;
   created_at: number;
@@ -158,7 +222,8 @@ const SANDBOX_COLUMNS = `lifecycle_state, stable_name, sandbox_id, generation,
   operation_run_substream_id,
   operation_lease_expires_at, lifecycle_claim_id, lifecycle_claim_expires_at,
   last_command_at, idle_expires_at, archive_due_at, expire_due_at,
-  final_diff_resource_id, failure_code, credential_principal_key, created_at, updated_at`;
+  final_diff_resource_id, final_diff_captured_at, failure_code, credential_principal_key,
+  created_at, updated_at`;
 
 /**
  * Whether the lease holder is still running, as this object can tell.
@@ -210,6 +275,7 @@ function toSandbox(row: SandboxRow): TerminalSandboxRecord {
     archiveDueAt: row.archive_due_at,
     expireDueAt: row.expire_due_at,
     finalDiffResourceId: row.final_diff_resource_id,
+    finalDiffCapturedAt: row.final_diff_captured_at,
     failureCode: row.failure_code,
     credentialPrincipalKey: row.credential_principal_key,
     createdAt: row.created_at,
@@ -423,7 +489,14 @@ export class WorkstreamTerminalStorage {
     if (!row || row.sandboxId !== input.sandboxId || row.generation !== input.generation) return null;
     const requestId = uuidV7();
     const now = Date.now();
-    const interval = row.lifecycleState === "stopped" || row.lifecycleState === "archived"
+    // At rest by either account: Rally's intent, or the last thing Daytona
+    // said about this same sandbox. Daytona's own auto-stop can get there
+    // first, and a sandbox it stopped is not worth checking every minute only
+    // because Rally has not yet recorded the stop.
+    const observed = this.providerObservation();
+    const providerAtRest = observed?.sandboxId === input.sandboxId && observed.generation === input.generation
+      && (observed.state === "stopped" || observed.state === "archived");
+    const interval = row.lifecycleState === "stopped" || row.lifecycleState === "archived" || providerAtRest
       ? TERMINAL_STOPPED_SANDBOX_OBSERVATION_INTERVAL_MS
       : TERMINAL_PROVIDER_OBSERVATION_INTERVAL_MS;
     this.sql.exec(`INSERT INTO terminal_provider_observation
@@ -461,25 +534,6 @@ export class WorkstreamTerminalStorage {
         WHERE w.id = 1 AND w.sandbox_id IS NOT NULL AND w.lifecycle_state <> 'expired'`,
     ));
     return row ? row.next_observe_at ?? 0 : null;
-  }
-
-  /**
-   * Change nothing, so the endpoint's commit republishes this sandbox's
-   * lifecycle deadline to the directory.
-   *
-   * Rollout scaffolding. The lifecycle sweep calls it when a due directory
-   * entry had nothing due behind it, which is what an entry stamped by the
-   * version that projected the one-minute observation deadline looks like;
-   * nothing else would move it. A projection whose hash has not moved is not
-   * re-enqueued, so it costs nothing when the directory is already right.
-   *
-   * Remove it, its protocol entry and the sweep's call once this version has
-   * run in every region for a day: every such entry came due within a minute
-   * of its last check, so each has been swept and corrected by then. Without
-   * it a stale entry is not silent — it keeps reporting as a Terminal stall.
-   */
-  republishDeadline(): null {
-    return null;
   }
 
   /** Late reads cannot overwrite a newer read or a replacement generation. */
@@ -805,7 +859,7 @@ export class WorkstreamTerminalStorage {
                 operation_lease_expires_at = ?, last_command_at = ?,
                 idle_expires_at = ?, archive_due_at = ?, expire_due_at = ?,
                 lifecycle_claim_id = NULL, lifecycle_claim_expires_at = NULL,
-                final_diff_resource_id = NULL, failure_code = NULL,
+                final_diff_resource_id = NULL, final_diff_captured_at = NULL, failure_code = NULL,
                 credential_principal_key = NULL,
                 version = version + 1, updated_at = ?
           WHERE id = 1 AND generation = ? AND sandbox_id = ?
@@ -855,7 +909,7 @@ export class WorkstreamTerminalStorage {
                 lifecycle_state = 'starting', idle_expires_at = NULL,
                 archive_due_at = NULL, expire_due_at = NULL,
                 lifecycle_claim_id = NULL, lifecycle_claim_expires_at = NULL,
-                final_diff_resource_id = NULL, failure_code = NULL,
+                final_diff_resource_id = NULL, final_diff_captured_at = NULL, failure_code = NULL,
                 credential_principal_key = NULL,
                 version = version + 1, updated_at = ?
           WHERE id = 1 AND generation = ? AND sandbox_id = ?
@@ -928,7 +982,7 @@ export class WorkstreamTerminalStorage {
       `UPDATE terminal_workspace
           SET sandbox_id = ?, lifecycle_state = ?, idle_expires_at = ?,
               archive_due_at = ?, expire_due_at = ?, last_command_at = ?,
-              failure_code = NULL, final_diff_resource_id = NULL,
+              failure_code = NULL, final_diff_resource_id = NULL, final_diff_captured_at = NULL,
               version = version + 1, updated_at = ?
         WHERE id = 1 AND generation = ?`,
       input.sandboxId,
@@ -974,7 +1028,7 @@ export class WorkstreamTerminalStorage {
       `UPDATE terminal_workspace
           SET lifecycle_state = 'running', last_command_at = ?, idle_expires_at = ?,
               archive_due_at = ?, expire_due_at = ?, failure_code = NULL,
-              final_diff_resource_id = NULL, version = version + 1, updated_at = ?
+              final_diff_resource_id = NULL, final_diff_captured_at = NULL, version = version + 1, updated_at = ?
         WHERE id = 1 AND generation = ?`,
       input.now,
       input.idleExpiresAt,
@@ -1062,7 +1116,7 @@ export class WorkstreamTerminalStorage {
                 operation_run_substream_id = ?,
                 operation_lease_expires_at = ?, last_command_at = ?,
                 idle_expires_at = ?, archive_due_at = ?, expire_due_at = ?,
-                final_diff_resource_id = NULL, failure_code = NULL,
+                final_diff_resource_id = NULL, final_diff_captured_at = NULL, failure_code = NULL,
                 credential_principal_key = NULL,
                 version = version + 1, updated_at = ?
           WHERE id = 1 AND generation = ?`,
@@ -1241,10 +1295,14 @@ export class WorkstreamTerminalStorage {
     return this.sandbox()?.finalDiffResourceId ?? null;
   }
 
-  setFinalDiffResourceId(resourceId: string, now: number): void {
+  /** Record a taken final diff: its resource, or `null` when there was nothing to keep. */
+  recordFinalDiffCapture(resourceId: string | null, now: number): void {
     this.sql.exec(
-      `UPDATE terminal_workspace SET final_diff_resource_id = ?, updated_at = ? WHERE id = 1`,
+      `UPDATE terminal_workspace
+          SET final_diff_resource_id = COALESCE(?, final_diff_resource_id), final_diff_captured_at = ?, updated_at = ?
+        WHERE id = 1`,
       resourceId,
+      now,
       now,
     );
   }

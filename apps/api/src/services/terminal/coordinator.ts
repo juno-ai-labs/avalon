@@ -13,6 +13,7 @@ import type {
 } from "../../durable-objects/workstream-terminal-protocol";
 import {
   TERMINAL_OPERATION_LEASE_MS,
+  TERMINAL_WARM_STOP_MS,
   TERMINAL_YIELDED_RUN_STATUS_LIST,
   type TerminalRepositoryRecord,
   type TerminalSandboxRecord,
@@ -52,17 +53,9 @@ import {
 } from "./provider-contract";
 import { TerminalToolError } from "./tools";
 
-const WARM_STOP_MINUTES = 5;
+const WARM_STOP_MINUTES = TERMINAL_WARM_STOP_MS / 60_000;
 const ARCHIVE_MINUTES = 60;
 const EXPIRE_DAYS = 30;
-
-/**
- * How long a running sandbox may go without a tool call before the lifecycle
- * sweep stops it. The same window `idle_expires_at` is derived from; exported
- * because the sweep reads activity from `last_command_at` too, now that a
- * lease is held per call and a busy run holds nothing between calls.
- */
-export const TERMINAL_WARM_STOP_MS = WARM_STOP_MINUTES * 60_000;
 
 /**
  * How long Daytona keeps a stopped sandbox that no Rally sweep will reach.

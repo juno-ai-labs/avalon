@@ -60,7 +60,7 @@ const PARTICIPANT_AUTHORITY_TRANSFER_SCHEMA = [
 ] as const;
 
 export const WORKSTREAM_OBJECT_CONTRACT_VERSION = 1;
-export const WORKSTREAM_OBJECT_SCHEMA_VERSION = 89;
+export const WORKSTREAM_OBJECT_SCHEMA_VERSION = 90;
 
 export type WorkstreamObjectSchemaMigration = DurableObjectSqliteMigration;
 
@@ -3892,6 +3892,15 @@ export const WORKSTREAM_OBJECT_SCHEMA_MIGRATIONS: readonly WorkstreamObjectSchem
     // is a row written before this version; a `planned` one counts as left
     // over. Nothing is backfilled.
     statements: [`ALTER TABLE terminal_imported_resources ADD COLUMN import_run_id TEXT`],
+  },
+  {
+    version: 90,
+    description: "record that a Terminal sandbox's final diff was taken, even when it was empty",
+    // An empty capture saves no resource, so `final_diff_resource_id` alone
+    // cannot tell "taken, nothing to keep" from "never taken", and expiry
+    // would restore every clean archive to find out. NULL is a row from
+    // before this version: expiry takes its diff. Nothing is backfilled.
+    statements: [`ALTER TABLE terminal_workspace ADD COLUMN final_diff_captured_at INTEGER`],
   },
 ];
 
