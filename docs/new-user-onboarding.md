@@ -249,8 +249,10 @@ Organization, while a page from someone's inbox is the creator's to share.
 **Consequences:** The Canvas opens with the Organization's Default Editor
 Audience, which is everyone unless an administrator chose otherwise
 ([`canvases.md`](canvases.md)), so a page of one person's mail is visible to
-the Organization by default. Whether this step should start the Canvas at
-`creator` is open. If this step ever has to resume across restarts or be
+the Organization by default. That is deliberate: templates trust the
+platform's sharing defaults rather than telling Rally to keep a page private,
+and an administrator who wants new Canvases private sets the default to
+Creator. If this step ever has to resume across restarts or be
 reported on, it needs a stage, and with it the `CHECK` rebuild. The offered
 list is whatever the Marketplace tags with Gmail, so a new Gmail template
 appears here by construction.

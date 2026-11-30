@@ -40,6 +40,9 @@ frontmatter supplies the card metadata (`name`, `description`, `icon`, `color`,
 message in a Canvas. The dashboard and an empty Canvas both offer them, and the
 public site's `/marketplace/` page lists them. A new starter is added to the
 list in `packages/skills/marketplace-skills/catalog.ts`.
+A starter never says who may see what it builds ("do not share it", "make it
+public"): the Canvas takes the Organization's sharing defaults, and the
+platform's audience tools decide the rest.
 [Canvas Marketplace](desktop-shell.md#section-dashboards)
 
 ## The bar: a medium-sized model, at two moments
