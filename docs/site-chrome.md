@@ -13,6 +13,7 @@ here.
 | `apps/site/src/site-chrome.ts` | `trustPages`, `blogPosts`, the header and footer renderers, the blog sitemap, `/llms.txt`, and the marker table. |
 | `apps/site/src/site-icons.ts` | `externalArrow`, `GITHUB_REPO_URL` and `githubLink`, the GitHub link the older headers, the help layout and the `github-link` and `github-header-link` markers use. |
 | `apps/site/src/home-header.ts` | `renderHomeHeader`, the header of every pencil page: the homepage, the audience pages, `/developer-mode/`, the marketplace and the blog. Its "Who it’s for" menu reads `audiences`. |
+| `apps/site/src/home-header-menu.ts` | Escape closes the header's audience menu. |
 | `apps/site/src/home-header.css` | That header's styles at every width. `home.css` and `reading.css` import it, so each page that uses the header draws it the same way. |
 | `apps/site/src/audiences.ts` | The audiences behind the footer's "Who it’s for" column, the homepage grid and the `audience-others` marker ([`site-audience-pages.md`](site-audience-pages.md)). |
 | `apps/site/build/help/layout.ts` | The help center's header, rendered outside `site-chrome.ts`. |
@@ -37,7 +38,9 @@ The pencil pages (the homepage, the audience pages, `/developer-mode/`, the
 marketplace and the blog) share one header, `<!-- rally:home-header -->`: Who it’s for,
 Developer mode, Marketplace, Pricing, The manual, and Open Rally. Hovering
 "Who it’s for", or tabbing into it, opens a menu of every audience page, read
-from `audiences`; CSS opens it, with no script. The link itself still goes to
+from `audiences`; CSS opens it, and Escape closes it until the pointer or
+focus leaves (`home-header-menu.ts`, loaded on every page from
+`site-entry.ts`). The link itself still goes to
 the homepage grid, which is what a tap does on a phone, where the menu is
 hidden. The earlier product pages, the Trust Center and the help center keep
 their GitHub link; the pencil pages link GitHub from the footer only.
@@ -93,9 +96,10 @@ be one step from every pencil page, and for GitHub to leave that header for
 the footer.
 
 **Considered and rejected:** A script-driven menu with a toggle button. CSS
-`:hover` and `:focus-within` cover a pointer and a keyboard with nothing to
-load, and on a phone the link already leads to the grid that lists the same
-pages. Wrapping the phone nav onto two rows: every pencil page leaves about
+`:hover` and `:focus-within` open it with nothing to load, and on a phone the
+link already leads to the grid that lists the same pages. The one script is
+for Escape: a menu that covers the page has to close without the pointer or
+focus moving (WCAG 1.4.13), which CSS alone cannot do. Wrapping the phone nav onto two rows: every pencil page leaves about
 50px above its first section for one row, so a second row would mean changing
 the top padding of each.
 

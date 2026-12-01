@@ -53,6 +53,11 @@
   visibility: visible; opacity: 1;
 }
 
+/* Escape closes it until the pointer or focus leaves (home-header-menu.ts). */
+.home-nav-group[data-dismissed] .home-nav-menu {
+  visibility: hidden; opacity: 0;
+}
+
 .home-nav-menu li {
   background: var(--paper); border-inline: 1px solid var(--line);
 }
