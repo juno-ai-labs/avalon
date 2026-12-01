@@ -102,3 +102,35 @@ index 3d0c872bbfc0a6e8644661604eea3bef0b932508..d57e5ab8108aa375b82b872624d82d60
    }
  
    override fun needsCustomLayoutForChildren(): Boolean {
+diff --git a/ios/TabView/LegacyTabView.swift b/ios/TabView/LegacyTabView.swift
+index 188ddfdeef97b0505983ed19feb723b93fcd4c40..42fd3f83ea37e450ab9509764088b2a71ffe13fc 100644
+--- a/ios/TabView/LegacyTabView.swift
++++ b/ios/TabView/LegacyTabView.swift
+@@ -50,7 +50,10 @@ struct LegacyTabView: AnyTabView {
+         )
+ 
+         RepresentableView(view: child)
+-          .ignoresSafeArea(.container, edges: .all)
++          // Rally: every region but the keyboard. On iOS 27.1 the Duo's side bar
++          // and home indicator are not in .container, and the tab view inset the
++          // content beside them over a white container; the screens inset themselves.
++          .ignoresSafeArea(SafeAreaRegions.all.subtracting(.keyboard), edges: .all)
+           .tabItem {
+             TabItem(
+               title: tabData.title,
+diff --git a/ios/TabView/NewTabView.swift b/ios/TabView/NewTabView.swift
+index bc9e6eff24d9543d82ef9b50aaef1c695c85f7da..d1e887708ba880bc79ba55fd915086d3c635aeb7 100644
+--- a/ios/TabView/NewTabView.swift
++++ b/ios/TabView/NewTabView.swift
+@@ -44,7 +44,10 @@ struct NewTabView: AnyTabView {
+ 
+             Tab(value: tabData.key, role: tabData.role.flatMap { $0.convert() }) {
+               RepresentableView(view: child.view)
+-                .ignoresSafeArea(.container, edges: .all)
++                // Rally: every region but the keyboard. On iOS 27.1 the Duo's side bar
++                // and home indicator are not in .container, and the tab view inset the
++                // content beside them over a white container; the screens inset themselves.
++                .ignoresSafeArea(SafeAreaRegions.all.subtracting(.keyboard), edges: .all)
+                 .tabAppear(using: context)
+                 .hideTabBar(props.tabBarHidden)
+             } label: {
