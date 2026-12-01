@@ -373,10 +373,13 @@ function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas;
   const headerHeight = useArtifactHeaderHeight();
   const [pageBackground, setPageBackground] = useState<string | null>(null);
   const owner = `pin:${canvas.canvasId}`;
+  // A side bar (iPhone Duo) holds the status bar beside the artifact, over the
+  // app's own background, so it keeps the app's style there.
+  const verticalBarEdge = useVerticalBarEdgeIOS();
   useEffect(() => {
-    if (visible && pageBackground) claimStatusBar(owner, statusBarStyleFor(pageBackground));
+    if (visible && pageBackground && verticalBarEdge === null) claimStatusBar(owner, statusBarStyleFor(pageBackground));
     else releaseStatusBar(owner);
-  }, [visible, pageBackground, owner, claimStatusBar, releaseStatusBar]);
+  }, [visible, pageBackground, owner, claimStatusBar, releaseStatusBar, verticalBarEdge]);
   useEffect(() => () => releaseStatusBar(owner), [owner, releaseStatusBar]);
   const stage = useContext(PinStageContext);
   // A canvas with several artifacts opens its preferred site, as the browser
@@ -749,9 +752,9 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   const statusOwner = `screen:${canvasId}`;
   const frontBackground = frontArtifact ? pageBackgrounds[frontArtifact.canvasId] : undefined;
   useEffect(() => {
-    if (focused && hosted && !(home && chatReturn) && frontBackground) claimStatusBar(statusOwner, statusBarStyleFor(frontBackground));
+    if (focused && hosted && !(home && chatReturn) && frontBackground && verticalBarEdge === null) claimStatusBar(statusOwner, statusBarStyleFor(frontBackground));
     else releaseStatusBar(statusOwner);
-  }, [focused, hosted, home, chatReturn, frontBackground, statusOwner, claimStatusBar, releaseStatusBar]);
+  }, [focused, hosted, home, chatReturn, frontBackground, statusOwner, claimStatusBar, releaseStatusBar, verticalBarEdge]);
   useEffect(() => () => releaseStatusBar(statusOwner), [statusOwner, releaseStatusBar]);
   // Native safe areas follow the system rail (including its side in Split View).
   // Content extends behind the transparent header; the initial inset scrolls away.

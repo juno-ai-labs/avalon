@@ -5,6 +5,7 @@ import { Split } from 'react-native-screens/experimental';
 import { useHinge } from 'expo-hinge';
 import { Sidebar } from './Sidebar';
 import { DOCKED_SIDEBAR_WIDTH, sidebarDocks } from './layout';
+import { useTheme } from './theme';
 import type { MobileCommand, MobileSnapshot } from './protocol';
 
 /** What the focused screen would show in its sidebar, and where its commands go. */
@@ -45,6 +46,7 @@ export function SidebarDock({ children }: { children: ReactNode }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const hinge = useHinge();
+  const { colors } = useTheme();
   // UIKit reports expanding and collapsing; until its first report, guess from the window.
   const [expanded, setExpanded] = useState(() => sidebarDocks(width, insets));
   const [collapsed, setCollapsed] = useState(false);
@@ -64,6 +66,8 @@ export function SidebarDock({ children }: { children: ReactNode }) {
   const column = content?.content;
   return <SidebarDockContext value={dock}>
     <Split.Host
+      // Shows beside the content where the system bars inset it (Duo's side bar, the home indicator).
+      style={{ backgroundColor: colors.background }}
       topColumnForCollapsing="secondary"
       preferredSplitBehavior="tile"
       preferredDisplayMode={collapsed ? 'secondaryOnly' : 'oneBesideSecondary'}
