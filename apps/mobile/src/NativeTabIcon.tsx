@@ -9,8 +9,8 @@ import type { CanvasSummary } from './protocol';
 import { useTheme } from './theme';
 
 const icons: Readonly<Record<string, LucideIcon | undefined>> = APPEARANCE_ICON_COMPONENTS;
-// react-native-bottom-tabs redraws every iOS tab image at 27pt; drawing at that
-// size means its resize copies pixels rather than resampling them.
+// iOS draws tab images at 27pt; drawing at that size means the tab bar copies
+// pixels rather than resampling them.
 const SIZE = Platform.OS === 'ios' ? 27 : 28;
 const GLYPH = 22;
 const INSET = (SIZE - GLYPH) / 2;

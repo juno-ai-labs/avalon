@@ -17,16 +17,3 @@ export function artifactInsetScript(top: number): string {
     document.documentElement.style.setProperty('--rally-overlay-top', ${JSON.stringify(`${top}px`)});
   })(); true;`;
 }
-
-/** The docked sidebar column's preferred width; UIKit's split view may adjust it. */
-export const DOCKED_SIDEBAR_WIDTH = 320;
-
-// UIKit's split view decides when the sidebar docks and reports it. This only
-// guesses for the first frame, before that report: a window docks once the
-// content keeps about an iPhone's portrait width (~400pt) beside the sidebar.
-const DOCKED_LAYOUT_WIDTH = 800;
-
-/** A first guess at whether the split view will show the sidebar beside the content. */
-export function sidebarDocks(width: number, insets: { left: number; right: number }): boolean {
-  return width - insets.left - insets.right >= DOCKED_LAYOUT_WIDTH;
-}
