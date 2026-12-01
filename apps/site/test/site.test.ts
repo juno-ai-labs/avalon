@@ -207,7 +207,7 @@ describe('public Rally site', () => {
       '/trust/subprocessors/', '/trust/cookies/', '/trust/acceptable-use/',
     ]);
     expect(column('Blog')).toEqual(['/blog/', `/blog/${blogPosts[0]?.slug ?? ''}/`]);
-    expect(column('Product')).toEqual(['/canvases/', '/sidekicks/', '/marketplace/', '/developer-mode/', '/#pricing']);
+    expect(column('Product')).toEqual(['/canvases/', '/sidekicks/', '/marketplace/', '/developer-mode/', '/#pricing', 'https://github.com/juno-ai-labs/avalon']);
     expect(column('Who it’s for')).toEqual([
       '/for/wholesalers/', '/for/agencies/', '/for/legal/', '/for/accountants/', '/for/recruiters/', '/for/brokers/', '/for/event-planners/',
     ]);
@@ -259,18 +259,23 @@ describe('public Rally site', () => {
     ]);
   });
 
-  it('gives the pencil pages one header: the homepage sections, the marketplace, the manual and the web app', () => {
+  it('gives the pencil pages one header: the homepage sections, the audience pages, developer mode, the marketplace, the manual and the web app', () => {
     const links = (html: string): string[] => [...html.matchAll(/<a [^>]*href="([^"]+)"([^>]*)>(.*?)<\/a>/gu)]
       .map(([, href, attrs, body]) => `${(body ?? '').replace(/<svg[\s\S]*?<\/svg>|<[^>]+>/gu, '').trim()} ${href}${/aria-current="([^"]+)"/u.exec(attrs ?? '')?.[0] ? ` (${/aria-current="([^"]+)"/u.exec(attrs ?? '')?.[1]})` : ''}`);
     expect(links(renderSiteChrome('<!-- rally:home-header -->'))).toEqual([
-      'rally /', 'Who it’s for /#who', 'Marketplace /marketplace/', 'Pricing /#pricing', 'The manual /help/',
-      'GitHub https://github.com/juno-ai-labs/avalon', 'Open Rally https://app.rallywith.ai',
+      'rally /', 'Who it’s for /#who',
+      'Wholesalers and small sellers /for/wholesalers/', 'Agencies and freelancers /for/agencies/', 'In-house legal teams /for/legal/',
+      'Accountants and bookkeepers /for/accountants/', 'Recruiters and staffing shops /for/recruiters/',
+      'Real estate, mortgage and insurance brokers /for/brokers/', 'Wedding and event planners /for/event-planners/',
+      'Developer mode /developer-mode/', 'Marketplace /marketplace/', 'Pricing /#pricing', 'The manual /help/',
+      'Open Rally https://app.rallywith.ai',
     ]);
     expect(links(renderSiteChrome('<!-- rally:market-header -->'))).toContain('Marketplace /marketplace/ (page)');
   });
 
-  it('links the GitHub repository from every header marker', () => {
-    for (const marker of ['site-nav', 'home-header', 'market-header', 'github-link', 'github-header-link']) {
+  it('links the GitHub repository from the older headers and the footer, and not from the pencil pages’ header', () => {
+    for (const marker of ['home-header', 'market-header']) expect(renderSiteChrome(`<!-- rally:${marker} -->`), marker).not.toContain('github.com');
+    for (const marker of ['site-nav', 'github-link', 'github-header-link', 'site-footer']) {
       const links = [...renderSiteChrome(`<!-- rally:${marker} -->`).matchAll(/<a [^>]*href="https:\/\/github\.com\/[^"]+"[^>]*>/gu)].map(([tag]) => tag);
       expect(links, marker).toHaveLength(1);
       expect(links[0], marker).toContain('href="https://github.com/juno-ai-labs/avalon"');

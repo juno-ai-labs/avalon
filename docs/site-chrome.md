@@ -11,8 +11,8 @@ here.
 | Path | Responsibility |
 | --- | --- |
 | `apps/site/src/site-chrome.ts` | `trustPages`, `blogPosts`, the header and footer renderers, the blog sitemap, `/llms.txt`, and the marker table. |
-| `apps/site/src/site-icons.ts` | `externalArrow` and `githubLink`, the header GitHub link every header renderer and the `github-link` and `github-header-link` markers use. |
-| `apps/site/src/home-header.ts` | `renderHomeHeader`, the header of every pencil page: the homepage, the audience pages, `/developer-mode/`, the marketplace and the blog. |
+| `apps/site/src/site-icons.ts` | `externalArrow`, `GITHUB_REPO_URL` and `githubLink`, the GitHub link the older headers, the help layout and the `github-link` and `github-header-link` markers use. |
+| `apps/site/src/home-header.ts` | `renderHomeHeader`, the header of every pencil page: the homepage, the audience pages, `/developer-mode/`, the marketplace and the blog. Its "Who it’s for" menu reads `audiences`. |
 | `apps/site/src/home-header.css` | That header's styles at every width. `home.css` and `reading.css` import it, so each page that uses the header draws it the same way. |
 | `apps/site/src/audiences.ts` | The audiences behind the footer's "Who it’s for" column, the homepage grid and the `audience-others` marker ([`site-audience-pages.md`](site-audience-pages.md)). |
 | `apps/site/build/help/layout.ts` | The help center's header, rendered outside `site-chrome.ts`. |
@@ -35,11 +35,15 @@ throws, so a typo fails `vite build` and `vite dev`.
 
 The pencil pages (the homepage, the audience pages, `/developer-mode/`, the
 marketplace and the blog) share one header, `<!-- rally:home-header -->`: Who it’s for,
-Marketplace, Pricing, The manual, GitHub, and Open Rally. The earlier product
-pages keep `site-nav`.
+Developer mode, Marketplace, Pricing, The manual, and Open Rally. Hovering
+"Who it’s for", or tabbing into it, opens a menu of every audience page, read
+from `audiences`; CSS opens it, with no script. The link itself still goes to
+the homepage grid, which is what a tap does on a phone, where the menu is
+hidden. The earlier product pages, the Trust Center and the help center keep
+their GitHub link; the pencil pages link GitHub from the footer only.
 
 The footer has six columns: the brand block, Product, Who it’s for, Trust
-Center, Help, and Blog. Who it’s for reads `audiences`. The Trust Center column reads `trustPages`; the Blog column reads
+Center, Help, and Blog. Product ends with the GitHub repository. Who it’s for reads `audiences`. The Trust Center column reads `trustPages`; the Blog column reads
 `blogPosts`.
 
 The footer's legal row links to the security page with "ADA CASA AL1
@@ -75,6 +79,30 @@ build, serve `dist` with `vite preview`, and screenshot the footer at 1440px and
 390px.
 
 ## Changelog
+
+### 2026-12-01: The pencil header gains Developer mode and an audience menu, and drops GitHub
+
+**What changed:** `renderHomeHeader` adds a "Developer mode" link after
+"Who it’s for", which now opens a menu of the seven audience pages on hover
+and focus. Its GitHub link is gone; the footer's Product column links the
+repository instead. At 650px and below the nav drops to 12px and one
+unwrapped row that scrolls sideways if it does not fit.
+
+**Why:** The product owner asked for developer mode and the audience pages to
+be one step from every pencil page, and for GitHub to leave that header for
+the footer.
+
+**Considered and rejected:** A script-driven menu with a toggle button. CSS
+`:hover` and `:focus-within` cover a pointer and a keyboard with nothing to
+load, and on a phone the link already leads to the grid that lists the same
+pages. Wrapping the phone nav onto two rows: every pencil page leaves about
+50px above its first section for one row, so a second row would mean changing
+the top padding of each.
+
+**Consequences:** The header's link order and the audience list are asserted
+in `test/site.test.ts`. A sixth top-level link will not fit a 390px phone at
+12px; it scrolls. The menu sits under `.home-header`'s `z-index: 2`, so a
+page section that needs to paint over the header needs a higher one.
 
 ### 2026-11-23: The blog uses the pencil pages' header
 

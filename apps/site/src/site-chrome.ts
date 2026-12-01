@@ -12,7 +12,7 @@ import { renderHomeHeader } from './home-header';
 import { renderHomeIllustration } from './home-illustrations';
 import { renderHomePricing } from './home-pricing';
 import { marketplaceTemplates, renderMarketHeader, renderMarketplaceCards, renderMarketplaceFilters, templatePagePath } from './marketplace-catalog';
-import { arrow, githubLink, gmailMark } from './site-icons';
+import { arrow, GITHUB_REPO_URL, githubLink, gmailMark } from './site-icons';
 
 /** Every blog post, read from `content/blog/YYYY-MM-DD-<title>.md`, newest first. */
 export const blogPosts: readonly BlogPost[] = loadBlogPosts(new URL('../content/blog/', import.meta.url));
@@ -93,6 +93,7 @@ export function renderSiteFooter({ casaLink = true }: { casaLink?: boolean } = {
     '<a href="/marketplace/">Marketplace</a>',
     '<a href="/developer-mode/">Developer mode</a>',
     '<a href="/#pricing">Pricing</a>',
+    `<a href="${GITHUB_REPO_URL}">GitHub</a>`,
   ];
   const who = audiences.map(({ slug, short }) => `<a href="${audiencePath(slug)}">${escape(short)}</a>`);
   return `<footer class="rally-footer"><div class="footer-grid">`
