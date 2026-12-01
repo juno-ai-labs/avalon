@@ -1,3 +1,4 @@
+import './home-header-menu';
 import { loadPostHog, runsPostHog } from './posthog-loader';
 import { loadApollo, runsApollo } from './apollo-loader';
 import { loadXPixel, runsXPixel } from './x-pixel-loader';

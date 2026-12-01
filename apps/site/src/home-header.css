@@ -7,6 +7,10 @@
 .home-header {
   max-width: 1352px; width: calc(100% - 80px); margin: auto;
   display: flex; align-items: center; gap: 40px; height: 105px;
+  /* Above every pencil page's own layers (the highest is 4, in the audience
+     heroes), so the audience menu paints over them, and so the phone nav that
+     hangs below the header stays above the next section. Skip links sit above it. */
+  position: relative; z-index: 10;
 }
 
 .home-logo {
@@ -35,9 +39,42 @@
   font-size: 12px; margin-left: 3px;
 }
 
-/* The rule above is for the manual link's arrow; the GitHub label matches its neighbours. */
-.home-nav .github-label {
-  font-size: inherit; margin-left: 0;
+/* "Who it’s for" and the audience pages under it. The padding bridges the gap
+   between the link and the list, so the pointer can cross it without closing it. */
+.home-nav-group {
+  position: relative;
+}
+
+.home-nav-menu {
+  position: absolute; top: 100%; left: -18px; width: max-content; margin: 0; padding: 12px 0 0; list-style: none;
+  visibility: hidden; opacity: 0; transition: opacity 0.12s, visibility 0.12s;
+}
+
+.home-nav-group:hover .home-nav-menu,
+.home-nav-group:focus-within .home-nav-menu {
+  visibility: visible; opacity: 1;
+}
+
+/* Escape closes it until the pointer or focus leaves (home-header-menu.ts). */
+.home-nav-group[data-dismissed] .home-nav-menu {
+  visibility: hidden; opacity: 0;
+}
+
+.home-nav-menu li {
+  background: var(--paper); border-inline: 1px solid var(--line);
+}
+
+.home-nav-menu li:first-child {
+  border-top: 1px solid var(--line); border-radius: 6px 6px 0 0; padding-top: 6px;
+}
+
+.home-nav-menu li:last-child {
+  border-bottom: 1px solid var(--line); border-radius: 0 0 6px 6px; padding-bottom: 6px;
+  box-shadow: 0 12px 24px -16px rgb(57 61 49 / 0.35);
+}
+
+.home-nav-menu a {
+  display: block; padding: 6px 18px; white-space: nowrap;
 }
 
 .header-login {
@@ -92,23 +129,27 @@
   }
 
   .home-header {
-    width: calc(100% - 40px); gap: 15px; flex-wrap: wrap; position: relative; height: 77px;
-    /* The nav hangs below the header into the next section's top padding; without
-       this a later, positioned section paints over it and takes every tap. */
-    z-index: 1;
+    width: calc(100% - 40px); gap: 15px; flex-wrap: wrap; height: 77px;
   }
 
+  /* Five links fit one line on a 390px phone at 12px; a narrower phone scrolls the row sideways rather than wrap it onto the page. */
   .home-nav {
     position: absolute; top: 77px; left: 0; right: 0; padding: 15px 0; justify-content: space-between;
-    gap: 12px;
+    gap: 0; font-size: 12px; white-space: nowrap; overflow-x: auto; scrollbar-width: none;
   }
 
-  /* No room for the word beside the four section links: the mark stands alone, and the label stays for screen readers. */
-  .home-nav .github-link {
-    min-width: 24px; min-height: 24px; justify-content: center;
+  /* 24px tap targets (WCAG 2.2), and a focus ring the scrolling row does not clip. */
+  .home-nav > a,
+  .home-nav-group > a {
+    display: inline-flex; align-items: center; min-height: 24px; padding-inline: 2px;
   }
 
-  .home-nav .github-label {
-    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  .home-nav a:focus-visible {
+    outline-offset: -2px;
+  }
+
+  /* No hover on a phone: a tap on "Who it’s for" goes to the homepage grid instead. */
+  .home-nav-menu {
+    display: none;
   }
 }
