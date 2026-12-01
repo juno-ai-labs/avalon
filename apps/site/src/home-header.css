@@ -7,8 +7,10 @@
 .home-header {
   max-width: 1352px; width: calc(100% - 80px); margin: auto;
   display: flex; align-items: center; gap: 40px; height: 105px;
-  /* Above the page's own positioned sections, so the audience menu paints over them. */
-  position: relative; z-index: 2;
+  /* Above every pencil page's own layers (the highest is 4, in the audience
+     heroes), so the audience menu paints over them, and so the phone nav that
+     hangs below the header stays above the next section. Skip links sit above it. */
+  position: relative; z-index: 10;
 }
 
 .home-logo {
@@ -127,15 +129,23 @@
   }
 
   .home-header {
-    width: calc(100% - 40px); gap: 15px; flex-wrap: wrap; position: relative; height: 77px;
-    /* The nav hangs below the header into the next section's top padding; the
-       z-index above keeps a later, positioned section from painting over it. */
+    width: calc(100% - 40px); gap: 15px; flex-wrap: wrap; height: 77px;
   }
 
   /* Five links fit one line on a 390px phone at 12px; a narrower phone scrolls the row sideways rather than wrap it onto the page. */
   .home-nav {
     position: absolute; top: 77px; left: 0; right: 0; padding: 15px 0; justify-content: space-between;
-    gap: 4px; font-size: 12px; white-space: nowrap; overflow-x: auto; scrollbar-width: none;
+    gap: 0; font-size: 12px; white-space: nowrap; overflow-x: auto; scrollbar-width: none;
+  }
+
+  /* 24px tap targets (WCAG 2.2), and a focus ring the scrolling row does not clip. */
+  .home-nav > a,
+  .home-nav-group > a {
+    display: inline-flex; align-items: center; min-height: 24px; padding-inline: 2px;
+  }
+
+  .home-nav a:focus-visible {
+    outline-offset: -2px;
   }
 
   /* No hover on a phone: a tap on "Who it’s for" goes to the homepage grid instead. */

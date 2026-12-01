@@ -105,8 +105,10 @@ the top padding of each.
 
 **Consequences:** The header's link order and the audience list are asserted
 in `test/site.test.ts`. A sixth top-level link will not fit a 390px phone at
-12px; it scrolls. The menu sits under `.home-header`'s `z-index: 2`, so a
-page section that needs to paint over the header needs a higher one.
+12px; it scrolls. `.home-header` sits at `z-index: 10`, above every layer
+on the pencil pages today (the audience heroes go up to 4); a page layer at
+10 or more would paint over the open menu. The homepage skip link moved from
+5 to 60, the blog's value, so it stays above the header when focused.
 
 ### 2026-11-23: The blog uses the pencil pages' header
 

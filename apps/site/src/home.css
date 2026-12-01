@@ -65,7 +65,7 @@ h2 {
 }
 
 .skip-link {
-  position: fixed; top: -100px; left: 20px; z-index: 5; padding: 10px; background: var(--ink);
+  position: fixed; top: -100px; left: 20px; z-index: 60; padding: 10px; background: var(--ink);
   color: var(--paper);
 }
 
