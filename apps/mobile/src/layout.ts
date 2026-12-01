@@ -18,18 +18,15 @@ export function artifactInsetScript(top: number): string {
   })(); true;`;
 }
 
-/** The docked sidebar's width, before the leading safe area it also covers. */
+/** The docked sidebar column's preferred width; UIKit's split view may adjust it. */
 export const DOCKED_SIDEBAR_WIDTH = 320;
 
-// A window docks the sidebar beside its content once the content keeps at
-// least an iPhone's portrait width (~400pt) beside it. That matches where iOS
-// itself turns regular-width: iPhone Duo's open display (~890pt beside its
-// vertical bar), iPad landscape and a Pro Max in landscape dock; a Pro in
-// landscape (~750pt between its notch insets), Duo's portrait inner window and
-// a narrow Split View keep the drawer. Window geometry, not device identity.
+// UIKit's split view decides when the sidebar docks and reports it. This only
+// guesses for the first frame, before that report: a window docks once the
+// content keeps about an iPhone's portrait width (~400pt) beside the sidebar.
 const DOCKED_LAYOUT_WIDTH = 800;
 
-/** Whether the sidebar docks beside the content rather than sliding over it. */
+/** A first guess at whether the split view will show the sidebar beside the content. */
 export function sidebarDocks(width: number, insets: { left: number; right: number }): boolean {
   return width - insets.left - insets.right >= DOCKED_LAYOUT_WIDTH;
 }

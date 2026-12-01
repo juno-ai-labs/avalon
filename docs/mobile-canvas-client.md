@@ -21,7 +21,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/dashboard-visibility.ts` | When the native dashboard covers Home's page. |
 | `apps/mobile/src/directory.ts` | Compares Home snapshots on the fields the shell shows, so Home's own navigation does not re-render every tab, nor do `updatedAt` ticks while no Canvas from another Organization is listed. With one listed, the dashboard sorts both by date, so the dates count. |
 | `apps/mobile/src/artifact-access.ts` | The one data request the native shell makes itself: fresh access to a pinned artifact on the shared session cookie, so renewal never waits for Home. |
-| `apps/mobile/src/SidebarDock.tsx`, `layout.ts` (`sidebarDocks`) | Docks one sidebar column beside every screen in a wide iOS window; the focused screen supplies its content. |
+| `apps/mobile/src/SidebarDock.tsx` | The iOS split view: the sidebar in UIKit's primary column beside the app, and the book posture's even split; the focused screen supplies the sidebar's content. |
 | `apps/mobile/src/EdgePull.tsx`, `edge-swipe.ts` | iOS pull from the leading edge that drags the focused screen's sidebar open. |
 | `apps/mobile/src/FloatingHeader.tsx` | The sidebar and chat buttons drawn over a native artifact in place of the native header, in the artifact's tone. |
 | `apps/mobile/src/ArtifactPicker.tsx` | A pin's native artifact picker, for a canvas with several artifacts. |
@@ -167,7 +167,7 @@ WebView behavior applies to the shared conversation view, legacy conversation sh
 
 The OS places the native tab bar and rail, including Duo’s outer screen, inner orientation changes and either side of Split View. No hinge angle or fixed width threshold chooses native navigation. Native safe-area handling reserves the system rail/bar; content extends behind the transparent header with a measured initial inset that scrolls away. The inset updates when geometry changes without accumulating padding. Header actions are native bar items on iOS, so the system can relocate or overflow them. Android uses its native navigation header with accessible actions. Home has sidebar and create-canvas (+) actions; artifact screens have sidebar/chat actions. Headers have no title or extra Home action. The Muse-inspired sidebar remains shared and custom, including pin/unpin, drag ordering and accessibility move actions. Ordinary swipes scroll; closing the drawer or a changed account, organization or pin list cancels a drag. The drawer slides in over a fading scrim and slides back out; Reduce Motion fades it instead. On iOS, pulling in from the leading edge drags the drawer out under the finger wherever its header button opens it, and taps or scrolls that start at the edge still reach the content. The pan wraps the whole tab shell rather than each screen, because pinned sites draw in the PinStage above every screen. Android leaves that edge to system Back.
 
-A wide iOS window docks the sidebar as a column at the leading edge instead, as a split view keeps its sidebar: iPhone Duo's open display, iPad landscape and a Pro Max in landscape. `sidebarDocks` (`layout.ts`) decides from the width the content would keep beside it, minus side insets, so Duo's portrait inner window, an iPhone Pro in landscape and narrow Split View keep the drawer. `SidebarDock` wraps the root stack, so Settings and the native header sit beside the column rather than under it; the pane has its own `SafeAreaProvider`, so the floating header reads the pane's insets. The focused canvas screen hands the column its snapshot and commands (`useDockedSidebarContent`), and the last focused one keeps it through Settings. While the column shows, the tab bar or Duo rail hides, the header and floating header drop their sidebar button, and the edge pull is off. The column's own button collapses it with one native layout animation (none under Reduce Motion); the rail and the header's sidebar button then come back, as iPadOS's adaptable tab sidebar does. Folding and unfolding change only the column beside the stack, never the tree around it, so screens, WebViews and drafts stay mounted. Android tablets and foldables keep the drawer until checked on a device.
+On iOS the app sits in the secondary column of a native `UISplitViewController`, react-native-screens' experimental `Split`, and the sidebar in its primary column (`SidebarDock.tsx`). UIKit decides when the sidebar fits beside the content: a regular-width window (Duo's open display, iPad) shows both columns, and a compact one (Duo closed, an iPhone) collapses to the app, where each screen keeps its own drawer. The sidebar column wears the system sidebar material and UIKit animates hiding and showing it. In book posture (a Duo partly open, reported as `partiallyOpen` by `expo-hinge`, in a landscape window) the sidebar takes the leading half, so each column sits on its own panel. While the column shows, the tab bar or Duo rail hides, nothing floats over an artifact (the chat and hide-sidebar buttons sit in the column's heading), and the edge pull is off; hiding the column brings the rail and the header's sidebar button back. The focused canvas screen hands the column its snapshot and commands (`useDockedSidebarContent`), and the last focused one keeps it through Settings. The split always has the same two columns, so folding never remounts screens, WebViews or drafts. The pod compiles `Split` only with `RNS_GAMMA_ENABLED=1`, set for iOS in `eas.json`, and `patches/react-native-screens@4.30.1.patch` hides the navigation bar the library puts on each column. Android keeps the drawer until checked on a device.
 
 Android native tab images use cached PNG file URLs because its native image loader does not render PNG data URIs. Native tab images use the same Lucide catalog and Electron bare-mark colors (themed ink for pastel colors, the hue itself for legacy colors), rasterized from SVG for platform tab items with original-color rendering. On iOS the tab image is rasterized at 27pt (22pt glyph), the size react-native-bottom-tabs redraws tab images to, and its source carries the screen `scale`, so neither the image loader nor the tab bar resamples it. Tab glyphs are bare, matching Home; canvas tint tiles remain in the sidebar. Selection uses the platform indicator, and the browser preview follows the same bare-icon treatment. The SVG wrapper positions each complete glyph; Lucide receives `size` rather than `x`/`y` or explicit dimensions, which it would also forward to its child shapes and distort their geometry. Missing icons use PanelsTopLeft. The native theme reads Electron’s base and appearance tokens. iOS supplies Liquid Glass and its accessibility fallbacks; Android supplies native tab behavior and system Back. Predictive Back is disabled through Expo's
 `android.predictiveBackGestureEnabled` setting, following [React Navigation's
@@ -662,28 +662,35 @@ are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
 
-### 2026-12-01 — Dock the sidebar beside content in wide iOS windows
+### 2026-12-01 — The sidebar sits in UIKit's split view on wide iOS windows
 
-**What changed:** iPhone Duo open, iPad landscape and a Pro Max in landscape
-show the sidebar as a docked column at the leading edge. The tab rail hides
-while it shows; collapsing the column brings the rail and header button back.
+**What changed:** On iOS the app and the sidebar are the two columns of a
+native `UISplitViewController` (react-native-screens' `Split`). iPhone Duo
+open and iPad show the sidebar beside the content; Duo closed and iPhones
+collapse to the app and keep the drawer. A Duo in book posture gives each
+column half the window. While the column shows, the tab rail hides and an
+artifact's chat button moves from the floating header into the sidebar.
 
 **Why:** The request was for the app to use the open Duo the way iOS apps with
-a sidebar do. On the open display the drawer covered content that had room to
-sit beside it, and the rail repeated Home and the pins the sidebar already
-lists.
+a sidebar do, with built-in iOS pieces rather than rebuilt ones. The split
+view brings regular-width detection, the sidebar material, show and hide
+animation and fold-aware column widths; the drawer covered content that had
+room beside it, and the rail repeated what the sidebar lists.
 
-**Considered and rejected:** `sidebarAdaptable` on the native tabs, which turns
-the tab bar into a system sidebar but can hold only Home and the four pinned
-tabs, not the canvas list, pin editing or account row. Reading the horizontal
-size class natively, which needs a new native module and development build for
-the same answer the window width gives. Gating on Duo's vertical bar alone,
-which would miss iPad.
+**Considered and rejected:** A docked column drawn in React Native with an
+800pt width rule, the first version of this change: it rebuilt what the
+split view does and guessed at regular width. `sidebarAdaptable` on the native
+tabs, which can hold only Home and the four pinned tabs, not the canvas list,
+pin editing or account row. iOS 27.1's `ArrangementView`, which places two
+views either side of the fold but has no React Native binding.
 
-**Consequences:** One sidebar is drawn per window when docked, so its content
-comes from whichever screen registered last; a screen that draws a sidebar must
-register through `useDockedSidebarContent`. The 800pt docking width is a layout
-choice to revisit after device use, not a limit.
+**Consequences:** `Split` is experimental in react-native-screens: it needs
+`RNS_GAMMA_ENABLED=1` at pod install and a patch that hides its column
+navigation bars, so a react-native-screens upgrade must re-check both. Apple
+advises layout from reserved regions rather than the hinge; the book posture's
+half split reads `expo-hinge` because no React Native API exposes the fold
+region yet. One sidebar is drawn per window, so a screen that draws a sidebar
+must register through `useDockedSidebarContent`.
 
 ### 2026-11-25 — The sidebar offers Gmail, then Drive
 
