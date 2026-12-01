@@ -273,9 +273,9 @@ describe('public Rally site', () => {
     expect(links(renderSiteChrome('<!-- rally:market-header -->'))).toContain('Marketplace /marketplace/ (page)');
   });
 
-  it('links the GitHub repository from the older headers and the footer, and not from the pencil pages’ header', () => {
+  it('links the GitHub repository from the older product pages’ header and the footer, and not from the pencil pages’ header', () => {
     for (const marker of ['home-header', 'market-header']) expect(renderSiteChrome(`<!-- rally:${marker} -->`), marker).not.toContain('github.com');
-    for (const marker of ['site-nav', 'github-link', 'github-header-link', 'site-footer']) {
+    for (const marker of ['site-nav', 'site-footer']) {
       const links = [...renderSiteChrome(`<!-- rally:${marker} -->`).matchAll(/<a [^>]*href="https:\/\/github\.com\/[^"]+"[^>]*>/gu)].map(([tag]) => tag);
       expect(links, marker).toHaveLength(1);
       expect(links[0], marker).toContain('href="https://github.com/juno-ai-labs/avalon"');

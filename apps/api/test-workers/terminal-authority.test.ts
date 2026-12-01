@@ -2867,17 +2867,26 @@ describe("a conversation's own Terminal lifecycle entry", () => {
 
   it("arms the entry on the Organization's handoff for a sandbox opened without one", async () => {
     const stub = await running();
-    // What a conversation that opened its sandbox before it armed its own
-    // lifecycle entry looks like.
-    await runInDurableObject(stub, (_instance, state) => {
+    // One invocation, so only the handoff can arm the entry. The fixture's
+    // writes queue alarm work due at once, and every alarm pass re-arms this
+    // entry from the row (`runDueAlarmWork`); across separate invocations that
+    // pass could land between the delete and the reads and stand in for the
+    // handoff. docs/testing.md, "Writing a workerd test", has the pattern.
+    const lifecycle = (state: DurableObjectState) => state.storage.sql
+      .exec<{ alarm_key: string; due_at: number }>(
+        `SELECT alarm_key, due_at FROM _internal_durable_alarms WHERE kind = 'terminal_lifecycle'`,
+      ).toArray();
+    const [before, after] = await runInDurableObject(stub, async (instance, state) => {
+      // What a conversation that opened its sandbox before it armed its own
+      // lifecycle entry looks like.
       state.storage.sql.exec(`DELETE FROM _internal_durable_alarms WHERE kind = 'terminal_lifecycle'`);
+      const removed = lifecycle(state);
+      // The stub is untyped here; this file drives one class and it defines this.
+      await (instance as AgentLoopDO).armTerminalAlarms({ workspaceId: WORKSPACE_ID, parentId: WORKSTREAM_ID });
+      return [removed, lifecycle(state)];
     });
-    expect(await lifecycleEntries(stub)).toEqual([]);
-    // The stub is untyped here; this file drives one class and it defines this.
-    await runInDurableObject(stub, (instance) => (instance as AgentLoopDO).armTerminalAlarms({
-      workspaceId: WORKSPACE_ID, parentId: WORKSTREAM_ID,
-    }));
-    expect(await lifecycleEntries(stub)).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
+    expect(before).toEqual([]);
+    expect(after).toEqual([{ alarm_key: "sandbox", due_at: T + 600_000 }]);
   });
 
   it("moves the owner's entry when a background agent in another conversation uses the shared sandbox", async () => {

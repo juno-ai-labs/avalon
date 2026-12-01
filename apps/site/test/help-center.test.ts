@@ -158,6 +158,11 @@ describe('help center build', () => {
     expect(outputs.get('help/start/install.md')).toBe(
       '> Rally Help Center. Index of every page: https://rallywith.ai/help/llms.txt\n> This chapter\'s pages: https://rallywith.ai/help/start/llms.txt\n\n# Install\n\n> About install.\n\n## Before you begin\n\n![The window](https://rallywith.ai/help/_assets/window-e90137d39d.png)\n\nBack to [the start](https://rallywith.ai/help/start.md).\n',
     );
+    // The header links support and the site, not the repository.
+    const header = /<header class="top">[\s\S]*?<\/header>/u.exec(String(outputs.get('help/index.html') ?? ''))?.[0] ?? '';
+    expect([...header.matchAll(/<a [^>]*href="([^"]+)"/gu)].map(([, href]) => href)).toEqual([
+      '/', '/help/', 'mailto:help@rallywith.ai?subject=Rally%20support', '/',
+    ]);
     expect(outputs.get('help/llms.txt')).toContain('## Chapter 1: Start\n\nAbout start. Index of this chapter: https://rallywith.ai/help/start/llms.txt\n\n- [Start](https://rallywith.ai/help/start.md): About start.\n- [1.1 Install](https://rallywith.ai/help/start/install.md): About install.');
   });
 
