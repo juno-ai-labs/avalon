@@ -3,7 +3,6 @@ import { GoogleConnectRow } from './GoogleConnectRow';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { MessageCircle, PanelLeft } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { movePin, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from './protocol';
 import { useTheme } from './theme';
@@ -23,12 +22,9 @@ interface Props {
    * a pull lets go open. `ref` receives the pull's begin and end. */
   pull?: { x: Animated.Value; open: () => void };
   ref?: Ref<EdgePullTarget>;
-  /** Drawn as a column beside the content instead of a drawer over it; its
-   * heading button hides the column rather than closing a drawer. `chat`
-   * opens the shown artifact's conversation, a button the column carries so
-   * nothing floats over the artifact. The column fills the width UIKit's
-   * split view gives it. */
-  docked?: { hide: () => void; chat?: () => void };
+  /** Drawn in the split view's sidebar column instead of a drawer over the
+   * content. The column has no buttons of its own: the system bars hold them. */
+  docked?: boolean;
 }
 
 interface DragState { id: string; x: number; y: number; target: SidebarDrop | null }
@@ -216,12 +212,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
     <Ionicons name={name} size={20} color={colors.muted} />
   </Pressable>;
   const panel = <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? styles.docked : [drawerMotion, { width: drawerWidth }], { paddingLeft: 14 + insets.left, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12, backgroundColor: docked ? 'transparent' : colors.sidebar }]}>
-        <View style={styles.heading}><Text style={[styles.brand, { color: colors.text }]}>Rally</Text>{docked
-          ? <View style={styles.actions}>
-            {docked.chat && <Pressable accessibilityRole="button" accessibilityLabel="Open conversation" onPress={docked.chat} style={({ pressed }) => [styles.control, { opacity: pressed ? 0.6 : 1 }]}><MessageCircle size={20} color={colors.muted} /></Pressable>}
-            <Pressable accessibilityRole="button" accessibilityLabel="Hide sidebar" onPress={docked.hide} style={({ pressed }) => [styles.control, { opacity: pressed ? 0.6 : 1 }]}><PanelLeft size={20} color={colors.muted} /></Pressable>
-          </View>
-          : iconButton('menu-outline', 'Close sidebar', close)}</View>
+        <View style={styles.heading}><Text style={[styles.brand, { color: colors.text }]}>Rally</Text>{!docked && iconButton('menu-outline', 'Close sidebar', close)}</View>
         <View ref={viewport} style={{ flex: 1 }} onLayout={() => measureViewport()}>
         <ScrollView ref={scroll} scrollEnabled={!dragging} onScroll={({ nativeEvent }) => { scrollY.current = nativeEvent.contentOffset.y; }} scrollEventThrottle={16}
           onContentSizeChange={(_, height) => { contentHeight.current = height; }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
@@ -294,7 +285,6 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
 }
 const styles = StyleSheet.create({
   overlay: { flex: 1 }, drawer: { height: '100%', borderTopRightRadius: 24, borderBottomRightRadius: 24, paddingHorizontal: 14 },
-  actions: { flexDirection: 'row' },
   // The split view draws the column's edge and sidebar material; the column only fills it.
   docked: { flex: 1, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12, marginBottom: 12 },

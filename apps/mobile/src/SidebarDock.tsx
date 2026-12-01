@@ -12,8 +12,6 @@ export interface SidebarContent {
   snapshot: MobileSnapshot;
   send: (command: MobileCommand) => void;
   openSettings: () => void;
-  /** Opens the shown artifact's conversation; the column carries it in place of the floating button. */
-  chat?: () => void;
 }
 
 interface Dock {
@@ -79,7 +77,7 @@ export function SidebarDock({ children }: { children: ReactNode }) {
       // A system gesture can hide or show the sidebar too; follow it.
       onDisplayModeWillChange={({ nativeEvent }) => setCollapsed(nativeEvent.nextDisplayMode === 'secondaryOnly')}>
       <Split.Column>
-        <SafeAreaProvider>{column && <Sidebar docked={{ hide: actions.toggle, chat: column.chat }} visible snapshot={column.snapshot} send={column.send} openSettings={column.openSettings} close={() => undefined} />}</SafeAreaProvider>
+        <SafeAreaProvider>{column && <Sidebar docked visible snapshot={column.snapshot} send={column.send} openSettings={column.openSettings} close={() => undefined} />}</SafeAreaProvider>
       </Split.Column>
       <Split.Column>
         {/* Screens in the content column read its own insets: the sidebar column covers the leading one. */}

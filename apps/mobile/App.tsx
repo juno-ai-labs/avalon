@@ -321,7 +321,7 @@ function CanvasTabs() {
   return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked} style={styles.fill}>
     {Object.values(prepared.canvases).map((canvas) => <PrepareArtifactSession key={`${scope}:${canvas.canvasId}:${canvas.resourceId}`} canvas={canvas} scope={scope} />)}
     {tabs.map((id) => <TabIconAsset key={id} id={id} canvas={directory?.canvases.find((canvas) => canvas.id === id)} save={saveImage} />)}
-    <CanvasRoutesContext value={routeCanvases}><Tabs.Navigator backBehavior="firstRoute" labeled={false} tabBarHidden={!directory || Boolean(chatReturn) || dock.shown}
+    <CanvasRoutesContext value={routeCanvases}><Tabs.Navigator backBehavior="firstRoute" labeled={false} tabBarHidden={!directory || Boolean(chatReturn)}
       activeIndicatorColor={colors.selected}
       tabBarStyle={Platform.OS === 'android' ? { backgroundColor: colors.surface } : undefined}
       screenOptions={({ route }) => {
@@ -504,10 +504,9 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   const verticalBarEdge = useVerticalBarEdgeIOS();
   // Callstack tab scenes extend behind the iPhone bar. Reserve its measured
   // height, including the home indicator, once. Duo rails use native side insets.
-  // The docked sidebar column replaces the tab bar while it shows.
   const dock = useSidebarDock();
   const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV
-    && verticalBarEdge === null && shownDirectory && !chatReturn && !dock.shown ? tabBarHeight : 0;
+    && verticalBarEdge === null && shownDirectory && !chatReturn ? tabBarHeight : 0;
   const web = useRef<CanvasWebViewHandle>(null);
   const [url, setUrl] = useState(() => {
     if (home) return HOME_URL;
@@ -704,36 +703,35 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   const edgePull = useSidebarEdge(canvasId, focused && signedIn, openSidebar);
   // A wide window docks one sidebar beside every screen; the drawer gives way to it.
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
-  // The artifact in front, native or browser-drawn, whose conversation the chat button opens.
-  const chatCanvas = frontArtifact?.canvasId ?? (view === 'artifact' ? viewCanvas : undefined);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
     send, openSettings: () => rootNavigation.navigate('Settings'),
-    chat: chatCanvas ? () => openChat(chatCanvas, viewTitle) : undefined,
-  } : null, [directory, snapshot, home, canvasId, send, chatCanvas, openChat, viewTitle]);
+  } : null, [directory, snapshot, home, canvasId, send]);
   useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
-    // The docked column carries the chat button while it shows.
-    const chat = view === 'artifact' && viewCanvas && !dock.shown ? () => openChat(viewCanvas, viewTitle) : undefined;
+    const front = frontArtifact;
+    const chatCanvas = front?.canvasId ?? (view === 'artifact' ? viewCanvas : undefined);
+    const chat = chatCanvas ? () => openChat(chatCanvas, viewTitle) : undefined;
     // A Settings page Home shows closes back to the native Settings list.
     const settingsPage = home && view === 'settings';
     const closeSettings = () => { sendHome({ type: 'home' }); rootNavigation.navigate('Settings'); };
     const close = home && chatReturn ? closeChat : settingsPage ? closeSettings : undefined;
     const closeLabel = settingsPage && !chatReturn ? 'Back to settings' : 'Close conversation';
-    // Docked, the column's own button hides it; the header offers it back once hidden.
-    const menu = !dock.docked ? () => setSidebar(true) : dock.shown ? undefined : dock.toggle;
+    // Docked, the button hides and shows the split view's sidebar column.
+    const menu = dock.docked ? dock.toggle : () => setSidebar(true);
+    const menuLabel = !dock.docked ? 'Open sidebar' : dock.shown ? 'Hide sidebar' : 'Show sidebar';
     const create = showDashboard ? createFromDashboard : undefined;
     // A native artifact in front owns its pixels: the native header gives way to
     // the floating one, because iOS 26 fades content under a navigation bar in
     // the app's appearance (a white band over a dark site). The dashboard, chat
-    // and pages the browser renders keep the native header.
-    if (hosted && !close && frontArtifact) {
-      const front = frontArtifact;
+    // and pages the browser renders keep the native header. Where the system
+    // moves bars to the side (iPhone Duo), the bar sits beside the artifact,
+    // not over it, so the native header keeps its items there instead.
+    if (hosted && !close && front && verticalBarEdge === null) {
       navigation.getParent()?.setOptions({ headerShown: false });
       // The buttons need the live directory (see PreparedSiteScreen).
-      // Nothing floats over the artifact while the docked column carries both buttons.
-      if (!signedIn || dock.shown) { floatingHeader.hide(canvasId); return; }
+      if (!signedIn) { floatingHeader.hide(canvasId); return; }
       floatingHeader.show(canvasId, { menu, chat: () => openChat(front.canvasId, viewTitle) });
       return () => floatingHeader.hide(canvasId);
     }
@@ -741,12 +739,12 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
     navigation.getParent()?.setOptions({
       headerShown: true,
       headerTitle: settingsPage ? viewTitle : '',
-      headerLeft: signedIn && menu ? () => <HeaderButton kind="menu" label="Open sidebar" onPress={menu} /> : undefined,
+      headerLeft: signedIn ? () => <HeaderButton kind="menu" label={menuLabel} onPress={menu} /> : undefined,
       headerRight: close ? () => <HeaderButton kind="close" label={closeLabel} onPress={close} /> : create ? () => <HeaderButton kind="create" label="Create a canvas" onPress={create} /> : chat ? () => <HeaderButton kind="chat" label="Open conversation" onPress={chat} /> : undefined,
-      unstable_headerLeftItems: () => signedIn && menu ? [{ type: 'button', label: 'Open sidebar', icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
+      unstable_headerLeftItems: () => signedIn ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
       unstable_headerRightItems: () => close ? [{ type: 'button', label: closeLabel, icon: { type: 'sfSymbol', name: 'xmark' }, onPress: close }] : create ? [{ type: 'button', label: 'Create a canvas', icon: { type: 'sfSymbol', name: 'plus' }, onPress: create }] : chat ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
     });
-  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock]);
+  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, verticalBarEdge]);
   // The status bar reads over the artifact in front, as the floating header does.
   const statusOwner = `screen:${canvasId}`;
   const frontBackground = frontArtifact ? pageBackgrounds[frontArtifact.canvasId] : undefined;
@@ -832,7 +830,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   const tabBarHeight = useBottomTabBarHeight();
   const verticalBarEdge = useVerticalBarEdgeIOS();
   const dock = useSidebarDock();
-  const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV && verticalBarEdge === null && !dock.shown ? tabBarHeight : 0;
+  const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV && verticalBarEdge === null ? tabBarHeight : 0;
   const [sidebar, setSidebar] = useState(false);
   // The artifact lives in the PinStage layer, loaded since launch; this screen
   // is only the frame it is shown in. Report where that frame is, and whether
@@ -873,19 +871,31 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
     send, openSettings: () => rootNavigation.navigate('Settings'),
-    chat: () => openChat(canvas.canvasId, canvas.title),
-  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send, openChat]);
+  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send]);
   useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
-    navigation.getParent()?.setOptions({ headerShown: false });
     // Both buttons need the live directory: the sidebar mounts with it and the
     // chat opens through it. A saved copy alone shows the site without them.
-    if (!directory || dock.shown) { floatingHeader.hide(canvas.canvasId); return; }
-    const menu = !dock.docked ? () => setSidebar(true) : dock.shown ? undefined : dock.toggle;
-    floatingHeader.show(canvas.canvasId, { menu, chat: () => openChat(canvas.canvasId, canvas.title) });
+    const menu = dock.docked ? dock.toggle : () => setSidebar(true);
+    const menuLabel = !dock.docked ? 'Open sidebar' : dock.shown ? 'Hide sidebar' : 'Show sidebar';
+    const chat = () => openChat(canvas.canvasId, canvas.title);
+    // Where the system moves bars to the side (iPhone Duo), the native bar sits
+    // beside the site and holds both buttons, as on the canvas screen.
+    if (verticalBarEdge !== null) {
+      floatingHeader.hide(canvas.canvasId);
+      navigation.getParent()?.setOptions({
+        headerShown: true, headerTitle: '', headerLeft: undefined, headerRight: undefined,
+        unstable_headerLeftItems: () => directory ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
+        unstable_headerRightItems: () => directory ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
+      });
+      return;
+    }
+    navigation.getParent()?.setOptions({ headerShown: false });
+    if (!directory) { floatingHeader.hide(canvas.canvasId); return; }
+    floatingHeader.show(canvas.canvasId, { menu, chat });
     return () => floatingHeader.hide(canvas.canvasId);
-  }, [focused, canvas.canvasId, canvas.title, navigation, openChat, floatingHeader, directory, dock]);
+  }, [focused, canvas.canvasId, canvas.title, navigation, openChat, floatingHeader, directory, dock, verticalBarEdge]);
   return <SafeAreaView edges={{ left: true, right: true, bottom: bottomTabInset === 0 }} style={{ backgroundColor: colors.background }}>
     <KeyboardAvoidingView enabled={keyboardVisible} style={[styles.fill, { marginBottom: bottomTabInset }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
