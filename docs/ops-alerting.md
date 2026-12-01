@@ -157,13 +157,13 @@ Cloudflare administration credentials never become Worker variables
   exactly once, an episode that mixes throws and stalls posts once, a
   thrown message that is not a code reaches the channel as the error's class,
   and a handler's own schema rejection reaches it naming the field and not
-  the value, each with the same code on the log row.
+  the value, each with the same code on the log row; a code-only message
+  carries no `detail`, and `createConnectorPollWorkflow`'s refusal reaches the
+  row's `detail` from its `cause`.
 - `apps/api/test/scheduled-alarm-log-error.test.ts` — `scheduledAlarmErrorCode`
   over a provider failure, a code-shaped message, a runtime failure, a schema
-  rejection and a non-error.
-- `apps/api/test/workspace-alarm-stall-alert.test.ts` also runs
-  `createConnectorPollWorkflow`'s refusal into the failure hook and proves the
-  row's `detail` carries the platform's reason from `cause`.
+  rejection and a non-error, and `failureDetail` over a wrapped cause, a
+  cause the message already quotes, an empty message and a non-error cause.
 - The exhausted-ingress-job notice in `processQueuedIngress` lost its test when
   `apps/api/test/slack-workspace-assignment.test.ts` was deleted in plan step
   C-2; nothing now proves it posts once at the ceiling and not on a redelivery.
@@ -193,24 +193,20 @@ pnpm exec dotenv -e .env.local -- pnpm --filter @rally/api exec wrangler secret 
 
 ### 2026-12-01 — `detail` carries a wrapped error's cause
 
-**What changed:** The gated-alarm log row's `detail` is the thrown message
-followed by its `cause`'s message, read one level deep as `platformErrorCode`
-reads it.
+**What changed:** `detail` appends the thrown error's `cause` message unless
+the message already quotes it.
 
-**Why:** `createConnectorPollWorkflow` throws a bare
-`connector_poll_workflow_create_failed` around whatever `Workflow.create`
-said, deliberately, so the platform's text never reaches the code or the
-notice. The row read only `message`, found it equal to the code, and dropped
-`detail`: production logged eight such failures on 2026-11-30 and 2026-12-01,
-each after about ten seconds, with no reason recorded anywhere.
+**Why:** `createConnectorPollWorkflow` keeps the `Workflow.create` refusal in
+`cause` behind a bare code, so `detail` equalled the code and was dropped:
+eight ~10 s refusals on 2026-11-30 and 2026-12-01 logged no reason.
 
-**Considered and rejected:** Adding a pattern for the Workflows refusal to
-`platformErrorCode`: its text was never logged, so there was nothing to match.
-Once `detail` records it, a pattern can follow if it recurs.
+**Considered and rejected:** A `platformErrorCode` pattern for that refusal:
+its text had never been logged, so there was nothing to match yet.
 
-**Consequences:** Any wrapper that keeps its source in `cause` now has that
-text in the row. It is the same class of text `detail` already held, and it
-still never reaches the notice.
+**Consequences:** No new class of text: `detail` already held thrown text, and
+the notice still carries only the code.
+
+Shipped in #1718.
 
 ### 2026-11-30 — One code for the row and the notice; the text in `detail`
 

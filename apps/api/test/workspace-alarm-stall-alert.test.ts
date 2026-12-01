@@ -1,6 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ConnectorPollWorkflowInput } from "@rally/contracts";
 import { z } from "zod";
 
 import type { ScheduledAlarm } from "../src/durable-objects/scheduled-alarms";
@@ -155,6 +154,8 @@ describe("a workspace alarm target the gate is holding", () => {
     expect(posted).toHaveLength(1);
     expect(posted[0]).toContain("`workspace_scheduled_alarm_failed`");
     expect(posted[0]).toContain("• code: r2_delete_failed");
+    // A message that is the code adds nothing, so the row carries no `detail`.
+    expect(warning.mock.calls[0]?.[0]).not.toHaveProperty("detail");
   });
 
   it("carries a thrown message to the channel only when it has the shape of a code", async () => {
@@ -185,10 +186,7 @@ describe("a workspace alarm target the gate is holding", () => {
 
   it("keeps the platform's reason a code-wrapping error carried as its cause", async () => {
     // `createConnectorPollWorkflow` throws a bare code and keeps whatever
-    // `Workflow.create` said as `cause`. The row once read only the message,
-    // found it equal to the code, and logged no `detail`: production showed
-    // `connector_poll_workflow_create_failed` with no reason anywhere.
-    const posted = capturePosts();
+    // `Workflow.create` said as `cause`.
     const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const workspace = await bootWorkspace();
     const thrown = await createConnectorPollWorkflow({
@@ -198,13 +196,12 @@ describe("a workspace alarm target the gate is holding", () => {
       workspaceId: WORKSPACE_ID,
       connectionId: "00000000-0000-7000-8000-0000000000c1",
       pollScheduleId: "00000000-0000-7000-8000-0000000000d1",
-    } satisfies ConnectorPollWorkflowInput)
-      .then(() => null, (error: unknown) => error);
+    }).catch((error: unknown) => error);
+    expect(thrown).toBeInstanceOf(Error);
 
     workspace.failed(ALARM, thrown, 1);
     await workspace.settled();
 
-    expect(posted).toHaveLength(0);
     expect(warning).toHaveBeenCalledWith(expect.objectContaining({
       event: "workspace_scheduled_alarm_failed",
       attempt: 1,

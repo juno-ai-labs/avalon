@@ -65,18 +65,15 @@ export function scheduledAlarmErrorCode(error: unknown): string {
  * The thrown text for the log row's `detail`, with its `cause`'s text after it.
  *
  * A wrapper that keeps a platform's sentence out of its code puts that
- * sentence in `cause` (`createConnectorPollWorkflow` throws
- * `connector_poll_workflow_create_failed` around whatever `Workflow.create`
- * said). Reading only `message` left `detail` equal to the code and so
- * dropped, and the row had no reason at all. The cause is read one level
- * deep, as `platformErrorCode` reads it.
+ * sentence in `cause` (`createConnectorPollWorkflow`). The cause is read one
+ * level deep, as `platformErrorCode` reads it, and skipped when the message
+ * already quotes it (`workspace_runtime_statement_failed: <reason> :: <sql>`).
  */
-function failureDetail(error: unknown): string {
+export function failureDetail(error: unknown): string {
   if (!(error instanceof Error)) return "";
   const own = error.message.trim();
-  const cause = (error as Error & { cause?: unknown }).cause;
-  const caused = cause instanceof Error ? cause.message.trim() : "";
-  if (!caused || caused === own) return own;
+  const caused = error.cause instanceof Error ? error.cause.message.trim() : "";
+  if (!caused || own.includes(caused)) return own;
   return own ? `${own}: ${caused}` : caused;
 }
 
