@@ -11,7 +11,6 @@ import { SidebarDragRow } from './SidebarDragRow';
 import { sidebarDropCommand, type SidebarDrop } from './sidebar-drop';
 import type { EdgePullTarget } from './EdgePull';
 import { edgePullOpens } from './edge-swipe';
-import { DOCKED_SIDEBAR_WIDTH } from './layout';
 
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 interface Props {
@@ -27,9 +26,9 @@ interface Props {
   /** Drawn as a column beside the content instead of a drawer over it; its
    * heading button hides the column rather than closing a drawer. `chat`
    * opens the shown artifact's conversation, a button the column carries so
-   * nothing floats over the artifact. `width` overrides the column's own, as
-   * the book posture's half of the window. */
-  docked?: { hide: () => void; chat?: () => void; width?: number };
+   * nothing floats over the artifact. The column fills the width UIKit's
+   * split view gives it. */
+  docked?: { hide: () => void; chat?: () => void };
 }
 
 interface DragState { id: string; x: number; y: number; target: SidebarDrop | null }
@@ -64,7 +63,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
       || (previous?.target?.section === 'pins' ? previous.target.index : null) !== (value?.target?.section === 'pins' ? value.target.index : null)) setDrag(value);
   };
   const dragging = drag !== null;
-  const drawerWidth = docked ? docked.width ?? DOCKED_SIDEBAR_WIDTH + insets.left : Math.min(width - insets.right - 44, 336 + insets.left);
+  const drawerWidth = Math.min(width - insets.right - 44, 336 + insets.left);
   // The Modal stays up while the drawer slides out, then goes. It presents
   // with no animation of its own; the drawer and scrim animate inside it.
   const [mounted, setMounted] = useState(visible);
@@ -216,7 +215,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
     style={({ pressed }) => [styles.control, { opacity: disabled ? 0.35 : pressed ? 0.6 : 1 }]}>
     <Ionicons name={name} size={20} color={colors.muted} />
   </Pressable>;
-  const panel = <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? [styles.docked, { borderRightColor: colors.line }] : drawerMotion, { width: drawerWidth, paddingLeft: 14 + insets.left, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12, backgroundColor: colors.sidebar }]}>
+  const panel = <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? styles.docked : [drawerMotion, { width: drawerWidth }], { paddingLeft: 14 + insets.left, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12, backgroundColor: docked ? 'transparent' : colors.sidebar }]}>
         <View style={styles.heading}><Text style={[styles.brand, { color: colors.text }]}>Rally</Text>{docked
           ? <View style={styles.actions}>
             {docked.chat && <Pressable accessibilityRole="button" accessibilityLabel="Open conversation" onPress={docked.chat} style={({ pressed }) => [styles.control, { opacity: pressed ? 0.6 : 1 }]}><MessageCircle size={20} color={colors.muted} /></Pressable>}
@@ -282,7 +281,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
   const ghost = drag && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.row, { position: 'absolute', left: viewportBounds.current.x, top: 0, transform: [{ translateY: dragY }], width: viewportBounds.current.width, paddingHorizontal: 12, gap: 12, backgroundColor: colors.surface, boxShadow: '0 5px 18px rgba(0, 0, 0, 0.18)' }]}>
         <CanvasIcon canvas={snapshot.canvases.find((canvas) => canvas.id === drag.id)} size={21} /><Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{titleFor(drag.id)}</Text>
       </Animated.View>;
-  if (docked) return <View style={{ width: drawerWidth }}>{panel}{ghost}</View>;
+  if (docked) return <View style={styles.overlay}>{panel}{ghost}</View>;
   return <Modal transparent visible={mounted} animationType="none" onRequestClose={close} onShow={() => { resetScroll(); measureViewport(); if (visibleRef.current) animateOpen(); }}>
     <View style={styles.overlay}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim, opacity: position }]}>
@@ -296,7 +295,8 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
 const styles = StyleSheet.create({
   overlay: { flex: 1 }, drawer: { height: '100%', borderTopRightRadius: 24, borderBottomRightRadius: 24, paddingHorizontal: 14 },
   actions: { flexDirection: 'row' },
-  docked: { borderTopRightRadius: 0, borderBottomRightRadius: 0, borderRightWidth: StyleSheet.hairlineWidth },
+  // The split view draws the column's edge and sidebar material; the column only fills it.
+  docked: { flex: 1, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12, marginBottom: 12 },
   brand: { fontSize: 24, fontWeight: '600', letterSpacing: -0.8 }, section: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingLeft: 12, minHeight: 44, marginTop: 8 },
   label: { fontSize: 10, fontWeight: '500', letterSpacing: 1.3 }, edit: { padding: 12, minWidth: 48 },
