@@ -11,7 +11,7 @@ here.
 | Path | Responsibility |
 | --- | --- |
 | `apps/site/src/site-chrome.ts` | `trustPages`, `blogPosts`, the header and footer renderers, the blog sitemap, `/llms.txt`, and the marker table. |
-| `apps/site/src/site-icons.ts` | `externalArrow`, `GITHUB_REPO_URL` and `githubLink`, the GitHub link the older headers, the help layout and the `github-link` and `github-header-link` markers use. |
+| `apps/site/src/site-icons.ts` | `externalArrow`, `GITHUB_REPO_URL` and `githubLink`, the GitHub link in `renderSiteNav`, the older product pages' header. |
 | `apps/site/src/home-header.ts` | `renderHomeHeader`, the header of every pencil page: the homepage, the audience pages, `/developer-mode/`, the marketplace and the blog. Its "Who it’s for" menu reads `audiences`. |
 | `apps/site/src/home-header-menu.ts` | Escape closes the header's audience menu. |
 | `apps/site/src/home-header.css` | That header's styles at every width. `home.css` and `reading.css` import it, so each page that uses the header draws it the same way. |
@@ -42,8 +42,9 @@ from `audiences`; CSS opens it, and Escape closes it until the pointer or
 focus leaves (`home-header-menu.ts`, loaded on every page from
 `site-entry.ts`). The link itself still goes to
 the homepage grid, which is what a tap does on a phone, where the menu is
-hidden. The earlier product pages, the Trust Center and the help center keep
-their GitHub link; the pencil pages link GitHub from the footer only.
+hidden. Only the older product pages' header (`site-nav`) still links GitHub;
+the pencil pages, the Trust Center and the help center link it from the
+footer only.
 
 The footer has six columns: the brand block, Product, Who it’s for, Trust
 Center, Help, and Blog. Product ends with the GitHub repository. Who it’s for reads `audiences`. The Trust Center column reads `trustPages`; the Blog column reads
@@ -82,6 +83,21 @@ build, serve `dist` with `vite preview`, and screenshot the footer at 1440px and
 390px.
 
 ## Changelog
+
+### 2026-12-01: The Trust Center and help center headers drop GitHub
+
+**What changed:** The eight Trust Center pages lose their
+`<!-- rally:github-header-link -->` marker and the help center's header loses
+its `githubLink()`. With no page left using them, the `github-link` and
+`github-header-link` markers and the `.github-link` rule in `site-theme.css`
+are gone. `renderSiteNav` keeps its GitHub link, styled by `landing.css`.
+
+**Why:** The product owner asked for GitHub to leave these headers as it had
+left the pencil pages' header; the footer's Product column links it from
+every page.
+
+**Consequences:** A header that needs GitHub again calls `githubLink()` from
+its renderer; there is no marker for a hand-written page any more.
 
 ### 2026-12-01: The pencil header gains Developer mode and an audience menu, and drops GitHub
 
