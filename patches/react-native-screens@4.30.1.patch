@@ -1,0 +1,33 @@
+diff --git a/ios/gamma/split/RNSSplitHostController.mm b/ios/gamma/split/RNSSplitHostController.mm
+index c7d2db75965d2cd661d9a56922d4d201a89564c1..8143c615ab446ab11822a8f39b51e97423f7c133 100644
+--- a/ios/gamma/split/RNSSplitHostController.mm
++++ b/ios/gamma/split/RNSSplitHostController.mm
+@@ -158,8 +158,8 @@ static const NSInteger maxNumberOfInspectors = 1;
+   UINavigationController *navigationController = (UINavigationController *)secondaryViewController;
+ 
+   /** The assumption is that it should come in a single batch and it won't cause any delays in rendering the content. */
++  // Rally: the column navigation bars stay hidden (RNSSplitNavigationController).
+   [navigationController setNavigationBarHidden:YES animated:NO];
+-  [navigationController setNavigationBarHidden:NO animated:NO];
+ }
+ 
+ #pragma mark - Helpers
+diff --git a/ios/gamma/split/RNSSplitNavigationController.mm b/ios/gamma/split/RNSSplitNavigationController.mm
+index 612a1c037ab7d77b200c395ec849a9f38ad3213a..6e3cff24cc912ebc183d3af9e763678efdc89f1b 100644
+--- a/ios/gamma/split/RNSSplitNavigationController.mm
++++ b/ios/gamma/split/RNSSplitNavigationController.mm
+@@ -39,6 +39,14 @@
+                                  delegate:_frameOriginChangeDelegate];
+   }
+   [_frameObserver registerForViewFrameChanges];
++
++  // Rally: each column's content draws its own header and fills the column,
++  // so the column's navigation bar stays hidden. Shown, it adds an empty bar
++  // over each column and a back button over the app when the split collapses,
++  // and insets the column content below it. Clear, so the content's own
++  // background shows under the system bars at the window's edges.
++  [self setNavigationBarHidden:YES animated:NO];
++  self.view.backgroundColor = UIColor.clearColor;
+ }
+ 
+ - (void)dealloc
