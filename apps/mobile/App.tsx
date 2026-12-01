@@ -257,12 +257,16 @@ function AppContent() {
   }, [shownScope]);
   const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style }),
     [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar]);
+  // The Duo's side bar still paints white beside the artifact on iOS 27.1
+  // (the tab view draws it; see docs/mobile-canvas-client.md), so the status
+  // bar there keeps the app's own style rather than the artifact's.
+  const verticalBarEdge = useVerticalBarEdgeIOS();
   const theme = isDark ? DarkTheme : DefaultTheme;
   // Where system bars inset the content (the Duo's side bar, the home
   // indicator, the fold), the artifact in front bleeds its background.
   const edgeBackground = artifactStatusBar?.background ?? colors.background;
   return <GestureHandlerRootView style={styles.fill}><SafeAreaProvider>
-    <StatusBar style={artifactStatusBar?.style ?? (isDark ? 'light' : 'dark')} />
+    <StatusBar style={(verticalBarEdge === null ? artifactStatusBar?.style : undefined) ?? (isDark ? 'light' : 'dark')} />
     <SessionContext value={session}>
       <NavigationContainer ref={rootNavigation} theme={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
         <SidebarDock background={edgeBackground}><Stack.Navigator initialRouteName="Canvases">

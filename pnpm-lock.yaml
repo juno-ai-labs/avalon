@@ -23,7 +23,7 @@ overrides:
 patchedDependencies:
   electron-updater@6.8.9: e3e52863f090f1b2873ba08cc8fffb35b27f0d2f99b80f1ac9f75974c58136a1
 
-  react-native-bottom-tabs@1.5.0: 49ec489bab1848b367bae6a2c443f24b942bade0902538196dd7b65275956608
+  react-native-bottom-tabs@1.5.0: 7d1866a74a09fd4e97028f7948906079cd3b37fa13d850724cae045a2932fe5d
 
   react-native-screens@4.30.1: 63de2f379292e5160c42fa08cefbe7289415dfe7a210e44cfa404175bae4b098
 
@@ -799,10 +799,10 @@ importers:
         version: 58.0.13(expo@58.0.25)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))
       react-native-bottom-tabs:
         specifier: 1.5.0
-        version: 1.5.0(patch_hash=49ec489bab1848b367bae6a2c443f24b942bade0902538196dd7b65275956608)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
+        version: 1.5.0(patch_hash=7d1866a74a09fd4e97028f7948906079cd3b37fa13d850724cae045a2932fe5d)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@bottom-tabs/react-navigation':
         specifier: 1.5.0
-        version: 1.5.0(@react-navigation/native@7.5.1(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native-bottom-tabs@1.5.0(patch_hash=49ec489bab1848b367bae6a2c443f24b942bade0902538196dd7b65275956608)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
+        version: 1.5.0(@react-navigation/native@7.5.1(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native-bottom-tabs@1.5.0(patch_hash=7d1866a74a09fd4e97028f7948906079cd3b37fa13d850724cae045a2932fe5d)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       '@expo/vector-icons':
         specifier: ^15.0.2
         version: 15.1.1(expo-font@58.0.12(expo@58.0.25)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
@@ -17845,7 +17845,7 @@ snapshots:
 
   xmlbuilder@11.0.1: {}
 
-  react-native-bottom-tabs@1.5.0(patch_hash=49ec489bab1848b367bae6a2c443f24b942bade0902538196dd7b65275956608)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0):
+  react-native-bottom-tabs@1.5.0(patch_hash=7d1866a74a09fd4e97028f7948906079cd3b37fa13d850724cae045a2932fe5d)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0):
     dependencies:
       react: 19.3.0
       react-freeze: 1.0.4(react@19.3.0)
@@ -17854,13 +17854,13 @@ snapshots:
       use-latest-callback: 0.2.6(react@19.3.0)
       "@expo/config-plugins": 58.0.13(typescript@6.0.3)
 
-  '@bottom-tabs/react-navigation@1.5.0(@react-navigation/native@7.5.1(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native-bottom-tabs@1.5.0(patch_hash=49ec489bab1848b367bae6a2c443f24b942bade0902538196dd7b65275956608)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
+  '@bottom-tabs/react-navigation@1.5.0(@react-navigation/native@7.5.1(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native-bottom-tabs@1.5.0(patch_hash=7d1866a74a09fd4e97028f7948906079cd3b37fa13d850724cae045a2932fe5d)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)':
     dependencies:
       '@react-navigation/native': 7.5.1(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
       color: 5.0.3
       react: 19.3.0
       react-native: 0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0)
-      react-native-bottom-tabs: 1.5.0(patch_hash=49ec489bab1848b367bae6a2c443f24b942bade0902538196dd7b65275956608)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
+      react-native-bottom-tabs: 1.5.0(patch_hash=7d1866a74a09fd4e97028f7948906079cd3b37fa13d850724cae045a2932fe5d)(react-native@0.88.1(@babel/core@7.29.7)(@types/react@19.3.0)(react@19.3.0))(react@19.3.0)
 
   color@5.0.3:
     dependencies:
