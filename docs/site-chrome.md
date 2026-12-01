@@ -42,9 +42,9 @@ from `audiences`; CSS opens it, and Escape closes it until the pointer or
 focus leaves (`home-header-menu.ts`, loaded on every page from
 `site-entry.ts`). The link itself still goes to
 the homepage grid, which is what a tap does on a phone, where the menu is
-hidden. Only the older product pages' header (`site-nav`) still links GitHub;
-the pencil pages, the Trust Center and the help center link it from the
-footer only.
+hidden. Only the older product pages' header (`site-nav`) still links GitHub.
+The pencil pages and the Trust Center link it from the footer's Product
+column; the help center has no site footer, so it does not link it.
 
 The footer has six columns: the brand block, Product, Who it’s for, Trust
 Center, Help, and Blog. Product ends with the GitHub repository. Who it’s for reads `audiences`. The Trust Center column reads `trustPages`; the Blog column reads
@@ -93,8 +93,9 @@ its `githubLink()`. With no page left using them, the `github-link` and
 are gone. `renderSiteNav` keeps its GitHub link, styled by `landing.css`.
 
 **Why:** The product owner asked for GitHub to leave these headers as it had
-left the pencil pages' header; the footer's Product column links it from
-every page.
+left the pencil pages' header. The footer's Product column links it on every
+page that uses the shared footer; the help center has none, so it no longer
+links GitHub.
 
 **Consequences:** A header that needs GitHub again calls `githubLink()` from
 its renderer; there is no marker for a hand-written page any more.
