@@ -7,7 +7,7 @@ const config: ExpoConfig = {
   extra: { eas: { projectId: 'bbcfbf5b-7ed7-4672-a40c-ebcc97a37e25' } },
   icon: '../desktop/resources/icon.png',
   scheme: 'rally-mobile',
-  plugins: ['expo-dev-client', 'expo-web-browser', 'expo-font', 'react-native-bottom-tabs',
+  plugins: ['expo-dev-client', 'expo-router', 'expo-web-browser', 'expo-font',
     'expo-background-task', 'expo-secure-store', ['expo-notifications', { mode: 'production', defaultChannel: 'default' }]],
   runtimeVersion: { policy: 'fingerprint' },
   updates: {

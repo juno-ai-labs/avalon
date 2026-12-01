@@ -18,7 +18,6 @@ import { dashboardVisible } from './src/dashboard-visibility';
 import { HOME_RENDERER, recovery } from './src/recovery-order';
 import { useCrashReporting } from './src/crashes';
 import { RecoveryBoundary } from './src/RecoveryBoundary';
-import { DiagnosticsScreen } from './src/DiagnosticsScreen';
 import { SettingsScreen } from './src/SettingsScreen';
 import { registerBackgroundSync } from './src/background';
 import { useNotifications } from './src/notifications';
@@ -26,23 +25,22 @@ import { notificationTarget } from './src/notification-target';
 import { recordFailure, recordTiming, shareDiagnostics } from './src/diagnostics';
 import * as Notifications from 'expo-notifications';
 import { useNetworkState } from 'expo-network';
-import { type ComponentRef, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentRef, type ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, BackHandler, Linking, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type KeyboardEvent, type ImageSourcePropType } from 'react-native';
-import { NavigationContainer, StackActions, createNavigationContainerRef, DefaultTheme, DarkTheme, useIsFocused, type ParamListBase } from '@react-navigation/native';
-import { createNativeBottomTabNavigator, type NativeBottomTabScreenProps } from '@bottom-tabs/react-navigation';
-import { createNativeStackNavigator, type NativeStackScreenProps } from '@react-navigation/native-stack';
+import { DefaultTheme, DarkTheme, ThemeProvider, useIsFocused, useNavigation, useRoute, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from '@react-navigation/native';
+import { router, useNavigationContainerRef } from 'expo-router';
+import { NativeTabs } from 'expo-router/native-tabs';
 import { useHeaderHeight } from '@react-navigation/elements';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
 import { Menu, MessageCircle, Plus, X } from 'lucide-react-native';
 import { StatusBar, useVerticalBarEdgeIOS } from 'expo-status-bar';
-import { useBottomTabBarHeight } from 'react-native-bottom-tabs';
 import { systemSignIn } from './src/auth';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
 import { allocatePinSlots } from './src/pin-routes';
 import { Sidebar } from './src/Sidebar';
-import { SidebarDock, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
+import { SidebarDockProvider, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
 import { mobileContentReady, mobileUrl, trustedArtifact, VISIBLE_PIN_COUNT, type CanvasSummary, type NativeArtifact, type MobileCommand, type MobileEvent, type MobileSettingsSection, type MobileSnapshot, type PreparedArtifact, type PreparedCanvas, type SharedElsewhereSummary } from './src/protocol';
 import { useTheme } from './src/theme';
 
@@ -60,10 +58,23 @@ const JS_STARTED = performance.now();
 const REMEMBERED_SITES = loadRememberedSites();
 let dashboardTimed = false;
 const HOME_URL = SAVED_DIRECTORY ? mobileUrl(APP_URL, SAVED_DIRECTORY.workspacePath) : START_URL;
-const Tabs = createNativeBottomTabNavigator();
-type RootRoutes = { Canvases: { screen: 'Home' } | undefined; Settings: undefined; Diagnostics: undefined; Conversation: { id: string; workspacePath: string; title: string } };
-const Stack = createNativeStackNavigator<RootRoutes>();
-const rootNavigation = createNavigationContainerRef<RootRoutes>();
+/** Home's tab route (`app/(main)/(tabs)/index.tsx`); its canvas id stays 'Home'. */
+export const HOME_ROUTE = 'index';
+/** The four pinned-canvas tab routes. Native tabs are declared, not created, so
+ * pins fill fixed slots and keep their destination while others move. */
+export const PIN_ROUTES = ['pin-1', 'pin-2', 'pin-3', 'pin-4'] as const;
+/** A tab screen's navigation and route, passed down from its route file. */
+export type TabScreenProps = {
+  navigation: NavigationProp<ParamListBase, string, string | undefined, TabNavigationState<ParamListBase>, object, { tabPress: { data: undefined; canPreventDefault: true } }>;
+  route: RouteProp<ParamListBase>;
+};
+const openSettingsScreen = () => router.navigate('/settings');
+/** A tab route's own navigation and route, for the screen components below. */
+export function useTabScreenProps(): TabScreenProps {
+  const navigation = useNavigation<TabScreenProps['navigation']>();
+  const route = useRoute<RouteProp<ParamListBase>>();
+  return { navigation, route };
+}
 
 type ChatReturn = { scope: string; tab: string };
 type Session = {
@@ -93,6 +104,8 @@ type Session = {
   releaseStatusBar: (owner: string) => void;
   /** The status bar style an artifact in front claimed, for controls drawn over it. */
   artifactTone: 'light' | 'dark' | undefined;
+  openSettingsSection: (section: MobileSettingsSection) => void;
+  accountCommand: (type: 'sign-out' | 'switch-workspace') => void;
 };
 const SessionContext = createContext<Session | null>(null);
 const CanvasRoutesContext = createContext<Record<string, string | null>>({});
@@ -136,9 +149,14 @@ function useSession() {
   return session;
 }
 
-export default function App() { return <RecoveryBoundary><AppContent /></RecoveryBoundary>; }
+/** The native app is Expo Router's root over `app/`; web keeps App.web.tsx's preview. */
+export { App as default } from 'expo-router/build/qualified-entry';
 
-function AppContent() {
+/** Everything the routes share: the session, theme and sidebar dock. `app/_layout.tsx` renders the routes inside it. */
+export function AppShell({ children }: { children: ReactNode }) { return <RecoveryBoundary><AppContent>{children}</AppContent></RecoveryBoundary>; }
+
+function AppContent({ children }: { children: ReactNode }) {
+  const rootNavigation = useNavigationContainerRef();
   const { colors, isDark } = useTheme();
   const [directory, setDirectory] = useState<MobileSnapshot | null>(null);
   const directoryKeyRef = useRef('');
@@ -208,7 +226,7 @@ function AppContent() {
   useEffect(() => {
     if (!pendingNotification || !directory || !rootNavigation.isReady()) return;
     setChatReturn(null);
-    rootNavigation.dispatch(StackActions.popTo('Canvases', { screen: 'Home' }));
+    router.dismissTo('/');
     sendHome({ type: 'open-notification', url: pendingNotification });
   }, [Boolean(directory), pendingNotification, sendHome]);
   const signingIn = useRef(false);
@@ -231,7 +249,7 @@ function AppContent() {
   // there first. A Settings page is Home's page, like the create flow.
   const showHome = useCallback(() => {
     setChatReturn(null);
-    rootNavigation.dispatch(StackActions.popTo('Canvases', { screen: 'Home' }));
+    router.dismissTo('/');
   }, []);
   // Opening Settings hides Home, which is when a stale Home reloads, so these
   // go through Home's queue rather than into a page that may be loading.
@@ -255,35 +273,33 @@ function AppContent() {
       return { ...sites, [access.canvasId]: { scope: shownScope, resourceId: access.resourceId, version: access.version, canonicalUrl: access.canonicalUrl } };
     });
   }, [shownScope]);
-  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style }),
-    [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar]);
-  // The Duo's side bar still paints white beside the artifact on iOS 27.1
-  // (the tab view draws it; see docs/mobile-canvas-client.md), so the status
-  // bar there keeps the app's own style rather than the artifact's.
+  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand }),
+    [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
+  // A status bar the system moves into a side bar (iPhone Duo) sits over the
+  // app's background, not the artifact, so it keeps the app's own style there.
   const verticalBarEdge = useVerticalBarEdgeIOS();
   const theme = isDark ? DarkTheme : DefaultTheme;
-  // Where system bars inset the content (the Duo's side bar, the home
-  // indicator, the fold), the artifact in front bleeds its background.
-  const edgeBackground = artifactStatusBar?.background ?? colors.background;
   return <GestureHandlerRootView style={styles.fill}><SafeAreaProvider>
     <StatusBar style={(verticalBarEdge === null ? artifactStatusBar?.style : undefined) ?? (isDark ? 'light' : 'dark')} />
     <SessionContext value={session}>
-      <NavigationContainer ref={rootNavigation} theme={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
-        <SidebarDock background={edgeBackground}><Stack.Navigator initialRouteName="Canvases">
-          <Stack.Screen name="Settings" options={{ title: 'Settings', headerLargeTitle: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text }}>{({ navigation }) => <SettingsScreen
-            directory={directory} notifications={notifications} openSection={openSettingsSection}
-            switchOrganization={() => accountCommand('switch-workspace')} signOut={() => accountCommand('sign-out')}
-            openDiagnostics={() => navigation.navigate('Diagnostics')} />}</Stack.Screen>
-          <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} options={{ title: 'Diagnostics', headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text, headerBackTitle: 'Settings' }} />
-          <Stack.Screen name="Canvases" component={CanvasTabs} options={{ contentStyle: { backgroundColor: edgeBackground }, headerTitle: '', headerTransparent: true, headerShadowVisible: false, headerTintColor: colors.text }} />
-          <Stack.Screen name="Conversation" component={Conversation} options={{ presentation: Platform.OS === 'ios' ? 'formSheet' : 'card', title: 'Conversation', sheetGrabberVisible: true }} />
-        </Stack.Navigator></SidebarDock>
-      </NavigationContainer>
+      <ThemeProvider value={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
+        <SidebarDockProvider>{children}</SidebarDockProvider>
+      </ThemeProvider>
     </SessionContext>
   </SafeAreaProvider></GestureHandlerRootView>;
 }
 
-function CanvasTabs() {
+/** The Settings route: the native list over the tabs. */
+export function SettingsRoute() {
+  const { directory, notifications, openSettingsSection, accountCommand } = useSession();
+  return <SettingsScreen directory={directory} notifications={notifications} openSection={openSettingsSection}
+    switchOrganization={() => accountCommand('switch-workspace')} signOut={() => accountCommand('sign-out')}
+    openDiagnostics={() => router.push('/diagnostics')} />;
+}
+
+/** The tabs layout (`app/(main)/(tabs)/_layout.tsx`): Home and the pinned canvases
+ * as native tabs, with the pinned sites' artifacts staged beside them. */
+export function CanvasTabs() {
   // Tabs draw from the saved directory until Home answers, so pins show at launch.
   const { shownDirectory: directory, controls, prepared, chatReturn, artifactTone } = useSession();
   const [images, setImages] = useState<Record<string, ImageSourcePropType>>({});
@@ -294,15 +310,12 @@ function CanvasTabs() {
   const pins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
   const [allocation, setAllocation] = useState<{ scope: string; slots: (string | null)[] }>({ scope: '', slots: [] });
   const slots = allocatePinSlots(allocation.scope === scope ? allocation.slots : [], pins, VISIBLE_PIN_COUNT);
-  if (Platform.OS === 'android' && (allocation.scope !== scope || slots.some((id, index) => id !== allocation.slots[index]))) {
+  if (allocation.scope !== scope || slots.some((id, index) => id !== allocation.slots[index])) {
     setAllocation({ scope, slots });
   }
-  // Android's native destinations stay mounted. Only their canvas content and
-  // documented tabBarItemHidden option change when pins are inserted/removed.
-  const routes = Platform.OS === 'android'
-    ? [...pins.map((id) => ({ name: `pin-${slots.indexOf(id) + 1}`, id })), ...slots.flatMap((id, index) => id ? [] : [{ name: `pin-${index + 1}`, id: null }])]
-    : pins.map((id) => ({ name: id, id }));
-  const routeCanvases = Object.fromEntries([['Home', 'Home'], ...routes.map(({ name, id }) => [name, id])]);
+  // The pin routes stay declared and mounted; a pin fills a slot, keeps it while
+  // others move, and an empty slot's tab is hidden.
+  const routeCanvases: Record<string, string | null> = Object.fromEntries([[HOME_ROUTE, 'Home'], ...PIN_ROUTES.map((name, index) => [name, slots[index] ?? null])]);
   const tabs = ['Home', ...pins];
   const [stageFrames, setStageFrames] = useState<Record<string, StageFrame>>({});
   const [frontPin, setFrontPin] = useState<string | null>(null);
@@ -331,22 +344,27 @@ function CanvasTabs() {
   return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked} style={styles.fill}>
     {Object.values(prepared.canvases).map((canvas) => <PrepareArtifactSession key={`${scope}:${canvas.canvasId}:${canvas.resourceId}`} canvas={canvas} scope={scope} />)}
     {tabs.map((id) => <TabIconAsset key={id} id={id} canvas={directory?.canvases.find((canvas) => canvas.id === id)} save={saveImage} />)}
-    <CanvasRoutesContext value={routeCanvases}><Tabs.Navigator backBehavior="firstRoute" labeled={false} tabBarHidden={!directory || Boolean(chatReturn)}
-      activeIndicatorColor={colors.selected}
-      tabBarStyle={Platform.OS === 'android' ? { backgroundColor: colors.surface } : undefined}
-      screenOptions={({ route }) => {
-        const id = routeCanvases[route.name];
+    <CanvasRoutesContext value={routeCanvases}><NativeTabs hidden={!directory || Boolean(chatReturn)}
+      // The tabs stay a tab bar, which iOS moves into iPhone Duo's side rail;
+      // the split view's own sidebar column is the app's sidebar.
+      preferredPlacement="tabBar"
+      indicatorColor={colors.selected}
+      backgroundColor={Platform.OS === 'android' ? colors.surface : undefined}
+      screenListeners={({ route }) => ({ tabPress: () => { if (route.name === HOME_ROUTE) controls.current.get('Home')?.send({ type: 'home' }); } })}>
+      <NativeTabs.Trigger name={HOME_ROUTE} accessibilityLabel="Home">
+        {images.Home ? <NativeTabs.Trigger.Icon src={images.Home} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="house" />}
+        <NativeTabs.Trigger.Label hidden>Home</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>
+      {PIN_ROUTES.map((name) => {
+        const id = routeCanvases[name];
+        const title = id ? directory?.canvases.find((canvas) => canvas.id === id)?.title || 'Canvas' : 'Canvas';
         const image = id ? images[id] : undefined;
-        return { lazy: true, tabBarIcon: image ? () => image : undefined, tabBarIconRenderingMode: 'original' };
-      }}>
-    <Tabs.Screen name="Home" component={CanvasScreen} options={{ title: 'Home' }} listeners={{ tabPress: () => controls.current.get('Home')?.send({ type: 'home' }) }} />
-    {routes.map(({ name, id }) => <Tabs.Screen
-      key={Platform.OS === 'android' ? name : `${scope}:${id}`} name={name}
-      navigationKey={Platform.OS === 'android' ? undefined : scope}
-      component={Platform.OS === 'android' ? AndroidCanvasRoute : PinnedCanvasRoute}
-      options={{ title: id ? directory?.canvases.find((canvas) => canvas.id === id)?.title || 'Canvas' : '', tabBarItemHidden: !id }}
-    />)}
-  </Tabs.Navigator></CanvasRoutesContext>
+        return <NativeTabs.Trigger key={name} name={name} hidden={!id} accessibilityLabel={title}>
+          {image ? <NativeTabs.Trigger.Icon src={image} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="square.grid.2x2" />}
+          <NativeTabs.Trigger.Label hidden>{title}</NativeTabs.Trigger.Label>
+        </NativeTabs.Trigger>;
+      })}
+    </NativeTabs></CanvasRoutesContext>
     <PinStage canvases={prepared.canvases} frames={stageFrames} front={frontPin} handedOff={browserPins} />
     {floating && !chatReturn && <FloatingHeader actions={floating.actions} tone={artifactTone} />}
   </EdgePull></PinStageContext></SidebarEdgeContext></FloatingHeaderContext>;
@@ -442,12 +460,13 @@ function PrepareArtifactSession({ canvas, scope }: { canvas: PreparedCanvas; sco
   return access ? <ArtifactSessionPreparation access={access} onReady={() => prepared.rememberSession(scope, access)} /> : null;
 }
 
-function AndroidCanvasRoute(props: NativeBottomTabScreenProps<ParamListBase>) {
+/** A pin slot's route: the canvas assigned to it, or back to Home when it empties. */
+export function PinSlotRoute(props: TabScreenProps) {
   const canvasId = useContext(CanvasRoutesContext)[props.route.name];
   const focused = useIsFocused();
   const previousCanvas = useRef(canvasId);
   useEffect(() => {
-    if (focused && (!canvasId || previousCanvas.current !== canvasId)) props.navigation.navigate('Home');
+    if (focused && (!canvasId || previousCanvas.current !== canvasId)) props.navigation.navigate(HOME_ROUTE);
     previousCanvas.current = canvasId;
   }, [canvasId, focused, props.navigation]);
   return canvasId ? <PinnedCanvasRoute key={canvasId} {...props} canvasId={canvasId} /> : null;
@@ -475,29 +494,29 @@ function HeaderButton({ kind, label, onPress }: { kind: 'menu' | 'chat' | 'creat
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ padding: 10, opacity: pressed ? 0.5 : 1 })}><Icon size={24} color={colors.text} /></Pressable>;
 }
 
-function useChatNavigation(navigation: NativeBottomTabScreenProps<ParamListBase>['navigation'], returnTab: string) {
+function useChatNavigation(navigation: TabScreenProps['navigation'], returnTab: string) {
   const { controls, directory, chatReturn, setChatReturn } = useSession();
   const openChat = useCallback((id: string, title: string) => {
     if (!directory) return;
     if (!directory.inlineChat) {
-      navigation.getParent()?.navigate('Conversation', { id, title, workspacePath: directory.workspacePath });
+      router.push({ pathname: '/conversation', params: { id, title, workspacePath: directory.workspacePath } });
       return;
     }
     setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, tab: returnTab });
     controls.current.get('Home')?.send({ type: 'open-chat', id });
-    navigation.navigate('Home');
+    navigation.navigate(HOME_ROUTE);
   }, [controls, directory, navigation, returnTab, setChatReturn]);
   const closeChat = useCallback(() => {
     Keyboard.dismiss();
     controls.current.get('Home')?.send({ type: 'close-chat' });
     const destination = chatReturn?.tab;
     setChatReturn(null);
-    navigation.navigate(destination && navigation.getState().routeNames.includes(destination) ? destination : 'Home');
+    navigation.navigate(destination && navigation.getState()?.routeNames.includes(destination) ? destination : HOME_ROUTE);
   }, [chatReturn, controls, navigation, setChatReturn]);
   return { openChat, closeChat, chatReturn };
 }
 
-function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactId, onContentReady }: NativeBottomTabScreenProps<ParamListBase> & { canvasId?: string; artifactId?: string; onContentReady?: () => void }) {
+export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactId, onContentReady }: TabScreenProps & { canvasId?: string; artifactId?: string; onContentReady?: () => void }) {
   const floatingHeader = useContext(FloatingHeaderContext);
   const { directory, updateDirectory, controls, homeSender, signIn, signOut, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar } = useSession();
   const { colors } = useTheme();
@@ -510,13 +529,11 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   useLayoutEffect(() => { if (focused) directoryOwner.current = canvasId; }, [focused, canvasId, directoryOwner]);
   const network = useNetworkState();
   const headerHeight = useArtifactHeaderHeight();
-  const tabBarHeight = useBottomTabBarHeight();
   const verticalBarEdge = useVerticalBarEdgeIOS();
-  // Callstack tab scenes extend behind the iPhone bar. Reserve its measured
-  // height, including the home indicator, once. Duo rails use native side insets.
+  // Native tabs report the tab bar, wherever iOS places it, as part of the
+  // safe area, so the screen insets by it as by any other bar.
   const dock = useSidebarDock();
-  const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV
-    && verticalBarEdge === null && shownDirectory && !chatReturn ? tabBarHeight : 0;
+  const bottomTabInset = 0;
   const web = useRef<CanvasWebViewHandle>(null);
   const [url, setUrl] = useState(() => {
     if (home) return HOME_URL;
@@ -568,7 +585,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
       if (destination) tabs.navigate(destination);
     }
     else {
-      tabs?.navigate('Home');
+      tabs?.navigate(HOME_ROUTE);
       controls.current.get('Home')?.send({ type: 'open', id, pinned: false });
     }
   }, [controls, shownDirectory?.pins, routeCanvases, tabs, chatReturn, closeChat]);
@@ -581,7 +598,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
       return;
     }
     if (command.type === 'sign-out' || command.type === 'switch-workspace') receiveCrashEvent({ type: 'signed-out' });
-    if (command.type === 'home' || command.type === 'create' || command.type === 'switch-workspace' || command.type === 'sign-out') { if (chatReturn) closeChat(); tabs?.navigate('Home'); }
+    if (command.type === 'home' || command.type === 'create' || command.type === 'switch-workspace' || command.type === 'sign-out') { if (chatReturn) closeChat(); tabs?.navigate(HOME_ROUTE); }
     controls.current.get('Home')?.send(command);
   }, [controls, tabs, open, receiveCrashEvent, chatReturn, closeChat]);
   const receive = useCallback((event: MobileEvent) => {
@@ -594,7 +611,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
       // page reads that as signed out. Retry once from the plain start first.
       if (home && url !== START_URL && !snapshotSeen.current) { saveDirectory(null); setUrl(START_URL); return; }
       if (home) void signIn(web.current);
-      else { tabs?.navigate('Home'); signOut(); }
+      else { tabs?.navigate(HOME_ROUTE); signOut(); }
       return;
     }
     if (home && event.type === 'ready') reportHomeBuild(event.build);
@@ -662,7 +679,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   const viewTitle = snapshot?.title ?? '';
   useEffect(() => {
     if (!home || !focused || chatReturn || view !== 'settings') return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { sendHome({ type: 'home' }); rootNavigation.navigate('Settings'); return true; });
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { sendHome({ type: 'home' }); openSettingsScreen(); return true; });
     return () => back.remove();
   }, [home, focused, chatReturn, view, sendHome]);
   const signedIn = Boolean(directory);
@@ -715,7 +732,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
-    send, openSettings: () => rootNavigation.navigate('Settings'),
+    send, openSettings: () => openSettingsScreen(),
   } : null, [directory, snapshot, home, canvasId, send]);
   useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
@@ -725,7 +742,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
     const chat = chatCanvas ? () => openChat(chatCanvas, viewTitle) : undefined;
     // A Settings page Home shows closes back to the native Settings list.
     const settingsPage = home && view === 'settings';
-    const closeSettings = () => { sendHome({ type: 'home' }); rootNavigation.navigate('Settings'); };
+    const closeSettings = () => { sendHome({ type: 'home' }); openSettingsScreen(); };
     const close = home && chatReturn ? closeChat : settingsPage ? closeSettings : undefined;
     const closeLabel = settingsPage && !chatReturn ? 'Back to settings' : 'Close conversation';
     // Docked, the button hides and shows the split view's sidebar column.
@@ -814,7 +831,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   </SafeAreaView>;
 }
 
-function PinnedCanvasRoute(props: NativeBottomTabScreenProps<ParamListBase> & { canvasId?: string }) {
+export function PinnedCanvasRoute(props: TabScreenProps & { canvasId?: string }) {
   const { prepared } = useSession();
   const canvas = prepared.canvases[props.canvasId ?? props.route.name];
   // Late descriptors may replace the bootstrap spinner, but never a browser
@@ -828,7 +845,7 @@ function PinnedCanvasRoute(props: NativeBottomTabScreenProps<ParamListBase> & { 
 
 /** A hosted pin uses Home's existing API/socket session and opens its actual URL.
  * Other artifact types retain the shared browser renderer. */
-function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreenProps<ParamListBase> & { canvas: PreparedCanvas }) {
+function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { canvas: PreparedCanvas }) {
   const { directory, controls, receiveCrashEvent, directoryOwner } = useSession();
   const { colors } = useTheme();
   const { openChat } = useChatNavigation(navigation, route.name);
@@ -837,10 +854,9 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   const routeCanvases = useContext(CanvasRoutesContext);
   const network = useNetworkState();
   const keyboardVisible = useKeyboardVisible();
-  const tabBarHeight = useBottomTabBarHeight();
   const verticalBarEdge = useVerticalBarEdgeIOS();
   const dock = useSidebarDock();
-  const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV && verticalBarEdge === null ? tabBarHeight : 0;
+  const bottomTabInset = 0;
   const [sidebar, setSidebar] = useState(false);
   // The artifact lives in the PinStage layer, loaded since launch; this screen
   // is only the frame it is shown in. Report where that frame is, and whether
@@ -858,10 +874,10 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
         const route = Object.keys(routeCanvases).find((name) => routeCanvases[name] === command.id);
         if (route) { navigation.navigate(route); return; }
       }
-      navigation.navigate('Home');
+      navigation.navigate(HOME_ROUTE);
     }
     if (command.type === 'sign-out' || command.type === 'switch-workspace') receiveCrashEvent({ type: 'signed-out' });
-    if (['home', 'create', 'sign-out', 'switch-workspace'].includes(command.type)) navigation.navigate('Home');
+    if (['home', 'create', 'sign-out', 'switch-workspace'].includes(command.type)) navigation.navigate(HOME_ROUTE);
     controls.current.get('Home')?.send(command);
   }, [directory?.pins, routeCanvases, navigation, receiveCrashEvent, controls]);
   const previousConnection = useRef(network.isConnected);
@@ -880,7 +896,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
-    send, openSettings: () => rootNavigation.navigate('Settings'),
+    send, openSettings: () => openSettingsScreen(),
   } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send]);
   useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
@@ -914,7 +930,8 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   </SafeAreaView>;
 }
 
-function Conversation({ route, navigation }: NativeStackScreenProps<RootRoutes, 'Conversation'>) {
+/** The conversation sheet (`app/(main)/conversation.tsx`), for organizations without inline chat. */
+export function Conversation({ params, navigation }: { params: { id: string; workspacePath: string; title: string }; navigation: NavigationProp<ParamListBase> }) {
   const { colors } = useTheme();
   const { controls, signOut } = useSession();
   const web = useRef<CanvasWebViewHandle>(null);
@@ -931,7 +948,7 @@ function Conversation({ route, navigation }: NativeStackScreenProps<RootRoutes, 
   return <SafeAreaView edges={{ left: true, right: true, bottom: true }} style={{ backgroundColor: colors.background }}>
     <KeyboardAvoidingView enabled={keyboardVisible} style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View collapsable={false} style={styles.fill}>
-        <CanvasWebView ref={web} url={mobileUrl(APP_URL, route.params.workspacePath, route.params.id)} appUrl={APP_URL} background={colors.background}
+        <CanvasWebView ref={web} url={mobileUrl(APP_URL, params.workspacePath, params.id)} appUrl={APP_URL} background={colors.background}
           onLoading={() => { setLoading(true); setFailed(false); }} onError={() => { setLoading(false); setFailed(true); }}
           onEvent={(event) => { if (mobileContentReady(event)) setLoading(false); if (event.type === 'signed-out') { navigation.goBack(); signOut(); } if (event.type === 'open-canvas') { navigation.goBack(); (controls.current.get(event.id) ?? controls.current.get('Home'))?.send({ type: 'open', id: event.id, pinned: controls.current.has(event.id) }); } }} />
       </View>

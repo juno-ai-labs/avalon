@@ -17,10 +17,7 @@
       "pnpm": "11.13.1",
       "ios": {
         "simulator": true,
-        "image": "sdk-58",
-        "env": {
-          "RNS_GAMMA_ENABLED": "1"
-        }
+        "image": "sdk-58"
       },
       "android": {
         "buildType": "apk",
@@ -38,10 +35,7 @@
         "image": "sdk-58",
         "buildArtifactPaths": [
           "ios/build/*.dSYM.zip"
-        ],
-        "env": {
-          "RNS_GAMMA_ENABLED": "1"
-        }
+        ]
       },
       "android": {
         "image": "sdk-58"
