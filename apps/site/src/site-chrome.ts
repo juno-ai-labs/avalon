@@ -34,7 +34,7 @@ const ORIGIN = 'https://rallywith.ai';
 export function renderSiteNav(): string {
   return '<nav aria-label="Primary"><a class="header-link" href="/canvases/">Canvases</a><a class="header-link" href="/sidekicks/">Sidekicks</a>'
     + '<a class="header-link" href="/#pricing">Pricing</a>'
-    + githubLink('header-link github-link')
+    + githubLink()
     // The web app signs in and signs up through one door, so the label rolls between the two.
     + '<a class="button button-small header-sign-in" data-site-action="sign-in-header" href="https://app.rallywith.ai" aria-label="Sign in to Rally or sign up for Rally">'
     + '<span class="header-sign-in-wheel" aria-hidden="true"><span>Sign in to Rally</span><span>Sign up for Rally</span></span></a></nav>';

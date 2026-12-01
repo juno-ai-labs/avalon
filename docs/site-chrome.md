@@ -97,7 +97,10 @@ left the pencil pages' header. The footer's Product column links it on every
 page that uses the shared footer; the help center has none, so it no longer
 links GitHub.
 
-**Consequences:** A header that needs GitHub again calls `githubLink()` from
+**Considered and rejected:** None; the request was to remove it.
+
+**Consequences:** The help center links GitHub nowhere: it has its own footer,
+not the shared one. A header that needs GitHub again calls `githubLink()` from
 its renderer; there is no marker for a hand-written page any more.
 
 ### 2026-12-01: The pencil header gains Developer mode and an audience menu, and drops GitHub

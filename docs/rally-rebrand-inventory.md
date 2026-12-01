@@ -239,8 +239,9 @@ top-level URLs remain only as permanent compatibility redirects. Internal
 noindex concept studies remain in the tree but are not a production navigation
 surface.
 
-Every site header links the public repository, `github.com/juno-ai-labs/avalon`,
-so the code name is now visible in that link's URL and on the page it opens.
+The site footer and the older product pages' header (`/canvases/`,
+`/sidekicks/`) link the public repository, `github.com/juno-ai-labs/avalon`, so
+the code name is visible in that link's URL and on the page it opens.
 Renaming the repository is cheap later: GitHub redirects a renamed repository,
 and the URL lives in one place, `apps/site/src/site-icons.ts`.
 
