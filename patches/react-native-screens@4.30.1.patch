@@ -1,8 +1,24 @@
 diff --git a/ios/gamma/split/RNSSplitHostController.mm b/ios/gamma/split/RNSSplitHostController.mm
-index c7d2db75965d2cd661d9a56922d4d201a89564c1..8143c615ab446ab11822a8f39b51e97423f7c133 100644
+index c7d2db75965d2cd661d9a56922d4d201a89564c1..5f62d7d0b42d95139a35accf0e2c7bb128c50171 100644
 --- a/ios/gamma/split/RNSSplitHostController.mm
 +++ b/ios/gamma/split/RNSSplitHostController.mm
-@@ -158,8 +158,8 @@ static const NSInteger maxNumberOfInspectors = 1;
+@@ -60,6 +60,15 @@ static const NSInteger maxNumberOfInspectors = 1;
+   return self;
+ }
+ 
++- (void)viewDidLoad
++{
++  [super viewDidLoad];
++  // Rally: clear, so the SplitHost view's own background (its React style)
++  // shows wherever the columns leave the window uncovered: under system bars
++  // such as iPhone Duo's side bar, and in the gap at the fold.
++  self.view.backgroundColor = UIColor.clearColor;
++}
++
+ - (RNSSplitHostComponentEventEmitter *)reactEventEmitter
+ {
+   return [_splitHostComponentView reactEventEmitter];
+@@ -158,8 +167,8 @@ static const NSInteger maxNumberOfInspectors = 1;
    UINavigationController *navigationController = (UINavigationController *)secondaryViewController;
  
    /** The assumption is that it should come in a single batch and it won't cause any delays in rendering the content. */

@@ -89,7 +89,7 @@ type Session = {
   /** The site a canvas last showed, on its cookie, for this account. */
   rememberedSite: (canvasId: string) => NativeArtifact | null;
   rememberSite: (access: NativeArtifact) => void;
-  claimStatusBar: (owner: string, style: 'light' | 'dark') => void;
+  claimStatusBar: (owner: string, background: string) => void;
   releaseStatusBar: (owner: string) => void;
   /** The status bar style an artifact in front claimed, for controls drawn over it. */
   artifactTone: 'light' | 'dark' | undefined;
@@ -148,8 +148,11 @@ function AppContent() {
   const [rememberedSites, setRememberedSites] = useState(REMEMBERED_SITES);
   // An artifact in front sets the status bar text to read over its own
   // background; whoever claimed it releases it when the artifact leaves.
-  const [artifactStatusBar, setArtifactStatusBar] = useState<{ owner: string; style: 'light' | 'dark' } | null>(null);
-  const claimStatusBar = useCallback((owner: string, style: 'light' | 'dark') => setArtifactStatusBar((current) => current?.owner === owner && current.style === style ? current : { owner, style }), []);
+  // The artifact in front claims the window's edges with its page background:
+  // the status bar reads over it, and the split view paints it where system
+  // bars inset the content (the Duo's side bar, the home indicator, the fold).
+  const [artifactStatusBar, setArtifactStatusBar] = useState<{ owner: string; background: string; style: 'light' | 'dark' } | null>(null);
+  const claimStatusBar = useCallback((owner: string, background: string) => setArtifactStatusBar((current) => current?.owner === owner && current.background === background ? current : { owner, background, style: statusBarStyleFor(background) }), []);
   const releaseStatusBar = useCallback((owner: string) => setArtifactStatusBar((current) => current?.owner === owner ? null : current), []);
   useEffect(() => { saveRememberedSites(rememberedSites); }, [rememberedSites]);
   const updateDirectory = useCallback((next: MobileSnapshot | null) => {
@@ -259,7 +262,7 @@ function AppContent() {
     <StatusBar style={artifactStatusBar?.style ?? (isDark ? 'light' : 'dark')} />
     <SessionContext value={session}>
       <NavigationContainer ref={rootNavigation} theme={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
-        <SidebarDock><Stack.Navigator initialRouteName="Canvases">
+        <SidebarDock background={artifactStatusBar?.background ?? colors.background}><Stack.Navigator initialRouteName="Canvases">
           <Stack.Screen name="Settings" options={{ title: 'Settings', headerLargeTitle: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text }}>{({ navigation }) => <SettingsScreen
             directory={directory} notifications={notifications} openSection={openSettingsSection}
             switchOrganization={() => accountCommand('switch-workspace')} signOut={() => accountCommand('sign-out')}
@@ -373,13 +376,10 @@ function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas;
   const headerHeight = useArtifactHeaderHeight();
   const [pageBackground, setPageBackground] = useState<string | null>(null);
   const owner = `pin:${canvas.canvasId}`;
-  // A side bar (iPhone Duo) holds the status bar beside the artifact, over the
-  // app's own background, so it keeps the app's style there.
-  const verticalBarEdge = useVerticalBarEdgeIOS();
   useEffect(() => {
-    if (visible && pageBackground && verticalBarEdge === null) claimStatusBar(owner, statusBarStyleFor(pageBackground));
+    if (visible && pageBackground) claimStatusBar(owner, pageBackground);
     else releaseStatusBar(owner);
-  }, [visible, pageBackground, owner, claimStatusBar, releaseStatusBar, verticalBarEdge]);
+  }, [visible, pageBackground, owner, claimStatusBar, releaseStatusBar]);
   useEffect(() => () => releaseStatusBar(owner), [owner, releaseStatusBar]);
   const stage = useContext(PinStageContext);
   // A canvas with several artifacts opens its preferred site, as the browser
@@ -752,9 +752,9 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   const statusOwner = `screen:${canvasId}`;
   const frontBackground = frontArtifact ? pageBackgrounds[frontArtifact.canvasId] : undefined;
   useEffect(() => {
-    if (focused && hosted && !(home && chatReturn) && frontBackground && verticalBarEdge === null) claimStatusBar(statusOwner, statusBarStyleFor(frontBackground));
+    if (focused && hosted && !(home && chatReturn) && frontBackground) claimStatusBar(statusOwner, frontBackground);
     else releaseStatusBar(statusOwner);
-  }, [focused, hosted, home, chatReturn, frontBackground, statusOwner, claimStatusBar, releaseStatusBar, verticalBarEdge]);
+  }, [focused, hosted, home, chatReturn, frontBackground, statusOwner, claimStatusBar, releaseStatusBar]);
   useEffect(() => () => releaseStatusBar(statusOwner), [statusOwner, releaseStatusBar]);
   // Native safe areas follow the system rail (including its side in Split View).
   // Content extends behind the transparent header; the initial inset scrolls away.
