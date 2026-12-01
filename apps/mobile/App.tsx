@@ -258,17 +258,20 @@ function AppContent() {
   const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style }),
     [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar]);
   const theme = isDark ? DarkTheme : DefaultTheme;
+  // Where system bars inset the content (the Duo's side bar, the home
+  // indicator, the fold), the artifact in front bleeds its background.
+  const edgeBackground = artifactStatusBar?.background ?? colors.background;
   return <GestureHandlerRootView style={styles.fill}><SafeAreaProvider>
     <StatusBar style={artifactStatusBar?.style ?? (isDark ? 'light' : 'dark')} />
     <SessionContext value={session}>
       <NavigationContainer ref={rootNavigation} theme={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
-        <SidebarDock background={artifactStatusBar?.background ?? colors.background}><Stack.Navigator initialRouteName="Canvases">
+        <SidebarDock background={edgeBackground}><Stack.Navigator initialRouteName="Canvases">
           <Stack.Screen name="Settings" options={{ title: 'Settings', headerLargeTitle: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text }}>{({ navigation }) => <SettingsScreen
             directory={directory} notifications={notifications} openSection={openSettingsSection}
             switchOrganization={() => accountCommand('switch-workspace')} signOut={() => accountCommand('sign-out')}
             openDiagnostics={() => navigation.navigate('Diagnostics')} />}</Stack.Screen>
           <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} options={{ title: 'Diagnostics', headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text, headerBackTitle: 'Settings' }} />
-          <Stack.Screen name="Canvases" component={CanvasTabs} options={{ headerTitle: '', headerTransparent: true, headerShadowVisible: false, headerTintColor: colors.text }} />
+          <Stack.Screen name="Canvases" component={CanvasTabs} options={{ contentStyle: { backgroundColor: edgeBackground }, headerTitle: '', headerTransparent: true, headerShadowVisible: false, headerTintColor: colors.text }} />
           <Stack.Screen name="Conversation" component={Conversation} options={{ presentation: Platform.OS === 'ios' ? 'formSheet' : 'card', title: 'Conversation', sheetGrabberVisible: true }} />
         </Stack.Navigator></SidebarDock>
       </NavigationContainer>
