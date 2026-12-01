@@ -1,9 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ConnectorPollWorkflowInput } from "@rally/contracts";
 import { z } from "zod";
 
 import type { ScheduledAlarm } from "../src/durable-objects/scheduled-alarms";
 import { WorkspaceDO } from "../src/durable-objects/workspace-do";
+import { createConnectorPollWorkflow } from "../src/services/workspace-schedule-execution";
 import {
   createCloudflareTestBinding,
   createTestEnv,
@@ -178,6 +180,36 @@ describe("a workspace alarm target the gate is holding", () => {
       attempt: 3,
       code: "handler_error:SyntaxError",
       detail: '<!channel> {"received": "user"} is not valid JSON',
+    }));
+  });
+
+  it("keeps the platform's reason a code-wrapping error carried as its cause", async () => {
+    // `createConnectorPollWorkflow` throws a bare code and keeps whatever
+    // `Workflow.create` said as `cause`. The row once read only the message,
+    // found it equal to the code, and logged no `detail`: production showed
+    // `connector_poll_workflow_create_failed` with no reason anywhere.
+    const posted = capturePosts();
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const workspace = await bootWorkspace();
+    const thrown = await createConnectorPollWorkflow({
+      create: async () => { throw new Error("workflow instance creation timed out"); },
+    }, "poll-1", {
+      region: "global",
+      workspaceId: WORKSPACE_ID,
+      connectionId: "00000000-0000-7000-8000-0000000000c1",
+      pollScheduleId: "00000000-0000-7000-8000-0000000000d1",
+    } satisfies ConnectorPollWorkflowInput)
+      .then(() => null, (error: unknown) => error);
+
+    workspace.failed(ALARM, thrown, 1);
+    await workspace.settled();
+
+    expect(posted).toHaveLength(0);
+    expect(warning).toHaveBeenCalledWith(expect.objectContaining({
+      event: "workspace_scheduled_alarm_failed",
+      attempt: 1,
+      code: "connector_poll_workflow_create_failed",
+      detail: "connector_poll_workflow_create_failed: workflow instance creation timed out",
     }));
   });
 

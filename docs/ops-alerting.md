@@ -139,7 +139,8 @@ Cloudflare administration credentials never become Worker variables
   rejection's paths and issue codes, never the rejected values,
   [`naming-a-schema-failure.md`](naming-a-schema-failure.md)), then a
   code-shaped message, then `handler_error:<ErrorClass>`. The row keeps the
-  thrown text beside it in `detail`; the notice never carries it.
+  thrown text beside it in `detail`, followed by its `cause`'s text when a
+  wrapper kept the platform's sentence there; the notice never carries it.
 - **A stall resolves and recurs.** The alarm gate resets when the entry's
   instant moves, so a new episode notifies again at its own third attempt.
   That is the intended reading: each message is one continuous stall.
@@ -160,6 +161,9 @@ Cloudflare administration credentials never become Worker variables
 - `apps/api/test/scheduled-alarm-log-error.test.ts` — `scheduledAlarmErrorCode`
   over a provider failure, a code-shaped message, a runtime failure, a schema
   rejection and a non-error.
+- `apps/api/test/workspace-alarm-stall-alert.test.ts` also runs
+  `createConnectorPollWorkflow`'s refusal into the failure hook and proves the
+  row's `detail` carries the platform's reason from `cause`.
 - The exhausted-ingress-job notice in `processQueuedIngress` lost its test when
   `apps/api/test/slack-workspace-assignment.test.ts` was deleted in plan step
   C-2; nothing now proves it posts once at the ceiling and not on a redelivery.
@@ -186,6 +190,27 @@ pnpm exec dotenv -e .env.local -- pnpm --filter @rally/api exec wrangler secret 
 ```
 
 ## Changelog
+
+### 2026-12-01 — `detail` carries a wrapped error's cause
+
+**What changed:** The gated-alarm log row's `detail` is the thrown message
+followed by its `cause`'s message, read one level deep as `platformErrorCode`
+reads it.
+
+**Why:** `createConnectorPollWorkflow` throws a bare
+`connector_poll_workflow_create_failed` around whatever `Workflow.create`
+said, deliberately, so the platform's text never reaches the code or the
+notice. The row read only `message`, found it equal to the code, and dropped
+`detail`: production logged eight such failures on 2026-11-30 and 2026-12-01,
+each after about ten seconds, with no reason recorded anywhere.
+
+**Considered and rejected:** Adding a pattern for the Workflows refusal to
+`platformErrorCode`: its text was never logged, so there was nothing to match.
+Once `detail` records it, a pattern can follow if it recurs.
+
+**Consequences:** Any wrapper that keeps its source in `cause` now has that
+text in the row. It is the same class of text `detail` already held, and it
+still never reaches the notice.
 
 ### 2026-11-30 — One code for the row and the notice; the text in `detail`
 
