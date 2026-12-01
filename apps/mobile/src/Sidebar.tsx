@@ -3,7 +3,7 @@ import { GoogleConnectRow } from './GoogleConnectRow';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { PanelLeft } from 'lucide-react-native';
+import { MessageCircle, PanelLeft } from 'lucide-react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { movePin, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from './protocol';
 import { useTheme } from './theme';
@@ -25,8 +25,11 @@ interface Props {
   pull?: { x: Animated.Value; open: () => void };
   ref?: Ref<EdgePullTarget>;
   /** Drawn as a column beside the content instead of a drawer over it; its
-   * heading button hides the column rather than closing a drawer. */
-  docked?: { hide: () => void };
+   * heading button hides the column rather than closing a drawer. `chat`
+   * opens the shown artifact's conversation, a button the column carries so
+   * nothing floats over the artifact. `width` overrides the column's own, as
+   * the book posture's half of the window. */
+  docked?: { hide: () => void; chat?: () => void; width?: number };
 }
 
 interface DragState { id: string; x: number; y: number; target: SidebarDrop | null }
@@ -61,7 +64,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
       || (previous?.target?.section === 'pins' ? previous.target.index : null) !== (value?.target?.section === 'pins' ? value.target.index : null)) setDrag(value);
   };
   const dragging = drag !== null;
-  const drawerWidth = docked ? DOCKED_SIDEBAR_WIDTH + insets.left : Math.min(width - insets.right - 44, 336 + insets.left);
+  const drawerWidth = docked ? docked.width ?? DOCKED_SIDEBAR_WIDTH + insets.left : Math.min(width - insets.right - 44, 336 + insets.left);
   // The Modal stays up while the drawer slides out, then goes. It presents
   // with no animation of its own; the drawer and scrim animate inside it.
   const [mounted, setMounted] = useState(visible);
@@ -215,7 +218,10 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
   </Pressable>;
   const panel = <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? [styles.docked, { borderRightColor: colors.line }] : drawerMotion, { width: drawerWidth, paddingLeft: 14 + insets.left, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12, backgroundColor: colors.sidebar }]}>
         <View style={styles.heading}><Text style={[styles.brand, { color: colors.text }]}>Rally</Text>{docked
-          ? <Pressable accessibilityRole="button" accessibilityLabel="Hide sidebar" onPress={docked.hide} style={({ pressed }) => [styles.control, { opacity: pressed ? 0.6 : 1 }]}><PanelLeft size={20} color={colors.muted} /></Pressable>
+          ? <View style={styles.actions}>
+            {docked.chat && <Pressable accessibilityRole="button" accessibilityLabel="Open conversation" onPress={docked.chat} style={({ pressed }) => [styles.control, { opacity: pressed ? 0.6 : 1 }]}><MessageCircle size={20} color={colors.muted} /></Pressable>}
+            <Pressable accessibilityRole="button" accessibilityLabel="Hide sidebar" onPress={docked.hide} style={({ pressed }) => [styles.control, { opacity: pressed ? 0.6 : 1 }]}><PanelLeft size={20} color={colors.muted} /></Pressable>
+          </View>
           : iconButton('menu-outline', 'Close sidebar', close)}</View>
         <View ref={viewport} style={{ flex: 1 }} onLayout={() => measureViewport()}>
         <ScrollView ref={scroll} scrollEnabled={!dragging} onScroll={({ nativeEvent }) => { scrollY.current = nativeEvent.contentOffset.y; }} scrollEventThrottle={16}
@@ -289,6 +295,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
 }
 const styles = StyleSheet.create({
   overlay: { flex: 1 }, drawer: { height: '100%', borderTopRightRadius: 24, borderBottomRightRadius: 24, paddingHorizontal: 14 },
+  actions: { flexDirection: 'row' },
   docked: { borderTopRightRadius: 0, borderBottomRightRadius: 0, borderRightWidth: StyleSheet.hairlineWidth },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12, marginBottom: 12 },
   brand: { fontSize: 24, fontWeight: '600', letterSpacing: -0.8 }, section: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingLeft: 12, minHeight: 44, marginTop: 8 },

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AccessibilityInfo, LayoutAnimation, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useHinge } from 'expo-hinge';
 import { Sidebar } from './Sidebar';
 import { sidebarDocks } from './layout';
 import type { MobileCommand, MobileSnapshot } from './protocol';
@@ -10,6 +11,8 @@ export interface SidebarContent {
   snapshot: MobileSnapshot;
   send: (command: MobileCommand) => void;
   openSettings: () => void;
+  /** Opens the shown artifact's conversation; the column carries it in place of the floating button. */
+  chat?: () => void;
 }
 
 interface Dock {
@@ -37,10 +40,15 @@ export function useSidebarDock(): Dock { return useContext(SidebarDockContext); 
  * undocking on fold keep every screen, WebView and draft mounted.
  */
 export function SidebarDock({ children }: { children: ReactNode }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
+  const hinge = useHinge();
+  // Book posture: a Duo partly open with its fold running down the window's
+  // middle. The sidebar takes the leading half, so neither pane spans the fold.
+  // A portrait window folds across, not down, and keeps the width rule.
+  const book = Platform.OS === 'ios' && hinge?.status === 'partiallyOpen' && width > height;
   // iOS only: Android tablets and foldables keep the drawer until checked on a device.
-  const docked = Platform.OS === 'ios' && sidebarDocks(width, insets);
+  const docked = book || (Platform.OS === 'ios' && sidebarDocks(width, insets));
   const [collapsed, setCollapsed] = useState(false);
   const [content, setContent] = useState<{ owner: string; content: SidebarContent } | null>(null);
   const reduceMotion = useRef(false);
@@ -64,7 +72,7 @@ export function SidebarDock({ children }: { children: ReactNode }) {
   const column = shown && content ? content.content : null;
   return <SidebarDockContext value={dock}>
     <View style={styles.row}>
-      {column && <Sidebar docked={{ hide: dock.toggle }} visible snapshot={column.snapshot} send={column.send} openSettings={column.openSettings} close={() => undefined} />}
+      {column && <Sidebar docked={{ hide: dock.toggle, chat: column.chat, width: book ? width / 2 : undefined }} visible snapshot={column.snapshot} send={column.send} openSettings={column.openSettings} close={() => undefined} />}
       {/* Screens beside the column read their own insets: the column already covers the leading one. */}
       <View style={styles.fill}><SafeAreaProvider>{children}</SafeAreaProvider></View>
     </View>

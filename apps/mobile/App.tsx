@@ -704,14 +704,18 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   const edgePull = useSidebarEdge(canvasId, focused && signedIn, openSidebar);
   // A wide window docks one sidebar beside every screen; the drawer gives way to it.
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
+  // The artifact in front, native or browser-drawn, whose conversation the chat button opens.
+  const chatCanvas = frontArtifact?.canvasId ?? (view === 'artifact' ? viewCanvas : undefined);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
     send, openSettings: () => rootNavigation.navigate('Settings'),
-  } : null, [directory, snapshot, home, canvasId, send]);
+    chat: chatCanvas ? () => openChat(chatCanvas, viewTitle) : undefined,
+  } : null, [directory, snapshot, home, canvasId, send, chatCanvas, openChat, viewTitle]);
   useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
-    const chat = view === 'artifact' && viewCanvas ? () => openChat(viewCanvas, viewTitle) : undefined;
+    // The docked column carries the chat button while it shows.
+    const chat = view === 'artifact' && viewCanvas && !dock.shown ? () => openChat(viewCanvas, viewTitle) : undefined;
     // A Settings page Home shows closes back to the native Settings list.
     const settingsPage = home && view === 'settings';
     const closeSettings = () => { sendHome({ type: 'home' }); rootNavigation.navigate('Settings'); };
@@ -728,7 +732,8 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
       const front = frontArtifact;
       navigation.getParent()?.setOptions({ headerShown: false });
       // The buttons need the live directory (see PreparedSiteScreen).
-      if (!signedIn) { floatingHeader.hide(canvasId); return; }
+      // Nothing floats over the artifact while the docked column carries both buttons.
+      if (!signedIn || dock.shown) { floatingHeader.hide(canvasId); return; }
       floatingHeader.show(canvasId, { menu, chat: () => openChat(front.canvasId, viewTitle) });
       return () => floatingHeader.hide(canvasId);
     }
@@ -868,14 +873,15 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
     send, openSettings: () => rootNavigation.navigate('Settings'),
-  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send]);
+    chat: () => openChat(canvas.canvasId, canvas.title),
+  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send, openChat]);
   useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
     navigation.getParent()?.setOptions({ headerShown: false });
     // Both buttons need the live directory: the sidebar mounts with it and the
     // chat opens through it. A saved copy alone shows the site without them.
-    if (!directory) { floatingHeader.hide(canvas.canvasId); return; }
+    if (!directory || dock.shown) { floatingHeader.hide(canvas.canvasId); return; }
     const menu = !dock.docked ? () => setSidebar(true) : dock.shown ? undefined : dock.toggle;
     floatingHeader.show(canvas.canvasId, { menu, chat: () => openChat(canvas.canvasId, canvas.title) });
     return () => floatingHeader.hide(canvas.canvasId);
