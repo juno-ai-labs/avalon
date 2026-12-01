@@ -4,7 +4,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Glass } from './Glass';
 import { useTheme } from './theme';
 
-export type FloatingHeaderActions = { menu: () => void; chat: () => void };
+/** `menu` is absent while the docked sidebar column shows: it is already on screen. */
+export type FloatingHeaderActions = { menu?: () => void; chat: () => void };
 
 /** The sidebar and chat buttons, drawn over an artifact in place of the native
  * header. iOS 26 fades content under a native navigation bar in the app's own
@@ -17,9 +18,9 @@ export function FloatingHeader({ actions, tone }: { actions: FloatingHeaderActio
   const ink = tone === 'light' ? '#ffffff' : tone === 'dark' ? '#111111' : colors.text;
   const insets = useSafeAreaInsets();
   return <View pointerEvents="box-none" style={[styles.bar, { top: insets.top, left: insets.left + 16, right: insets.right + 16 }]}>
-    <Pressable accessibilityRole="button" accessibilityLabel="Open sidebar" onPress={actions.menu} hitSlop={6}>
+    {actions.menu ? <Pressable accessibilityRole="button" accessibilityLabel="Open sidebar" onPress={actions.menu} hitSlop={6}>
       <Glass scheme={scheme} style={styles.button}><PanelLeft size={22} color={ink} /></Glass>
-    </Pressable>
+    </Pressable> : <View />}
     <Pressable accessibilityRole="button" accessibilityLabel="Open conversation" onPress={actions.chat} hitSlop={6}>
       <Glass scheme={scheme} style={styles.button}><MessageCircle size={22} color={ink} /></Glass>
     </Pressable>

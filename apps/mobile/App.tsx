@@ -42,6 +42,7 @@ import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWeb
 import { NativeTabIcon } from './src/NativeTabIcon';
 import { allocatePinSlots } from './src/pin-routes';
 import { Sidebar } from './src/Sidebar';
+import { SidebarDock, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
 import { mobileContentReady, mobileUrl, trustedArtifact, VISIBLE_PIN_COUNT, type CanvasSummary, type NativeArtifact, type MobileCommand, type MobileEvent, type MobileSettingsSection, type MobileSnapshot, type PreparedArtifact, type PreparedCanvas, type SharedElsewhereSummary } from './src/protocol';
 import { useTheme } from './src/theme';
 
@@ -258,7 +259,7 @@ function AppContent() {
     <StatusBar style={artifactStatusBar?.style ?? (isDark ? 'light' : 'dark')} />
     <SessionContext value={session}>
       <NavigationContainer ref={rootNavigation} theme={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
-        <Stack.Navigator initialRouteName="Canvases">
+        <SidebarDock><Stack.Navigator initialRouteName="Canvases">
           <Stack.Screen name="Settings" options={{ title: 'Settings', headerLargeTitle: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text }}>{({ navigation }) => <SettingsScreen
             directory={directory} notifications={notifications} openSection={openSettingsSection}
             switchOrganization={() => accountCommand('switch-workspace')} signOut={() => accountCommand('sign-out')}
@@ -266,7 +267,7 @@ function AppContent() {
           <Stack.Screen name="Diagnostics" component={DiagnosticsScreen} options={{ title: 'Diagnostics', headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text, headerBackTitle: 'Settings' }} />
           <Stack.Screen name="Canvases" component={CanvasTabs} options={{ headerTitle: '', headerTransparent: true, headerShadowVisible: false, headerTintColor: colors.text }} />
           <Stack.Screen name="Conversation" component={Conversation} options={{ presentation: Platform.OS === 'ios' ? 'formSheet' : 'card', title: 'Conversation', sheetGrabberVisible: true }} />
-        </Stack.Navigator>
+        </Stack.Navigator></SidebarDock>
       </NavigationContainer>
     </SessionContext>
   </SafeAreaProvider></GestureHandlerRootView>;
@@ -278,6 +279,7 @@ function CanvasTabs() {
   const [images, setImages] = useState<Record<string, ImageSourcePropType>>({});
   const saveImage = useCallback((id: string, image: ImageSourcePropType) => setImages((current) => ({ ...current, [id]: image })), []);
   const { colors } = useTheme();
+  const dock = useSidebarDock();
   const scope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
   const pins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
   const [allocation, setAllocation] = useState<{ scope: string; slots: (string | null)[] }>({ scope: '', slots: [] });
@@ -316,10 +318,10 @@ function CanvasTabs() {
     }),
     front: (canvasId: string, focused: boolean) => setFrontPin((front) => focused ? canvasId : front === canvasId ? null : front),
   }), [browserPins]);
-  return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios'} style={styles.fill}>
+  return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked} style={styles.fill}>
     {Object.values(prepared.canvases).map((canvas) => <PrepareArtifactSession key={`${scope}:${canvas.canvasId}:${canvas.resourceId}`} canvas={canvas} scope={scope} />)}
     {tabs.map((id) => <TabIconAsset key={id} id={id} canvas={directory?.canvases.find((canvas) => canvas.id === id)} save={saveImage} />)}
-    <CanvasRoutesContext value={routeCanvases}><Tabs.Navigator backBehavior="firstRoute" labeled={false} tabBarHidden={!directory || Boolean(chatReturn)}
+    <CanvasRoutesContext value={routeCanvases}><Tabs.Navigator backBehavior="firstRoute" labeled={false} tabBarHidden={!directory || Boolean(chatReturn) || dock.shown}
       activeIndicatorColor={colors.selected}
       tabBarStyle={Platform.OS === 'android' ? { backgroundColor: colors.surface } : undefined}
       screenOptions={({ route }) => {
@@ -502,8 +504,10 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   const verticalBarEdge = useVerticalBarEdgeIOS();
   // Callstack tab scenes extend behind the iPhone bar. Reserve its measured
   // height, including the home indicator, once. Duo rails use native side insets.
+  // The docked sidebar column replaces the tab bar while it shows.
+  const dock = useSidebarDock();
   const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV
-    && verticalBarEdge === null && shownDirectory && !chatReturn ? tabBarHeight : 0;
+    && verticalBarEdge === null && shownDirectory && !chatReturn && !dock.shown ? tabBarHeight : 0;
   const web = useRef<CanvasWebViewHandle>(null);
   const [url, setUrl] = useState(() => {
     if (home) return HOME_URL;
@@ -698,6 +702,13 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
   // The edge pull opens the sidebar wherever its header button does.
   const openSidebar = useCallback(() => setSidebar(true), []);
   const edgePull = useSidebarEdge(canvasId, focused && signedIn, openSidebar);
+  // A wide window docks one sidebar beside every screen; the drawer gives way to it.
+  useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
+  const sidebarContent = useMemo(() => directory ? {
+    snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
+    send, openSettings: () => rootNavigation.navigate('Settings'),
+  } : null, [directory, snapshot, home, canvasId, send]);
+  useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
     const chat = view === 'artifact' && viewCanvas ? () => openChat(viewCanvas, viewTitle) : undefined;
@@ -706,7 +717,8 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
     const closeSettings = () => { sendHome({ type: 'home' }); rootNavigation.navigate('Settings'); };
     const close = home && chatReturn ? closeChat : settingsPage ? closeSettings : undefined;
     const closeLabel = settingsPage && !chatReturn ? 'Back to settings' : 'Close conversation';
-    const menu = () => setSidebar(true);
+    // Docked, the column's own button hides it; the header offers it back once hidden.
+    const menu = !dock.docked ? () => setSidebar(true) : dock.shown ? undefined : dock.toggle;
     const create = showDashboard ? createFromDashboard : undefined;
     // A native artifact in front owns its pixels: the native header gives way to
     // the floating one, because iOS 26 fades content under a navigation bar in
@@ -724,12 +736,12 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
     navigation.getParent()?.setOptions({
       headerShown: true,
       headerTitle: settingsPage ? viewTitle : '',
-      headerLeft: signedIn ? () => <HeaderButton kind="menu" label="Open sidebar" onPress={menu} /> : undefined,
+      headerLeft: signedIn && menu ? () => <HeaderButton kind="menu" label="Open sidebar" onPress={menu} /> : undefined,
       headerRight: close ? () => <HeaderButton kind="close" label={closeLabel} onPress={close} /> : create ? () => <HeaderButton kind="create" label="Create a canvas" onPress={create} /> : chat ? () => <HeaderButton kind="chat" label="Open conversation" onPress={chat} /> : undefined,
-      unstable_headerLeftItems: () => signedIn ? [{ type: 'button', label: 'Open sidebar', icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
+      unstable_headerLeftItems: () => signedIn && menu ? [{ type: 'button', label: 'Open sidebar', icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
       unstable_headerRightItems: () => close ? [{ type: 'button', label: closeLabel, icon: { type: 'sfSymbol', name: 'xmark' }, onPress: close }] : create ? [{ type: 'button', label: 'Create a canvas', icon: { type: 'sfSymbol', name: 'plus' }, onPress: create }] : chat ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
     });
-  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome]);
+  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock]);
   // The status bar reads over the artifact in front, as the floating header does.
   const statusOwner = `screen:${canvasId}`;
   const frontBackground = frontArtifact ? pageBackgrounds[frontArtifact.canvasId] : undefined;
@@ -785,7 +797,7 @@ function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactI
       </View>}
       {!showDashboard && !optimistic && (opening !== null || !contentReady || failed) && <Loading failed={failed && opening === null} retry={() => { setFailed(false); web.current?.reload(); }} />}
     </KeyboardAvoidingView>
-    {directory && <Sidebar visible={sidebar} snapshot={{ ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId }} close={() => setSidebar(false)} send={send} openSettings={() => rootNavigation.navigate('Settings')} ref={edgePull.ref} pull={edgePull.pull} />}
+    {sidebarContent && !dock.docked && <Sidebar visible={sidebar} {...sidebarContent} close={() => setSidebar(false)} ref={edgePull.ref} pull={edgePull.pull} />}
   </SafeAreaView>;
 }
 
@@ -814,7 +826,8 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   const keyboardVisible = useKeyboardVisible();
   const tabBarHeight = useBottomTabBarHeight();
   const verticalBarEdge = useVerticalBarEdgeIOS();
-  const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV && verticalBarEdge === null ? tabBarHeight : 0;
+  const dock = useSidebarDock();
+  const bottomTabInset = Platform.OS === 'ios' && !Platform.isPad && !Platform.isTV && verticalBarEdge === null && !dock.shown ? tabBarHeight : 0;
   const [sidebar, setSidebar] = useState(false);
   // The artifact lives in the PinStage layer, loaded since launch; this screen
   // is only the frame it is shown in. Report where that frame is, and whether
@@ -826,7 +839,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   }), [stage, canvas.canvasId]);
   useEffect(() => { stage.front(canvas.canvasId, focused); if (focused) measure(); }, [stage, canvas.canvasId, focused, measure]);
   useEffect(() => () => stage.front(canvas.canvasId, false), [stage, canvas.canvasId]);
-  const send = (command: MobileCommand) => {
+  const send = useCallback((command: MobileCommand) => {
     if (command.type === 'open') {
       if (directory?.pins.slice(0, VISIBLE_PIN_COUNT).includes(command.id)) {
         const route = Object.keys(routeCanvases).find((name) => routeCanvases[name] === command.id);
@@ -837,7 +850,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
     if (command.type === 'sign-out' || command.type === 'switch-workspace') receiveCrashEvent({ type: 'signed-out' });
     if (['home', 'create', 'sign-out', 'switch-workspace'].includes(command.type)) navigation.navigate('Home');
     controls.current.get('Home')?.send(command);
-  };
+  }, [directory?.pins, routeCanvases, navigation, receiveCrashEvent, controls]);
   const previousConnection = useRef(network.isConnected);
   useEffect(() => {
     // Home already keeps its socket live. A tab tap must not invalidate every
@@ -851,20 +864,27 @@ function PreparedSiteScreen({ canvas, navigation, route }: NativeBottomTabScreen
   const floatingHeader = useContext(FloatingHeaderContext);
   const openSidebar = useCallback(() => setSidebar(true), []);
   const edgePull = useSidebarEdge(canvas.canvasId, focused && Boolean(directory), openSidebar);
+  useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
+  const sidebarContent = useMemo(() => directory ? {
+    snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
+    send, openSettings: () => rootNavigation.navigate('Settings'),
+  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send]);
+  useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
     navigation.getParent()?.setOptions({ headerShown: false });
     // Both buttons need the live directory: the sidebar mounts with it and the
     // chat opens through it. A saved copy alone shows the site without them.
     if (!directory) { floatingHeader.hide(canvas.canvasId); return; }
-    floatingHeader.show(canvas.canvasId, { menu: () => setSidebar(true), chat: () => openChat(canvas.canvasId, canvas.title) });
+    const menu = !dock.docked ? () => setSidebar(true) : dock.shown ? undefined : dock.toggle;
+    floatingHeader.show(canvas.canvasId, { menu, chat: () => openChat(canvas.canvasId, canvas.title) });
     return () => floatingHeader.hide(canvas.canvasId);
-  }, [focused, canvas.canvasId, canvas.title, navigation, openChat, floatingHeader, directory]);
+  }, [focused, canvas.canvasId, canvas.title, navigation, openChat, floatingHeader, directory, dock]);
   return <SafeAreaView edges={{ left: true, right: true, bottom: bottomTabInset === 0 }} style={{ backgroundColor: colors.background }}>
     <KeyboardAvoidingView enabled={keyboardVisible} style={[styles.fill, { marginBottom: bottomTabInset }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
     </KeyboardAvoidingView>
-    {directory && <Sidebar visible={sidebar} snapshot={{ ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact', artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false }} close={() => setSidebar(false)} send={send} openSettings={() => rootNavigation.navigate('Settings')} ref={edgePull.ref} pull={edgePull.pull} />}
+    {sidebarContent && !dock.docked && <Sidebar visible={sidebar} {...sidebarContent} close={() => setSidebar(false)} ref={edgePull.ref} pull={edgePull.pull} />}
   </SafeAreaView>;
 }
 
