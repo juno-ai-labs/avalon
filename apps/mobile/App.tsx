@@ -550,6 +550,8 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
   const renewing = useRef(new Set<string>());
   const [ready, setReady] = useState(false);
   const [contentReady, setContentReady] = useState(false);
+  // The page drew a screen of its own outside an organization (the organization picker).
+  const [pageScreen, setPageScreen] = useState(false);
   const [failed, setFailed] = useState(false);
   const [sidebar, setSidebar] = useState(false);
   const keyboardVisible = useKeyboardVisible();
@@ -615,6 +617,7 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
       return;
     }
     if (home && event.type === 'ready') reportHomeBuild(event.build);
+    if (event.type === 'screen-ready') setPageScreen(true);
     setReady(true); setFailed(false);
     if (mobileContentReady(event)) setContentReady(true);
     if (event.type === 'open-canvas') {
@@ -686,7 +689,7 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
   // Home's dashboard is native: shown from the saved directory before the page
   // answers, and whenever the page is on its own dashboard. The page stays
   // mounted behind it for the socket, chat, create and canvases it opens.
-  const showDashboard = dashboardVisible({ home, chatOpen: Boolean(chatReturn), opening: opening !== null || optimistic !== null, snapshot, hasDirectory: Boolean(shownDirectory) });
+  const showDashboard = dashboardVisible({ home, chatOpen: Boolean(chatReturn), opening: opening !== null || optimistic !== null, snapshot, hasDirectory: Boolean(shownDirectory), pageScreen });
   useEffect(() => home ? navigation.addListener('tabPress', () => { setOpening(null); setOptimistic(null); }) : undefined, [home, navigation]);
   // The dashboard is native, so launch is timed to its first draw with canvases.
   useEffect(() => {
@@ -796,7 +799,7 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
             // A native artifact in front outlives its page's reload (a crash
             // recovery, a stale build): keep it there, not the dashboard.
             if (frontArtifact) setOptimistic(frontArtifact.canvasId);
-            setReady(false); setAnswering(false); setContentReady(false); setFailed(false); setSnapshot(null); setSidebar(false);
+            setReady(false); setAnswering(false); setContentReady(false); setFailed(false); setSnapshot(null); setSidebar(false); setPageScreen(false);
           }} onError={() => {
             // A tap waiting on this page will not be answered: drop it, so the
             // failure and its retry show instead of an endless spinner.
