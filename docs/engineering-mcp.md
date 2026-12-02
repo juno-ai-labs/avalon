@@ -644,6 +644,10 @@ Access identity is never silently mapped to a product user.
   creating an object.
 - A SQLite error is returned to the authenticated caller and logged only as the
   fixed `tool_failed` code.
+- A row the regional bridge's schema rejects, on a read or a write, fails the
+  tool as `<method>_invalid:<path>:<issue>`: every `EngineeringInspectionBridge`
+  method runs inside `productOperation`, which names the rejection before the
+  RPC hop strips it.
 - A regional Service Binding failure fails the tool. There is no one-region
   fallback because the absent response could hide an ambiguous identity.
 - There is no repository-defined query, row, statement, or execution limit.
@@ -847,6 +851,30 @@ the Worker. It does not create an Access app or import another app's policy.
 
 
 ## Changelog
+
+### 2026-12-02 — Name a rejected row on the bridge's reads
+
+**What changed:** The bridge's reads (`listWorkspaces`, `listCanvases`,
+`listSidekicks`, `listArtifacts`, the three `resolve*` lookups and the three
+SQL tools) now run inside `productOperation`, as its writes already did, and
+the two searches drop their hand-rolled copy of the same conversion.
+
+**Why:** On 2026-12-01 at 17:22 UTC `list_canvases` failed three times for one
+Organization and each was logged only as `engineering_mcp_tool_failed`
+`tool_failed`. The trace shows the WorkspaceDO's SQL succeeded and the bridge
+then threw. A row-schema rejection is the likely cause, but which field it
+rejected was never recorded. A ZodError thrown in the bridge crosses the
+Service Binding as a bare `Error` whose message is the issue JSON, and
+`toolErrorCode` can neither recognise it as a ZodError nor read it as a code.
+By the time anyone looked, the Organization had no Canvases left, so the row
+could not be found.
+
+**Rejected:** decoding the issue JSON on the MCP side, since that message is
+not a contract and could carry a rejected value.
+
+**Consequences:** A new bridge method belongs inside `productOperation`. A
+SQLite or object error still passes through unchanged, so an engineer running
+SQL keeps the real message.
 
 ### 2026-11-23 — Warn that `run_d1_sql` reads the live primary
 

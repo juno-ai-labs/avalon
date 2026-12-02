@@ -66,4 +66,23 @@ describe("engineering inspection of a workspace", () => {
       },
     });
   });
+
+  it("names the field a stored row failed, so the MCP can log it", async () => {
+    const inspection = new EngineeringInspectionBridge(createExecutionContext(), TEST_ENV);
+    // A Canvas id that is not a UUID: the table's STRICT types admit it, the
+    // contract's IdSchema does not. The rejection must leave the bridge as a
+    // code naming the field, because a ZodError crosses the RPC hop to the
+    // MCP as a bare Error and is logged `tool_failed`.
+    await env.WORKSPACE_DOS.get(env.WORKSPACE_DOS.idFromName(workspaceDOName("global", WORKSPACE_ID)))
+      .runInspectionSql({
+        sql: `INSERT INTO canvas_directory
+                (canvas_id, workspace_id, title, created_by_user_id, created_at, updated_at,
+                 visibility, authority_generation)
+              VALUES ('legacy-canvas', ?, 'Plan', ?, 1, 1, 'workspace', 1)`,
+        bindings: [WORKSPACE_ID, USER_ID],
+      });
+
+    await expect(inspection.listCanvases({ workspaceId: WORKSPACE_ID }))
+      .rejects.toThrow(/^listCanvases_invalid:value\.items\.0\.canvasId:invalid_format$/);
+  });
 });
