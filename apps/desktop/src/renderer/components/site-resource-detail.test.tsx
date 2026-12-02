@@ -434,7 +434,9 @@ describe('showing a reactive artifact in the rail', () => {
     const { props } = setup({ surface: surface({ framed: true }) }, { strict: true });
     const frame = await within(await screen.findByTestId('site-preview-pane')).findByTitle('Offsite RSVP');
     expect(frame.tagName).toBe('IFRAME');
-    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+    // Downloads and Safari's storage access on a tap; never popups, which
+    // could escape the sandbox and send the Rally tab elsewhere.
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-downloads allow-storage-access-by-user-activation');
     expect(frame.getAttribute('src')).toMatch(/__rally\/open#code-\d+$/u);
     expect(props.surface.present).not.toHaveBeenCalled();
     expect(screen.queryByText('Preview unavailable here')).toBeNull();

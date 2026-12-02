@@ -157,6 +157,33 @@ identity sessions independently.
 Legacy viewer cookies without a membership incarnation are treated as signed
 out, allowing the existing sign-in handoff to create a current identity.
 
+### Framed sites in Safari
+
+The browser client frames a site, so its viewer cookie is a third-party cookie
+there. Chrome and Firefox keep it partitioned (`SameSite=None; Partitioned`).
+Safari blocks it, so a framed protected site would open signed out. The
+bootstrap page at `/__rally/open` handles this before it spends the code
+(`redeemBootstrapPage` in `apps/api/src/artifacts/pages.ts`):
+
+1. In a frame, it writes a probe cookie and reads it back. If the cookie stays,
+   it posts the code at once. No request is added.
+2. If not, it calls `document.requestStorageAccess()`. Safari grants it without
+   asking when the person already agreed for `rallyusercontent.com` under the
+   app's site; every artifact shares that grant.
+3. Otherwise it shows Continue. The tap asks again, and Safari asks the person.
+4. If Safari refuses without asking, because the person has not used the
+   artifact domain as a top-level page lately, the page posts
+   `ARTIFACT_ACCESS_WINDOW_MESSAGE` to the app. The app opens
+   `/__rally/access` at the origin of the frame address it set, with
+   `noopener` (`useArtifactAccessWindow`). Tapping Done there is that use; the
+   person then taps Continue again.
+
+The frame's sandbox (`ARTIFACT_FRAME_SANDBOX` in `@rally/contracts`) has
+`allow-storage-access-by-user-activation` for this and no popup tokens: a
+popup that escaped the sandbox would keep `opener`, so only the app opens the
+window, and it reads nothing from the message but its type. The server widens
+nothing: the cookie is still set only by a same-origin redeem.
+
 ## Invariants
 
 - The Canvas owns both audiences. Copying independently editable ACLs into hosts
@@ -198,6 +225,14 @@ private refuses the next request. The copy a browser already holds stays on
 that device, as anything it downloaded does. Pages and everything else stay
 `no-store`, so no private page outlives its Canvas in a browser's cache.
 
+**Known limits in Safari.** A framed protected site may need a Continue tap on
+each open, and the first time also the access window, until the device checks
+in the [file store PRD](PRDs/2026-12-02_artifact-file-store/prd.md#protected-sites-in-safari)
+show Safari remembers the grant for new frames. The code waits in the page
+during this; a person slower than its lifetime opens the site again from
+Rally. None of this runs in the sandbox's WebKit, so it is checked in Safari on
+macOS and iOS before release.
+
 WorkspaceDO migration 147 schedules initial propagation for existing Canvases
 and preserves public access for Canvases with existing registered publications.
 Only new Canvases default artifact access to editors (raised to the
@@ -237,6 +272,26 @@ place while a call the person asked for changes it. The migration test proves
 existing Canvases count as chosen and new ones do not.
 
 ## Changelog
+
+### 2026-12-02 — Framed protected sites ask Safari for storage access
+
+**What changed:** The `/__rally/open` bootstrap checks, in a frame, that the
+frame can keep a cookie before it posts the code. Where it cannot, it uses the
+Storage Access API, with a Continue tap and, the first time, a top-level
+`/__rally/access` window that the app opens. The frame sandbox gained
+`allow-downloads` and `allow-storage-access-by-user-activation`.
+
+**Why:** Safari blocks every third-party cookie, so a protected site in the
+browser client opened signed out, and the file store needs a signed-in viewer
+in every browser. The PRD planned a framed `GET /__rally/redeem` page and named
+its extra round trip a known cost. The check runs in the bootstrap page the
+open already loads instead, so Chrome and Firefox open with no added request.
+Rejected: giving the frame `allow-popups` so the page could open the window
+itself, since a popup that escapes the sandbox keeps `opener`.
+
+**Respect:** Only the app opens the access window, from the frame address it
+set. Do not read a URL from the frame's message or add popup tokens to the
+sandbox.
 
 ### 2026-11-12 — Publishing agents set the artifact audience
 

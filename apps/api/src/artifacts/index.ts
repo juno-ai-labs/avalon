@@ -43,6 +43,8 @@ import {
   ARTIFACT_ANNOTATION_SCRIPT_PATH_PATTERN,
   ArtifactSidekickAddressSchema,
   type ArtifactSidekickDispatchBinding,
+  ARTIFACT_ACCESS_PATH,
+  ARTIFACT_ACCESS_WINDOW_MESSAGE,
   ARTIFACT_RESERVED_PREFIX,
   ARTIFACT_SIGN_IN_PATH,
   artifactReturnPath,
@@ -86,7 +88,7 @@ import {
   injectAnnotationScriptIntoHtml,
   injectAnnotationScriptResponse,
 } from "./annotation-script";
-import { neutralPage, plainErrorPage, redeemBootstrapPage } from "./pages";
+import { neutralPage, plainErrorPage, redeemBootstrapPage, storageAccessPage } from "./pages";
 import { storedObjectResponse } from "./stored-object-response";
 import { parseUploadedFilePath, uploadedFileHeaders } from "./uploaded-files";
 import { isPublishedFileNamePath } from "@rally/contracts/artifact-access";
@@ -231,7 +233,7 @@ const artifactServer = {
     // from an unknown one; redemption, next, still resolves the artifact.
     if (url.pathname === `${ARTIFACT_RESERVED_PREFIX}/open`) {
       return html(
-        redeemBootstrapPage(`${ARTIFACT_RESERVED_PREFIX}/redeem`),
+        redeemBootstrapPage(`${ARTIFACT_RESERVED_PREFIX}/redeem`, ARTIFACT_ACCESS_WINDOW_MESSAGE),
         200,
         {
           // The default no-referrer policy serializes this same-origin form
@@ -243,6 +245,10 @@ const artifactServer = {
         },
       );
     }
+
+    // Safari's one-time access window: the same page on every host, so it is
+    // answered before the hostname lookup and says nothing about what exists.
+    if (url.pathname === ARTIFACT_ACCESS_PATH) return html(storageAccessPage(), 200);
 
     // Rally's annotation script, also served before the hostname lookup: it
     // is the same file for every artifact and reads nothing about one. The

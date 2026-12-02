@@ -1,10 +1,11 @@
 /**
- * The three pages the artifact serving Worker serves itself.
+ * The pages the artifact serving Worker serves itself.
  *
  * Rally's own HTML, on an artifact's origin, and deliberately tiny: they are
  * served to people who are not yet authorized, or whose page has just broken,
  * and neither is a moment to be loading anything. They carry no script beyond
- * the one the redeem bootstrap cannot do without, no external asset, and no
+ * the few lines the redeem bootstrap and Safari's access window cannot do
+ * without, no external asset, and no
  * information about what exists behind the URL.
  */
 
@@ -50,6 +51,17 @@ export function plainErrorPage(message: string): string {
   return page("Rally", `<h1>Something went wrong</h1><p>${escapeHtml(message)}</p>`);
 }
 
+/** A plain button for the two pages a person taps through in Safari. */
+const BUTTON_STYLE = `<style>
+  button {
+    margin-top: 1rem; font: inherit; font-weight: 600; padding: 0.5rem 1.25rem;
+    border-radius: 8px; border: 1px solid currentColor; background: CanvasText; color: Canvas;
+    cursor: pointer;
+  }
+  [hidden] { display: none; }
+  #n { margin-top: 0.5rem; }
+</style>`;
+
 /**
  * The bootstrap that turns a fragment into a cookie.
  *
@@ -64,11 +76,29 @@ export function plainErrorPage(message: string): string {
  * else can observe it, and `POST`s the code in a request body. The endpoint it
  * posts to never serves artifact content, so no artifact document is ever
  * loaded at a location that held the code.
+ *
+ * **In a frame, it first checks the frame can keep a cookie**, because a
+ * redeemed code whose cookie the browser then drops is spent for nothing.
+ * Safari blocks every third-party cookie, so a browser client's framed site
+ * would open signed out. The check is a probe cookie written and read back in
+ * the page, so Chrome and Firefox post at once with no request added. Where
+ * the probe is dropped, the page asks for storage access: silently if the
+ * browser already granted it, otherwise behind a Continue tap, since
+ * `requestStorageAccess` needs one. If Safari refuses without asking (it wants
+ * the site used as a top-level page first), the page asks the app around the
+ * frame to open `accessPath` as a window; the app chooses where that window
+ * goes, not this page. The code waits in this page meanwhile, so a person who
+ * takes longer than its lifetime opens the site again from Rally. See
+ * `docs/canvas-artifact-access.md`.
  */
-export function redeemBootstrapPage(redeemPath: string): string {
+export function redeemBootstrapPage(redeemPath: string, accessWindowMessage: string): string {
   return page(
     "Rally",
-    "<h1>Opening…</h1><p>One moment.</p>"
+    '<div id="w"><h1>Opening…</h1><p>One moment.</p></div>'
+    + '<div id="a" hidden><h1>Continue to this site</h1>'
+    + "<p>Your browser asks before a site in Rally can keep you signed in.</p>"
+    + '<p id="n" hidden>Tap Done in the window Rally opened, then Continue here.</p>'
+    + '<button id="b" type="button">Continue</button></div>'
     + `<form id="f" method="POST" action="${redeemPath}"><input type="hidden" name="code" id="c"><input type="hidden" name="return" id="r"></form>`
     + `<script>
 (function () {
@@ -82,9 +112,54 @@ export function redeemBootstrapPage(redeemPath: string): string {
   if (!code) { location.replace("/"); return; }
   document.getElementById("c").value = code;
   if (back) document.getElementById("r").value = back;
-  document.getElementById("f").submit();
+  var form = document.getElementById("f");
+  function redeem() { form.submit(); }
+  if (window.top === window) { redeem(); return; }
+  var probe = "__rally_probe=1";
+  var attributes = "; Path=/; Secure; SameSite=None; Partitioned";
+  document.cookie = probe + attributes + "; Max-Age=60";
+  var kept = document.cookie.indexOf(probe) !== -1;
+  document.cookie = "__rally_probe=" + attributes + "; Max-Age=0";
+  // A browser with no Storage Access API has nothing better to offer.
+  if (kept || !document.requestStorageAccess) { redeem(); return; }
+  function ask() {
+    document.getElementById("w").hidden = true;
+    document.getElementById("a").hidden = false;
+  }
+  document.requestStorageAccess().then(redeem, ask);
+  document.getElementById("b").onclick = function () {
+    document.requestStorageAccess().then(redeem, function () {
+      // Only the type crosses: the app opens its own fixed URL.
+      window.parent.postMessage({ type: ${JSON.stringify(accessWindowMessage)} }, "*");
+      document.getElementById("n").hidden = false;
+    });
+  };
 })();
 </script>`,
+    BUTTON_STYLE,
+  );
+}
+
+/**
+ * Safari's one-time window. Opened top-level by the Rally app when Safari
+ * refused a frame storage access without asking: tapping Done here is the
+ * top-level use of the artifact domain Safari wants first. It names nothing
+ * about any artifact and is the same page on every host.
+ */
+export function storageAccessPage(): string {
+  return page(
+    "Rally",
+    "<h1>Rally can now keep you signed in</h1>"
+    + "<p>Tap Done, then Continue in the site.</p>"
+    + '<button id="d" type="button">Done</button>'
+    + '<p id="x" hidden>You can close this tab.</p>'
+    + `<script>
+document.getElementById("d").onclick = function () {
+  window.close();
+  document.getElementById("x").hidden = false;
+};
+</script>`,
+    BUTTON_STYLE,
   );
 }
 

@@ -1,6 +1,7 @@
 import { ErrorNotice } from './primitives';
+import { useArtifactAccessWindow } from '../lib/artifact-access-window';
 import { isComposingKeyEvent } from '@rally/ui/lib/ime';
-import { type ArtifactUploadedFile, AnnotationFrameMessageSchema, buildAnnotation, type AnnotationCommentPins, type AnnotationCommentAction, type AnnotationHostMessage, type AnnotationSelection, type ArtifactElementRect, type ArtifactPickerPin } from '@rally/contracts';
+import { ARTIFACT_FRAME_SANDBOX, type ArtifactUploadedFile, AnnotationFrameMessageSchema, buildAnnotation, type AnnotationCommentPins, type AnnotationCommentAction, type AnnotationHostMessage, type AnnotationSelection, type ArtifactElementRect, type ArtifactPickerPin } from '@rally/contracts';
 import { placeAnnotationEditor } from '../lib/annotation-anchor';
 import { AnnotationComment, useAnnotationDraft } from './artifact-annotations';
 import { IconAlertCircle, IconCheck, IconCopy, IconDatabase, IconExternalLink, IconPointerCollaboration, IconWindowMaximize } from '@tabler/icons-react';
@@ -101,15 +102,6 @@ export interface SiteResourceDetailProps {
   };
 }
 
-/**
- * What a framed artifact may do. It needs its own origin (`allow-same-origin`)
- * for its viewer cookie and storage, scripts, and forms; it gets no top
- * navigation, popups or downloads. The artifact host is a different
- * registrable domain and allows exactly the browser origin to frame it, so
- * `allow-same-origin` means the artifact's origin, never the app's. Widening
- * this is a security change: see `docs/reactive-web-artifacts.md`.
- */
-const ARTIFACT_FRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms';
 
 /** Resolves once `src` is decoded, so mounting it paints on the next frame. */
 async function decoded(src: string): Promise<void> {
@@ -509,6 +501,8 @@ export function SiteResourceDetail({
     void surface.ready().then((ready) => { if (!cancelled) setCommentReady(ready); }).catch(() => { if (!cancelled) setCommentReady(false); });
     return () => { cancelled = true; };
   }, [previewShown, surface, resourceId, version]);
+
+  useArtifactAccessWindow(frameRef, surface.framed ? frameUrl : null);
 
   // The framed host's half of the annotation script's bridge: the frame
   // announces each document it loads, reports pins while Comment mode is on,

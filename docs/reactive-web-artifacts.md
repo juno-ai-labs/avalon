@@ -716,8 +716,13 @@ is the only place that can forward into it.
 - **The browser client is the one exception, and it frames.** A browser has no
   main process to composite a view, so its guest and member shells preview a
   reactive artifact in an `<iframe>` with
-  `sandbox="allow-scripts allow-same-origin allow-forms"`, a constant beside the
-  element in `site-resource-detail.tsx`.
+  `sandbox="allow-scripts allow-same-origin allow-forms allow-downloads
+  allow-storage-access-by-user-activation"`, `ARTIFACT_FRAME_SANDBOX` in
+  `@rally/contracts`, shared by the desktop renderer's frame and the browser's
+  mobile layout. Downloads let a site save a file; storage access lets Safari
+  give the frame its cookie ([Canvas artifact access](canvas-artifact-access.md#framed-sites-in-safari)).
+  There are no popup tokens: a popup that escaped the sandbox would keep
+  `opener` and could send the Rally tab anywhere.
   `allow-same-origin` keeps the artifact in *its own* origin on the artifact
   domain, never the app's, which its code redemption needs. The serving Worker's
   `allowBrowserFraming` gives a response carrying the default policy
@@ -727,10 +732,13 @@ is the only place that can forward into it.
   frame an artifact and nothing else may, including another artifact. A
   redemption from inside the frame (`Sec-Fetch-Dest: iframe`) sets the viewer
   cookie `SameSite=None; Partitioned`, kept for this artifact under that one
-  top-level site; a top-level navigation keeps `Lax`. A browser that refuses
-  the partitioned cookie, such as Safari, which blocks third-party cookies,
-  shows the representation admitted by the current Canvas policy, where the site's own code decides what an
-  anonymous request may do. The shell's
+  top-level site; a top-level navigation keeps `Lax`. Safari, which blocks
+  third-party cookies, refuses that cookie, so the bootstrap asks for storage
+  access before it spends the code
+  ([Canvas artifact access](canvas-artifact-access.md#framed-sites-in-safari)).
+  A browser that still refuses shows the representation admitted by the
+  current Canvas policy, where the site's own code decides what an anonymous
+  request may do. The shell's
   `frame-src` admits the whole artifact domain, so the serving Worker refuses
   a framed navigation that arrives `same-site`
   (`isFramedHopFromAnotherArtifact`): that is one artifact moving its frame to

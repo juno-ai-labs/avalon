@@ -136,6 +136,34 @@ export const ArtifactUploadDecisionSchema = deferredZodSchema(() => z.union([
 export type ArtifactUploadDecision = z.infer<typeof ArtifactUploadDecisionSchema>;
 
 /**
+ * Safari's one-time access window: `/__rally/access` on the artifact's own
+ * origin. A framed redeem page whose `requestStorageAccess` Safari refused asks
+ * the app around it, with a message of type `ARTIFACT_ACCESS_WINDOW_MESSAGE`,
+ * to open this page as a top-level window; tapping Done there is the top-level
+ * use Safari wants before it grants a frame its cookies. The app opens it at
+ * the origin of the frame address it set itself and reads nothing else from
+ * the message, so a site cannot choose where the window goes.
+ */
+export const ARTIFACT_ACCESS_PATH = `${ARTIFACT_RESERVED_PREFIX}/access`;
+export const ARTIFACT_ACCESS_WINDOW_MESSAGE = "rally-artifact-access-window";
+
+/**
+ * What a browser client's artifact frame may do, in every shell that frames
+ * one. It needs its own origin (`allow-same-origin`) for its viewer cookie and
+ * storage, scripts and forms; downloads, so a site's file saves; and storage
+ * access on a tap, so Safari can give the frame its cookie
+ * (`document.requestStorageAccess`). It gets no top navigation and no popups:
+ * a popup that escaped the sandbox would keep `opener` and could send the
+ * viewer's Rally tab anywhere, so Safari's one-time access window is opened by
+ * the app, never the frame. The artifact host is a different registrable
+ * domain and allows exactly the browser origin to frame it, so
+ * `allow-same-origin` means the artifact's origin, never the app's. Widening
+ * this is a security change: see `docs/reactive-web-artifacts.md`.
+ */
+export const ARTIFACT_FRAME_SANDBOX =
+  "allow-scripts allow-same-origin allow-forms allow-downloads allow-storage-access-by-user-activation";
+
+/**
  * One file a site's viewers uploaded and the site kept, as the Uploaded files
  * list shows it to whoever can edit the Canvas: whether the site serves it at
  * its URL, and each Sidekick run it was sent to.
