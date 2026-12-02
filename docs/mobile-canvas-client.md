@@ -262,7 +262,8 @@ build before it can receive updates. The runtime policy, channel and update URL
 are in app config and `eas.json`; do not add preview or staging update channels.
 
 `.github/workflows/release-mobile.yml` runs lint, types and mobile/browser tests
-on relevant main changes, then invokes `.eas/workflows/release.yml`. Expo's
+on relevant main changes, installs a pinned `eas-cli` with its dependency tree
+frozen by `npm --before`, then invokes `.eas/workflows/release.yml`. Expo's
 supported fingerprint/get-build jobs find a compatible non-simulator build from the
 `production` profile and channel for iOS: publish OTA when one exists, otherwise build the
 new production binary. Android automated releases and Firebase setup are deferred. Internal preview builds cannot satisfy the store-build lookup.
@@ -652,6 +653,24 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-02 — Install eas-cli against a frozen date
+
+**What changed:** The release workflow installs `eas-cli@27.9.0` with
+`npm install --global --before=<date>` and passes `EXPO_TOKEN` to the `eas`
+step itself, instead of using `expo/expo-github-action`.
+
+**Why:** The action installs eas-cli with `yarn add` and no lockfile, so it
+resolves the newest version of every transitive dependency at that second. The
+release for the Expo Router change (#1720) failed there at 17:18 UTC on
+2026-12-02: Babel was mid-way through publishing 7.29.17, a published package
+already required `@babel/code-frame@^7.29.17`, and that version only appeared
+at 17:26. Nothing in Rally was wrong, and no build or update shipped. Adding
+eas-cli to `apps/mobile` devDependencies was rejected: under pnpm 11 any
+lockfile change re-resolves every `latest` specifier in the repo, including a
+vitest major, which a release fix should not carry. `--before` gives a
+reproducible tree with no lockfile change. When the version moves, move the
+date with it, to one after that version's publish time.
 
 ### 2026-12-01 — Expo Router, with the split view on iPad and iPhone Duo
 

@@ -41,10 +41,16 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm --filter @rally/mobile test
       - run: pnpm --filter @rally/browser test
-      - uses: expo/expo-github-action@v8
-        with:
-          eas-version: 27.9.0
-          token: ${{ secrets.EXPO_TOKEN }}
+      # eas-cli is not in the lockfile, so `--before` freezes its dependency
+      # tree at a date it is known to install from. Without it, an unlocked
+      # install resolves whatever was published seconds earlier, and a
+      # half-published upstream release fails the deploy
+      # (docs/mobile-canvas-client.md, changelog 2026-12-02). Move the date
+      # forward when moving the version.
+      - name: Install eas-cli
+        run: npm install --global eas-cli@27.9.0 --before=2026-11-25T00:00:00Z
       - name: Build or update the production runtime
         working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
         run: eas workflow:run release.yml --non-interactive --wait
