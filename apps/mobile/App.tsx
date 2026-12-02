@@ -471,9 +471,13 @@ function CanvasStage({ children }: { children: ReactNode }) {
     if (!target.artifactId) return;
     const canvas = canvases[target.canvasId];
     const artifact = canvas?.artifacts?.find((item) => item.resourceId === target.artifactId);
-    // A pin the browser renders picks in its own page; a staged one switches
+    // A pin whose page is showing (handed off, or kept once it drew browser
+    // content) picks in that page. One the browser will render but has not
+    // mounted yet opens at the artifact when it does. A staged pin switches
     // sites natively and hands a file to the browser renderer.
-    if (!canvas || handedOff[target.canvasId]) controls.current.get(target.canvasId)?.send({ type: 'open', id: target.canvasId, pinned: true, artifactId: target.artifactId });
+    const page = controls.current.get(target.canvasId);
+    if (page) page.send({ type: 'open', id: target.canvasId, pinned: true, artifactId: target.artifactId });
+    else if (!canvas || handedOff[target.canvasId]) stageActions.browser(target.canvasId, target.artifactId);
     else if (target.artifactId === canvas.resourceId) stageActions.select(target.canvasId, null);
     else if (artifact?.kind === 'site') stageActions.select(target.canvasId, target.artifactId);
     else if (artifact) stageActions.browser(target.canvasId, target.artifactId);
