@@ -22,6 +22,7 @@ import { SettingsScreen } from './src/SettingsScreen';
 import { registerBackgroundSync } from './src/background';
 import { useNotifications } from './src/notifications';
 import { notificationTarget } from './src/notification-target';
+import { notificationPresentation, pinSlotFor, type Presentation } from './src/present-target';
 import { recordFailure, recordTiming, shareDiagnostics } from './src/diagnostics';
 import * as Notifications from 'expo-notifications';
 import { useNetworkState } from 'expo-network';
@@ -109,6 +110,8 @@ type Session = {
   artifactTone: 'light' | 'dark' | undefined;
   openSettingsSection: (section: MobileSettingsSection) => void;
   accountCommand: (type: 'sign-out' | 'switch-workspace') => void;
+  /** The one way a canvas opens, set by `CanvasStage` (see `present` there). */
+  present: React.RefObject<((target: Presentation) => void) | null>;
 };
 const SessionContext = createContext<Session | null>(null);
 const CanvasRoutesContext = createContext<Record<string, string | null>>({});
@@ -135,7 +138,9 @@ const HomeStageContext = createContext<{
   /** Home's screen shows an artifact under the floating header, so its frame runs under the status bar. */
   headerHidden: boolean;
   setHeaderHidden: (hidden: boolean) => void;
-}>({ register: () => undefined, blur: () => undefined, headerHidden: false, setHeaderHidden: () => undefined });
+  /** How Home's screen opens a canvas that has no tab of its own. */
+  opener: React.RefObject<((target: Presentation) => void) | null>;
+}>({ register: () => undefined, blur: () => undefined, headerHidden: false, setHeaderHidden: () => undefined, opener: { current: null } });
 type StageFrame = { x: number; y: number; width: number; height: number };
 /** Where a staged view goes, in the stage layer's coordinates, and how far it
  * reaches past its frame's bottom (`stageBottomReach`), which its page pads. */
@@ -195,7 +200,10 @@ const PinStageContext = createContext<{
   /** Hand a pin to the browser renderer at an artifact the native view cannot show (a plain file). */
   browser: (canvasId: string, resourceId: string) => void;
   browserPins: Record<string, string>;
-}>({ frame: () => undefined, front: () => undefined, browser: () => undefined, browserPins: {} });
+  /** The site a staged pin shows when it is not the pin's preferred one. */
+  select: (canvasId: string, resourceId: string | null) => void;
+  selected: Record<string, string>;
+}>({ frame: () => undefined, front: () => undefined, browser: () => undefined, browserPins: {}, select: () => undefined, selected: {} });
 function useSession() {
   const session = useContext(SessionContext);
   if (!session) throw new Error('Canvas session provider is missing');
@@ -249,6 +257,7 @@ function AppContent({ children }: { children: ReactNode }) {
   useEffect(() => { if (chatReturn && chatReturn.scope !== accountScope) setChatReturn(null); }, [accountScope, chatReturn]);
   const [pendingNotification, setPendingNotification] = useState<string | null>(null);
   const pendingNotificationRef = useRef(pendingNotification);
+  const present = useRef<((target: Presentation) => void) | null>(null);
   pendingNotificationRef.current = pendingNotification;
   const sendHome = useCallback((command: MobileCommand) => controls.current.get('Home')?.send(command), []);
   // A queued access request needs Home now, even while it waits behind the screen in front.
@@ -282,8 +291,18 @@ function AppContent({ children }: { children: ReactNode }) {
   });
   useEffect(() => {
     if (!pendingNotification || !directory || !rootNavigation.isReady()) return;
-    setChatReturn(null);
     router.dismissTo('/');
+    // A canvas in this Organization opens as any tap on it does, in its pin's
+    // tab when it has one. A message link (its chat) or another Organization
+    // stays with Home's page.
+    const presentation = notificationPresentation(pendingNotification, APP_URL, directory.workspaceId);
+    if (presentation && present.current) {
+      present.current(presentation);
+      setPendingNotification(null);
+      void Notifications.clearLastNotificationResponseAsync().catch(() => undefined);
+      return;
+    }
+    setChatReturn(null);
     sendHome({ type: 'open-notification', url: pendingNotification });
   }, [Boolean(directory), pendingNotification, sendHome]);
   const signingIn = useRef(false);
@@ -330,7 +349,7 @@ function AppContent({ children }: { children: ReactNode }) {
       return { ...sites, [access.canvasId]: { scope: shownScope, resourceId: access.resourceId, version: access.version, canonicalUrl: access.canonicalUrl } };
     });
   }, [shownScope]);
-  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand }),
+  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand, present }),
     [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
   // Only under the floating header does the status bar sit over the artifact;
   // elsewhere it sits over a native bar and keeps the app's own style.
@@ -366,7 +385,7 @@ export function SettingsRoute() {
  * The floating header and the sidebar's edge pull live here for the same reason.
  */
 function CanvasStage({ children }: { children: ReactNode }) {
-  const { shownDirectory: directory, prepared, chatReturn, artifactTone } = useSession();
+  const { shownDirectory: directory, prepared, chatReturn, setChatReturn, artifactTone, controls, present: presentRef } = useSession();
   const dock = useSidebarDock();
   const scope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
   const pins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
@@ -384,6 +403,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
   const [stageFrames, setStageFrames] = useState<Record<string, StageFrame>>({});
   const [frontPin, setFrontPin] = useState<string | null>(null);
   const [browserPins, setBrowserPins] = useState<Record<string, string>>({});
+  const [selectedPins, setSelectedPins] = useState<Record<string, string>>({});
   const [floating, setFloating] = useState<{ owner: string; actions: FloatingHeaderActions } | null>(null);
   const floatingHeader = useMemo(() => ({
     show: (owner: string, actions: FloatingHeaderActions) => setFloating({ owner, actions }),
@@ -399,13 +419,19 @@ function CanvasStage({ children }: { children: ReactNode }) {
   // Actions stay stable, so staged routes' effects rerun only on their own changes.
   const stageActions = useMemo(() => ({
     browser: (canvasId: string, resourceId: string) => setBrowserPins((pins) => ({ ...pins, [canvasId]: resourceId })),
+    select: (canvasId: string, resourceId: string | null) => setSelectedPins((pins) => {
+      if ((pins[canvasId] ?? null) === resourceId) return pins;
+      const next = { ...pins };
+      if (resourceId) next[canvasId] = resourceId; else delete next[canvasId];
+      return next;
+    }),
     frame: (canvasId: string, frame: StageFrame) => setStageFrames((frames) => {
       const known = frames[canvasId];
       return known && known.x === frame.x && known.y === frame.y && known.width === frame.width && known.height === frame.height ? frames : { ...frames, [canvasId]: frame };
     }),
     front: (canvasId: string, focused: boolean) => setFrontPin((front) => focused ? canvasId : front === canvasId ? null : front),
   }), []);
-  const stage = useMemo(() => ({ ...stageActions, browserPins }), [stageActions, browserPins]);
+  const stage = useMemo(() => ({ ...stageActions, browserPins, selected: selectedPins }), [stageActions, browserPins, selectedPins]);
   const [home, setHome] = useState<HomeRegistration | null>(null);
   const [homeHeaderHidden, setHomeHeaderHidden] = useState(false);
   // Stable, so the route's effects do not rerun (and blur Home) when the header hides.
@@ -415,7 +441,38 @@ function CanvasStage({ children }: { children: ReactNode }) {
     blur: (frame: object) => setHome((current) => current && current.frame === frame && (current.focused || current.shown) ? { ...current, focused: false, shown: false } : current),
     setHeaderHidden: setHomeHeaderHidden,
   }), []);
-  const homeStage = useMemo(() => ({ ...homeActions, headerHidden: homeHeaderHidden }), [homeActions, homeHeaderHidden]);
+  const homeOpener = useRef<((target: Presentation) => void) | null>(null);
+  const homeStage = useMemo(() => ({ ...homeActions, headerHidden: homeHeaderHidden, opener: homeOpener }), [homeActions, homeHeaderHidden]);
+  /**
+   * The one way a canvas opens, whatever was tapped: the dashboard, the
+   * sidebar, a pin's own screen, a chat's View canvas or artifact card, a
+   * notification. A pinned canvas shows in its tab, at the artifact named;
+   * any other opens in Home. An open chat closes first, since the canvas is
+   * what was asked for.
+   */
+  const live = useRef({ home, routeCanvases, chatReturn, browserPins, canvases: prepared.canvases });
+  live.current = { home, routeCanvases, chatReturn, browserPins, canvases: prepared.canvases };
+  const present = useCallback((target: Presentation) => {
+    const { home: registration, routeCanvases: routes, chatReturn: chat, browserPins: handedOff, canvases } = live.current;
+    if (chat) { controls.current.get('Home')?.send({ type: 'close-chat' }); setChatReturn(null); }
+    const slot = pinSlotFor(target.canvasId, routes, PIN_ROUTES);
+    if (!slot) {
+      registration?.navigation.navigate(HOME_ROUTE);
+      homeOpener.current?.(target);
+      return;
+    }
+    registration?.navigation.navigate(slot);
+    if (!target.artifactId) return;
+    const canvas = canvases[target.canvasId];
+    const artifact = canvas?.artifacts?.find((item) => item.resourceId === target.artifactId);
+    // A pin the browser renders picks in its own page; a staged one switches
+    // sites natively and hands a file to the browser renderer.
+    if (!canvas || handedOff[target.canvasId]) controls.current.get(target.canvasId)?.send({ type: 'open', id: target.canvasId, pinned: true, artifactId: target.artifactId });
+    else if (target.artifactId === canvas.resourceId) stageActions.select(target.canvasId, null);
+    else if (artifact?.kind === 'site') stageActions.select(target.canvasId, target.artifactId);
+    else if (artifact) stageActions.browser(target.canvasId, target.artifactId);
+  }, [controls, setChatReturn, stageActions]);
+  useLayoutEffect(() => { presentRef.current = present; return () => { if (presentRef.current === present) presentRef.current = null; }; }, [present, presentRef]);
   // Staged views are placed in window coordinates, less this layer's own origin.
   const layer = useRef<ComponentRef<typeof View>>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
@@ -565,14 +622,15 @@ function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas;
   // A canvas with several artifacts opens its preferred site, as the browser
   // host would; its picker switches sites natively and hands a plain file,
   // which needs the browser inspector, to the browser renderer.
-  const [selected, setSelected] = useState<string | null>(null);
+  // The selection lives in the stage, so a presentation from anywhere can choose it.
+  const selected = stage.selected[canvas.canvasId] ?? null;
   const chosen = canvas.artifacts?.find((artifact) => artifact.resourceId === selected && artifact.kind === 'site');
   const shown = useMemo(() => chosen ? { ...canvas, resourceId: chosen.resourceId, version: chosen.version } : canvas, [canvas, chosen]);
   const picker = (canvas.artifacts?.length ?? 0) > 1;
   const choose = useCallback((artifact: PreparedArtifact) => {
-    if (artifact.kind === 'site') setSelected(artifact.resourceId === canvas.resourceId ? null : artifact.resourceId);
+    if (artifact.kind === 'site') stage.select(canvas.canvasId, artifact.resourceId === canvas.resourceId ? null : artifact.resourceId);
     else stage.browser(canvas.canvasId, artifact.resourceId);
-  }, [canvas.canvasId, canvas.resourceId, stage.browser]);
+  }, [canvas.canvasId, canvas.resourceId, stage.browser, stage.select]);
   const { access, failed, attempt, retry } = usePreparedSiteAccess(shown, prepared.sessions, prepared.open, ARTIFACT_DOMAIN);
   // A tap on a pin already drawn costs one frame; one still loading is timed
   // from the tap to its first presentation.
@@ -694,10 +752,10 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
   focused: boolean; headerHeight: number; canvasId?: string; artifactId?: string; onContentReady?: () => void; onHeaderHidden?: (hidden: boolean) => void;
 }) {
   const floatingHeader = useContext(FloatingHeaderContext);
-  const { directory, updateDirectory, controls, homeSender, signIn, signOut, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar } = useSession();
+  const { directory, updateDirectory, controls, homeSender, signIn, signOut, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, present } = useSession();
+  const homeStage = useContext(HomeStageContext);
   const { colors } = useTheme();
   const canvasId = assignedCanvasId ?? route.name;
-  const routeCanvases = useContext(CanvasRoutesContext);
   const tabs = navigation;
   const { openChat, closeChat, chatReturn } = useChatNavigation(navigation, assignedCanvasId ?? route.name);
   const home = canvasId === 'Home';
@@ -751,20 +809,8 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     if (!answering || queued.current.length === 0) return;
     for (const command of queued.current.splice(0)) web.current?.send(command);
   }, [answering]);
-  const open = useCallback((id: string) => {
-    if (chatReturn) closeChat();
-    // The tab bar draws the saved pins before Home answers; so does this.
-    if (shownDirectory?.pins.slice(0, VISIBLE_PIN_COUNT).includes(id)) {
-      const destination = Object.keys(routeCanvases).find((name) => routeCanvases[name] === id);
-      if (destination) tabs.navigate(destination);
-    }
-    else {
-      tabs?.navigate(HOME_ROUTE);
-      controls.current.get('Home')?.send({ type: 'open', id, pinned: false });
-    }
-  }, [controls, shownDirectory?.pins, routeCanvases, tabs, chatReturn, closeChat]);
   const send = useCallback((command: MobileCommand) => {
-    if (command.type === 'open') { open(command.id); return; }
+    if (command.type === 'open') { present.current?.({ canvasId: command.id, artifactId: command.artifactId }); return; }
     if (command.type === 'pin' || command.type === 'reorder' || command.type === 'refresh' || command.type === 'load-more') {
       // Android can pause rendering in an inactive tab's WebView. Keep pin
       // acknowledgments on the visible page so the directory updates promptly.
@@ -774,7 +820,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     if (command.type === 'sign-out' || command.type === 'switch-workspace') receiveCrashEvent({ type: 'signed-out' });
     if (command.type === 'home' || command.type === 'create' || command.type === 'switch-workspace' || command.type === 'sign-out') { if (chatReturn) closeChat(); tabs?.navigate(HOME_ROUTE); }
     controls.current.get('Home')?.send(command);
-  }, [controls, tabs, open, receiveCrashEvent, chatReturn, closeChat]);
+  }, [controls, tabs, present, receiveCrashEvent, chatReturn, closeChat]);
   const receive = useCallback((event: MobileEvent) => {
     if (home && prepared.receive(event)) return;
     if (event.type === 'notification-opened') { notificationOpened(event.url); return; }
@@ -792,10 +838,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     if (event.type === 'screen-ready') setPageScreen(true);
     setReady(true); setFailed(false);
     if (mobileContentReady(event)) setContentReady(true);
-    if (event.type === 'open-canvas') {
-      if (event.id === canvasId) web.current?.send({ type: 'open', id: event.id, pinned: true });
-      else open(event.id);
-    }
+    if (event.type === 'open-canvas') present.current?.({ canvasId: event.id, artifactId: event.artifactId });
     if (event.type === 'artifact') {
       if (!trustedArtifact(event.artifact, ARTIFACT_DOMAIN)) { setFailed(true); return; }
       const fresh = event.artifact;
@@ -822,7 +865,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
       setArtifacts({}); setSnapshot(null); setSidebar(false);
       if (home) updateDirectory(null); else signOut();
     }
-  }, [directoryOwner, home, url, reportHomeBuild, tabs, open, canvasId, signIn, signOut, updateDirectory, notifications.receive, notificationOpened, receiveCrashEvent, prepared.receive, onContentReady]);
+  }, [directoryOwner, home, url, reportHomeBuild, tabs, present, canvasId, signIn, signOut, updateDirectory, notifications.receive, notificationOpened, receiveCrashEvent, prepared.receive, onContentReady]);
   useEffect(() => {
     const registry = controls.current;
     const handle = web.current;
@@ -881,18 +924,26 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     answeringNow.current = false; setAnswering(false);
     web.current?.reload();
   }, [home, homeStale, focused, showDashboard]);
-  const openFromDashboard = useCallback((id: string) => {
-    if (shownDirectory?.pins.slice(0, VISIBLE_PIN_COUNT).includes(id)) { open(id); return; }
+  // How Home opens a canvas without a tab of its own; `present` decides which
+  // canvases those are.
+  const openInHome = useCallback(({ canvasId: id, artifactId }: Presentation) => {
     setOpening(id);
-    sendHome({ type: 'open', id, pinned: false });
+    sendHome({ type: 'open', id, pinned: false, artifactId });
     // Canonical-first: a canvas whose site this account has opened before shows
     // at once on its cookie, without waiting for Home to mint and redeem access.
     const known = rememberedSite(id);
-    if (known && trustedArtifact(known, ARTIFACT_DOMAIN)) {
+    if (known && trustedArtifact(known, ARTIFACT_DOMAIN) && (!artifactId || artifactId === known.resourceId)) {
       setArtifacts((current) => ({ ...current, [id]: current[id]?.resourceId === known.resourceId ? current[id]! : known }));
       setOptimistic(id);
     }
-  }, [shownDirectory?.pins, open, sendHome, rememberedSite]);
+  }, [sendHome, rememberedSite]);
+  useLayoutEffect(() => {
+    if (!home) return;
+    const opener = homeStage.opener;
+    opener.current = openInHome;
+    return () => { if (opener.current === openInHome) opener.current = null; };
+  }, [home, homeStage.opener, openInHome]);
+  const openFromDashboard = useCallback((id: string) => present.current?.({ canvasId: id }), [present]);
   const createFromDashboard = useCallback(() => { setOpening('create'); sendHome({ type: 'create' }); }, [sendHome]);
   const marketplaceFromDashboard = useCallback(() => { setOpening('create'); sendHome({ type: 'create', marketplace: true }); }, [sendHome]);
   // Home switches Organization and opens it there, as for a notification's link.
@@ -1023,12 +1074,11 @@ export function PinnedCanvasRoute(props: TabScreenProps & { canvasId?: string })
 /** A hosted pin uses Home's existing API/socket session and opens its actual URL.
  * Other artifact types retain the shared browser renderer. */
 function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { canvas: PreparedCanvas }) {
-  const { directory, controls, receiveCrashEvent, directoryOwner } = useSession();
+  const { directory, controls, receiveCrashEvent, directoryOwner, present } = useSession();
   const { colors } = useTheme();
   const { openChat } = useChatNavigation(navigation, canvas.canvasId);
   const focused = useIsFocused();
   useLayoutEffect(() => { if (focused) directoryOwner.current = 'Home'; }, [focused, directoryOwner]);
-  const routeCanvases = useContext(CanvasRoutesContext);
   const network = useNetworkState();
   const keyboardVisible = useKeyboardVisible();
   const artifactHeader = useArtifactHeader();
@@ -1046,17 +1096,11 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
   useEffect(() => { stage.front(canvas.canvasId, shown); if (shown) measure(); }, [stage.front, canvas.canvasId, shown, measure]);
   useEffect(() => () => stage.front(canvas.canvasId, false), [stage.front, canvas.canvasId]);
   const send = useCallback((command: MobileCommand) => {
-    if (command.type === 'open') {
-      if (directory?.pins.slice(0, VISIBLE_PIN_COUNT).includes(command.id)) {
-        const route = Object.keys(routeCanvases).find((name) => routeCanvases[name] === command.id);
-        if (route) { navigation.navigate(route); return; }
-      }
-      navigation.navigate(HOME_ROUTE);
-    }
+    if (command.type === 'open') { present.current?.({ canvasId: command.id, artifactId: command.artifactId }); return; }
     if (command.type === 'sign-out' || command.type === 'switch-workspace') receiveCrashEvent({ type: 'signed-out' });
     if (['home', 'create', 'sign-out', 'switch-workspace'].includes(command.type)) navigation.navigate(HOME_ROUTE);
     controls.current.get('Home')?.send(command);
-  }, [directory?.pins, routeCanvases, navigation, receiveCrashEvent, controls]);
+  }, [present, navigation, receiveCrashEvent, controls]);
   const previousConnection = useRef(network.isConnected);
   useEffect(() => {
     // Home already keeps its socket live. A tab tap must not invalidate every
@@ -1110,7 +1154,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
 /** The conversation sheet (`app/(main)/conversation.tsx`), for organizations without inline chat. */
 export function Conversation({ params, navigation }: { params: { id: string; workspacePath: string; title: string }; navigation: NavigationProp<ParamListBase> }) {
   const { colors } = useTheme();
-  const { controls, signOut } = useSession();
+  const { controls, signOut, present } = useSession();
   const web = useRef<CanvasWebViewHandle>(null);
   const [loading, setLoading] = useState(true);
   const keyboardVisible = useKeyboardVisible();
@@ -1127,7 +1171,7 @@ export function Conversation({ params, navigation }: { params: { id: string; wor
       <View collapsable={false} style={styles.fill}>
         <CanvasWebView ref={web} url={mobileUrl(APP_URL, params.workspacePath, params.id)} appUrl={APP_URL} background={colors.background}
           onLoading={() => { setLoading(true); setFailed(false); }} onError={() => { setLoading(false); setFailed(true); }}
-          onEvent={(event) => { if (mobileContentReady(event)) setLoading(false); if (event.type === 'signed-out') { navigation.goBack(); signOut(); } if (event.type === 'open-canvas') { navigation.goBack(); (controls.current.get(event.id) ?? controls.current.get('Home'))?.send({ type: 'open', id: event.id, pinned: controls.current.has(event.id) }); } }} />
+          onEvent={(event) => { if (mobileContentReady(event)) setLoading(false); if (event.type === 'signed-out') { navigation.goBack(); signOut(); } if (event.type === 'open-canvas') { navigation.goBack(); present.current?.({ canvasId: event.id, artifactId: event.artifactId }); } }} />
       </View>
       {(loading || failed) && <Loading failed={failed} retry={() => web.current?.reload()} />}
     </KeyboardAvoidingView>

@@ -18,6 +18,7 @@ import { ConversationVisibilityContext } from '../../desktop/src/renderer/lib/co
 import { CanvasMarketplace } from '../../desktop/src/renderer/components/canvas-template-picker';
 import { ErrorNotice } from '@rally/ui/components/error-notice';
 import { haptic } from '../../desktop/src/renderer/lib/haptics';
+import { primaryArtifact } from './primary-artifact';
 
 /** The mentions a composer hands its send. */
 type MentionDrafts = Parameters<React.ComponentProps<typeof WorkstreamComposer>['onSend']>[1];
@@ -29,11 +30,11 @@ export function MobileConversation({ id, active, describe }: { id: string; activ
   const detail = useMobileCanvasDetail(id, active);
   const location = useLocation();
   const scrollToTurn = useMemo(() => mobileTurnTarget(location.search), [location.search]);
-  const resource = detail.data?.artifacts[0];
+  const resource = primaryArtifact(detail.data?.artifacts ?? []);
   useEffect(() => {
     if (active && detail.data) describe(id, { title: detail.data.title, view: 'conversation', artifactId: resource?.resourceId ?? null, artifactPicker: false });
   }, [active, describe, id, detail.data, resource]);
-  return <ConversationVisibilityContext value={active}><div className="mobile-conversation-stack">{resource && <button className="mobile-view-canvas" onClick={() => postMobileEvent({ type: 'open-canvas', id })}>View canvas <ArrowUpRight size={15} aria-hidden="true" /></button>}<ConversationSurface parentKind="canvas" parentId={id} substreamId="0" embedded composerPlaceholder={MOBILE_COMPOSER_PLACEHOLDER} scrollToTurn={active ? scrollToTurn : null} /></div></ConversationVisibilityContext>;
+  return <ConversationVisibilityContext value={active}><div className="mobile-conversation-stack">{resource && <button className="mobile-view-canvas" onClick={() => postMobileEvent({ type: 'open-canvas', id, artifactId: resource.resourceId })}>View canvas <ArrowUpRight size={15} aria-hidden="true" /></button>}<ConversationSurface parentKind="canvas" parentId={id} substreamId="0" embedded composerPlaceholder={MOBILE_COMPOSER_PLACEHOLDER} scrollToTurn={active ? scrollToTurn : null} /></div></ConversationVisibilityContext>;
 }
 
 /**

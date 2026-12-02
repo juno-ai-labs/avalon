@@ -38,6 +38,7 @@ if (mobileCapability(CONNECTOR_AUTH_SESSION_CAPABILITY)) selectMobileConnectorHa
 // Shared screens name a haptic; the shell plays it. An older shell drops the event.
 installHapticSink((kind) => postMobileEvent({ type: 'haptic', kind }));
 import './mobile.css';
+import { primaryArtifact } from './primary-artifact';
 import { useMobileCanvasDetail, useMobileCanvasUpdates } from './mobile-canvas-detail';
 // Chat/composition and file previews are paid for only when those screens open.
 // eslint-disable-next-line rally/no-dynamic-import
@@ -127,7 +128,14 @@ function MobileContent(): React.JSX.Element {
   const describe = useCallback((id: string, descriptor: Descriptor) => {
     setDescriptors((current) => JSON.stringify(current[id]) === JSON.stringify(descriptor) ? current : { ...current, [id]: descriptor });
   }, []);
-  const open = useCallback((id: string, pinned = false) => { returnLocation.current = null; void navigate(`${canvasRoute(id)}${pinned ? '?tab=1' : ''}`); }, [navigate]);
+  const open = useCallback((id: string, pinned = false, artifactId?: string) => {
+    returnLocation.current = null;
+    const params = new URLSearchParams();
+    if (pinned) params.set('tab', '1');
+    if (artifactId) params.set('artifact', artifactId);
+    const query = params.toString();
+    void navigate(`${canvasRoute(id)}${query ? `?${query}` : ''}`);
+  }, [navigate]);
   const currentPushScope = useRef({ userId: session?.user.id, workspaceId: session?.workspace?.id });
   currentPushScope.current = { userId: session?.user.id, workspaceId: session?.workspace?.id };
   const pushWrite = useRef<MobileWrites | null>(null);
@@ -178,7 +186,7 @@ function MobileContent(): React.JSX.Element {
         returnLocation.current = null;
         void navigate(`${SETTINGS_ROUTE}?section=${message.section}`);
         break;
-      case 'open': open(message.id, message.pinned); break;
+      case 'open': open(message.id, message.pinned, message.artifactId); break;
       case 'open-elsewhere': {
         const region = ConfiguredRegionSchema.safeParse(message.region);
         if (region.success) openElsewhere({ region: region.data, workspaceId: message.workspaceId, canvasId: message.canvasId });
@@ -381,9 +389,9 @@ function PrepareCanvas({ id }: { id: string }) {
   // A shell with a native picker takes any canvas with a site, opening the one
   // this page would (its first site); an older shell only a single-site canvas.
   const picker = mobileCapability(ARTIFACT_PICKER_CAPABILITY);
-  const resource = picker
-    ? artifacts.find((item) => item.kind === 'site') ?? null
-    : artifacts.length === 1 && artifacts[0]?.kind === 'site' ? artifacts[0] : null;
+  // A pin is drawn natively only when the canvas's primary artifact is a site.
+  const primary = primaryArtifact(artifacts);
+  const resource = primary?.kind === 'site' && (picker || artifacts.length === 1) ? primary : null;
   const current = (item: { resourceId: string; version: number }) => Math.max(item.version, heads[item.resourceId]?.version ?? 0);
   const version = resource ? current(resource) : 0;
   const listed = picker && artifacts.length > 1
@@ -424,7 +432,7 @@ function Canvas({ id, active, describe }: { id: string; active: boolean; describ
     params.set('artifact', resourceId);
     void navigate(`${canvasRoute(id)}?${params}`, { replace: true });
   };
-  const resource = artifacts.find((item) => item.resourceId === selected) ?? artifacts.find((item) => item.kind === 'site') ?? artifacts[0];
+  const resource = primaryArtifact(artifacts, selected);
   useEffect(() => {
     if (!active) return;
     if (query.isError) { describe(id, { title: 'Canvas', artifactId: null, artifactPicker: false, view: 'artifact' }); return; }
