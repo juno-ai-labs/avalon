@@ -114,7 +114,6 @@ import {
   durableObjectStubForWorkspace,
   workspacePlacementAffinity,
 } from "./lib/durable-object-namespace";
-import { parseRpcInput } from "./lib/rpc-contracts";
 import { ApiError, asApiError } from "./lib/api-error";
 import { WORKSTREAM_DO_SERVING_CONTRACT_VERSION } from "./services/workstream-authority";
 import { createEngineeringOrg } from "./services/engineering-creation";
@@ -482,12 +481,8 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
     } catch (error) {
       // RPC strips ZodError issues and ApiError properties. Preserve the reason
       // as a diagnostic code, without putting names, prompts or emails in logs.
-      // Every bridge method runs inside this, reads included: a list whose
-      // row schema rejected a stored row reached the MCP as a bare Error and
-      // was logged `tool_failed`, with the field it rejected lost.
-      // The label is snake_case because the MCP reads a message as a code only
-      // when `isDiagnosticCode` admits it, and that wants `[a-z][a-z0-9_]*`:
-      // `listCanvases_invalid:…` crossed the hop and was still `tool_failed`.
+      // Every public method runs inside this. The label is snake_case because
+      // the MCP's `isDiagnosticCode` admits only `[a-z][a-z0-9_]*_invalid:`.
       const schemaCode = zodDiagnosticCode(error, name.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`));
       if (schemaCode) throw new Error(schemaCode, { cause: error });
       // An object's ApiError arrives as a plain Error after its RPC hop.
@@ -543,7 +538,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async listWorkspaces(input: Record<string, never>): Promise<ListEngineeringWorkspacesResult> {
     return this.productOperation("listWorkspaces", async () => {
-      parseRpcInput(ListEngineeringWorkspacesInputSchema, input, "listWorkspaces");
+      ListEngineeringWorkspacesInputSchema.parse(input);
       const result = await this.env.DB.prepare(
         `SELECT workspace.id, workspace.name, workspace.slug, workspace.region,
                 workspace.placement_affinity,
@@ -576,65 +571,55 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
   }
 
   async searchOrganizations(input: unknown): Promise<SearchEngineeringOrganizationsResult> {
-    return this.productOperation("searchOrganizations", async () =>
-      this.searchOrganizationsUnchecked(parseRpcInput(SearchEngineeringOrganizationsInputSchema, input, "searchOrganizations")));
-  }
-
-  private async searchOrganizationsUnchecked(
-    filter: z.infer<typeof SearchEngineeringOrganizationsInputSchema>,
-  ): Promise<SearchEngineeringOrganizationsResult> {
-    const rows = await searchInspectionOrganizations(this.env, filter);
-    return SearchEngineeringOrganizationsResultSchema.parse({
-      region: this.env.AVALON_REGION,
-      items: rows.map((row) => ({
-        workspaceId: row.id,
-        name: row.name,
-        slug: row.slug,
-        region: row.region,
-        plan: row.plan,
-        createdAt: row.created_at,
-        abandonedAt: row.abandoned_at,
-        memberCount: row.member_count,
-        lastSeenAt: row.last_seen_at,
-      })),
+    return this.productOperation("searchOrganizations", async () => {
+      const rows = await searchInspectionOrganizations(this.env, SearchEngineeringOrganizationsInputSchema.parse(input));
+      return SearchEngineeringOrganizationsResultSchema.parse({
+        region: this.env.AVALON_REGION,
+        items: rows.map((row) => ({
+          workspaceId: row.id,
+          name: row.name,
+          slug: row.slug,
+          region: row.region,
+          plan: row.plan,
+          createdAt: row.created_at,
+          abandonedAt: row.abandoned_at,
+          memberCount: row.member_count,
+          lastSeenAt: row.last_seen_at,
+        })),
+      });
     });
   }
 
   async searchUsers(input: unknown): Promise<SearchEngineeringUsersResult> {
-    return this.productOperation("searchUsers", async () =>
-      this.searchUsersUnchecked(parseRpcInput(SearchEngineeringUsersInputSchema, input, "searchUsers")));
-  }
-
-  private async searchUsersUnchecked(
-    filter: z.infer<typeof SearchEngineeringUsersInputSchema>,
-  ): Promise<SearchEngineeringUsersResult> {
-    const rows = await searchInspectionUsers(this.env, filter);
-    return SearchEngineeringUsersResultSchema.parse({
-      region: this.env.AVALON_REGION,
-      items: rows.map((row) => ({
-        userId: row.id,
-        name: row.name,
-        email: row.email,
+    return this.productOperation("searchUsers", async () => {
+      const rows = await searchInspectionUsers(this.env, SearchEngineeringUsersInputSchema.parse(input));
+      return SearchEngineeringUsersResultSchema.parse({
         region: this.env.AVALON_REGION,
-        createdAt: row.created_at,
-        lastSeenAt: row.last_seen_at,
-        ...(row.shadow_banned_at ? { shadowBannedAt: row.shadow_banned_at } : {}),
-        organizations: row.memberships.map((membership) => ({
-          workspaceId: membership.workspace_id,
-          name: membership.name,
-          slug: membership.slug,
-          role: membership.role,
-          accessClass: membership.access_class,
-          status: membership.status,
-          lastSeenAt: membership.last_seen_at,
+        items: rows.map((row) => ({
+          userId: row.id,
+          name: row.name,
+          email: row.email,
+          region: this.env.AVALON_REGION,
+          createdAt: row.created_at,
+          lastSeenAt: row.last_seen_at,
+          ...(row.shadow_banned_at ? { shadowBannedAt: row.shadow_banned_at } : {}),
+          organizations: row.memberships.map((membership) => ({
+            workspaceId: membership.workspace_id,
+            name: membership.name,
+            slug: membership.slug,
+            role: membership.role,
+            accessClass: membership.access_class,
+            status: membership.status,
+            lastSeenAt: membership.last_seen_at,
+          })),
         })),
-      })),
+      });
     });
   }
 
   async listCanvases(input: unknown): Promise<EngineeringCanvasListLookup> {
     return this.productOperation("listCanvases", async () => {
-      const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "listCanvases");
+      const request = WorkspaceInspectionInputSchema.parse(input);
       if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
         return { found: false };
       }
@@ -668,7 +653,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async listSidekicks(input: unknown): Promise<EngineeringSidekickListLookup> {
     return this.productOperation("listSidekicks", async () => {
-      const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "listSidekicks");
+      const request = WorkspaceInspectionInputSchema.parse(input);
       if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
         return { found: false };
       }
@@ -706,7 +691,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async listArtifacts(input: unknown): Promise<EngineeringArtifactListLookup> {
     return this.productOperation("listArtifacts", async () => {
-      const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "listArtifacts");
+      const request = WorkspaceInspectionInputSchema.parse(input);
       if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
         return { found: false };
       }
@@ -743,7 +728,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async resolveWorkspace(input: unknown): Promise<EngineeringWorkspaceTargetLookup> {
     return this.productOperation("resolveWorkspace", async () => {
-      const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "resolveWorkspace");
+      const request = WorkspaceInspectionInputSchema.parse(input);
       const route = await resolveInspectionWorkspaceRoute(this.env, request.workspaceId);
       if (!route) return { found: false };
       return EngineeringWorkspaceTargetLookupSchema.parse({
@@ -759,7 +744,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async resolveConversation(input: unknown): Promise<EngineeringConversationTargetLookup> {
     return this.productOperation("resolveConversation", async () => {
-      const request = parseRpcInput(ConversationInspectionInputSchema, input, "resolveConversation");
+      const request = ConversationInspectionInputSchema.parse(input);
       const route = await resolveInspectionConversationRoute(this.env, request);
       if (!route) return { found: false };
       return EngineeringConversationTargetLookupSchema.parse({
@@ -776,7 +761,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async resolveArtifact(input: unknown): Promise<EngineeringArtifactTargetLookup> {
     return this.productOperation("resolveArtifact", async () => {
-      const request = parseRpcInput(ArtifactInspectionInputSchema, input, "resolveArtifact");
+      const request = ArtifactInspectionInputSchema.parse(input);
       const route = await resolveInspectionArtifactRoute(this.env, request);
       if (!route) return { found: false };
       return EngineeringArtifactTargetLookupSchema.parse({
@@ -793,7 +778,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async runWorkspaceSql(input: unknown): Promise<EngineeringSqlLookup> {
     return this.productOperation("runWorkspaceSql", async () => {
-      const request = parseRpcInput(WorkspaceSqlInspectionInputSchema, input, "runWorkspaceSql");
+      const request = WorkspaceSqlInspectionInputSchema.parse(input);
       if (!await resolveInspectionWorkspaceRoute(
         this.env,
         request.workspaceId,
@@ -816,7 +801,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
   /** A Canvas's or Sidekick's main conversation object, named by the parent's id. */
   async runConversationSql(input: unknown): Promise<EngineeringSqlLookup> {
     return this.productOperation("runConversationSql", async () => {
-      const request = parseRpcInput(ConversationSqlInspectionInputSchema, input, "runConversationSql");
+      const request = ConversationSqlInspectionInputSchema.parse(input);
       const route = await resolveInspectionConversationRoute(this.env, request, request.authorityGeneration);
       if (!route) return { found: false };
       const conversation = await durableObjectStubForWorkspace(
@@ -842,7 +827,7 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
 
   async runArtifactSql(input: unknown): Promise<EngineeringSqlLookup> {
     return this.productOperation("runArtifactSql", async () => {
-      const request = parseRpcInput(ArtifactSqlInspectionInputSchema, input, "runArtifactSql");
+      const request = ArtifactSqlInspectionInputSchema.parse(input);
       if (!await resolveInspectionArtifactRoute(
         this.env,
         request,
@@ -878,23 +863,25 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
    * several statements, D1 runs them all and answers with the last one's.
    */
   async runD1Sql(input: unknown): Promise<EngineeringD1SqlResult> {
-    const request = parseRpcInput(D1SqlInspectionInputSchema, input, "runD1Sql");
-    const result = await this.env[request.database]
-      .prepare(request.query.sql)
-      .bind(...request.query.bindings)
-      .all<Record<string, unknown>>();
-    const rows = result.results.map((row) => Object.fromEntries(
-      Object.entries(row).map(([column, value]) => [column, d1InspectionValue(value)]),
-    ));
-    return EngineeringD1SqlResultSchema.parse({
-      region: this.env.AVALON_REGION,
-      database: request.database,
-      result: {
-        columns: Object.keys(rows[0] ?? {}),
-        rows,
-        rowsRead: result.meta.rows_read,
-        rowsWritten: result.meta.rows_written,
-      },
+    return this.productOperation("runD1Sql", async () => {
+      const request = D1SqlInspectionInputSchema.parse(input);
+      const result = await this.env[request.database]
+        .prepare(request.query.sql)
+        .bind(...request.query.bindings)
+        .all<Record<string, unknown>>();
+      const rows = result.results.map((row) => Object.fromEntries(
+        Object.entries(row).map(([column, value]) => [column, d1InspectionValue(value)]),
+      ));
+      return EngineeringD1SqlResultSchema.parse({
+        region: this.env.AVALON_REGION,
+        database: request.database,
+        result: {
+          columns: Object.keys(rows[0] ?? {}),
+          rows,
+          rowsRead: result.meta.rows_read,
+          rowsWritten: result.meta.rows_written,
+        },
+      });
     });
   }
 }

@@ -642,12 +642,12 @@ Access identity is never silently mapped to a product user.
   reaching it.
 - A missing D1 workspace identity or child route returns not found without
   creating an object.
-- A SQLite error is returned to the authenticated caller and logged only as the
-  fixed `tool_failed` code.
-- A row the regional bridge's schema rejects, on a read or a write, fails the
-  tool as `<method_in_snake_case>_invalid:<path>:<issue>`: every `EngineeringInspectionBridge`
-  method runs inside `productOperation`, which names the rejection before the
-  RPC hop strips it.
+- A SQLite error is returned to the authenticated caller and logged as
+  `tool_failed:<platform>` when `platformErrorCode` recognises it, otherwise
+  `tool_failed`.
+- An input or row the regional bridge's schema rejects fails the tool as
+  `<method>_invalid:<path>:<issue>`, where `<method>` is the bridge method that
+  parsed it, in snake_case.
 - A regional Service Binding failure fails the tool. There is no one-region
   fallback because the absent response could hide an ambiguous identity.
 - There is no repository-defined query, row, statement, or execution limit.
@@ -738,7 +738,9 @@ before execution.
 
 `apps/api/test-workers/engineering-workspace-inspection.test.ts` proves that a
 workspace is inventoried as active, resolves at the open generation, and
-and executes against its initialized WorkspaceDO from regional identity alone.
+executes against its initialized WorkspaceDO from regional identity alone. It
+also proves that a stored row and an input the bridge rejects each fail as a
+`list_canvases_invalid:<path>:<issue>` code the MCP's `isDiagnosticCode` admits.
 
 `apps/api/test-workers/engineering-org-retirement.test.ts` retires an
 Organization through the bridge and reads back the D1 fence, the tombstone and
@@ -852,34 +854,36 @@ the Worker. It does not create an Access app or import another app's policy.
 
 ## Changelog
 
-### 2026-12-02 — Name a rejected row on the bridge's reads
+### 2026-12-02 — Name a rejected row on every bridge method
 
-**What changed:** The bridge's reads (`listWorkspaces`, `listCanvases`,
-`listSidekicks`, `listArtifacts`, the three `resolve*` lookups and the three
-SQL tools) now run inside `productOperation`, as its writes already did, and
-the two searches drop their hand-rolled copy of the same conversion.
+**What changed:** Every public `EngineeringInspectionBridge` method now runs
+inside `productOperation`. Before, it covered only the writes and some reads.
+The methods parse their input with `Schema.parse` rather than the
+`rpc-contracts` `parseRpcInput`. `productOperation` composes its label in
+snake_case.
 
-**Why:** On 2026-12-01 at 17:22 UTC `list_canvases` failed three times for one
-Organization and each was logged only as `engineering_mcp_tool_failed`
-`tool_failed`. The trace shows the WorkspaceDO's SQL succeeded and the bridge
-then threw. A row-schema rejection is the likely cause, but which field it
-rejected was never recorded. A ZodError thrown in the bridge crosses the
-Service Binding as a bare `Error` whose message is the issue JSON, and
-`toolErrorCode` can neither recognise it as a ZodError nor read it as a code.
-By the time anyone looked, the Organization had no Canvases left, so the row
-could not be found.
+**Why:** On 2026-12-01 three `list_canvases` failures were logged only as
+`tool_failed`. The trace showed the WorkspaceDO's SQL succeeded and the bridge
+then threw, but which field it rejected was lost: a ZodError crosses the
+Service Binding as a bare `Error`, which `toolErrorCode` cannot read. The
+existing camelCase labels (`createOrg_invalid:…`) were lost the same way,
+because `isDiagnosticCode` admits only `[a-z][a-z0-9_]*_invalid:`. So was the
+`ApiError("invalid_rpc_input")` from `parseRpcInput`, which reduced to that
+constant without the field.
 
-**Rejected:** decoding the issue JSON on the MCP side, since that message is
-not a contract and could carry a rejected value.
+**Considered and rejected:** Decoding the issue JSON on the MCP side, since that
+message is not a contract and could carry a rejected value. Widening
+`DIAGNOSTIC_CODE` to admit camelCase, since `diagnosticErrorCode` and the alarm
+notice share that pattern. Wrapping every prototype method automatically, the
+way `object-retirement.ts` gates a class, is left for a follow-up.
 
-The label is the method name in snake_case. The MCP accepts a message as a code
-only when `isDiagnosticCode` admits it (`[a-z][a-z0-9_]*_invalid:`), so the
-camelCase labels the bridge's writes and searches had always composed were
-logged as `tool_failed` too.
+**Consequences:** A new bridge method belongs inside `productOperation`; nothing
+enforces that yet. A SQLite or D1 error passes through unchanged, so an
+engineer running SQL keeps the real message. When a write calls
+`resolveWorkspace` inside its own wrap, a rejection there reports
+`resolve_workspace_invalid:…`.
 
-**Consequences:** A new bridge method belongs inside `productOperation`. A
-SQLite or object error still passes through unchanged, so an engineer running
-SQL keeps the real message.
+Shipped in [#1719](https://github.com/juno-ai-labs/avalon/pull/1719).
 
 ### 2026-11-23 — Warn that `run_d1_sql` reads the live primary
 
