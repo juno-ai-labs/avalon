@@ -4,13 +4,13 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { SafeAreaView, Split } from 'react-native-screens/experimental';
 import { AppShell } from '../App';
 import { DockedSidebar, useSidebarDock } from '../src/SidebarDock';
-import { useSplitView } from '../src/split-device';
+import { SizeClassProvider, useSplitView } from '../src/split-device';
 
-/** The root: on iPad and an open iPhone Duo, UIKit's split view, with the
- * app's sidebar as its primary column and the routes below in its content
- * column. Elsewhere, and on a closed Duo, the routes alone (`src/split-device.ts`). */
+/** The root: in a regular-width window, UIKit's split view, with the app's
+ * sidebar as its primary column and the routes below in its content column.
+ * In a compact window, the routes alone (`src/split-device.tsx`). */
 export default function RootLayout() {
-  return <AppShell><Routes /></AppShell>;
+  return <SizeClassProvider><AppShell><Routes /></AppShell></SizeClassProvider>;
 }
 
 function Routes() {
