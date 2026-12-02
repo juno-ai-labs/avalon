@@ -15,6 +15,9 @@ function Split() {
     preferredSplitBehavior="tile"
     displayModeButtonVisibility="never"
     primaryBackgroundStyle="sidebar"
+    // The screens and the sidebar inset themselves; the split adding the side
+    // insets too doubled the gap beside iPhone Duo's rail.
+    horizontalSafeAreaInsets="never"
     {...split}>
     <SplitView.Column><DockedSidebar /></SplitView.Column>
   </SplitView>;

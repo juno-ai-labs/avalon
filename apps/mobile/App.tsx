@@ -27,10 +27,10 @@ import * as Notifications from 'expo-notifications';
 import { useNetworkState } from 'expo-network';
 import { type ComponentRef, type ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, BackHandler, Linking, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type KeyboardEvent, type ImageSourcePropType } from 'react-native';
-import { DefaultTheme, DarkTheme, ThemeProvider, useIsFocused, useNavigation, useRoute, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from '@react-navigation/native';
+// Expo Router carries its own React Navigation; hooks must read its contexts.
+import { DefaultTheme, DarkTheme, ThemeProvider, useHeaderHeight, useIsFocused, useNavigation, useRoute, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from 'expo-router/react-navigation';
 import { router, useNavigationContainerRef } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
-import { useHeaderHeight } from '@react-navigation/elements';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
 import { Menu, MessageCircle, Plus, X } from 'lucide-react-native';

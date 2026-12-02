@@ -20,12 +20,13 @@ interface Dock {
   toggle: () => void;
   show: (owner: string, content: SidebarContent) => void;
   hide: (owner: string) => void;
-  content: SidebarContent | null;
   /** The props `app/_layout.tsx` gives Expo Router's SplitView. */
   split: Pick<SplitViewProps, 'preferredDisplayMode' | 'onCollapse' | 'onExpand' | 'onDisplayModeWillChange'>;
 }
 
 const SidebarDockContext = createContext<Dock | null>(null);
+/** Kept apart from the dock, so registering content re-renders only the column. */
+const SidebarContentContext = createContext<SidebarContent | null>(null);
 
 export function useSidebarDock(): Dock {
   const dock = useContext(SidebarDockContext);
@@ -61,14 +62,13 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
     // A system gesture can hide or show the sidebar too; follow it.
     onDisplayModeWillChange: ({ nativeEvent }) => setCollapsed(nativeEvent.nextDisplayMode === 'secondaryOnly'),
   }), [collapsed]);
-  const content = registration?.content ?? null;
-  const dock = useMemo<Dock>(() => ({ docked, shown, content, split, ...actions }), [docked, shown, content, split, actions]);
-  return <SidebarDockContext value={dock}>{children}</SidebarDockContext>;
+  const dock = useMemo<Dock>(() => ({ docked, shown, split, ...actions }), [docked, shown, split, actions]);
+  return <SidebarDockContext value={dock}><SidebarContentContext value={registration?.content ?? null}>{children}</SidebarContentContext></SidebarDockContext>;
 }
 
 /** The split view's sidebar column: the focused screen's sidebar, docked. */
 export function DockedSidebar() {
-  const { content } = useSidebarDock();
+  const content = useContext(SidebarContentContext);
   return content ? <Sidebar docked visible snapshot={content.snapshot} send={content.send} openSettings={content.openSettings} close={() => undefined} /> : null;
 }
 
