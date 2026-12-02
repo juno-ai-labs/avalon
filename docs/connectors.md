@@ -726,6 +726,8 @@ The production-approved Google scope set uses `drive.readonly` for Drive discove
 
 Google activity ingestion is polling-only. Gmail, Calendar, and Drive are independent named activity streams under one connection. Each commits its own provider-native high-watermark—Gmail history IDs, Calendar sync/completion tokens, or Drive change page tokens—only after its canonical activities are persisted. A transient failure in one stream preserves that stream's checkpoint without forcing successful sibling streams to replay; the scheduler uses the earliest backlog or retry deadline. Gmail and Calendar are digestible streams and Drive is not: a change feed reports a save, so a document written over an afternoon is one piece of news and dozens of events. `email.received`, `calendar.event_changed`, and `calendar.event_completed` are the digestible activity types; `email.updated` is a label or read-state change on mail already seen. Drive change polling classifies Google Workspace MIME types into `docs.document_changed` and `sheets.spreadsheet_changed`; other files produce `drive.file_changed`. Consequently `drive.read` is included in the Drive + Docs + Sheets preset and is the event source for Docs and Sheets changes. Operators can follow each normalized poll result into WorkspaceDO at `connector_event_authority_ingested`, before its Queue processing begins. Rally does not currently register Gmail Pub/Sub watches, Calendar notification channels, Drive push notifications, or any other Google webhook. Rally resource watches route the normalized polled activity and must not be confused with provider push delivery. Calendar change polling expands recurring events into instances, so one edit to a series returns every instance Google holds for it. An instance is therefore reported against its series rather than on its own: one `calendar.event_changed` activity per edit, carrying `seriesChange: true`, built from the series master — read once per changed series per poll with `events.get` — and keyed on the master's id together with the master's own `updated`. Because the content is the master's, the activity carries the series' real start and end, its link, its location, its `recurrence` rule (in `metadata`), and each guest's series-level RSVP. An instance whose `updated` is after the master's was edited on its own and is reported as that occurrence, with that occurrence's times, keyed on its own etag; an instance whose `updated` is at or before the master's belongs to the edit the master records, or to an older one it has since superseded, and either way is reported against the master as it now stands. A burst is larger than the 150 items one poll fetches, so the same identity is re-emitted on later polls and the workspace's dedupe absorbs the repeats. Two rules follow from that, and both are load-bearing. An instance is classified by comparing its own `updated` to the master's, never by how many of its siblings landed in the same chunk, or the same edit would be reported differently depending on where the page boundary fell. And the activity's content must be identical in every chunk, because a repeated identity whose payload hash differs is refused at ingest — which is exactly what building it from the master, and nothing from the instances, guarantees: the master for a given `updated` is one fixed record. When the master cannot be read (a purged series, or a body that is not the master asked for) the series is reported from a representative instance keyed on the instances' `updated`, and then carries only what every instance agrees on: no start or end, no link, no overriding location, and each guest without the per-occurrence `responseStatus`. Each Google activity type declares the attached resource its events are *about* — `sheets.spreadsheet_changed` a `google_sheet`, `docs.document_changed` a `google_doc`, `drive.file_changed` a `drive_file`, and both mail events a `gmail_thread` — because the registration reconciler builds an evaluator set from those relationships and a type that declares none routes nothing, however many watches exist. The relationship names the watched entity itself rather than a container it sits in, which is why `file` and `thread` exist beside Notion's `page` in `ConnectorResourceRelationshipSchema`.
 
+A Gmail activity's identity names the history record and the message state it was read at: `gmail:<record historyId>@<message historyId>:<kind>:<messageId>`. Both are needed because the content draws on both: `changedLabelIds` comes from the record, everything else from the message as `messages.get` returns it, and a message's `historyId` is its latest change, so two records of one kind for one message read the same message state. A message that is not read (a `deleted` record, or a 404) has no message `historyId`, and the half after `@` is empty. A reconciliation after a history gap uses `reconcile` as the record for a message it read: its own history id is not content, so a second reconciliation of an unchanged message repeats an identity instead of storing it again. A record re-read at a newer message state is a new identity with new content (`messageHistoryId` is fingerprinted) and is stored as a new event.
+
 A revoked refresh grant marks the connection `needs_reconnect`. Production smoke tests should create a Gmail draft rather than send unsolicited mail. A personal Gmail send tool is available only to its owner; if an administrator creates a workspace-scoped Gmail connection through the backend, its granted send capability rolls down to every ordinary conversation like every other workspace capability.
 
 The two records are isolated by Rally capability checks, not by separate Google OAuth principals. Because both presets use one OAuth client with incremental authorization, Google may return a token containing scopes previously granted to that account; Rally still exposes only the capabilities recorded on the particular connection. Disconnect is local when another Google connection for that account remains. Operators must not describe the presets as provider-level credential isolation.
@@ -1794,6 +1796,46 @@ surface that tells somebody about connector activity reads
 [Declaring what a digest may read](#declaring-what-a-digest-may-read).
 
 ## Changelog
+
+### 2026-11-30 — Each Gmail history record is its own event
+
+**What changed:** A Gmail activity's `providerEventId` and `dedupeKey` name the
+history record as well as the message state it was read at
+(`gmail:<record>@<message>:<kind>:<messageId>`), instead of the message's
+`historyId` alone.
+
+**Why:** Production logs, once #1710 named the connection and event type,
+showed `connector_event_queue_admission_failed` with
+`connector_event_identity_reused_with_different_content` at about one a
+minute, all Gmail `email.updated`, on two connections. The adapter hydrates
+every history record from the message as it now stands, and keyed the event on
+that message's `historyId`, which is its latest change. Two records of one kind
+for one message (archive, then mark read) therefore got one identity with
+different `changedLabelIds`. Ingest refuses that terminally, so the second
+label change was dropped without trace, and so were Sidekick triggers that
+filter on `changedLabelIds`.
+
+**Considered and rejected:** Keying on the record's `historyId` alone. The
+content also carries the message's labels and snippet as read, so a record
+re-read at a newer state would reuse an identity with different content, the
+same refusal in a different shape. Merging records for one message inside a
+poll. A record on the next page, or re-fetched by offset, would still collide
+across polls.
+
+**Consequences:** Every Gmail identity changes shape, so a change already
+ingested and re-read after deploy arrives under a new identity with the same
+content. The latest-content filter absorbs it while that event is still its
+thread's latest; otherwise it is stored again once. Always writing the `@`
+half, empty for an unread message, keeps a record read before and after its
+message was deleted from sharing one identity. A reconciliation keys a read
+message on its state alone, as before, so repeated gaps do not re-store the
+mailbox. A `deleted` record still has no `occurredAt` of its own and falls
+back to the time it is read, so its re-read is still refused as different
+content; that refusal predates this change and is left open. A record and the
+message state it reads must stay in the identity together while the content
+carries fields from both.
+
+PR: [#1713](https://github.com/juno-ai-labs/avalon/pull/1713).
 
 ### 2026-11-29 — A Google rate limit tells the run to slow down
 
