@@ -698,8 +698,10 @@ reloads and Settings loses its scroll. That was not checked on screen.
 its microphone is enabled, and puts `has-message-capsule` on the composer's
 host, so its controls take the touch spacing. The application WebView grants
 Rally's own origin the microphone without WebKit's per-launch prompt. On
-touch, menu items, the dashboard filters, the Marketplace button and the
-Marketplace's category chips are at least 44pt.
+touch, menu items, the dashboard filters, the Marketplace button, the
+Marketplace's category chips, the capsule's text field, a question card's
+collapse, Skip and Submit, and an attachment's open and download controls are
+at least 44pt.
 
 **Why:** On the iPhone simulator the create screen's microphone was disabled:
 `CreateCanvas` never passed `api`, and the composer disables dictation without
@@ -708,7 +710,8 @@ the alert cancelled the tap that raised it (`conversation-surfaces.md` has that
 half). A measured audit at iPhone, iPad and Duo sizes found the create
 composer's mic at 33×42pt, beside a neighbour's target, because the host
 lacked the class that turns on the composer's touch spacing; menu rows were
-34pt and chips 36pt.
+34pt and chips 36pt. In chat, the field was 42pt, a question card's buttons
+29pt and 33pt, and an attachment's download 34pt.
 
 **Considered and rejected:** `grant` for every origin: a generated artifact
 framed in the page would get the microphone without asking.
