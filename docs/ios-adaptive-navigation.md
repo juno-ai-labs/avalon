@@ -302,11 +302,14 @@ pin changes and folds don't reload them (rules 4 and 7);
 For a compact window Rally takes rule 3's second shape. The split view is
 chosen by the window's **horizontal size class**, which a local module reports
 from a view at the app's root (`modules/rally-size-class`,
-`src/split-device.tsx`). A regular window (iPad, Duo open and used whole, a
-large iPhone in landscape) gets the split view, always expanded. A compact one
-(any iPhone in portrait, Duo closed, either window of Split View on Duo or
-iPad, Slide Over, a narrow Stage Manager window) gets plain routes and the
-drawer. A split is therefore never collapsed while mounted, the sidebar is
+`src/split-device.tsx`). A regular window on iPad or Duo (an iPad window
+used whole, Duo open and used whole) gets the split view, always expanded. A
+compact one (Duo closed, either window of Split View on Duo or iPad, Slide
+Over, a narrow Stage Manager window) gets plain routes and the drawer, and so
+does every other iPhone at every size: the product asks for the tab bar and
+drawer there, and in a large iPhone's regular-width landscape the split view
+floated its column over the header's sidebar button and cut the content
+short. A split is therefore never collapsed while mounted, the sidebar is
 never behind the system back button, and the stage only has to follow its
 routes. A change of size class remounts the routes below the root once; Home
 and the hosted pins survive it in the stage.
