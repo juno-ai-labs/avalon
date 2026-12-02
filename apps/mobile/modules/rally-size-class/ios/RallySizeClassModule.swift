@@ -41,8 +41,8 @@ final class RallySizeClassView: ExpoView {
   }
 
   private func report() {
-    guard window != nil else { return }
-    let sizeClass = traitCollection.horizontalSizeClass
+    guard let window else { return }
+    let sizeClass = window.traitCollection.horizontalSizeClass
     guard sizeClass != .unspecified, sizeClass != reported else { return }
     reported = sizeClass
     onSizeClassChange(["horizontal": sizeClass == .regular ? "regular" : "compact"])

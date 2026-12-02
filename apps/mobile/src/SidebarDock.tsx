@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { router } from 'expo-router';
-import type { SplitHostProps } from 'react-native-screens/experimental';
+import type { SplitViewProps } from 'expo-router/unstable-split-view';
 import { Sidebar } from './Sidebar';
 import type { MobileCommand, MobileSnapshot } from './protocol';
 import { useSplitView } from './split-device';
@@ -26,7 +26,7 @@ interface Dock {
    * (Settings, Diagnostics). */
   leave: () => void;
   /** The props `app/_layout.tsx` gives the split view. */
-  split: Pick<SplitHostProps, 'preferredDisplayMode' | 'onDisplayModeWillChange'>;
+  split: Pick<SplitViewProps, 'preferredDisplayMode' | 'onDisplayModeWillChange'>;
 }
 
 const SidebarDockContext = createContext<Dock | null>(null);

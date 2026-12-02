@@ -39,7 +39,8 @@ iPhone app is resizable (iPhone Mirroring, running on iPad). So:
   Apple and Expo both say hinge state is for interactions and effects (a
   tabletop camera shutter, parallax), not layout. Apple's UIKit guidance names
   `UIDevice.userInterfaceIdiom` and `UIInterfaceOrientation` as the wrong
-  inputs.
+  inputs. A product may still limit a design to some devices (Rally docks its
+  sidebar only on iPad and Duo); within those, the size class decides.
 - Orientation locks are only preferences on iOS 27: `ScreenOrientation.lockAsync`
   can be refused and `ios.requireFullScreen` no longer opts out of resizing.
 
@@ -106,7 +107,7 @@ Keep the hierarchy to two levels in a sidebar; deeper data gets a three-column
 split view. Don't combine a sidebar-adaptable tab bar with a separate split
 view sidebar: iPad then offers two sidebars side by side.
 
-### 3. A split view collapses, and its sidebar is then behind Back
+### 3. Mount a split view only in a regular-width window
 
 Expo Router's `SplitView` (`expo-router/unstable-split-view`) wraps
 `UISplitViewController` through react-native-screens' `Split.Host`. What
@@ -119,32 +120,16 @@ matters when building on it:
   the split is mounted, so they can't decide whether to mount one. No
   JavaScript API gives the size class; a native view that reads its
   `traitCollection` does (Rally's `modules/rally-size-class`).
-- **Decide what a compact window shows.** Either keep the split mounted and let
-  it collapse, with the system back button leading to the sidebar (the rest of
-  this rule), or mount it only in a regular window and give a compact one its
-  own navigation, such as a drawer. Choose by the size class, never by device
-  or hinge, or a compact window (Duo Split View, a narrow iPad window) gets a
-  collapsed split the app did not plan for.
-- **Collapsed, the system back button is the only way back to the sidebar.**
-  It also sits where the app's own leading header button would be, and can
-  cover it.
-  `topColumnForCollapsing` chooses the column in front after a collapse
-  (`'secondary'` for the content). A sidebar choice must bring the content back
-  itself with the host's `show('secondary')` (a `SplitHostCommands` ref,
-  react-native-screens 4.24+). Expo lists "go back with the system back
-  button" as a known limitation: there is no programmatic back and no event in
-  Expo Router's wrapper that says which column is in front.
-- **Know which column is on screen from the column, not from navigation.**
-  React Navigation's focus does not change when Back slides the sidebar in
-  over a collapsed split: the routes in the content column stay focused while
-  off screen. `Split.Column` (react-native-screens) emits `onWillAppear`,
-  `onDidAppear`, `onWillDisappear` and `onDidDisappear` from its view
-  controller, including for a pop, a push and a cancelled back swipe. Expo
-  Router's `SplitView.Column` drops those props, so an app that needs them
-  renders `Split.Host` and `Split.Column` from `react-native-screens/experimental`
-  directly. That is the same component the wrapper renders, not a patch; copy
-  the wrapper's per-column `SafeAreaView` plus `SafeAreaProvider` so each column
-  reports its own insets.
+- **Give a compact window its own navigation**, such as a drawer, and mount the
+  split only in a regular one. Collapsed, the system back button is the only
+  way to the sidebar and can cover the app's leading header button; Expo lists
+  it as a known limitation, with no programmatic back and no event saying which
+  column is in front; and React Navigation's focus does not change when Back
+  slides the sidebar in, so anything that follows focus is wrong. Choose by the
+  size class, never by device or hinge, or a compact window (Duo Split View, a
+  narrow iPad window) gets a collapsed split the app did not plan for. Keep
+  `onCollapse` as a fallback that switches to the compact layout, in case the
+  size class is not known yet.
 - **Limits** (Expo, SDK 58): alpha; one split view, at the root layout only (or
   inside a `Slot`), never nested or inside another navigator; at most two
   `SplitView.Column`s before the content, plus an iOS 26+ `Inspector`; the
@@ -164,11 +149,10 @@ The navigators own what is on screen. A view placed in a layer above them (an
 overlay, a floating button, Rally's canvas stage) is outside their transitions
 and their visibility, so it must follow both by hand:
 
-- Show it only while its route is shown **and** its column is on screen
-  (rule 3). Focus alone misses a collapsed split's back. Mounting the split
-  only in a regular window, where it never collapses, removes this case.
-- Measure the frame it covers again once a transition **ends**
-  (`onDidAppear`, the tab's focus), not during it. A frame measured mid-slide is
+- Show it only while its route is shown. Focus is enough only because the
+  split never collapses while mounted (rule 3).
+- Measure the frame it covers again once a transition **ends** (the screen's
+  focus), not during it. A frame measured mid-slide is
   offset by however far the slide had got.
 - Hide it under a pushed screen and under a sheet the system presents above
   the window, by the same reasoning.
@@ -267,58 +251,25 @@ drafts and pending work. Watch for the remounts that lose them:
 
 | Window | Size class | Split view | Sidebar reached by | Tab bar |
 | --- | --- | --- | --- | --- |
-| iPhone, portrait; most iPhones in landscape | Compact | Collapsed | The app's own drawer, or Back if a split view is used | Bottom |
+| iPhone, portrait; most iPhones in landscape | Compact | Not mounted | The app's own drawer | Bottom |
 | Large iPhone (Plus, Pro Max), landscape | Regular | Side by side, if the app mounts one | Always shown, or the drawer if the app keeps one | Bottom |
-| Duo closed | Compact | Collapsed | Same as iPhone | In the rail |
+| Duo closed | Compact | Not mounted | The app's own drawer | In the rail |
 | Duo open, whole display | Regular | Columns side by side, around the fold | Always shown (or the sidebar toggle) | Rail in landscape and book pose; bottom in portrait |
-| Duo open, one window of Split View | Compact | Collapsed | Back, or the app's drawer | Rail on the window's outer edge |
+| Duo open, one window of Split View | Compact | Not mounted | The app's own drawer | Rail on the window's outer edge |
 | iPad, full or wide window | Regular | Side by side | Always shown (or the toggle) | Top centre |
-| iPad, narrow window | Compact | Collapsed | Back, or the app's drawer | Bottom |
+| iPad, narrow window | Compact | Not mounted | The app's own drawer | Bottom |
 
 The row that is easy to miss is **Duo open in Split View**: the device is
-unfolded, but the app's window is compact.
+unfolded, but the app's window is compact. "Not mounted" is rule 3's choice:
+mounted there, UIKit would collapse the split and put the sidebar behind Back.
 
 ## How Rally applies this
 
-The product owner's constraints, which every choice below answers to: use
-iOS's own pieces rather than rebuilding them; carry no patches to libraries;
-never reload Home or a hosted pin (latency is a product goal); and on iPhone
-Duo put the toolbar buttons and tab bar in the rail, float nothing over
-artifacts, and, wherever the window is compact, show no back button but open
-Rally's own drawer from the sidebar button (the closed-Duo reference layout).
-
-`apps/mobile` follows rules 1, 5 and 6 with the system navigators: a `Stack`
-holding `NativeTabs` (Home and four declared pin slots), header actions as
-native items with SF Symbols, the sidebar as the primary column of Expo
-Router's `SplitView` in a regular-width window, and screens that inset
-themselves (`horizontalSafeAreaInsets="never"`; with the split's insets as well
-the rail's gap doubled). It sets no `preferredPlacement` on the tabs: on iPad
-that turns on the tab bar's own sidebar beside the split view's column, and
-the system sidebar can hold only tabs, not the canvas list, pin editing or the
-account row (rule 2). iOS still moves the tab bar into the Duo's rail without
-it. Home's page and the hosted pins draw in a canvas stage above the routes so
-pin changes and folds don't reload them (rules 4 and 7);
-[`mobile-canvas-client.md`](mobile-canvas-client.md) owns the details.
-
-For a compact window Rally takes rule 3's second shape. The split view is
-chosen by the window's **horizontal size class**, which a local module reports
-from a view at the app's root (`modules/rally-size-class`,
-`src/split-device.tsx`). A regular window on iPad or Duo (an iPad window
-used whole, Duo open and used whole) gets the split view, always expanded. A
-compact one (Duo closed, either window of Split View on Duo or iPad, Slide
-Over, a narrow Stage Manager window) gets plain routes and the drawer, and so
-does every other iPhone at every size: the product asks for the tab bar and
-drawer there, and in a large iPhone's regular-width landscape the split view
-floated its column over the header's sidebar button and cut the content
-short. A split is therefore never collapsed while mounted, the sidebar is
-never behind the system back button, and the stage only has to follow its
-routes. A change of size class remounts the routes below the root once; Home
-and the hosted pins survive it in the stage.
-
-The size class decides this, not the device, because deciding by device and
-hinge caused a bug: on an open Duo in Split View the hinge said "open", Rally
-mounted a split, UIKit collapsed it, and Back left the stage drawing the page
-over the sidebar.
+[`mobile-canvas-client.md`](mobile-canvas-client.md) owns how `apps/mobile`
+lays out and why, including the size-class choice and the canvas stage. In
+short: system navigators (rule 1), a split view only in a regular-width window
+on iPad or Duo (rule 3), Rally's drawer everywhere else, and a stage above the
+routes so Home and pins don't reload (rules 4 and 7).
 
 Known gaps against this guide, so a change in this area knows what it is up
 against:
@@ -333,8 +284,12 @@ against:
 - **Where the artifact's buttons go still reads `Platform.isPad`**
   (`useArtifactHeader`): it mirrors where iPad draws its tab bar, not a layout
   choice.
-- **The iPad sidebar column is empty before an organisation is chosen**:
-  hiding it then would make it flap during organisation switches.
+- **The iPad sidebar column is empty before an Organization is chosen**:
+  hiding it then would make it flap during Organization switches.
+- **On iPad, every size-class crossing remounts the routes**: entering or
+  leaving Split View or Slide Over, or resizing a Stage Manager window across
+  the boundary. Home and stage-hosted pins survive; a pin the browser renders
+  reloads, and Settings loses its scroll position. Not yet checked on screen.
 
 ## Testing
 
@@ -355,11 +310,12 @@ a narrow iPad window. Check each:
 - **Duo partly open**: nothing to read or tap in the fold; sheets and popovers
   on one side.
 - **Duo open, Split View on either side**: content clear of the rail, which is
-  on the left edge of the left window; with a split view, collapsed: Back to
-  the sidebar, choose a destination, and return.
+  on the left edge of the left window; the sidebar button (not a back arrow)
+  opens the drawer; open the create screen and Home from it; return to full
+  width and the sidebar docks again.
 - **Folding with a screen open**: same scroll position, state and actions.
 - **iPad**: full window, then narrow it through Split View and Slide Over, and
-  widen it again.
+  widen it again; the tab, an open Settings screen and pins should survive.
 
 StandBy and most app extensions don't run in the Duo simulator; check widgets
 on a device.
