@@ -209,8 +209,10 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
   const titleFor = (id: string) => snapshot.canvases.find((canvas) => canvas.id === id)?.title ?? 'Unavailable canvas';
   function action(command: MobileCommand, dismiss = false) {
     setNotice(null);
-    send(command);
+    // Close first: docked, closing leaves the screens stacked over the tabs,
+    // and the command's own navigation then lands on the tab it chose.
     if (dismiss) { setEditing(false); close(); }
+    send(command);
   }
   function pin(id: string) {
     if (snapshot.pins.length >= VISIBLE_PIN_COUNT) { setNotice('Unpin a canvas to make room for another tab.'); return; }

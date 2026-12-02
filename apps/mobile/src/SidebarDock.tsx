@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { router } from 'expo-router';
 import type { SplitViewProps } from 'expo-router/unstable-split-view';
 import { Sidebar } from './Sidebar';
 import type { MobileCommand, MobileSnapshot } from './protocol';
@@ -77,7 +78,14 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
 /** The split view's sidebar column: the focused screen's sidebar, docked. */
 export function DockedSidebar() {
   const content = useContext(SidebarContentContext);
-  return content ? <Sidebar docked visible snapshot={content.snapshot} send={content.send} openSettings={content.openSettings} close={() => undefined} /> : null;
+  // The column stays beside Settings and Diagnostics. A destination chosen in
+  // it (the sidebar closes for those) is shown, not left behind them: the
+  // screens stacked over the tabs go, and the tab the command chose stays.
+  return content ? <Sidebar docked visible snapshot={content.snapshot} send={content.send} openSettings={content.openSettings} close={leaveStackedScreens} /> : null;
+}
+
+function leaveStackedScreens() {
+  if (router.canDismiss()) router.dismissAll();
 }
 
 /** Shows this screen's sidebar content in the docked column while it is focused.

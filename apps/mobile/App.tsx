@@ -190,7 +190,11 @@ function useSession() {
   return session;
 }
 
-/** The native app is Expo Router's root over `app/`; web keeps App.web.tsx's preview. */
+/** The native app is Expo Router's root over `app/`; web keeps App.web.tsx's preview.
+ * This is the component `expo-router/entry` registers. The app keeps its own
+ * entry (`index.ts`) because `./src/runtime` must load before anything else,
+ * and `App.web.tsx` must stay the web build's root; re-check this path on an
+ * Expo Router upgrade, since it is a build file rather than a public export. */
 export { App as default } from 'expo-router/build/qualified-entry';
 
 /** Everything the routes share: the session, theme and sidebar dock. `app/_layout.tsx` renders the routes inside it. */
@@ -207,11 +211,11 @@ function AppContent({ children }: { children: ReactNode }) {
   const [rememberedSites, setRememberedSites] = useState(REMEMBERED_SITES);
   // An artifact in front sets the status bar text to read over its own
   // background; whoever claimed it releases it when the artifact leaves.
-  // The artifact in front claims the window's edges with its page background:
-  // the status bar reads over it, and the split view paints it where system
-  // bars inset the content (the Duo's side bar, the home indicator, the fold).
-  const [artifactStatusBar, setArtifactStatusBar] = useState<{ owner: string; background: string; style: 'light' | 'dark' } | null>(null);
-  const claimStatusBar = useCallback((owner: string, background: string) => setArtifactStatusBar((current) => current?.owner === owner && current.background === background ? current : { owner, background, style: statusBarStyleFor(background) }), []);
+  const [artifactStatusBar, setArtifactStatusBar] = useState<{ owner: string; style: 'light' | 'dark' } | null>(null);
+  const claimStatusBar = useCallback((owner: string, background: string) => {
+    const style = statusBarStyleFor(background);
+    setArtifactStatusBar((current) => current?.owner === owner && current.style === style ? current : { owner, style });
+  }, []);
   const releaseStatusBar = useCallback((owner: string) => setArtifactStatusBar((current) => current?.owner === owner ? null : current), []);
   useEffect(() => { saveRememberedSites(rememberedSites); }, [rememberedSites]);
   const updateDirectory = useCallback((next: MobileSnapshot | null) => {
@@ -594,7 +598,9 @@ function PrepareArtifactSession({ canvas, scope }: { canvas: PreparedCanvas; sco
 }
 
 /** A pin slot's route: the canvas assigned to it, or back to Home when it empties. */
-export function PinSlotRoute(props: TabScreenProps) {
+/** A pin slot's route (`app/(main)/(tabs)/pin-N.tsx`): the canvas `CanvasTabs` assigned to it. */
+export function PinSlotRoute() {
+  const props = useTabScreenProps();
   const canvasId = useContext(CanvasRoutesContext)[props.route.name];
   const focused = useIsFocused();
   const previousCanvas = useRef(canvasId);
@@ -677,15 +683,10 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
   useLayoutEffect(() => { if (focused) directoryOwner.current = canvasId; }, [focused, canvasId, directoryOwner]);
   const network = useNetworkState();
   const artifactHeader = useArtifactHeader();
-  // Native tabs report the tab bar, wherever iOS places it, as part of the
-  // safe area, so the screen insets by it as by any other bar.
   const dock = useSidebarDock();
-  const bottomTabInset = 0;
   const web = useRef<CanvasWebViewHandle>(null);
   const [url, setUrl] = useState(() => {
-    // A Home mounted again (native tabs remount every tab when a pin is added
-    // or removed) opens the organization shown now, not the one saved at launch.
-    if (home) return shownDirectory ? mobileUrl(APP_URL, shownDirectory.workspacePath) : HOME_URL;
+    if (home) return HOME_URL;
     if (!shownDirectory) return START_URL;
     const initial = new URL(mobileUrl(APP_URL, shownDirectory.workspacePath));
     initial.hash = `/canvases/${encodeURIComponent(canvasId)}?tab=1${artifactId ? `&artifact=${encodeURIComponent(artifactId)}` : ''}`;
@@ -938,8 +939,8 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
   useEffect(() => () => releaseStatusBar(statusOwner), [statusOwner, releaseStatusBar]);
   // Native safe areas follow the system rail (including its side in Split View).
   // Content extends behind the transparent header; the initial inset scrolls away.
-  return <SafeAreaView edges={{ left: true, right: true, bottom: bottomTabInset === 0 }} style={{ backgroundColor: colors.background }}>
-    <KeyboardAvoidingView enabled={keyboardVisible} style={[styles.fill, { marginBottom: bottomTabInset }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <SafeAreaView edges={{ left: true, right: true, bottom: true }} style={{ backgroundColor: colors.background }}>
+    <KeyboardAvoidingView enabled={keyboardVisible} style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View collapsable={false} style={styles.fill} accessibilityElementsHidden={hosted || showDashboard || !focused} importantForAccessibility={hosted || showDashboard || !focused ? 'no-hide-descendants' : 'auto'}>
         <CanvasWebView ref={web} url={url} appUrl={APP_URL} background={colors.background} topInset={headerHeight + 12} onEvent={receive}
           focused={focused && !hosted} recoveryId={`web:${canvasId}`}
@@ -1012,7 +1013,6 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
   const keyboardVisible = useKeyboardVisible();
   const artifactHeader = useArtifactHeader();
   const dock = useSidebarDock();
-  const bottomTabInset = 0;
   const [sidebar, setSidebar] = useState(false);
   // The artifact lives in the PinStage layer, loaded since launch; this screen
   // is only the frame it is shown in. Report where that frame is, and whether
@@ -1079,8 +1079,8 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
     floatingHeader.show(canvas.canvasId, { menu, chat });
     return () => floatingHeader.hide(canvas.canvasId);
   }, [focused, canvas.canvasId, canvas.title, navigation, openChat, floatingHeader, directory, dock, artifactHeader]);
-  return <SafeAreaView edges={{ top: artifactHeader === 'top', left: true, right: true, bottom: bottomTabInset === 0 }} style={{ backgroundColor: colors.background }}>
-    <KeyboardAvoidingView enabled={keyboardVisible} style={[styles.fill, { marginBottom: bottomTabInset }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+  return <SafeAreaView edges={{ top: artifactHeader === 'top', left: true, right: true, bottom: true }} style={{ backgroundColor: colors.background }}>
+    <KeyboardAvoidingView enabled={keyboardVisible} style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
     </KeyboardAvoidingView>
     {sidebarContent && !dock.docked && !dock.systemBack && <Sidebar visible={sidebar} {...sidebarContent} close={() => setSidebar(false)} ref={edgePull.ref} pull={edgePull.pull} />}

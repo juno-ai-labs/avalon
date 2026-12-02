@@ -14,7 +14,6 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@expo/ui": "~58.0.30",
     "@expo/vector-icons": "^15.0.2",
     "@rally/contracts": "workspace:*",
     "expo": "~58.0.25",
