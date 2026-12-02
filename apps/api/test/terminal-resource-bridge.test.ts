@@ -2,7 +2,6 @@ import type { WorkspaceDO } from "../src/durable-objects/workspace-do";
 import { ArtifactManifestSchema, artifactAssetKey, artifactManifestKey, asUserId, manifestAssetKey } from "@rally/contracts";
 import type { HarnessToolContext } from "@rally/agent-harness";
 import { readFileSync } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -31,6 +30,7 @@ import {
 } from "./helpers/durable-authority";
 import { preRetirementProductSqliteDatabase, sqliteD1 } from "./helpers/sqlite-d1";
 import { applyWorkspaceResourceSchema, createWorkspaceObjectTable } from "./helpers/workspace-object-tables";
+import { platformDatabase as migratedPlatformDatabase } from "./helpers/platform-schema";
 import { createTestWorkspaceDO, workspaceResourceMaintenanceRpcs } from "./helpers/workspace-object-rpcs";
 import { sha256Hex } from "../src/lib/crypto";
 import { RESOURCE_SLUG_PATTERN } from "../src/services/resource-slug";
@@ -81,16 +81,8 @@ function fixture(
   // and capture lives in WorkspaceDO's triggers — so the fixture takes them
   // from the ledger rather than publishing into a table that has no history.
   applyWorkspaceResourceSchema(database, W);
-  const platformDatabase = new DatabaseSync(":memory:");
+  const platformDatabase = migratedPlatformDatabase();
   openDatabases.push(platformDatabase);
-  platformDatabase.exec(readFileSync(fileURLToPath(new URL(
-    "../../../packages/db/platform-migrations/0001_artifact_hostname_routes.sql",
-    import.meta.url,
-  )), "utf8"));
-  platformDatabase.exec(readFileSync(fileURLToPath(new URL(
-    "../../../packages/db/platform-migrations/0002_minimize_artifact_hostname_routes.sql",
-    import.meta.url,
-  )), "utf8"));
   const objectStore = testWorkstreamObjectStore();
   openDatabases.push(objectStore);
   seedWorkstreamObjectRoot(objectStore, { workstreamId: S, workspaceId: W });

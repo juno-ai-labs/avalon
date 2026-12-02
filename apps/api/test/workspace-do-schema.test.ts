@@ -26,6 +26,7 @@ const RESOURCE_PUBLICATION_FENCE_VERSION = 21;
 const OPENROUTER_MEMORY_EMBEDDING_VERSION = 23;
 const ARTIFACT_REGISTRY_VERSION = 28;
 const ARTIFACT_HOSTNAME_VERSION = 29;
+const RANDOM_ARTIFACT_HOSTNAME_VERSION = 157;
 const RANKING_PENDING_DUE_VERSION = 30;
 /** The Thread-owned (`workstream`) Sidekick scope is retired. */
 const SIDEKICK_SCOPE_RETIREMENT_VERSION = 136;
@@ -839,6 +840,52 @@ describe("the WorkspaceDO artifact-hostname migration", () => {
     expect(() => database.exec(
       "INSERT INTO artifact_registry (artifact_id, workspace_id, workstream_id, resource_id, mode, stateful, current_version, manifest_ref, hostname_stub, created_at, updated_at) VALUES ('artifact-2', 'wrong', 'workstream-2', 'resource-1', 'static', 0, 1, 'x', 'only-three-words', 1, 1)",
     )).toThrow();
+    database.close();
+  });
+});
+
+describe("the WorkspaceDO random artifact-hostname migration", () => {
+  it("admits a random alphanumeric stub beside a four-word one and refuses other shapes", () => {
+    const database = new DatabaseSync(":memory:");
+    database.exec("PRAGMA foreign_keys = ON");
+    apply(database, RANDOM_ARTIFACT_HOSTNAME_VERSION - 1);
+    seedIdentity(database);
+    // One resource per artifact: `artifact_registry.resource_id` is unique.
+    const register = (artifactId: string, stub: string | null): void => {
+      database.prepare(
+        `INSERT OR IGNORE INTO resources
+           (id, workspace_id, resource_type, provider, title, metadata_json, created_at, updated_at)
+         VALUES (?, ?, 'generated_site', 'avalon_generated', 'Site', '{}',
+                 '2026-09-01T00:00:00.000Z', '2026-09-01T00:00:00.000Z')`,
+      ).run(artifactId, WORKSPACE_ID);
+      database.prepare(
+        `INSERT INTO artifact_registry
+           (artifact_id, workspace_id, workstream_id, resource_id, mode, stateful,
+            current_version, manifest_ref, hostname_stub, created_at, updated_at)
+         VALUES (?, ?, 'workstream-1', ?, 'static', 0, 1, 'x', ?, 1, 1)`,
+      ).run(artifactId, WORKSPACE_ID, artifactId, stub);
+    };
+    register("artifact-old", "level-luminous-sequential-schrodinger");
+    expect(() => register("artifact-new", "k3x9q2mz")).toThrow(/artifact_hostname_stub_invalid/u);
+
+    apply(database, RANDOM_ARTIFACT_HOSTNAME_VERSION, RANDOM_ARTIFACT_HOSTNAME_VERSION - 1);
+
+    register("artifact-new", "k3x9q2mz");
+    register("artifact-longer", "k3x9q2mz7w");
+    expect(database.prepare(
+      "SELECT artifact_id, hostname_stub FROM artifact_registry ORDER BY artifact_id",
+    ).all()).toEqual([
+      { artifact_id: "artifact-longer", hostname_stub: "k3x9q2mz7w" },
+      { artifact_id: "artifact-new", hostname_stub: "k3x9q2mz" },
+      { artifact_id: "artifact-old", hostname_stub: "level-luminous-sequential-schrodinger" },
+    ]);
+    for (const invalid of ["k3x9q2m", "K3X9Q2MZ", "k3x9-q2m", "only-three-words"]) {
+      expect(() => register(`artifact-${invalid}`, invalid)).toThrow(/artifact_hostname_stub_invalid/u);
+    }
+    register("artifact-late", null);
+    expect(() => database.exec("UPDATE artifact_registry SET hostname_stub = 'Q2MZK3X9' WHERE artifact_id = 'artifact-late'"))
+      .toThrow(/artifact_hostname_stub_invalid/u);
+    database.exec("UPDATE artifact_registry SET hostname_stub = 'q2mzk3x9' WHERE artifact_id = 'artifact-late'");
     database.close();
   });
 });

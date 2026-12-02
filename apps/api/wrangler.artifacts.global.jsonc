@@ -24,10 +24,13 @@
   // single subdomain level, so `*.rallyusercontent.com` is certificated for
   // free while a dotted `*.g.rallyusercontent.com` would fail the TLS handshake
   // on every artifact open until Advanced Certificate Manager was bought. The
-  // region rides inside the label instead — `<stub>-g` — which keeps one
-  // wildcard per zone and routes artifacts directly to their owning deployment.
+  // region rides inside the label instead, as its last character: `<stub>g`
+  // for a random stub and `<stub>-g` for an older four-word or UUID one. That
+  // keeps one wildcard per zone and routes artifacts directly to their owning
+  // deployment. The leading `*` matches any prefix, so one pattern covers both
+  // forms; `parseArtifactHost` turns away any other host it lets through.
   "routes": [
-    { "pattern": "*-g.rallyusercontent.com/*", "zone_name": "rallyusercontent.com" }
+    { "pattern": "*g.rallyusercontent.com/*", "zone_name": "rallyusercontent.com" }
   ],
   "d1_databases": [
     {

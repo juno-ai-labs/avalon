@@ -103,7 +103,7 @@ describe("artifact addressing", () => {
     // Two labels deep is not covered by Universal SSL, so this shape is a TLS
     // decision, not a formatting preference.
     expect(artifactHostLabel(HOSTNAME_STUB, "global")).toBe(`${HOSTNAME_STUB}-g`);
-    expect(artifactHostLabel(HOSTNAME_STUB, "enterprise")).toBe(`${HOSTNAME_STUB}-enterprise`);
+    expect(artifactHostLabel(HOSTNAME_STUB, "enterprise")).toBe(`${HOSTNAME_STUB}-e`);
     expect(artifactHostLabel(HOSTNAME_STUB, "global")).not.toContain(".");
     expect(artifactHostLabel(HOSTNAME_STUB, "enterprise")).not.toContain(".");
   });
@@ -135,8 +135,31 @@ describe("artifact addressing", () => {
   });
 
   it("does not confuse the two regions, which share a UUID prefix", () => {
-    expect(parseArtifactHost(`${HOSTNAME_STUB}-enterprise.rallyusercontent.com`)?.region).toBe("enterprise");
+    expect(parseArtifactHost(`${HOSTNAME_STUB}-e.rallyusercontent.com`)?.region).toBe("enterprise");
     expect(parseArtifactHost(`${HOSTNAME_STUB}-g.rallyusercontent.com`)?.region).toBe("global");
+  });
+
+  it("appends the region suffix to a random stub as its last character", () => {
+    const stub = ArtifactHostnameStubSchema.parse("k3x9q2mz");
+    expect(artifactHostLabel(stub, "global")).toBe("k3x9q2mzg");
+    expect(artifactHostLabel(stub, "enterprise")).toBe("k3x9q2mze");
+    for (const region of ["global", "enterprise"] as const) {
+      expect(parseArtifactHost(new URL(artifactOrigin(stub, region, "rallyusercontent.com")).host)).toEqual({
+        hostnameStub: "k3x9q2mz",
+        legacyArtifactId: null,
+        region,
+      });
+    }
+    expect(parseArtifactHost("  K3X9Q2MZG.rallyusercontent.com:8787 ")?.hostnameStub).toBe("k3x9q2mz");
+    // A longer stub needs no parser change: the region is still the last character.
+    expect(parseArtifactHost("k3x9q2mz7wg.rallyusercontent.com")).toEqual({
+      hostnameStub: "k3x9q2mz7w",
+      legacyArtifactId: null,
+      region: "global",
+    });
+    for (const host of ["k3x9q2mz-g.rallyusercontent.com", "k3x9q2mzx.rallyusercontent.com", "k3x9q2mg.rallyusercontent.com"]) {
+      expect(parseArtifactHost(host)).toBeNull();
+    }
   });
 
   it("keeps UUID hosts readable while existing links migrate", () => {
@@ -149,7 +172,10 @@ describe("artifact addressing", () => {
 
   it("validates immutable hostname routes", () => {
     expect(ArtifactHostnameStubSchema.safeParse(HOSTNAME_STUB).success).toBe(true);
+    expect(ArtifactHostnameStubSchema.safeParse("k3x9q2mz").success).toBe(true);
     expect(ArtifactHostnameStubSchema.safeParse("three-word-stub").success).toBe(false);
+    expect(ArtifactHostnameStubSchema.safeParse("k3x9q2m").success).toBe(false);
+    expect(ArtifactHostnameStubSchema.safeParse("K3X9Q2MZ").success).toBe(false);
     expect(ArtifactHostnameRouteSchema.safeParse({
       version: 1,
       hostnameStub: HOSTNAME_STUB,

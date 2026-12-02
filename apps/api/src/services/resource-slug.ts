@@ -7,7 +7,7 @@
  * tokens each time it is mentioned and is easy to copy wrong.
  *
  * The shared friendly identifier generator supplies the vocabulary and HMAC
- * mapping. Its key is domain-separated from artifact and branch naming.
+ * mapping. Its key is domain-separated from branch naming.
  */
 
 import { asWorkspaceId } from "@rally/contracts";

@@ -3528,4 +3528,39 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
              AND json_extract(effect_json, '$.nextTerminalActionAt') IS NOT NULL)
      ON CONFLICT(kind, alarm_key) DO NOTHING`,
   ],
+}, {
+  version: 157,
+  description: "admit random alphanumeric artifact hostname stubs",
+  // New stubs are 8 to 62 random lowercase letters and digits
+  // (artifact-hostname.ts). Four-word stubs already issued stay valid: they
+  // are permanent public origins. `GLOB` is case-sensitive, so the character
+  // classes alone refuse upper case, which the dropped `lower()` test did.
+  statements: [
+    `DROP TRIGGER artifact_registry_hostname_stub_shape_insert`,
+    `DROP TRIGGER artifact_registry_hostname_stub_shape_update`,
+    `CREATE TRIGGER artifact_registry_hostname_stub_shape_insert
+      BEFORE INSERT ON artifact_registry
+      WHEN NEW.hostname_stub IS NOT NULL
+        AND NOT (length(NEW.hostname_stub) BETWEEN 8 AND 62 AND NEW.hostname_stub NOT GLOB '*[^a-z0-9]*')
+        AND (
+          NEW.hostname_stub GLOB '*[^a-z-]*'
+          OR NEW.hostname_stub GLOB '-*'
+          OR NEW.hostname_stub GLOB '*-'
+          OR NEW.hostname_stub GLOB '*--*'
+          OR length(NEW.hostname_stub) - length(replace(NEW.hostname_stub, '-', '')) <> 3
+        )
+      BEGIN SELECT RAISE(ABORT, 'artifact_hostname_stub_invalid'); END`,
+    `CREATE TRIGGER artifact_registry_hostname_stub_shape_update
+      BEFORE UPDATE OF hostname_stub ON artifact_registry
+      WHEN NEW.hostname_stub IS NOT NULL
+        AND NOT (length(NEW.hostname_stub) BETWEEN 8 AND 62 AND NEW.hostname_stub NOT GLOB '*[^a-z0-9]*')
+        AND (
+          NEW.hostname_stub GLOB '*[^a-z-]*'
+          OR NEW.hostname_stub GLOB '-*'
+          OR NEW.hostname_stub GLOB '*-'
+          OR NEW.hostname_stub GLOB '*--*'
+          OR length(NEW.hostname_stub) - length(replace(NEW.hostname_stub, '-', '')) <> 3
+        )
+      BEGIN SELECT RAISE(ABORT, 'artifact_hostname_stub_invalid'); END`,
+  ],
 }];

@@ -317,12 +317,16 @@ export function artifactIsolateId(artifactId: string, version: number): string {
 /**
  * The public, non-authoritative label one artifact origin carries.
  *
- * It uses the same frozen four-word vocabulary as work-stream addresses and
- * resource aliases. The regional allocator reserves it before publication;
- * this parser only establishes the wire shape.
+ * Either random lowercase letters and digits (8 to 62 of them) or, for stubs
+ * reserved before those, four hyphenated words. Both are permanent origins.
+ * The regional allocator reserves a stub before publication; this parser only
+ * establishes the wire shape.
  */
+const RANDOM_STUB_PATTERN = /^[a-z0-9]{8,62}$/u;
+const WORD_STUB_PATTERN = /^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/u;
+
 export const ArtifactHostnameStubSchema = deferredZodSchema(() => z.string()
-  .regex(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/u)
+  .refine((stub) => RANDOM_STUB_PATTERN.test(stub) || WORD_STUB_PATTERN.test(stub))
   .brand<"ArtifactHostnameStub">());
 export type ArtifactHostnameStub = z.infer<typeof ArtifactHostnameStubSchema>;
 
@@ -344,20 +348,25 @@ export type ArtifactHostnameRoute = z.infer<typeof ArtifactHostnameRouteSchema>;
  * Advanced Certificate Manager was bought and configured. Flattening keeps one
  * wildcard per zone and costs nothing recurring.
  *
- * The label is a permanently reserved, human-readable stub. The serving Worker
+ * The label is a permanently reserved, random stub. The serving Worker
  * resolves it through the content-free platform D1 database to the artifact UUID, which
  * remains the supervisor object's identity. Legacy UUID labels keep parsing so
  * existing bookmarks remain valid while newly opened artifacts use the stub.
+ *
+ * A random stub takes the region suffix with no hyphen (`k3x9q2mzg`). The
+ * suffix is always the label's last character, so the stub can grow without
+ * the parser knowing its length. A four-word stub keeps its hyphen
+ * (`level-luminous-sequential-schrodinger-g`) so URLs already issued never move.
  */
 export function artifactHostLabel(hostnameStub: ArtifactHostnameStub, region: Region): string {
-  return `${hostnameStub}-${regionConfiguration(region).artifactSuffix}`;
+  const suffix = regionConfiguration(region).artifactSuffix;
+  return RANDOM_STUB_PATTERN.test(hostnameStub) ? `${hostnameStub}${suffix}` : `${hostnameStub}-${suffix}`;
 }
 
 export function artifactOrigin(hostnameStub: ArtifactHostnameStub, region: Region, domain: string): string {
   return `https://${artifactHostLabel(hostnameStub, region)}.${domain}`;
 }
 
-const STUB_HOST_LABEL_PATTERN = /^([a-z]+-[a-z]+-[a-z]+-[a-z]+)$/u;
 const LEGACY_HOST_LABEL_PATTERN
   = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
 
@@ -377,13 +386,25 @@ export function parseArtifactHost(
   region: Region;
 } | null {
   const label = host.trim().toLowerCase().split(":")[0]?.split(".")[0] ?? "";
+  // No hyphen: a random stub whose last character is the region suffix.
+  // Four-word and UUID labels always carry a hyphen.
+  if (!label.includes("-")) {
+    const randomStub = label.slice(0, -1);
+    const randomRegion = Object.entries(regions)
+      .find(([, config]) => config.artifactSuffix === label.slice(-1))?.[0];
+    if (randomRegion === undefined || !RANDOM_STUB_PATTERN.test(randomStub)) return null;
+    return {
+      hostnameStub: ArtifactHostnameStubSchema.parse(randomStub),
+      legacyArtifactId: null,
+      region: randomRegion,
+    };
+  }
   const suffix = Object.entries(regions).find(([, config]) => label.endsWith(`-${config.artifactSuffix}`));
   if (!suffix) return null;
   const region = suffix[0];
   const stubLabel = label.slice(0, -(suffix[1].artifactSuffix.length + 1));
-  const stub = STUB_HOST_LABEL_PATTERN.exec(stubLabel);
-  if (stub?.[1]) {
-    const hostnameStub = ArtifactHostnameStubSchema.safeParse(stub[1]);
+  if (WORD_STUB_PATTERN.test(stubLabel)) {
+    const hostnameStub = ArtifactHostnameStubSchema.safeParse(stubLabel);
     if (!hostnameStub.success) return null;
     return {
       hostnameStub: hostnameStub.data,

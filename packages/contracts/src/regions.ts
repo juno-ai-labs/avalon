@@ -7,6 +7,7 @@ export const RegionSchema = deferredZodSchema(() => z.string().regex(/^[a-z][a-z
 export type Region = z.infer<typeof RegionSchema>;
 export interface RegionConfiguration {
   workerName: string;
+  /** One lowercase letter or digit; see `artifactHostLabel`. */
   artifactSuffix: string;
   searchRegion: string;
   apiUrl: string;

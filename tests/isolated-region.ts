@@ -10,7 +10,7 @@ Object.assign(regions, {
     affinities: ['weur', 'eeur'],
     longitudeSplit: 15,
     workerName: 'avalon-api-enterprise',
-    artifactSuffix: 'enterprise',
+    artifactSuffix: 'e',
   },
 });
 if (!configuredRegions.includes('enterprise')) configuredRegions.push('enterprise');
