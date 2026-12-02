@@ -15,6 +15,15 @@ import {
   WorkspaceResourceVersionListSchema,
   WorkspaceUploadDraftCreateResultSchema,
   WorkspaceUploadDraftDeleteResultSchema,
+  WorkspaceArtifactUploadCreateResultSchema,
+  WorkspaceArtifactUploadDeleteResultSchema,
+  WorkspaceArtifactUploadKeepResultSchema,
+  type WorkspaceArtifactUploadCreateRequest,
+  type WorkspaceArtifactUploadCreateResult,
+  type WorkspaceArtifactUploadDeleteRequest,
+  type WorkspaceArtifactUploadDeleteResult,
+  type WorkspaceArtifactUploadKeepRequest,
+  type WorkspaceArtifactUploadKeepResult,
   type WorkspaceConnectorResourceResolveRequest,
   type WorkspaceConnectorResourceResolveResult,
   type WorkspaceDiscoveredResourcesRequest,
@@ -185,6 +194,103 @@ export function deleteWorkspaceUploadDraft(
   ).toArray()[0];
   return WorkspaceUploadDraftDeleteResultSchema.parse({
     outcome: deleted?.id === request.resourceId ? "deleted" : "not_found",
+  });
+}
+
+/**
+ * A site viewer's upload, as a draft owned by the artifact. `avalon_upload`
+ * keeps it unreadable except through a conversation it is attached to
+ * (`requiresAttachment`), and it is linked to no Canvas, so no member reads it
+ * by id. A draft the hook never decided on is the 24-hour reaper's.
+ */
+export function createWorkspaceArtifactUpload(
+  storage: DurableObjectStorage,
+  request: WorkspaceArtifactUploadCreateRequest,
+): WorkspaceArtifactUploadCreateResult {
+  return storage.transactionSync(() => {
+    const existing = storage.sql.exec(
+      `SELECT 1 AS present FROM resources WHERE id = ? AND workspace_id = ?`,
+      request.resourceId,
+      request.workspaceId,
+    ).toArray()[0];
+    if (existing) return WorkspaceArtifactUploadCreateResultSchema.parse({ outcome: "draft_exists" });
+    storage.sql.exec(
+      `INSERT INTO resources
+         (id, workspace_id, resource_type, provider, title, mime_type, content_ref,
+          content_sha256, model_content_status, metadata_json, last_hydrated_at,
+          uploaded_by_user_id, attachment_status, created_at, updated_at,
+          revision_author_kind, revision_cause)
+       VALUES (?, ?, 'artifact_upload', 'avalon_upload', ?, ?, ?, ?, 'pending', ?, ?, NULL, 'draft',
+               ?, ?, 'system', 'created')`,
+      request.resourceId,
+      request.workspaceId,
+      request.title,
+      request.mimeType,
+      request.contentRef,
+      request.contentSha256,
+      request.metadataJson,
+      request.at,
+      request.at,
+      request.at,
+    );
+    storage.sql.exec(
+      `DELETE FROM resource_object_deletion_outbox
+        WHERE workspace_id = ? AND object_ref = ? AND cleanup_eligible = 0`,
+      request.workspaceId,
+      request.contentRef,
+    );
+    return WorkspaceArtifactUploadCreateResultSchema.parse({ outcome: "created" });
+  });
+}
+
+/** The SQL that names exactly one artifact's upload; every by-id path uses it. */
+const ARTIFACT_UPLOAD_ROW = `id = ? AND workspace_id = ? AND provider = 'avalon_upload'
+  AND resource_type = 'artifact_upload' AND json_extract(metadata_json, '$.artifactId') = ?`;
+
+/** The site's hook kept the file, so it is no longer a draft the reaper may take. */
+export function keepWorkspaceArtifactUpload(
+  storage: DurableObjectStorage,
+  request: WorkspaceArtifactUploadKeepRequest,
+): WorkspaceArtifactUploadKeepResult {
+  const kept = storage.sql.exec<{ id: string }>(
+    `UPDATE resources SET attachment_status = 'attached', updated_at = ?
+      WHERE ${ARTIFACT_UPLOAD_ROW}
+      RETURNING id`,
+    new Date().toISOString(),
+    request.resourceId,
+    request.workspaceId,
+    request.artifactId,
+  ).toArray()[0];
+  return WorkspaceArtifactUploadKeepResultSchema.parse({ outcome: kept ? "kept" : "not_found" });
+}
+
+/**
+ * Delete an artifact's upload unless a conversation links it. A held file
+ * stays as long as that conversation does, as any attachment would; the
+ * deletion triggers queue the bytes of one that goes.
+ */
+export function deleteWorkspaceArtifactUpload(
+  storage: DurableObjectStorage,
+  request: WorkspaceArtifactUploadDeleteRequest,
+): WorkspaceArtifactUploadDeleteResult {
+  return storage.transactionSync(() => {
+    const row = storage.sql.exec<{ held: number }>(
+      `SELECT EXISTS (SELECT 1 FROM canvas_artifacts WHERE resource_id = resources.id)
+           OR EXISTS (SELECT 1 FROM pending_attachment_reservations WHERE resource_id = resources.id) AS held
+         FROM resources WHERE ${ARTIFACT_UPLOAD_ROW}`,
+      request.resourceId,
+      request.workspaceId,
+      request.artifactId,
+    ).toArray()[0];
+    if (!row) return WorkspaceArtifactUploadDeleteResultSchema.parse({ outcome: "not_found" });
+    if (row.held) return WorkspaceArtifactUploadDeleteResultSchema.parse({ outcome: "held" });
+    const deleted = storage.sql.exec<{ id: string }>(
+      `DELETE FROM resources WHERE ${ARTIFACT_UPLOAD_ROW} RETURNING id`,
+      request.resourceId,
+      request.workspaceId,
+      request.artifactId,
+    ).toArray()[0];
+    return WorkspaceArtifactUploadDeleteResultSchema.parse({ outcome: deleted ? "deleted" : "not_found" });
   });
 }
 

@@ -90,6 +90,8 @@ export interface SitePublishInput {
   version: number;
   mode: ArtifactMode;
   stateful: boolean;
+  /** The module defines `onUpload` (`declaresUploadHook`); recorded as the manifest's `uploads`. */
+  uploads?: boolean | undefined;
   files: readonly SitePublishFile[];
   /** Human-readable fallback when the page did not author a title. */
   fallbackTitle: string;
@@ -153,6 +155,7 @@ export async function writeArtifactVersion(
     artifactVersion: input.version,
     mode: input.mode,
     stateful: input.stateful,
+    ...(input.uploads ? { uploads: true as const } : {}),
     serverModuleSha256: input.serverModuleSha256,
     assets,
     socialPreview: preparedPreview.socialPreview,
@@ -515,6 +518,7 @@ export async function publishSiteVersion(env: Env, workspace: D1Database, input:
   claimant: string;
   mode: ArtifactMode;
   stateful: boolean;
+  uploads?: boolean | undefined;
   files: readonly SitePublishFile[];
   fallbackTitle: string;
   serverModuleSha256: string | null;
@@ -536,7 +540,7 @@ export async function publishSiteVersion(env: Env, workspace: D1Database, input:
   const written = await writeArtifactVersion(env, {
     workspaceId: input.workspaceId, workstreamId: input.workstreamId, region: env.AVALON_REGION,
     artifactId: previous?.artifactId ?? input.artifactId ?? null, resourceId: input.resourceId, version,
-    mode: input.mode, stateful: input.stateful, files: input.files,
+    mode: input.mode, stateful: input.stateful, uploads: input.uploads, files: input.files,
     fallbackTitle: input.fallbackTitle, serverModuleSha256: input.serverModuleSha256,
   });
   // The public origin before the row. If D1 is unavailable after the row

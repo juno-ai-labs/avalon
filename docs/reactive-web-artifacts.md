@@ -269,6 +269,80 @@ ID does not grant public transcript access. Apps can keep operation status in
 their own data when their experience needs it; Sidekick run history and task
 outcomes retain their normal access rules.
 
+### Viewer uploads
+
+A stateful site takes a file from a viewer by defining an `onUpload` method on
+its `SiteData`. Publish derives the opt-in from the code, as it derives
+`stateful`: `declaresUploadHook` matches a method definition (`onUpload(` or
+`async onUpload(` at the start of a line), not a call or a comment, and the
+manifest records `uploads: true`. A stateless or static site cannot opt in,
+because it has nowhere to remember what it kept. See the
+[artifact file store PRD](PRDs/2026-12-02_artifact-file-store/prd.md).
+
+A page posts `fetch("/__rally/files", { method: "POST", body: formData })` with
+one `file` part, any text fields, and optionally an `uploadId` the page mints.
+The serving Worker admits it like any request, refuses a cross-origin `POST`
+with 403 (as `/__rally/redeem` does; elsewhere such a request reaches the
+handler anonymous), and hands the request, viewer headers set and cookie
+stripped, to `ArtifactHostDO.acceptUpload`. Everything after that runs in the
+supervisor, in the API Worker, because the Workspace row, the staged-object
+ledger and the facet are reachable there and none is from the serving Worker:
+
+1. No `uploads: true` in the live manifest answers 404
+   `artifact_uploads_not_enabled`. A `Content-Length` over
+   `MAX_ATTACHMENT_BYTES` answers 413 before the body is read; the whole body
+   is measured, so a file within a few kilobytes of the limit can answer 413
+   for its multipart framing.
+2. The type is checked with `verifyAttachmentMimeType`, the bytes are staged
+   with `putStagedResourceObject`, and `WorkspaceDO.createArtifactUpload`
+   commits a `draft` `resources` row: `provider = 'avalon_upload'`,
+   `resource_type = 'artifact_upload'`, no uploader, `metadata.artifactId`.
+   It is linked to no Canvas, so no member reads it by id.
+3. The facet host's `rallyUpload` calls the site's `onUpload(file, { fields,
+   request })` once, with a body-less copy of the request. The supervisor
+   parses the return with `ArtifactUploadDecisionSchema`.
+4. On `keep: true` the row becomes `attached` (`keepArtifactUpload`) and the
+   host's `uploaded_files` index gets the entry; 201 answers
+   `{ file, reply }`. A decline answers the hook's 401 or 403 with
+   `artifact_upload_declined`; a throw answers 500
+   `artifact_upload_hook_failed` and records the reason in the error ring for
+   an identified uploader only; an invalid decision answers 500
+   `artifact_upload_decision_invalid:<field>`. Each of those deletes the row,
+   and the deletion triggers queue its bytes. A crash before the decision
+   leaves a draft the 24-hour reaper removes.
+
+An `uploadId` makes a retry return the first decided answer
+(`upload_attempts`) without calling the hook again; a retry while the first
+attempt runs answers 409 `artifact_upload_in_progress`. In-flight attempts are
+held in memory, not in a row, so an eviction mid-upload leaves nothing that
+would refuse the retry. A failed attempt is not recorded and may be retried.
+
+A file the hook kept with `served: true` answers at
+`/__rally/files/<id>/<name>` to anyone the site's audience admits. The lookup
+rides the admission call (`admitRequest({ uploadedFile })`), so serving an
+upload makes no second hop and no WorkspaceDO call. It is sent like other
+stored bytes (`storedObjectResponse`, `private, no-cache` revalidation,
+ranges), with its own type and `inline` only for an exact allowlist (PNG, JPEG,
+GIF, WebP, PDF, MP3, M4A, MP4, WebM, plain text). Every other type, SVG and
+every `+xml` included, is sent as `application/octet-stream` and `attachment`,
+so no browser renders it and no HTML rewriting downstream mistakes it for a
+page. Every upload but a PDF also carries the CSP `sandbox` directive, which
+`allowBrowserFraming` keeps; a PDF does not, because Chromium's viewer refuses
+a sandboxed document. An unserved, deleted or unknown id answers 404. This
+route is the one place Rally serves site content around the site's handler,
+by the handler's own decision at upload time.
+
+A stateful site's code reaches its own uploads through `this.env.FILES`:
+`get(id, request)` answers the file, served or not, with the same headers and
+`Range` handling; `delete(id)` removes it. The binding is
+`ArtifactFilesLoopback`, an API Worker entrypoint scoped by props to one
+artifact, and both calls read that artifact's host index, so another artifact's
+id is not found. Delete removes the index entry first, so the URL and `get`
+lose the file at once, then deletes the Workspace row and bytes unless a
+conversation links them (`held`), in which case they stay as long as that
+conversation does. `purge` clears the index and attempts; the Workspace rows
+remain, since a run may hold them.
+
 ### Serving
 
 The artifact serving Worker is a second entrypoint in `apps/api`, deployed as its
@@ -297,7 +371,8 @@ Fences apply in this order, all before any model-authored code runs:
    product D1 permission lookup while serving.
 
 Then `/__rally/*` paths are Rally's own (the access bootstrap, the redeem
-endpoint, prior-version mounts) and everything else is artifact content: assets
+endpoint, prior-version mounts, and a site's uploads under `/__rally/files`;
+see [Viewer uploads](#viewer-uploads)) and everything else is artifact content: assets
 resolved against the manifest for a static site, the loader for a stateless
 active one, or the facet for a stateful one.
 
@@ -338,7 +413,9 @@ viewer guard still covers the preview image, while a new version gets a
 different crawler cache key without adding a Rally route that could bypass
 model-authored access control. It also means every active handler must keep the
 taught `env.ASSETS.fetch(request)` fallback for the generated image to resolve;
-Rally deliberately does not route around a handler that owns access control.
+Rally deliberately does not route around a handler that owns access control,
+except for an upload the handler itself chose to serve (see
+[Viewer uploads](#viewer-uploads)).
 Error pages, redirects, JSON, historical versions, and manifests from before
 this field existed are not rewritten.
 
@@ -1031,6 +1108,40 @@ shows its saved quote and image. The script and trust boundaries are owned by
 [artifact annotations](artifact-annotations.md).
 
 ## Changelog
+
+### 2026-12-02 — A stateful site takes viewer uploads through Rally's own route
+
+**What changed:** A `SiteData` that defines `onUpload` opts its site into
+`POST /__rally/files` (manifest `uploads: true`). The supervisor stores the file
+as an artifact-owned Workspace draft, calls the hook once in the facet, and
+keeps, indexes and optionally serves the file, or deletes it. Kept files answer
+at `/__rally/files/<id>/<name>` when served, and through `env.FILES` in the
+site's code. `ArtifactHostDO` migration 5 adds `uploaded_files` and
+`upload_attempts`; WorkspaceDO gains `createArtifactUpload`,
+`keepArtifactUpload` and `deleteArtifactUpload`.
+
+**Why:** People ask for sites that take files, mostly to hand to a Sidekick,
+and site code had no way to keep one: `ASSETS` is read-only, SQLite caps a blob
+at 2 MB, and `connect-src 'self'` rules out a presigned upload. Rally taking the
+upload keeps bytes out of model code; the hook keeps the decision with the
+site. The upload runs in the supervisor rather than the serving Worker because
+the Workspace row, the staged-object ledger and the facet are all there. The
+row is a Workspace resource because most uploads go to a Sidekick run, which
+attaches resources; the host index is what keeps "no cross-DO call while
+serving" true for a shown file. Rejected: host-only storage (a copy at every
+send), every site accepting uploads, and presigned URLs. The PRD planned
+`sandbox` on every file response; a PDF goes without it because Chromium's
+viewer will not show a sandboxed document, and non-inline types are sent as
+`application/octet-stream` so the annotation and social-preview rewriting
+cannot treat an uploaded HTML file as a page.
+
+**What to respect:** The served flag, not the random id, protects an unserved
+file; never serve an index entry without checking it. Every by-id path reads
+the artifact's own index, and every WorkspaceDO call names the artifact, so an
+id never crosses artifacts. Do not widen the inline allowlist to a type that can
+run script (SVG, HTML, any `+xml`). The Sidekick handoff (`send({ files })`)
+and the Uploaded files list in the Stored data panel are the next parts of the
+PRD and are not in this change.
 
 ### 2026-12-02 — New hostname stubs are random alphanumeric characters
 

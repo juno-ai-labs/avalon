@@ -33,20 +33,38 @@ import { RegionSchema } from "@rally/contracts/regions";
  * See `docs/reactive-web-artifacts.md`.
  */
 import {
+  ARTIFACT_FILES_PATH,
   ArtifactManifestSchema,
   ArtifactSidekickAddressSchema,
+  ArtifactUploadDecisionSchema,
+  DEFAULT_MAX_ATTACHMENT_BYTES,
+  asWorkspaceId,
+  artifactFileUrl,
   manifestServerModuleKey,
   artifactIsolateId,
   type ArtifactManifest,
+  type ArtifactSiteFile,
+  type ArtifactUploadDecision,
 } from "@rally/contracts";
+import { zodDiagnosticCode } from "@rally/contracts/zod-diagnostics";
 import { z } from "zod";
 
 import type { Env } from "../env";
+import { numericEnv } from "../env";
 import {
   assertDurableObjectJurisdiction,
+  durableObjectStubForWorkspace,
 } from "../lib/durable-object-namespace";
+import { contentDisposition } from "../lib/content-disposition";
+import { truncateUtf16Safe } from "../lib/text";
+import { verifyAttachmentMimeType } from "../services/attachment-mime-verification";
+import { putStagedResourceObject, releaseStagedResourceObject } from "../services/resource-object-cleanup";
+import { withWorkspaceRuntimeDatabase } from "../services/workspace-runtime-database";
+import type { UploadedFileEntry } from "../artifacts/uploaded-files";
+import { workspaceDOName } from "./names";
 import { parseRpcInput } from "../lib/rpc-input";
 import { sha256Hex } from "../lib/crypto";
+import { uuidV7 } from "../lib/uuid-v7";
 import {
   FACET_HOST_CLASS,
   FACET_HOST_MODULE,
@@ -163,6 +181,17 @@ export const ARTIFACT_HOST_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrat
   `INSERT INTO artifact_access(id,workspace_id,canvas_id,revision,snapshot_json)
     SELECT 1,workspace_id,workstream_id,1,json_object('workspaceId',workspace_id,'canvasId',workstream_id,
       'revision',1,'public',json('true'),'archived',json('false'),'users',json('[]')) FROM artifact_state`,
+]}, { version: 5, description: "files a site kept from its viewers' uploads", statements: [
+  // The host's index of the uploads it owns, written when the site's hook
+  // keeps one. The canonical row and the bytes are the Workspace's; this is
+  // what serving reads, so showing a file never leaves this object.
+  `CREATE TABLE uploaded_files(id TEXT PRIMARY KEY, storage_key TEXT NOT NULL, type TEXT NOT NULL,
+    name TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0), served INTEGER NOT NULL CHECK(served IN (0,1)),
+    upload_id TEXT, created_at INTEGER NOT NULL) STRICT`,
+  // A page's `uploadId`, so a retry returns the first answer and runs the hook once.
+  // Only a decided upload is recorded; one that failed may be tried again.
+  `CREATE TABLE upload_attempts(upload_id TEXT PRIMARY KEY, status INTEGER NOT NULL,
+    body_json TEXT NOT NULL CHECK(json_valid(body_json))) STRICT`,
 ]}];
 
 /**
@@ -234,6 +263,19 @@ interface ArtifactFacetHost extends Rpc.DurableObjectBranded {
     | { ok: true; rowsWritten: number; columns: string[]; rows: ArtifactRow[]; truncated: boolean }
     | { ok: false; detail: string }
   >;
+  /** The site's own `onUpload`, unvalidated: the supervisor parses what it returns. */
+  rallyUpload(file: ArtifactSiteFile, fields: Record<string, string>, request: Request): Promise<unknown>;
+}
+
+/**
+ * What `POST /__rally/files` answers. The body crosses the RPC already
+ * serialized: the hook's `reply` is whatever the site returned, and only its
+ * JSON form is part of the contract.
+ */
+export type ArtifactUploadAnswer = { status: number; json: string };
+
+function uploadAnswer(status: number, body: Record<string, unknown>): ArtifactUploadAnswer {
+  return { status, json: JSON.stringify(body) };
 }
 
 /**
@@ -326,7 +368,9 @@ type ArtifactAdmissionIdentity = {viewerId:string|null;viewerName:string|null;ed
   /** Set when this request was an open that renewed the viewer's session; the cookie must follow. */
   sessionExpiresAt?:number};
 export type ArtifactRequestAdmission = {allowed:false;status:401|403|404|503}
-  | ({allowed:true;kind:'site';workspaceId:string;version:number;mode:'static'|'active';stateful:boolean;manifest:ArtifactManifest} & ArtifactAdmissionIdentity)
+  | ({allowed:true;kind:'site';workspaceId:string;version:number;mode:'static'|'active';stateful:boolean;manifest:ArtifactManifest;
+      /** Present when the request asked for one: the served upload, or `null` when there is none to serve. */
+      uploadedFile?:UploadedFileEntry|null} & ArtifactAdmissionIdentity)
   | ({allowed:true;kind:'file';file:PublishedArtifactFile} & ArtifactAdmissionIdentity);
 
 export interface ArtifactSessionCheck {
@@ -364,6 +408,13 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
    * serving live requests.
    */
   private facetVersion: number | null = null;
+  /**
+   * The `uploadId`s whose first attempt is running, in memory only. A retry
+   * that arrives meanwhile answers 409. Memory rather than a row on purpose:
+   * an attempt cut short by an eviction leaves nothing that would refuse its
+   * retry, and nothing to expire.
+   */
+  private uploadsInFlight = new Set<string>();
   private cachedAccess: ArtifactAccessSnapshot | null = null;
   private accessReaders = new Map<
     string,
@@ -768,10 +819,12 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     session: string | null;
     /** A person opened the page: a top-level navigation they or their app started, not one the page scripted. */
     opened?: boolean;
+    /** The id in a `/__rally/files/<id>/<name>` request: answered with the admission. */
+    uploadedFile?: string;
   }): Promise<ArtifactRequestAdmission> {
     await this.initialized;
     const request = parseRpcInput(
-      z.strictObject({ session: z.string().nullable(), opened: z.boolean().optional() }),
+      z.strictObject({ session: z.string().nullable(), opened: z.boolean().optional(), uploadedFile: z.string().optional() }),
       input,
       "artifact_request_admission",
     );
@@ -853,6 +906,11 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       mode: state.mode,
       stateful: state.stateful === 1,
       manifest: ArtifactManifestSchema.parse(JSON.parse(state.manifest_json)),
+      // Answered in the same call as admission, so showing an upload costs no
+      // second hop. Only a file the site chose to serve.
+      ...(request.uploadedFile === undefined ? {} : {
+        uploadedFile: ((entry) => entry?.served ? entry : null)(this.uploadedFileRow(request.uploadedFile)),
+      }),
     };
   }
 
@@ -1022,6 +1080,224 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     if (!state) return new Response("artifact_not_published", { status: 404 });
     const facet = await this.facetFor(state);
     return await facet.fetch(request);
+  }
+
+  /**
+   * Take one viewer's file for this site: `POST /__rally/files`.
+   *
+   * The serving Worker has already admitted the request through the audience
+   * gate and the fetch-metadata fence, and hands over the request as a site's
+   * handler would see it: viewer headers set, cookie stripped. Here, in order:
+   * the opt-in, the size, the multipart body, the bytes stored as a Workspace
+   * draft, then the site's `onUpload` hook, called once. A kept file is
+   * committed and indexed for serving; a declined or failed one is deleted.
+   *
+   * This runs in the API Worker, beside the facet, because the Workspace row,
+   * the cleanup ledger and the facet are all reachable from here and none is
+   * from the serving Worker.
+   */
+  async acceptUpload(request: Request, viewer: { id: string } | null): Promise<ArtifactUploadAnswer> {
+    await this.initialized;
+    const state = this.stateRow();
+    const manifest = state ? ArtifactManifestSchema.parse(JSON.parse(state.manifest_json)) : null;
+    if (!state || state.stateful !== 1 || manifest?.uploads !== true) {
+      return uploadAnswer(404, { error: "artifact_uploads_not_enabled" });
+    }
+    const maxBytes = numericEnv(this.env, "MAX_ATTACHMENT_BYTES", DEFAULT_MAX_ATTACHMENT_BYTES);
+    // The whole body is measured before it is read, so a file within a few
+    // kilobytes of the limit can answer 413 here for its multipart framing.
+    const declared = Number(request.headers.get("content-length"));
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return uploadAnswer(413, { error: "artifact_file_too_large" });
+    }
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      return uploadAnswer(422, { error: "artifact_file_missing" });
+    }
+    const file = form.get("file");
+    if (!(file instanceof File)) return uploadAnswer(422, { error: "artifact_file_missing" });
+    if (file.size === 0) return uploadAnswer(422, { error: "artifact_file_empty" });
+    if (file.size > maxBytes) return uploadAnswer(413, { error: "artifact_file_too_large" });
+    const fields: Record<string, string> = {};
+    for (const [name, value] of form.entries()) {
+      if (name === "file" || name === "uploadId" || typeof value !== "string") continue;
+      fields[name] = value;
+    }
+    const rawUploadId = form.get("uploadId");
+    const uploadId = typeof rawUploadId === "string" && /^[0-9a-f-]{36}$/iu.test(rawUploadId)
+      ? rawUploadId.toLowerCase()
+      : null;
+    if (uploadId) {
+      const first = this.state.storage.sql
+        .exec<{ status: number; body_json: string }>(
+          "SELECT status, body_json FROM upload_attempts WHERE upload_id = ?", uploadId)
+        .toArray()[0];
+      if (first) return { status: first.status, json: first.body_json };
+      if (this.uploadsInFlight.has(uploadId)) return uploadAnswer(409, { error: "artifact_upload_in_progress" });
+      this.uploadsInFlight.add(uploadId);
+    }
+    try {
+      const answer = await this.storeAndDecide(state, file, fields, request, viewer, uploadId);
+      // A decided upload is the answer a retry gets; a failure may be tried again.
+      if (uploadId && answer.status < 500) {
+        this.state.storage.sql.exec(
+          "INSERT OR REPLACE INTO upload_attempts(upload_id, status, body_json) VALUES (?, ?, ?)",
+          uploadId, answer.status, answer.json);
+      }
+      return answer;
+    } finally {
+      if (uploadId) this.uploadsInFlight.delete(uploadId);
+    }
+  }
+
+  private async storeAndDecide(
+    state: z.infer<typeof ARTIFACT_STATE_ROW>,
+    file: File,
+    fields: Record<string, string>,
+    request: Request,
+    viewer: { id: string } | null,
+    uploadId: string | null,
+  ): Promise<ArtifactUploadAnswer> {
+    const workspaceId = state.workspace_id;
+    const artifactId = state.artifact_id;
+    const id = uuidV7();
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const contentSha256 = await sha256Hex(bytes);
+    const name = truncateUtf16Safe(file.name || "file", 300);
+    const declaredType = truncateUtf16Safe(file.type || "application/octet-stream", 160);
+    const type = verifyAttachmentMimeType(bytes, name, declaredType);
+    const key = `${this.env.AVALON_REGION}/${workspaceId}/resources/${id}/${contentSha256}/${uuidV7()}`;
+    const database = withWorkspaceRuntimeDatabase(this.env, workspaceId).DB;
+    const at = new Date().toISOString();
+    await putStagedResourceObject({
+      database,
+      payloads: this.env.PAYLOADS,
+      objectRef: key,
+      workspaceId,
+      resourceId: id,
+      objectKind: "original",
+      value: bytes,
+      options: {
+        httpMetadata: { contentType: type, contentDisposition: contentDisposition("attachment", name) },
+        customMetadata: { originalName: name, artifactId },
+      },
+      at,
+    });
+    const workspace = await this.workspace(workspaceId);
+    const created = await workspace.createArtifactUpload({
+      workspaceId,
+      resourceId: id,
+      artifactId,
+      title: name,
+      mimeType: type,
+      contentRef: key,
+      contentSha256,
+      metadataJson: JSON.stringify({ originalName: name, size: file.size, declaredMimeType: declaredType, artifactId }),
+      at,
+    });
+    if (created.outcome === "draft_exists") {
+      // A fresh UUID that already names a row: nothing was written, so the
+      // staged bytes go back to the reaper.
+      await releaseStagedResourceObject(database, workspaceId, key).catch(() => undefined);
+      throw new Error("artifact_upload_id_collision");
+    }
+    const siteFile: ArtifactSiteFile = { id, name, type, size: file.size, url: artifactFileUrl(id, name) };
+    const discard = () => workspace.deleteArtifactUpload({ workspaceId, resourceId: id, artifactId })
+      .catch(() => undefined);
+    let decision: ArtifactUploadDecision;
+    try {
+      const facet = await this.facetFor(state);
+      // The hook gets the request as a handler would, without its body: the
+      // bytes stay here, and the site reads the file by id if it needs to.
+      const raw = await facet.rallyUpload(siteFile, fields,
+        new Request(request.url, { method: "POST", headers: request.headers }));
+      const parsed = ArtifactUploadDecisionSchema.safeParse(raw);
+      if (!parsed.success) {
+        await discard();
+        return uploadAnswer(500, {
+          error: zodDiagnosticCode(parsed.error, "artifact_upload_decision") ?? "artifact_upload_decision_invalid",
+        });
+      }
+      decision = parsed.data;
+    } catch (error) {
+      // As a failed `fetch` does: the reason reaches the rail for an
+      // identified uploader, and never the response.
+      if (viewer) {
+        await this.recordError({
+          version: state.current_version,
+          requestPath: ARTIFACT_FILES_PATH,
+          message: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? (error.stack ?? null) : null,
+        }).catch(() => undefined);
+      }
+      await discard();
+      return uploadAnswer(500, { error: "artifact_upload_hook_failed" });
+    }
+    const reply = decision.reply !== undefined ? { reply: decision.reply } : {};
+    if (!decision.keep) {
+      await discard();
+      return uploadAnswer(decision.status ?? 403, { error: "artifact_upload_declined", ...reply });
+    }
+    const kept = await workspace.keepArtifactUpload({ workspaceId, resourceId: id, artifactId });
+    if (kept.outcome !== "kept") throw new Error("artifact_upload_draft_missing");
+    this.state.storage.sql.exec(
+      `INSERT INTO uploaded_files(id, storage_key, type, name, size, served, upload_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, key, type, name, file.size, decision.served ? 1 : 0, uploadId, Date.now(),
+    );
+    return uploadAnswer(201, { file: siteFile, ...reply });
+  }
+
+  /** One file this artifact kept, served or not, for the site's `FILES.get`. */
+  async uploadedFile(id: string): Promise<UploadedFileEntry | null> {
+    await this.initialized;
+    return this.uploadedFileRow(id);
+  }
+
+  /** Every file this artifact kept, newest first, for the Stored data panel. */
+  async listUploadedFiles(): Promise<UploadedFileEntry[]> {
+    await this.initialized;
+    return this.state.storage.sql
+      .exec<UploadedFileRow>(`SELECT id, storage_key, type, name, size, served, created_at
+         FROM uploaded_files ORDER BY created_at DESC, id`)
+      .toArray()
+      .map(uploadedFileEntry);
+  }
+
+  /**
+   * Take a file off this site. The index entry goes first, so its URL and
+   * `FILES.get` lose it at once; the Workspace row and bytes go too unless a
+   * conversation holds them. `false` when this artifact has no such file.
+   */
+  async deleteUploadedFile(id: string): Promise<boolean> {
+    await this.initialized;
+    const removed = this.state.storage.sql
+      .exec<{ id: string }>("DELETE FROM uploaded_files WHERE id = ? RETURNING id", String(id))
+      .toArray()[0];
+    if (!removed) return false;
+    const state = this.stateRow();
+    if (state) {
+      await (await this.workspace(state.workspace_id)).deleteArtifactUpload({
+        workspaceId: state.workspace_id, resourceId: removed.id, artifactId: state.artifact_id,
+      });
+    }
+    return true;
+  }
+
+  private uploadedFileRow(id: string): UploadedFileEntry | null {
+    const row = this.state.storage.sql
+      .exec<UploadedFileRow>(`SELECT id, storage_key, type, name, size, served, created_at
+         FROM uploaded_files WHERE id = ?`, String(id))
+      .toArray()[0];
+    return row ? uploadedFileEntry(row) : null;
+  }
+
+  private workspace(workspaceId: string) {
+    const id = asWorkspaceId(workspaceId);
+    return durableObjectStubForWorkspace(this.env, this.env.WORKSPACE_DOS, id,
+      workspaceDOName(this.env.AVALON_REGION, id));
   }
 
   /**
@@ -1254,6 +1530,10 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     this.state.storage.sql.exec(`DELETE FROM viewer_sessions`);
     this.state.storage.sql.exec(`DELETE FROM error_log`);
     this.state.storage.sql.exec(`DELETE FROM artifact_state`);
+    // The index only: the uploads are Workspace resources, and a run that was
+    // sent one keeps it.
+    this.state.storage.sql.exec(`DELETE FROM uploaded_files`);
+    this.state.storage.sql.exec(`DELETE FROM upload_attempts`);
   }
 
   private stateRow(): z.infer<typeof ARTIFACT_STATE_ROW> | null {
@@ -1277,6 +1557,28 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       now,
     );
   }
+}
+
+type UploadedFileRow = {
+  id: string;
+  storage_key: string;
+  type: string;
+  name: string;
+  size: number;
+  served: number;
+  created_at: number;
+};
+
+function uploadedFileEntry(row: UploadedFileRow): UploadedFileEntry {
+  return {
+    id: row.id,
+    storageKey: row.storage_key,
+    type: row.type,
+    name: row.name,
+    size: row.size,
+    served: row.served === 1,
+    createdAt: row.created_at,
+  };
 }
 
 /**
@@ -1326,6 +1628,7 @@ export function facetWorkerCode(
         RALLY_SIDEKICKS: exports.ArtifactSidekickLoopback({
           props: ArtifactSidekickAddressSchema.parse({ workspaceId: state.workspace_id, artifactId, artifactVersion: version }),
         }),
+        RALLY_FILES: exports.ArtifactFilesLoopback({ props: { artifactId } }),
         RALLY_ASSETS: exports.ArtifactAssetLoopback({
           props: {
             artifactId,

@@ -146,6 +146,14 @@ None. A site upload reaches a Sidekick under the same untrusted-task-data rule a
 - **2026-12-02: Protected sites work in Safari's browser client, through the Storage Access API, in this PRD.** The requester required Safari for uploads and downloads, which needs protected framed sites to work there at all. Rejected: opening protected sites in their own tab in Safari (loses the framed view), and serving framed artifacts under the app's own site (puts model-written code same-site with the app).
 - **2026-12-02: Downloads work in every client on day 1, mobile included.** The requester ruled out launching with downloads broken in the browser frame or the mobile app. This replaced the open question about sandboxed frames.
 
+### 2026-12-02 — A PDF upload is not sandboxed, and a downloaded type is sent as octet-stream
+
+**Decided:** The CSP `sandbox` directive goes on every served upload except a PDF. A type outside the inline allowlist is sent as `application/octet-stream` with `attachment`, not under its own type.
+
+**Why:** Chromium's PDF viewer refuses to show a sandboxed document, and a PDF is on the inline list because people expect to read it in place; a PDF cannot run script in the page's origin. Sending a download under its own type would let the serving Worker's HTML rewriting (the annotation script, social tags) treat an uploaded HTML file as a page.
+
+**Changes:** Acceptance item 10 ("every file response carries `sandbox`") now excludes PDF. The file's recorded type is unchanged, so `SiteFile.type` and the Workspace row still say what it is. Shipped in the first implementing pull request.
+
 ## Key design decisions
 
 1. **The row is a Workspace resource; serving reads a host index.** Most uploads go to a Sidekick, and a Workspace resource is what a run attaches, reads, lists and keeps through compaction. But "no cross-DO call while serving" is recorded in [Canvas artifact access](../../canvas-artifact-access.md), so `ArtifactHostDO` keeps `(id, storage key, type, name, served)` for the files it owns and serving never leaves it. Rejected: host-only storage, which would copy each file into a resource at send time; and resource-only, which puts the WorkspaceDO on every image load.

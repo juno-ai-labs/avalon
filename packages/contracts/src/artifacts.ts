@@ -101,6 +101,41 @@ export const ARTIFACT_RESERVED_PREFIX = "/__rally";
 export const ARTIFACT_SIGN_IN_PATH = `${ARTIFACT_RESERVED_PREFIX}/sign-in`;
 
 /**
+ * Where a site's page posts a viewer's file, and under which kept files are
+ * served: `POST /__rally/files`, `GET /__rally/files/<id>/<name>`. Rally's,
+ * not the site's: the site decides through its `onUpload` hook.
+ */
+export const ARTIFACT_FILES_PATH = `${ARTIFACT_RESERVED_PREFIX}/files`;
+
+/** The `SiteData` method whose definition opts a site into uploads. */
+export const ARTIFACT_UPLOAD_HOOK_NAME = "onUpload";
+
+/** A kept file's URL on its site, root-absolute so it resolves on any page. */
+export function artifactFileUrl(id: string, name: string): string {
+  return `${ARTIFACT_FILES_PATH}/${id}/${encodeURIComponent(name)}`;
+}
+
+/** What a site's `onUpload` hook is handed for one file. */
+export type ArtifactSiteFile = {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  url: string;
+};
+
+/**
+ * What a site's `onUpload` hook returns. `served` defaults to false: a file is
+ * shown by its URL only when the site says so. `status` lets a declining hook
+ * say the action needs a signed-in viewer (401) or is not theirs (403).
+ */
+export const ArtifactUploadDecisionSchema = deferredZodSchema(() => z.union([
+  z.strictObject({ keep: z.literal(true), served: z.boolean().optional(), reply: z.unknown().optional() }),
+  z.strictObject({ keep: z.literal(false), status: z.union([z.literal(401), z.literal(403)]).optional(), reply: z.unknown().optional() }),
+]));
+export type ArtifactUploadDecision = z.infer<typeof ArtifactUploadDecisionSchema>;
+
+/**
  * Reduce a caller-supplied return target to a path on this site.
  *
  * Anything that is not a plain same-origin path, or that points back into
@@ -255,6 +290,12 @@ export const ArtifactManifestSchema = deferredZodSchema(() => z.strictObject({
    * `manifestServerModuleKey`, never by building one.
    */
   assetStore: z.literal("blobs").optional(),
+  /**
+   * The site's `SiteData` defines `onUpload`, so `POST /__rally/files` is
+   * answered. Derived from the code at publish, like `stateful`; absent on a
+   * site that takes no uploads.
+   */
+  uploads: z.literal(true).optional(),
 }));
 export type ArtifactManifest = z.infer<typeof ArtifactManifestSchema>;
 

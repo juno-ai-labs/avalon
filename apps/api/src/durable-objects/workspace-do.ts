@@ -416,6 +416,15 @@ import {
   WorkspaceResourceWatchEnableRequestSchema,
   WorkspaceUploadDraftCreateRequestSchema,
   WorkspaceUploadDraftDeleteRequestSchema,
+  WorkspaceArtifactUploadCreateRequestSchema,
+  WorkspaceArtifactUploadDeleteRequestSchema,
+  WorkspaceArtifactUploadKeepRequestSchema,
+  type WorkspaceArtifactUploadCreateRequest,
+  type WorkspaceArtifactUploadCreateResult,
+  type WorkspaceArtifactUploadDeleteRequest,
+  type WorkspaceArtifactUploadDeleteResult,
+  type WorkspaceArtifactUploadKeepRequest,
+  type WorkspaceArtifactUploadKeepResult,
   type WorkspaceConnectorResourceResolveRequest,
   type WorkspaceConnectorResourceResolveResult,
   type WorkspaceDiscoveredResourcesRequest,
@@ -454,6 +463,9 @@ import {
   claimWorkspaceResourceSlug,
   createWorkspaceUploadDraft,
   deleteWorkspaceUploadDraft,
+  createWorkspaceArtifactUpload,
+  deleteWorkspaceArtifactUpload,
+  keepWorkspaceArtifactUpload,
   disableWorkspaceResourceWatch,
   enableWorkspaceResourceWatch,
   listWorkspaceReapableResourceObjects,
@@ -6938,6 +6950,36 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
     const request = WorkspaceUploadDraftCreateRequestSchema.parse(input);
     this.assertWorkspace(request.workspaceId);
     return createWorkspaceUploadDraft(this.state.storage, request);
+  }
+
+  /** Store a site viewer's upload as a draft the artifact owns; see `createWorkspaceArtifactUpload`. */
+  async createArtifactUpload(
+    input: WorkspaceArtifactUploadCreateRequest,
+  ): Promise<WorkspaceArtifactUploadCreateResult> {
+    await this.initialized;
+    const request = WorkspaceArtifactUploadCreateRequestSchema.parse(input);
+    this.assertWorkspace(request.workspaceId);
+    return createWorkspaceArtifactUpload(this.state.storage, request);
+  }
+
+  /** The site's hook kept an upload: commit its draft. */
+  async keepArtifactUpload(
+    input: WorkspaceArtifactUploadKeepRequest,
+  ): Promise<WorkspaceArtifactUploadKeepResult> {
+    await this.initialized;
+    const request = WorkspaceArtifactUploadKeepRequestSchema.parse(input);
+    this.assertWorkspace(request.workspaceId);
+    return keepWorkspaceArtifactUpload(this.state.storage, request);
+  }
+
+  /** Delete an artifact's upload unless a conversation holds it. */
+  async deleteArtifactUpload(
+    input: WorkspaceArtifactUploadDeleteRequest,
+  ): Promise<WorkspaceArtifactUploadDeleteResult> {
+    await this.initialized;
+    const request = WorkspaceArtifactUploadDeleteRequestSchema.parse(input);
+    this.assertWorkspace(request.workspaceId);
+    return deleteWorkspaceArtifactUpload(this.state.storage, request);
   }
 
   /** Delete an unsent, unreserved draft the caller uploaded, or say it is gone. */

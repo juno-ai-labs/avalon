@@ -1189,6 +1189,7 @@ export function createTerminalResourceBridge(
         claimant: effectIntentId,
         mode: site.mode,
         stateful: site.stateful,
+        uploads: site.uploads,
         files: site.files,
         fallbackTitle: title,
         serverModuleSha256: site.serverModuleSha256,
