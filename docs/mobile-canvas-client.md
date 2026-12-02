@@ -32,6 +32,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/recovery-order.ts` | Orders WebView recovery after a renderer crash: the visible screen first, hidden ones (Home included) once it has presented, shown or needed. |
 | `apps/mobile/src/prepared-requests.ts` | Holds fresh-access requests while Home reloads and re-sends ones its old page never answered. |
 | `apps/mobile/src/prepared-site-access.ts` | Reuses prepared cookies and clears consumed access while a retry requests its replacement. |
+| `apps/mobile/src/artifact-download.ts`, `use-artifact-downloads.ts` | iOS saves a site's file: the page fetches it with its own cookie and posts the bytes; the shell writes them to the cache and opens the share sheet. |
 | `apps/mobile/src/artifact-presentation.ts` | Applies the artifact inset at document readiness and signals presentation without waiting for images. |
 | `apps/mobile/src/CanvasWebView.web.tsx` | Development-only iframe preview of the native shell. |
 | `apps/mobile/src/background.ts`, `runtime.ts` | Top-level background update task and registration; downloads never interrupt an open canvas. |
@@ -652,6 +653,29 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-02 — Save a site's file on iOS through the share sheet
+
+**What changed:** The artifact WebView handles `onFileDownload` on iOS. The
+shell injects a call into the page, whose before-content script kept a copy of
+`fetch`; the page fetches the file with its HttpOnly viewer cookie and posts
+the bytes back in base64 chunks. The shell writes them to the cache with
+`expo-file-system` and opens React Native's `Share` sheet. Android keeps the
+WebView's own path to the system download manager.
+
+**Why:** Sites can now take uploads and offer files back, and the requester
+required downloads to work on mobile on day 1
+([file store PRD](PRDs/2026-12-02_artifact-file-store/prd.md)). WKWebView
+drops a response it cannot show, and native code cannot read the WebView's
+HttpOnly cookie to fetch the file itself. Both modules are already in the
+binary, so this ships over the air. Rejected: a native download module, which
+would need a store build first.
+
+**Respect:** The shell accepts chunks only for an id it made, and only starts
+a download on the artifact's own origin. The page function is not writable,
+but a site can still post its own chunks for a live id; that changes only what
+its own file looks like. Device checks for iOS and Android are listed in the
+PRD's acceptance criteria.
 
 ### 2026-12-01 — Expo Router, with the split view on iPad and iPhone Duo
 

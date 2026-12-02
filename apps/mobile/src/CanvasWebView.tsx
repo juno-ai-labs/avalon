@@ -2,6 +2,8 @@ import { recordFailure, recordTiming } from './diagnostics';
 import { artifactInsetScript } from './layout';
 import { artifactBackground, artifactPresented, artifactPresentationScript } from './artifact-presentation';
 import { useTheme } from './theme';
+import { artifactDownloadScript, parseArtifactDownloadMessage } from './artifact-download';
+import { useArtifactDownloads } from './use-artifact-downloads';
 import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react';
 import { recovery } from './recovery-order';
 import { Linking, Platform, StyleSheet, View, Text, Pressable, ActivityIndicator } from 'react-native';
@@ -179,15 +181,18 @@ export function ArtifactView({ access, appUrl, background, topInset, bottomInset
   useEffect(() => { if (!loading || failed) recovery.settled(recoveryId); }, [loading, failed, recoveryId]);
   useEffect(() => () => recovery.forget(recoveryId), [recoveryId]);
   useEffect(() => { web.current?.injectJavaScript(artifactInsetScript(topInset, bottomInset)); }, [topInset, bottomInset]);
+  const { onFileDownload, onDownloadMessage } = useArtifactDownloads(web, access.canonicalUrl);
   return <View style={{ flex: 1, backgroundColor: background }}>
     <WebView<unknown> key={restart.count} ref={web} source={{ uri }} style={styles.web}
       sharedCookiesEnabled thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows
       contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
       removeIosKeyboardObserver
-      injectedJavaScriptBeforeContentLoaded={artifactPresentationScript(topInset, bottomInset)}
+      injectedJavaScriptBeforeContentLoaded={artifactDownloadScript() + artifactPresentationScript(topInset, bottomInset)}
       injectedJavaScriptBeforeContentLoadedForMainFrameOnly
       onMessage={(event) => {
         const { data, url } = event.nativeEvent;
+        const download = parseArtifactDownloadMessage(data);
+        if (download) { onDownloadMessage(download); return; }
         if (artifactPresented(data, url, access.canonicalUrl)) { presented(); return; }
         const color = artifactBackground(data, url, access.canonicalUrl);
         if (color) onBackground?.(color);
@@ -201,6 +206,7 @@ export function ArtifactView({ access, appUrl, background, topInset, bottomInset
         recordFailure('artifact_load_failed'); setFailed(true);
       }}
       onContentProcessDidTerminate={terminated} onRenderProcessGone={terminated}
+      onFileDownload={(event) => onFileDownload(event.nativeEvent.downloadUrl)}
       onOpenWindow={(event) => {
         try {
           const url = new URL(event.nativeEvent.targetUrl);
