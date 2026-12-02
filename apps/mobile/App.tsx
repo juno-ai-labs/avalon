@@ -427,7 +427,10 @@ function CanvasStage({ children }: { children: ReactNode }) {
     <CanvasRoutesContext value={routeCanvases}><TabImagesContext value={images}>
       <EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked && !dock.systemBack} style={styles.fill}>
         {children}
-        <View ref={layer} collapsable={false} pointerEvents="box-none" style={StyleSheet.absoluteFill}
+        {/* A collapsed split showing the sidebar keeps the routes focused, so
+            the stage hides by the content column instead; its views stay mounted. */}
+        <View ref={layer} collapsable={false} pointerEvents={dock.contentShown ? 'box-none' : 'none'} style={[StyleSheet.absoluteFill, { opacity: dock.contentShown ? 1 : 0 }]}
+          accessibilityElementsHidden={!dock.contentShown} importantForAccessibility={dock.contentShown ? 'auto' : 'no-hide-descendants'}
           onLayout={() => layer.current?.measureInWindow((x, y) => setOrigin((known) => known.x === x && known.y === y ? known : { x, y }))}>
           {home && <HomeStage registration={home} frame={stageFrames.Home} origin={origin} headerHidden={homeHeaderHidden} />}
           <PinStage canvases={prepared.canvases} frames={stageFrames} front={frontPin} handedOff={browserPins} origin={origin} />
@@ -502,7 +505,9 @@ export function HomeRoute() {
   // gives way to the floating one over an artifact.
   const artifactHeader = useArtifactHeader();
   const clearsHeader = artifactHeader !== 'rail' && !home.headerHidden;
-  useEffect(() => { if (focused) measure(); }, [focused, measure, clearsHeader]);
+  // A frame measured while a collapsed split slid it away is measured again once it is back.
+  const { contentShown } = useSidebarDock();
+  useEffect(() => { if (focused && contentShown) measure(); }, [focused, measure, clearsHeader, contentShown]);
   return <SafeAreaView edges={{ top: clearsHeader, left: true, right: true, bottom: true }}>
     <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
   </SafeAreaView>;
@@ -1044,7 +1049,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
     if (width > 0 && height > 0) stage.frame(canvas.canvasId, { x, y, width, height });
   }), [stage.frame, canvas.canvasId]);
   const shown = useTabShown(route.key, focused);
-  useEffect(() => { stage.front(canvas.canvasId, shown); if (shown) measure(); }, [stage.front, canvas.canvasId, shown, measure]);
+  useEffect(() => { stage.front(canvas.canvasId, shown); if (shown && dock.contentShown) measure(); }, [stage.front, canvas.canvasId, shown, measure, dock.contentShown]);
   useEffect(() => () => stage.front(canvas.canvasId, false), [stage.front, canvas.canvasId]);
   const send = useCallback((command: MobileCommand) => {
     if (command.type === 'open') {

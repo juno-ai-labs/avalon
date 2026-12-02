@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { router } from 'expo-router';
-import type { SplitViewProps } from 'expo-router/unstable-split-view';
+import type { SplitHostProps, SplitScreenProps } from 'react-native-screens/experimental';
 import { Sidebar } from './Sidebar';
 import type { MobileCommand, MobileSnapshot } from './protocol';
 import { useSplitView } from './split-device';
@@ -21,6 +21,10 @@ interface Dock {
    * reaches the sidebar, so Rally shows no sidebar button, drawer or edge pull
    * of its own. */
   systemBack: boolean;
+  /** The content column is on screen. Only false in a collapsed split while
+   * the system back button has brought the sidebar in front: the routes stay
+   * focused then, so the views staged above them must hide by this instead. */
+  contentShown: boolean;
   /** Hide or show the sidebar column; UIKit animates the change. */
   toggle: () => void;
   show: (owner: string, content: SidebarContent) => void;
@@ -29,8 +33,10 @@ interface Dock {
    * (Settings, Diagnostics) and, when the split is collapsed to one column,
    * bring the content column to the front. */
   leave: () => void;
-  /** The props `app/_layout.tsx` gives Expo Router's SplitView. */
-  split: Pick<SplitViewProps, 'ref' | 'preferredDisplayMode' | 'onCollapse' | 'onExpand' | 'onDisplayModeWillChange'>;
+  /** The props `app/_layout.tsx` gives the split's host. */
+  split: Pick<SplitHostProps, 'ref' | 'preferredDisplayMode' | 'onCollapse' | 'onExpand' | 'onDisplayModeWillChange'>;
+  /** The appearance events `app/_layout.tsx` gives the content column. */
+  content: Pick<SplitScreenProps, 'onWillDisappear' | 'onDidAppear'>;
 }
 
 const SidebarDockContext = createContext<Dock | null>(null);
@@ -59,6 +65,9 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
   // A split view mounted again (iPhone Duo unfolded) starts expanded too.
   useEffect(() => { if (splitView) setExpanded(true); }, [splitView]);
   const [collapsed, setCollapsed] = useState(false);
+  const [contentInFront, setContentInFront] = useState(true);
+  // A split mounted again, or expanded, shows its content column.
+  useEffect(() => { if (!splitView || expanded) setContentInFront(true); }, [splitView, expanded]);
   const [registration, setRegistration] = useState<{ owner: string; content: SidebarContent } | null>(null);
   const host = useRef<{ show: (column: 'primary' | 'supplementary' | 'secondary') => void }>(null);
   const collapsedSplit = useRef(false);
@@ -66,6 +75,7 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
   const docked = splitView && expanded;
   const systemBack = systemBackFor(splitView, expanded);
   const shown = docked && !collapsed;
+  const contentShown = !systemBack || contentInFront;
   const actions = useMemo(() => ({
     toggle: () => setCollapsed((value) => !value),
     show: (owner: string, next: SidebarContent) => setRegistration({ owner, content: next }),
@@ -83,7 +93,15 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
     // A system gesture can hide or show the sidebar too; follow it.
     onDisplayModeWillChange: ({ nativeEvent }) => setCollapsed(nativeEvent.nextDisplayMode === 'secondaryOnly'),
   }), [collapsed]);
-  const dock = useMemo<Dock>(() => ({ docked, shown, systemBack, split, ...actions }), [docked, shown, systemBack, split, actions]);
+  // Collapsed, the content is pushed over the sidebar, and the system back
+  // button pops it. Hide on the pop's start, and show once a push has ended,
+  // when frames measured during the slide can be measured again. A cancelled
+  // back swipe appears again too.
+  const content = useMemo<Dock['content']>(() => ({
+    onWillDisappear: () => setContentInFront(false),
+    onDidAppear: () => setContentInFront(true),
+  }), []);
+  const dock = useMemo<Dock>(() => ({ docked, shown, systemBack, contentShown, split, content, ...actions }), [docked, shown, systemBack, contentShown, split, content, actions]);
   return <SidebarDockContext value={dock}><SidebarContentContext value={registration?.content ?? null}>{children}</SidebarContentContext></SidebarDockContext>;
 }
 
