@@ -66,6 +66,12 @@ html[data-mobile-host],html[data-mobile-host] body,html[data-mobile-host] #root 
 .mobile-card:first-child .mobile-card-art{height:230px}}
 
 .mobile-conversation-stack{display:flex;flex-direction:column;height:100%;min-height:0}
+/* The conversation's side panel (a file, a site) reads its width from variables
+   the desktop sets on `.workspace-shell`, which this host does not render. Without
+   them the fixed, right-anchored panel shrank to its content and left the
+   transcript showing beside it. Here it is a full-width sheet, as on a desktop
+   window at phone width. */
+.mobile-conversation-stack{--rail-slot:100vw;--rail-shown:100vw}
 .mobile-view-canvas{display:flex;align-items:center;gap:8px;flex-shrink:0;align-self:flex-end;margin:8px 16px;border:1px solid var(--mobile-line);background:var(--mobile-surface);color:var(--mobile-ink);border-radius:20px;min-height:44px;padding:10px 18px}
 
 /* The mobile shell omits the shared title row. */

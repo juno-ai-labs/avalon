@@ -701,7 +701,11 @@ Rally's own origin the microphone without WebKit's per-launch prompt. On
 touch, menu items, the dashboard filters, the Marketplace button, the
 Marketplace's category chips, the capsule's text field, a question card's
 collapse, Skip and Submit, and an attachment's open and download controls are
-at least 44pt.
+at least 44pt. The conversation's side panel (a file opened from chat) fills
+the width: `.mobile-conversation-stack` sets `--rail-slot` and `--rail-shown`,
+which the desktop sets on `.workspace-shell` and this host never rendered, so
+the right-anchored panel had shrunk to its content with the transcript showing
+beside it.
 
 **Why:** On the iPhone simulator the create screen's microphone was disabled:
 `CreateCanvas` never passed `api`, and the composer disables dictation without
@@ -718,7 +722,8 @@ framed in the page would get the microphone without asking.
 
 **Consequences:** A new screen that hosts the capsule composer needs both
 `api` and `has-message-capsule`, or its microphone is disabled and its
-controls crowd one another.
+controls crowd one another. A desktop rule that reads a variable `.workspace-shell` defines
+reaches this host undefined; restate the variable on the mobile container.
 
 ### 2026-12-01 — Expo Router, with the split view on iPad and iPhone Duo
 
