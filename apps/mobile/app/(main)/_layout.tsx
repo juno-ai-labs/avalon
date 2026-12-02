@@ -2,7 +2,7 @@ import { Platform } from 'react-native';
 import { Stack } from 'expo-router';
 import { useTheme } from '../../src/theme';
 
-export const unstable_settings = { initialRouteName: '(tabs)' };
+export const unstable_settings = { anchor: '(tabs)' };
 
 /** The content column's stack: the canvas tabs, Settings over them, and the
  * conversation sheet for organizations without inline chat. */
