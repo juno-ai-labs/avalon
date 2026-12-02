@@ -200,6 +200,50 @@ it('presents a canvas\'s first artifact from its chat, and hands the shell the p
   } finally { view.unmount(); }
 });
 
+it('does not leave a reopened chat for an artifact published while it was hidden', async () => {
+  // A canvas no other test has loaded, so nothing cached shows it published.
+  const fresh = '00000000-0000-7000-8000-0000000000cf';
+  const site = '00000000-0000-7000-8000-0000000000c1';
+  let published = false;
+  const canvas = { id: fresh, title: 'Hidden publish', createdByUserId: user.id, createdAt: at, updatedAt: at,
+    lastEditor: null, writerSidekickId: null, visibility: 'participants', participantUserIds: [user.id], canManage: false };
+  fetchHandler = async (input) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path.endsWith('/workspace/socket')) return workspaceTicket();
+    if (path.endsWith(`/canvases/${fresh}`)) return Response.json({ ...canvas, artifacts: published ? [{ resourceId: site, title: 'Site', kind: 'site', mimeType: 'text/html', version: 1, updatedAt: at }] : [] });
+    if (path.endsWith('/socket')) return Response.json({ url: `wss://api.rallywith.ai/socket/conversations/${fresh}/0`, ticket: 'conversation-ticket' });
+    if (path.endsWith(`/resources/${site}/artifact/open`)) return Response.json({ openUrl: `https://${site}.rallyusercontent.com/open#code`, canonicalUrl: `https://${site}.rallyusercontent.com/`, artifactId: site, mode: 'static', stateful: false });
+    return Response.json({ error: { message: 'Unexpected request: ' + path } }, { status: 404 });
+  };
+  const events: Array<{ event: { type: string; id?: string; snapshot?: { view: string; artifactId: string | null } } }> = [];
+  vi.stubGlobal('__RALLY_MOBILE_BRIDGE_TOKEN__', 'test-capability');
+  vi.stubGlobal('__RALLY_MOBILE_CAPABILITIES__', ['artifact-picker', 'canvas-artifact-picker']);
+  vi.stubGlobal('ReactNativeWebView', { postMessage: (raw: string) => events.push(JSON.parse(raw)) });
+  history.replaceState(null, '', `/app/global/${uuidToBase58(workspace.id)}/cv/${uuidToBase58(fresh)}?mobile=1`);
+  const view = render(<BrowserShell region="global" session={cookieClientSession('global', { user, workspace, expiresAt: new Date(Date.now() + 3_600_000).toISOString() })} onSignOut={() => undefined} onRevalidate={() => undefined} />);
+  const snapshot = () => events.filter(({ event }) => event.type === 'snapshot').at(-1)?.event.snapshot;
+  const navigateTo = (hash: string) => act(() => { location.hash = hash; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+  try {
+    await waitFor(() => expect(workspaceSockets()).toHaveLength(1));
+    const socket = workspaceSockets()[0]!;
+    act(() => socket.open());
+    await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: null }));
+    // Leave the chat (it stays mounted, hidden), and publish while it is.
+    navigateTo('#/canvases');
+    await waitFor(() => expect(snapshot()?.view).toBe('home'));
+    published = true;
+    navigateTo(`#/canvases/${fresh}?view=chat`);
+    // Reopened, the chat still shows what it read before it hid.
+    await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: null }));
+    // The publication's list update reaches the reopened chat and it reads the canvas again.
+    const row = { ...canvas, updatedAt: '2026-09-18T00:00:00.000Z', artifactKind: 'site', unread: false, presentUserIds: [], pinnedPosition: null, sharedWithMe: true };
+    act(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'workspace_canvas_list', occurredAt: at, waterline: 1, items: [row] }) })));
+    await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: site }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(events.filter(({ event }) => event.type === 'open-canvas')).toEqual([]);
+  } finally { view.unmount(); }
+});
+
 it('keeps creation drafts during submission and reuses the canvas after an edited retry', async () => {
   const memberWorkspace = { ...workspace, accessClass: 'member' as const, role: 'member' as const };
   const maya = { ...user, id: '00000000-0000-7000-8000-0000000000a2', name: 'Maya Lin', email: 'maya@example.test' };

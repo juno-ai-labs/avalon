@@ -53,16 +53,29 @@ export function MobileConversation({ id, active, describe }: { id: string; activ
   }, [active, presents, id]);
   // A canvas's first artifact, published while its chat is in front, is shown
   // at once: the artifact is what the canvas is for. Chat is a button away.
+  // The count is a baseline. A chat shown again after being hidden holds a
+  // read from before it hid, and an artifact published meanwhile is not news,
+  // so it counts only from a read made after it came back; reopening a kept
+  // chat costs no read of its own, so that is the next publication's.
   const artifactCount = useRef<number | null>(null);
+  const shownAgainAt = useRef<number | null>(null);
+  const hidden = useRef(false);
   useEffect(() => {
-    if (!artifacts) return;
+    if (!active) { artifactCount.current = null; hidden.current = true; return; }
+    if (!hidden.current) return;
+    hidden.current = false;
+    shownAgainAt.current = Date.now();
+  }, [active]);
+  useEffect(() => {
+    if (!artifacts || !active || detail.isFetching) return;
+    if (shownAgainAt.current !== null && detail.dataUpdatedAt < shownAgainAt.current) return;
     const before = artifactCount.current;
     artifactCount.current = artifacts.length;
-    if (active && presents && before === 0 && resource) {
+    if (presents && before === 0 && resource) {
       haptic('success');
       postMobileEvent({ type: 'open-canvas', id, artifactId: resource.resourceId });
     }
-  }, [artifacts, active, presents, id, resource]);
+  }, [artifacts, active, presents, id, resource, detail.isFetching, detail.dataUpdatedAt]);
   return <ConversationVisibilityContext value={active}><div className="mobile-conversation-stack">{resource && <button className="mobile-view-canvas" onClick={() => postMobileEvent({ type: 'open-canvas', id, artifactId: resource.resourceId })}>View canvas <ArrowUpRight size={15} aria-hidden="true" /></button>}<ConversationSurface parentKind="canvas" parentId={id} substreamId="0" embedded composerPlaceholder={MOBILE_COMPOSER_PLACEHOLDER} scrollToTurn={active ? scrollToTurn : null} /></div></ConversationVisibilityContext>;
 }
 

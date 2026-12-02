@@ -8236,7 +8236,8 @@ button.decision-button:focus-visible { box-shadow: 0 0 0 2px var(--av-sys-color-
      menu's, the composer's actions menu included. */
   .mention-popover button,
   .menu-item,
-  .composer-action-menu-item.menu-item { min-height: var(--av-sys-size-touch-target); }
+  .composer-action-menu-item.menu-item,
+  .account-menu-content.menu-content .menu-item { min-height: var(--av-sys-size-touch-target); }
   /* The capsule's field, a question card's buttons and an attachment's open
      and download controls were drawn at desktop sizes (42, 29, 33 and 34px),
      and nothing in them covers for the missing height. */
