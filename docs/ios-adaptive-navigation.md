@@ -277,22 +277,30 @@ canvas stage above the routes so pin changes and folds don't reload them
 (rules 4 and 7); [`mobile-canvas-client.md`](mobile-canvas-client.md) owns the
 details.
 
+The split view is chosen by the window's **horizontal size class** (rule 3),
+which a local module reports from a view at the app's root
+(`modules/rally-size-class`, `src/split-device.tsx`): no JavaScript API gives
+the size class, and the split view's own `onCollapse` / `onExpand` fire only
+while it is mounted, so they cannot decide whether to mount it. A regular
+window (iPad, Duo open, a large iPhone in landscape) gets the split view; a
+compact one (any iPhone in portrait, Duo closed, one window of Split View, a
+narrow iPad window) gets plain routes and Rally's own drawer, so the sidebar
+is never behind the system back button. A change of size class remounts the
+routes below the root once.
+
 Known gaps against this guide, so a change in this area knows what it is up
 against:
 
-- **The split view is chosen by device and hinge** (`src/split-device.ts`:
-  `Platform.isPad`, and `expo-hinge` reporting anything but `closed`), which
-  both guides advise against. It also leaves Duo open in Split View, and a
-  narrow iPad window, as a collapsed split, where the sidebar is behind the
-  system back button. The stage follows the content column's appearance there
-  (`SidebarDock.tsx`), but a size-class choice (rule 3's
-  `onCollapse` / `onExpand`) would let a compact window use the same drawer as
-  an iPhone.
 - **The sidebar column's bar is empty**: Expo's split view can't set a column
   header yet, so "Rally" sits in the column's content.
 - **The stage exists to work around remounts** (rule 4); every new view in it
   has to follow its route's focus, its column's visibility, and re-measure
-  after transitions.
+  after transitions. It still follows a collapsed split's content column
+  (`SidebarDock.tsx`), which now happens only for the moment between UIKit
+  collapsing the split and the size class report swapping the layout.
+- **Where the artifact's buttons go still reads `Platform.isPad`**
+  (`useArtifactHeader`): it mirrors where iPad draws its tab bar, not a layout
+  choice.
 
 ## Testing
 
