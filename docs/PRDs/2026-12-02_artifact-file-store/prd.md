@@ -138,6 +138,9 @@ None. A site upload reaches a Sidekick under the same untrusted-task-data rule a
 
 ## Decision log
 
+- **2026-12-02: No storage cap per artifact.** The requester chose none. A public site that opted in can be filled by strangers; R2 costs about $0.015 per GB-month, so 10 GB is about $0.15 a month, and the larger exposure is runs, which `SIDEKICKS` already allows without a file.
+- **2026-12-02: The builder evaluations must pass every run.** The requester set the bar at all runs, not a share.
+- **2026-12-02: The browser client frame gains `allow-popups`.** Safari's one-time window needs it, and it lets any site open new tabs from the frame. The requester accepted that, since a site can already link anywhere.
 - **2026-12-02: Protected sites work in Safari's browser client, through the Storage Access API, in this PRD.** The requester required Safari for uploads and downloads, which needs protected framed sites to work there at all. Rejected: opening protected sites in their own tab in Safari (loses the framed view), and serving framed artifacts under the app's own site (puts model-written code same-site with the app).
 - **2026-12-02: Downloads work in every client on day 1, mobile included.** The requester ruled out launching with downloads broken in the browser frame or the mobile app. This replaced the open question about sandboxed frames.
 
@@ -178,7 +181,7 @@ Ships to everybody on merge, no flag. Deploy order follows the `assetStore` prec
 
 ## Acceptance
 
-1. The four evaluations meet the pass rate the team sets for the skill.
+1. Every run of all four evaluations passes.
 2. A screenshot (small PNG, under `MAX_MODEL_IMAGE_BYTES`) sent by the form opens a run whose first turn shows it, whose `list_resources` lists it after compaction, and whose run row shows its tile. A PDF is readable with `read_resource`.
 3. A served JPEG shows on the root and a nested page, revalidates with 304, and is refused outside a private site's audience. Serving it makes no WorkspaceDO call (workers test).
 4. A served MP4 plays in Safari; an unserved one plays through `FILES.get(id, request)` for its owner.
@@ -196,4 +199,4 @@ Ships to everybody on merge, no flag. Deploy order follows the `assetStore` prec
 
 ## Open questions
 
-1. **Per-artifact storage total.** A public site that opted in can be filled by strangers. Under [the limits rule](../../adding-security-defensive-and-other-limits.md) it ships open. Arithmetic: R2 is about $0.015 per GB-month, so 10 GB per artifact is about $0.15 a month; the real cost is runs, which `SIDEKICKS` already exposes without a file.
+None.
