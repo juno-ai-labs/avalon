@@ -28,6 +28,7 @@ People ask Rally for sites that take files, and most want a Sidekick to act on t
 6. A site that did not opt in takes no uploads, and no site reads, serves or sends another site's files.
 7. A kept file becomes unreachable when its Canvas is archived or its Organization retired.
 8. The builder builds a working upload, with or without a Sidekick, on its first attempt.
+9. Uploading, viewing and downloading work on day 1 in every client: the desktop app, the browser, and the mobile app on iOS and Android.
 
 ## Non-goals
 
@@ -106,13 +107,23 @@ The site's Stored data panel (`site-resource-detail.tsx`) gains an "Uploaded fil
 
 Files survive a republish. Republished without the hook, uploads answer 404 and kept files stay. An archived Canvas or a retired Organization makes every path unreachable through the gate and the retirement tombstone; neither deletes rows ([Workspace retirement](../../workspace-retirement.md): "Retirement is not deletion").
 
+### On every client
+
+A file that downloads has to download wherever the site runs. Today it does nothing in two places, and the launch fixes both.
+
+- **Browser.** The site frame's `sandbox` lacks `allow-downloads`, so the browser drops the download. Both frames gain it: `ARTIFACT_FRAME_SANDBOX` in `site-resource-detail.tsx` and the mobile-layout frame in `apps/browser/src/mobile.tsx`. It lets any site start a download, not only of an upload; a site can already link anywhere, so this adds no new reach. In Safari, which refuses the partitioned viewer cookie, a protected site's download goes out anonymous and gets a 401, as the rest of that site already does.
+- **Desktop app.** The site runs in a main-process view, not a frame, and nothing handles its downloads, so Electron's default save dialog should apply. This is checked in a real window; if it fails, the view gains a `will-download` handler.
+- **Mobile app, iOS.** The WebView ignores a response it cannot show unless the shell handles `onFileDownload`, which it does not today. The shell handles it: it fetches the file through the page, using a copy of `fetch` the app's existing before-content script keeps before site code runs, so the request carries the WebView's HttpOnly viewer cookie, which native code cannot read. The page passes the bytes to the shell in chunks, the shell writes them to the cache with `expo-file-system`, and React Native's `Share` opens the share sheet, from which the person saves to Files or opens another app. Both modules are already in the binary, so this ships over the air. A site that swaps its own `fetch` can only change what its own file looks like.
+- **Mobile app, Android.** The WebView hands a download to the system download manager with its cookies, which saves to Downloads and shows a notification. The shell keeps that path; it is checked on a device.
+- **Uploads on mobile.** A file input opens the system picker in both WebViews, and the camera and photo-library permissions are already declared. This is checked on a device for camera, photo library and Files.
+
 ## Impact on the product contract
 
 None. A site upload reaches a Sidekick under the same untrusted-task-data rule an invocation `input` follows, and no tool-confirmation step is added.
 
 ## Decision log
 
-None yet.
+- **2026-12-02: Downloads work in every client on day 1, mobile included.** The requester ruled out launching with downloads broken in the browser frame or the mobile app. This replaced the open question about sandboxed frames.
 
 ## Key design decisions
 
@@ -147,7 +158,7 @@ Evaluations on the medium fallback model, each scored as a pass rate over repeat
 
 ## Rollout
 
-Ships to everybody on merge, no flag. Deploy order follows the `assetStore` precedent: the API Worker, whose readers accept `uploads` and `files`, one deploy before the artifact Worker that writes and calls them ([API Worker deployment](../../api-worker-deployment.md)). Code that changes: `facet-host.ts` and `LOADER_ENTRY_SOURCE` in `asset-shim.ts` pass `FILES`; the serving Worker intercepts `/__rally/files`; `ArtifactSidekickDispatcher` gains the create and send paths; `invokeArtifact` and `SidekickRunRow` gain attachments. To turn it off, Rally stops answering `POST /__rally/files`.
+Ships to everybody on merge, no flag. Deploy order follows the `assetStore` precedent: the API Worker, whose readers accept `uploads` and `files`, one deploy before the artifact Worker that writes and calls them ([API Worker deployment](../../api-worker-deployment.md)). Code that changes: `facet-host.ts` and `LOADER_ENTRY_SOURCE` in `asset-shim.ts` pass `FILES`; the serving Worker intercepts `/__rally/files`; `ArtifactSidekickDispatcher` gains the create and send paths; `invokeArtifact` and `SidekickRunRow` gain attachments. The browser frames gain `allow-downloads`, and the sentence in [Reactive web artifacts](../../reactive-web-artifacts.md) that names their `sandbox` value changes with them. The mobile download path ships as an over-the-air update and must be live on the production channel before the artifact Worker opens the endpoint. If the device check finds it needs a native module after all, a store build goes first, and the endpoint waits for its approval. To turn it off, Rally stops answering `POST /__rally/files`.
 
 ## Acceptance
 
@@ -163,8 +174,9 @@ Ships to everybody on merge, no flag. Deploy order follows the `assetStore` prec
 10. `.svg`, `.html` and an `+xml` upload download; every file response carries `sandbox`.
 11. Deleting from the Uploaded files list makes the URL 404 at once and keeps the bytes for a run that holds them.
 12. After archive or retirement, every path answers through the gate's neutral 404.
+13. A downloadable file (a zip and an SVG) saves from a protected site in Chrome in the browser client, in the desktop app, on an iOS device through the share sheet and on an Android device to Downloads, each with the viewer signed in.
+14. On iOS and Android devices, a site's file input uploads from the camera, the photo library and Files, and a served image, PDF and MP4 show inline.
 
 ## Open questions
 
 1. **Per-artifact storage total.** A public site that opted in can be filled by strangers. Under [the limits rule](../../adding-security-defensive-and-other-limits.md) it ships open. Arithmetic: R2 is about $0.015 per GB-month, so 10 GB per artifact is about $0.15 a month; the real cost is runs, which `SIDEKICKS` already exposes without a file.
-2. **Downloads inside sandboxed frames.** The browser client's site frame and the mobile WebView block downloads, so an `attachment` file does nothing there. Accept for launch, or allow downloads in those frames?
