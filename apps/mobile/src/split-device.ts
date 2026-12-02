@@ -7,7 +7,7 @@ import { getHinge, useHinge } from 'expo-hinge';
  * always compact, where the split view would only collapse and stack its own
  * navigation bar over Rally's, so they keep the tab bar and drawer.
  */
-const IPAD = Platform.OS === 'ios' && Platform.isPad;
+export const IPAD = Platform.OS === 'ios' && Platform.isPad;
 export const SPLIT_DEVICE = IPAD || (Platform.OS === 'ios' && getHinge() !== null);
 
 /**

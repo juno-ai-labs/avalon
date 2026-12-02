@@ -35,6 +35,7 @@ import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-cont
 import { SafeAreaView } from 'react-native-screens/experimental';
 import { Menu, MessageCircle, Plus, X } from 'lucide-react-native';
 import { StatusBar, useVerticalBarEdgeIOS } from 'expo-status-bar';
+import { IPAD } from './src/split-device';
 import { systemSignIn } from './src/auth';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
@@ -138,6 +139,18 @@ function useSidebarEdge(owner: string, active: boolean, open: () => void) {
   }, [active, sidebarEdge, owner]);
   const pull = useMemo(() => ({ x: sidebarEdge.x, open }), [sidebarEdge.x, open]);
   return { ref: target, pull };
+}
+/**
+ * Where an artifact's header buttons go, which also decides what its frame
+ * clears. Staged artifacts draw above the routes, so they must never cover a
+ * native bar: on iPhone the native header gives way to the floating one over
+ * the artifact, which runs under the status bar; on iPhone Duo the system
+ * moves the header into the side rail beside the artifact; on iPad the header
+ * shares the top with the tab bar, so it stays and the artifact sits below both.
+ */
+function useArtifactHeader(): 'floating' | 'rail' | 'top' {
+  const verticalBarEdge = useVerticalBarEdgeIOS();
+  return verticalBarEdge !== null ? 'rail' : IPAD ? 'top' : 'floating';
 }
 let knownHeaderHeight = 0;
 /** The header's last known height, for views staged outside the navigators. */
@@ -293,12 +306,12 @@ function AppContent({ children }: { children: ReactNode }) {
   }, [shownScope]);
   const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand }),
     [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
-  // A status bar the system moves into a side bar (iPhone Duo) sits over the
-  // app's background, not the artifact, so it keeps the app's own style there.
-  const verticalBarEdge = useVerticalBarEdgeIOS();
+  // Only under the floating header does the status bar sit over the artifact;
+  // elsewhere it sits over a native bar and keeps the app's own style.
+  const artifactHeader = useArtifactHeader();
   const theme = isDark ? DarkTheme : DefaultTheme;
   return <GestureHandlerRootView style={styles.fill}><SafeAreaProvider>
-    <StatusBar style={(verticalBarEdge === null ? artifactStatusBar?.style : undefined) ?? (isDark ? 'light' : 'dark')} />
+    <StatusBar style={(artifactHeader === 'floating' ? artifactStatusBar?.style : undefined) ?? (isDark ? 'light' : 'dark')} />
     <SessionContext value={session}>
       <ThemeProvider value={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
         <SidebarDockProvider><CanvasStage>{children}</CanvasStage></SidebarDockProvider>
@@ -454,8 +467,8 @@ export function HomeRoute() {
   }), [stage.frame]);
   // A header across the top (not iPhone Duo's side rail) is cleared, unless it
   // gives way to the floating one over an artifact.
-  const verticalBarEdge = useVerticalBarEdgeIOS();
-  const clearsHeader = !home.headerHidden && verticalBarEdge === null;
+  const artifactHeader = useArtifactHeader();
+  const clearsHeader = artifactHeader !== 'rail' && !home.headerHidden;
   useEffect(() => { if (focused) measure(); }, [focused, measure, clearsHeader]);
   return <SafeAreaView edges={{ top: clearsHeader, left: true, right: true, bottom: true }}>
     <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
@@ -504,7 +517,9 @@ function PinStage({ canvases, frames, front, handedOff, origin }: { canvases: Re
 function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas; frame: StageFrame; origin: { x: number; y: number }; visible: boolean }) {
   const { prepared, claimStatusBar, releaseStatusBar } = useSession();
   const { colors } = useTheme();
-  const headerHeight = useKnownHeaderHeight();
+  const knownHeight = useKnownHeaderHeight();
+  // A frame below a native header across the top (iPad) already clears it.
+  const headerHeight = useArtifactHeader() === 'top' ? 0 : knownHeight;
   const [pageBackground, setPageBackground] = useState<string | null>(null);
   const owner = `pin:${canvas.canvasId}`;
   useEffect(() => {
@@ -645,7 +660,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, canvasId: 
   const home = canvasId === 'Home';
   useLayoutEffect(() => { if (focused) directoryOwner.current = canvasId; }, [focused, canvasId, directoryOwner]);
   const network = useNetworkState();
-  const verticalBarEdge = useVerticalBarEdgeIOS();
+  const artifactHeader = useArtifactHeader();
   // Native tabs report the tab bar, wherever iOS places it, as part of the
   // safe area, so the screen insets by it as by any other bar.
   const dock = useSidebarDock();
@@ -877,7 +892,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, canvasId: 
     // and pages the browser renders keep the native header. Where the system
     // moves bars to the side (iPhone Duo), the bar sits beside the artifact,
     // not over it, so the native header keeps its items there instead.
-    if (hosted && !close && front && verticalBarEdge === null) {
+    if (hosted && !close && front && artifactHeader === 'floating') {
       onHeaderHidden?.(true);
       navigation.getParent()?.setOptions({ headerShown: false });
       // The buttons need the live directory (see PreparedSiteScreen).
@@ -895,7 +910,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, canvasId: 
       unstable_headerLeftItems: () => signedIn && menu ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
       unstable_headerRightItems: () => close ? [{ type: 'button', label: closeLabel, icon: { type: 'sfSymbol', name: 'xmark' }, onPress: close }] : create ? [{ type: 'button', label: 'Create a canvas', icon: { type: 'sfSymbol', name: 'plus' }, onPress: create }] : chat ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
     });
-  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, verticalBarEdge, onHeaderHidden]);
+  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, artifactHeader, onHeaderHidden]);
   // The status bar reads over the artifact in front, as the floating header does.
   const statusOwner = `screen:${canvasId}`;
   const frontBackground = frontArtifact ? pageBackgrounds[frontArtifact.canvasId] : undefined;
@@ -978,7 +993,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
   const routeCanvases = useContext(CanvasRoutesContext);
   const network = useNetworkState();
   const keyboardVisible = useKeyboardVisible();
-  const verticalBarEdge = useVerticalBarEdgeIOS();
+  const artifactHeader = useArtifactHeader();
   const dock = useSidebarDock();
   const bottomTabInset = 0;
   const [sidebar, setSidebar] = useState(false);
@@ -1031,9 +1046,9 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
     const menu = dock.systemBack ? undefined : dock.docked ? dock.toggle : () => setSidebar(true);
     const menuLabel = !dock.docked ? 'Open sidebar' : dock.shown ? 'Hide sidebar' : 'Show sidebar';
     const chat = () => openChat(canvas.canvasId, canvas.title);
-    // Where the system moves bars to the side (iPhone Duo), the native bar sits
-    // beside the site and holds both buttons, as on the canvas screen.
-    if (verticalBarEdge !== null) {
+    // Where the native bar does not cover the site (iPhone Duo's rail, iPad's
+    // top), it holds both buttons, as on the canvas screen.
+    if (artifactHeader !== 'floating') {
       floatingHeader.hide(canvas.canvasId);
       navigation.getParent()?.setOptions({
         headerShown: true, headerTitle: '', headerLeft: undefined, headerRight: undefined,
@@ -1046,8 +1061,8 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
     if (!directory) { floatingHeader.hide(canvas.canvasId); return; }
     floatingHeader.show(canvas.canvasId, { menu, chat });
     return () => floatingHeader.hide(canvas.canvasId);
-  }, [focused, canvas.canvasId, canvas.title, navigation, openChat, floatingHeader, directory, dock, verticalBarEdge]);
-  return <SafeAreaView edges={{ left: true, right: true, bottom: bottomTabInset === 0 }} style={{ backgroundColor: colors.background }}>
+  }, [focused, canvas.canvasId, canvas.title, navigation, openChat, floatingHeader, directory, dock, artifactHeader]);
+  return <SafeAreaView edges={{ top: artifactHeader === 'top', left: true, right: true, bottom: bottomTabInset === 0 }} style={{ backgroundColor: colors.background }}>
     <KeyboardAvoidingView enabled={keyboardVisible} style={[styles.fill, { marginBottom: bottomTabInset }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
     </KeyboardAvoidingView>
