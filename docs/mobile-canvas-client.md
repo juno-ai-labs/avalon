@@ -114,7 +114,7 @@ Files, pins opened before their descriptor is ready, and multi-artifact canvases
 
 Already loaded artifact views stay mounted and attached to preserve local scroll and form state during tab changes. Inactive native views use zero opacity, disabled pointer events, and hidden accessibility descendants; `display: none` can detach WKWebView and replay its consumed access URL. The native containers disable view flattening so changing visibility or accessibility does not replace their children. Fragment navigation does not reset the shell, and full application-page loading retains artifact instances until the authenticated user or organization changes. File artifacts use the shared InspectorRail. Reactive sites use the existing `openArtifact` API to obtain an `openUrl` on their hosted artifact origin. Access queries belong to one mounted artifact/version instance and are discarded on unmount, so switching A → B → A obtains fresh access. That one-time URL establishes artifact access and redirects to the canonical hosted URL; the canonical URL alone requires an existing artifact cookie, which the native pin preparation establishes ahead of a tap. The browser preview frames the same hosted document directly. Native sites open in separate WebViews so their cookies are first-party on iOS, avoiding Safari's cross-site iframe restriction on interactive writes. Those views receive no application commands or authentication bridge. A presentation-only `onMessage` handler accepts only the artifact-ready marker from the artifact origin, outside authentication bootstrap paths. The document-ready script applies the inset and signals after two animation frames, without waiting for images; `onLoadEnd` remains the fallback on engines that miss early injection. HTTP/network/process failures retain their existing recovery. This signal describes document presentation, not completion of a generated app’s own data fetches.
 
-On hosts advertising `inlineChat`, the Chat button selects the existing Home browser and sends `open-chat`. The browser saves its prior route and displays the shared transcript/composer in place. Native tabs hide during this full-screen editor; Close and Android Back restore the previous tab and Home route through `close-chat`. The most recent chat stays mounted when hidden, so its draft, scroll and conversation socket survive reopening. Opening another chat replaces that retained editor, and account/organization changes destroy the scoped browser tree. Hidden chat uses the shared visibility context so it does not acknowledge unseen messages. Closing Chat sends no refresh fan-out; publication pushes keep artifacts current. Older hosts keep the native sheet fallback. This avoids reparenting WKWebView between native screens or retaining popped native-stack routes, neither of which is a supported reuse mechanism. Native camera, photo-library, and microphone usage descriptions support its attachment and dictation controls; permission prompts occur when used. Creation uses the shared attachment lease and draft mechanisms. Creation first reserves the Canvas through `POST /canvases`, then sends its opening message and attachments through the existing HTTP conversation admission route. A create attempt retains its message receipt key, operation ID, and Canvas ID while the submitted content is unchanged, so either step can be retried safely. The form stays mounted through navigation while a request is pending; completion refreshes the directory without redirecting someone who already left the form. Edited retries keep the reserved Canvas ID and mint new message/operation receipts. The composer blocks submission while creation is pending and uses the same authorized member roster for mention confirmation and payload resolution.
+On hosts advertising `inlineChat`, the Chat button selects the existing Home browser and sends `open-chat`. The browser saves its prior route and displays the shared transcript/composer in place. Native tabs hide during this full-screen editor; Close and Android Back restore the previous tab and Home route through `close-chat`. The most recent chat stays mounted when hidden, so its draft, scroll and conversation socket survive reopening. Opening another chat replaces that retained editor, and account/organization changes destroy the scoped browser tree. Hidden chat uses the shared visibility context so it does not acknowledge unseen messages. Closing Chat sends no refresh fan-out; publication pushes keep artifacts current. Older hosts keep the native sheet fallback. This avoids reparenting WKWebView between native screens or retaining popped native-stack routes, neither of which is a supported reuse mechanism. Native camera, photo-library, and microphone usage descriptions support its attachment and dictation controls; permission prompts occur when used. The application WebView sets `mediaCapturePermissionGrantType` to `grantIfSameHostElsePrompt`: Rally's own origin uses the microphone permission the app already holds, and a cross-origin frame is still asked. The create screen's composer receives the API client and opts into the touch capsule (`has-message-capsule`), as the conversation's does. Creation uses the shared attachment lease and draft mechanisms. Creation first reserves the Canvas through `POST /canvases`, then sends its opening message and attachments through the existing HTTP conversation admission route. A create attempt retains its message receipt key, operation ID, and Canvas ID while the submitted content is unchanged, so either step can be retried safely. The form stays mounted through navigation while a request is pending; completion refreshes the directory without redirecting someone who already left the form. Edited retries keep the reserved Canvas ID and mint new message/operation receipts. The composer blocks submission while creation is pending and uses the same authorized member roster for mention confirmation and payload resolution.
 
 Navigation uses Expo Router (`apps/mobile/app/`), following Expo's iPhone Duo
 guide. The root layout is Expo Router's `SplitView` in a regular-width window
@@ -691,6 +691,31 @@ remount the routes, so anything that must survive them stays in the stage. On
 iPad that is every crossing into or out of Split View, Slide Over or a narrow
 Stage Manager window, where it used to collapse in place: a browser-rendered pin
 reloads and Settings loses its scroll. That was not checked on screen.
+
+### 2026-12-02 — Dictation works from the create screen and on the first tap
+
+**What changed:** The create screen passes the API client to its composer, so
+its microphone is enabled, and puts `has-message-capsule` on the composer's
+host, so its controls take the touch spacing. The application WebView grants
+Rally's own origin the microphone without WebKit's per-launch prompt. On
+touch, menu items, the dashboard filters, the Marketplace button and the
+Marketplace's category chips are at least 44pt.
+
+**Why:** On the iPhone simulator the create screen's microphone was disabled:
+`CreateCanvas` never passed `api`, and the composer disables dictation without
+one. In chat, WebKit asked for the microphone again after every launch, and
+the alert cancelled the tap that raised it (`conversation-surfaces.md` has that
+half). A measured audit at iPhone, iPad and Duo sizes found the create
+composer's mic at 33×42pt, beside a neighbour's target, because the host
+lacked the class that turns on the composer's touch spacing; menu rows were
+34pt and chips 36pt.
+
+**Considered and rejected:** `grant` for every origin: a generated artifact
+framed in the page would get the microphone without asking.
+
+**Consequences:** A new screen that hosts the capsule composer needs both
+`api` and `has-message-capsule`, or its microphone is disabled and its
+controls crowd one another.
 
 ### 2026-12-01 — Expo Router, with the split view on iPad and iPhone Duo
 

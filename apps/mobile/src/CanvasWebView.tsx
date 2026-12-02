@@ -62,6 +62,10 @@ export const CanvasWebView = forwardRef<CanvasWebViewHandle, CanvasWebViewProps>
     setSupportMultipleWindows
     allowsBackForwardNavigationGestures={false}
     allowsInlineMediaPlayback
+    // Rally's own origin uses the microphone the person already granted the
+    // app; asking again on every launch cost them their first tap of the mic.
+    // A cross-origin frame inside this page is still asked.
+    mediaCapturePermissionGrantType="grantIfSameHostElsePrompt"
     contentInsetAdjustmentBehavior="never"
     automaticallyAdjustContentInsets={false}
     removeIosKeyboardObserver

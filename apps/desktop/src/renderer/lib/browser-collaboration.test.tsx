@@ -194,6 +194,30 @@ it('keeps creation drafts during submission and reuses the canvas after an edite
   } finally { for (const send of sends) send.resolve(refuse()); view.unmount(); }
 });
 
+it('gives the creation composer a microphone that reaches the transcription API', async () => {
+  const memberWorkspace = { ...workspace, accessClass: 'member' as const, role: 'member' as const };
+  const ticketReads: string[] = [];
+  fetchHandler = async (input) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path.endsWith('/workspace/socket')) return workspaceTicket();
+    if (path.endsWith('/workspace/members')) return Response.json({ items: [{ user, role: 'member', status: 'active', joinedAt: at }] });
+    if (path.endsWith('/realtime/transcription/socket')) {
+      ticketReads.push(path);
+      return Response.json({ url: 'wss://transcription.example.test/socket', protocols: [] });
+    }
+    return Response.json({ error: { message: 'Unexpected request: ' + path } }, { status: 404 });
+  };
+  history.replaceState(null, '', `/app/workspaces/global/${workspace.id}?mobile=1#/canvases`);
+  const view = render(<BrowserShell region="global" session={cookieClientSession('global', { user, workspace: memberWorkspace, expiresAt: new Date(Date.now() + 3_600_000).toISOString() })} onSignOut={() => undefined} onRevalidate={() => undefined} />);
+  try {
+    act(() => window.dispatchEvent(new CustomEvent(MOBILE_COMMAND_EVENT, { detail: { type: 'create' } })));
+    const microphone = await screen.findByRole('button', { name: 'Start voice input' });
+    expect(microphone).toBeEnabled();
+    fireEvent.focus(microphone);
+    await waitFor(() => expect(ticketReads).toHaveLength(1));
+  } finally { view.unmount(); }
+});
+
 /**
  * The route families that refuse a guest, with the exceptions the API makes
  * under `/workspace` (the profile, the roster and the socket ticket). Copied from the

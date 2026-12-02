@@ -576,7 +576,12 @@ export const ComposerInput = forwardRef<HTMLTextAreaElement, ComposerInputProps>
       onPointerCancel={() => {
         const press = microphonePressRef.current;
         microphonePressRef.current = undefined;
-        if (press?.startedRecording) stopDictation();
+        // iOS cancels the touch as the microphone permission alert opens,
+        // tens of milliseconds into a tap and before any `pointerup`. Stopping
+        // then threw away the press that asked for the permission, and the
+        // person answered Allow over a recording that had already ended.
+        // Until the microphone is open, a cancel says nothing about intent.
+        if (press?.startedRecording && dictation.state !== 'requesting') stopDictation();
       }}
       onPointerDown={(event) => {
         if (event.button !== 0) return;

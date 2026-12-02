@@ -582,6 +582,69 @@ describe('WorkstreamComposer live dictation', () => {
     await waitFor(() => expect(dictationHarness.stop).toHaveBeenCalledOnce());
   });
 
+  it('keeps a press the permission alert cancels, and still stops one cancelled while listening', async () => {
+    dictationHarness.startState = 'requesting';
+    render(
+      <Tooltip.Provider>
+        <WorkstreamComposer
+          draftKey="test-draft"
+          api={{ getTranscriptionSocketTicket: vi.fn(), prefetchTranscriptionSocketTicket: vi.fn() }}
+          attachments={[]}
+          fileInputRef={createRef<HTMLInputElement>()}
+          members={[]}
+          onAttach={() => undefined}
+          onOpenAttachment={() => undefined}
+          onRemoveAttachment={() => undefined}
+          onRetryAttachment={() => undefined}
+          onSend={async () => undefined}
+          onStop={async () => undefined}
+          sending={false}
+          uploading={false}
+          workstream={workstream}
+        />
+      </Tooltip.Provider>,
+    );
+
+    // The order iOS delivers when the microphone alert opens over a tap:
+    // pointerdown, then pointercancel with no pointerup.
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Start voice input' }), { button: 0, pointerId: 1 });
+    await waitFor(() => expect(dictationHarness.start).toHaveBeenCalledOnce());
+    fireEvent.pointerCancel(screen.getByRole('button', { name: 'Stop dictation' }), { pointerId: 1 });
+    expect(dictationHarness.stop).not.toHaveBeenCalled();
+
+    act(() => dictationHarness.setState?.('listening'));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Stop dictation' }), { button: 0, pointerId: 2 });
+    await waitFor(() => expect(dictationHarness.stop).toHaveBeenCalledOnce());
+  });
+
+  it('stops a held press that a scroll cancels once capture is listening', async () => {
+    render(
+      <Tooltip.Provider>
+        <WorkstreamComposer
+          draftKey="test-draft"
+          api={{ getTranscriptionSocketTicket: vi.fn(), prefetchTranscriptionSocketTicket: vi.fn() }}
+          attachments={[]}
+          fileInputRef={createRef<HTMLInputElement>()}
+          members={[]}
+          onAttach={() => undefined}
+          onOpenAttachment={() => undefined}
+          onRemoveAttachment={() => undefined}
+          onRetryAttachment={() => undefined}
+          onSend={async () => undefined}
+          onStop={async () => undefined}
+          sending={false}
+          uploading={false}
+          workstream={workstream}
+        />
+      </Tooltip.Provider>,
+    );
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Start voice input' }), { button: 0, pointerId: 1 });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeVisible());
+    fireEvent.pointerCancel(screen.getByRole('button', { name: 'Stop dictation' }), { pointerId: 1 });
+    await waitFor(() => expect(dictationHarness.stop).toHaveBeenCalledOnce());
+  });
+
   it('arms the microphone on the press, and fills it only once capture is listening', async () => {
     dictationHarness.startState = 'requesting';
     render(

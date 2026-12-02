@@ -8232,8 +8232,10 @@ button.decision-button:focus-visible { box-shadow: 0 0 0 2px var(--av-sys-color-
     padding: calc((var(--av-sys-size-touch-target) - 28px) / 2);
   }
   .has-message-capsule .is-message-capsule :is(.composer-tools, .composer-submit-area) .icon-button::before { width: max(var(--av-sys-size-touch-target), 100%); }
-  /* A row picked by touch, the mention list's, is a target itself. */
-  .mention-popover button { min-height: var(--av-sys-size-touch-target); }
+  /* A row picked by touch is a target itself: the mention list's, and every
+     menu's. The composer's actions menu restates its own height, so it is named. */
+  .mention-popover button,
+  :is(.menu-item, .composer-action-menu-item.menu-item) { min-height: var(--av-sys-size-touch-target); }
 }
 
 /* A density boundary re-establishes base text as <body> does: custom properties

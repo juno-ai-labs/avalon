@@ -81,7 +81,8 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
     }} />;
   }
   return <div className="mobile-create"><Sparkles size={36} strokeWidth={1.2} /><h1>What would you<br />like to make?</h1><p>A plan, a tiny tool, a space for something you love. Start with an idea.</p>
-    <div className="mobile-create-composer"><WorkstreamComposer
+    <div className="mobile-create-composer has-message-capsule"><WorkstreamComposer
+      api={api ?? undefined}
       placeholder="Describe what you’d like…" ariaLabel="Describe your canvas" submitLabel="Create canvas" draftKey={draftKey}
       workstream={{ participants, scope: 'personal', harnessStatus: 'completed' }} members={members}
       fileInputRef={fileInput} sending={sending} sendBlocked={blocked} uploading={attachments.uploading} attachments={attachments.attachments}
