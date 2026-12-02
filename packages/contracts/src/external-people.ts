@@ -17,15 +17,57 @@ export const ExternalPersonSchema = deferredZodSchema(() => z.strictObject({
   sourceText: z.string().min(1).max(1000),
 }));
 
+export type ExternalPerson = z.infer<typeof ExternalPersonSchema>;
+
+const PERSON_ID_MAX = 200;
+const DISPLAY_NAME_MAX = 180;
+const SOURCE_TEXT_MAX = 1_000;
+
 /**
- * A provider's email for a person, or null when it is not one this schema
- * accepts. Providers return addresses Rally's validator rejects; one of them
- * failed the whole activity page, and a poll that retries the same page never
- * advances. A structured person keeps the raw value in its sourceText.
+ * The one way an adapter builds a person from provider data: every value is
+ * fitted to `ExternalPersonSchema`, so no provider value can fail the activity
+ * that carries it. An empty or rejected email, id or handle becomes null (a
+ * shortened identifier would name someone else); a display name and the
+ * evidence text are shortened. Returns null when nothing identifies the person.
  */
-export function externalPersonEmail(value: string | null | undefined): string | null {
-  if (!value) return null;
-  return ExternalPersonEmailSchema.safeParse(value).success ? value : null;
+export function externalPerson(input: {
+  provider: string;
+  providerTenantId: string | null;
+  providerUserId?: string | null | undefined;
+  handle?: string | null | undefined;
+  email?: string | null | undefined;
+  displayName?: string | null | undefined;
+  role: string;
+  sourceText: string;
+}): ExternalPerson | null {
+  const providerUserId = boundedIdentifier(input.providerUserId);
+  const handle = boundedIdentifier(input.handle);
+  const email = input.email && ExternalPersonEmailSchema.safeParse(input.email).success ? input.email : null;
+  const displayName = input.displayName ? shorten(input.displayName, DISPLAY_NAME_MAX) : null;
+  const sourceText = shorten(input.sourceText, SOURCE_TEXT_MAX);
+  if ((!providerUserId && !handle && !email && !displayName) || !sourceText) return null;
+  return {
+    provider: input.provider,
+    providerTenantId: boundedIdentifier(input.providerTenantId),
+    providerUserId,
+    handle,
+    email,
+    displayName,
+    role: input.role,
+    sourceText,
+  };
+}
+
+function boundedIdentifier(value: string | null | undefined): string | null {
+  return value && value.length <= PERSON_ID_MAX ? value : null;
+}
+
+/** Cut to the schema's length in UTF-16 units without leaving half a surrogate pair. */
+function shorten(value: string, max: number): string {
+  if (value.length <= max) return value;
+  const cut = value.slice(0, max);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 /** Keep first occurrence order and distinct roles; transport formatting is not identity. */

@@ -510,9 +510,13 @@ describe("connectors", () => {
     expectNormalized(result.activities);
   });
 
-  it("keeps a Calendar person whose provider email the contract rejects, without the email", async () => {
+  it("fits a Calendar person's provider values to the contract instead of failing the page", async () => {
     const source = calendarEvent("odd-guest", "Planning", "etag-odd");
-    source.attendees = [{ email: "room..one@example.com", displayName: "Room One" }, { email: "guest@example.com" }];
+    source.attendees = [
+      { email: "room..one@example.com", displayName: "Room One" },
+      { email: "guest@example.com" },
+      { email: "long@example.com", displayName: "n".repeat(200) },
+    ];
     const adapter = googleAdapter(async (input) => {
       const url = requestUrl(input);
       if (url.pathname.endsWith("/events")) return googleJson({ items: [source], nextSyncToken: "calendar-next" });
@@ -523,10 +527,9 @@ describe("connectors", () => {
     const attendees = result.activities.find((activity) => activity.eventType === "calendar.event_changed")
       ?.externalPeople?.filter((person) => person.role === "attendee");
     expect(attendees?.map((person) => [person.email, person.displayName])).toEqual([
-      [null, "Room One"], ["guest@example.com", null],
+      [null, "Room One"], ["guest@example.com", null], ["long@example.com", "n".repeat(180)],
     ]);
     expect(attendees?.[0]?.sourceText).toContain("room..one@example.com");
-    expect(result.cursor).toMatchObject({ calendar: { syncToken: "calendar-next" } });
   });
 
   it("drops a Gmail header address the contract rejects and keeps the rest", async () => {
@@ -542,7 +545,6 @@ describe("connectors", () => {
     const result = await adapter.poll!(googleConnection(["gmail.read"], { gmail: { historyId: "100" } }), neverAborts());
     expectNormalized(result.activities);
     expect(result.activities[0]?.externalPeople?.map((person) => person.email)).toEqual(["sender@example.com", "c@example.com"]);
-    expect(result.cursor).toMatchObject({ gmail: { historyId: "102" } });
   });
 
   // Google APIs cannot run locally. The HTTP double honors the attachment

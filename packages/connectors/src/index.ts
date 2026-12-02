@@ -13,7 +13,7 @@ import { ConnectorTextCursorSchema, readConnectorTextPage } from "./text-pages";
 import {
   ConnectorManifestSchema,
   deduplicateExternalPeople,
-  externalPersonEmail,
+  externalPerson,
   IdSchema,
   type ConnectorActivityFilterField,
   type ConnectorManifest,
@@ -4182,19 +4182,17 @@ function googleMailboxPeople(
   if (!header) return [];
   const seen = new Set<string>();
   return [...header.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu)].flatMap((match) => {
-    const email = externalPersonEmail(match[0]!.toLowerCase());
-    if (!email || seen.has(email)) return [];
+    const email = match[0]!.toLowerCase();
+    if (seen.has(email)) return [];
     seen.add(email);
-    return [{
+    const person = externalPerson({
       provider: "google",
       providerTenantId: googleProviderTenantId(connection),
-      providerUserId: null,
-      handle: null,
       email,
-      displayName: null,
       role,
       sourceText: match[0]!,
-    }];
+    });
+    return person ? [person] : [];
   });
 }
 
@@ -4202,24 +4200,18 @@ function googleStructuredPeople(
   connection: ConnectorConnectionContext,
   candidates: Array<{ person: Record<string, unknown>; role: string }>,
 ): NonNullable<NormalizedActivity["externalPeople"]> {
-  const people: NonNullable<NormalizedActivity["externalPeople"]> = [];
-  for (const { person, role } of candidates) {
-    const providerUserId = readString(person, "id");
-    const email = externalPersonEmail(readString(person, "emailAddress") ?? readString(person, "email"));
-    const displayName = readString(person, "displayName");
-    if (!providerUserId && !email && !displayName) continue;
-    people.push({
+  return deduplicateExternalPeople(candidates.flatMap(({ person, role }) => {
+    const built = externalPerson({
       provider: "google",
       providerTenantId: googleProviderTenantId(connection),
-      providerUserId,
-      handle: null,
-      email,
-      displayName,
+      providerUserId: readString(person, "id"),
+      email: readString(person, "emailAddress") ?? readString(person, "email"),
+      displayName: readString(person, "displayName"),
       role,
-      sourceText: JSON.stringify(person).slice(0, 1_000),
+      sourceText: JSON.stringify(person),
     });
-  }
-  return deduplicateExternalPeople(people);
+    return built ? [built] : [];
+  }));
 }
 
 function googleDriveResourceType(mimeType: string | null): "drive_file" | "google_doc" | "google_sheet" {
