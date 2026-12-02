@@ -520,7 +520,9 @@ export class WorkstreamMessageStorage {
    * would write a row the retired trigger would have branched away from.
    */
   async prepareMessage(input: MessageAppendInput): Promise<PreparedConversationTurn> {
-    const { attachments: _attachments, ...turn } = input;
+    // Attachments are written after the turn lands (`appendPreparedMessage`).
+    const turn = { ...input };
+    delete turn.attachments;
     return prepareConversationTurn({
       ...turn,
       sequenceNumber: 0,

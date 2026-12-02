@@ -116,7 +116,9 @@ const { runId, reused } = await env.SIDEKICKS.shoppingOrganizer.send({
 return Response.json({ runId, reused }, { status: 202 });
 \`\`\`
 
-Keep the same operationId across retries of one submission. The call waits for
+To give the run files a viewer uploaded, add \`files: [file.id]\` to the
+\`send\` (see **Viewer uploads**). Keep the same operationId across retries of
+one submission. The call waits for
 run admission only; it never waits for semantic work. Each run receives the
 input, operation ID and app resource ID in its opening, uses its saved
 instructions and standard tools to read and write the artifact data, and has
@@ -875,8 +877,52 @@ shape of \`index.js\`.
    so a loop that ignores these rules gets \`429\` responses, not more
    freshness.
 
+### Viewer uploads
+
+When viewers add files (a photo, a receipt, a screenshot), the site takes
+them through Rally's upload endpoint. These rules are firm:
+
+1. **Uploads need a storage class.** A static or plain active site cannot
+   take a file; add \`SiteData\` first, even if the request never said
+   "database".
+2. **Define \`async onUpload(file, { fields, request })\` on \`SiteData\`.**
+   Rally finds it at publish; \`publish_resource\` reports \`uploads: true\`.
+   If it says \`false\`, the hook was not found and every upload answers 404.
+3. **The page posts with \`fetch("/__rally/files", { method: "POST", body })\`**,
+   where \`body\` is a \`FormData\` with one \`file\` part and any text fields.
+   Root-absolute path, \`fetch\` only, never a \`<form action>\`: a native form
+   post can lose the viewer.
+4. **Check \`res.ok\` before \`res.json()\`.** A refusal by Rally's gate is HTML.
+   A kept file answers 201 \`{ file, reply }\`; a decline answers 401/403
+   \`{ error, reply }\`.
+5. **The hook decides.** Return \`{ keep: true, served, reply }\` or
+   \`{ keep: false, status, reply }\`. \`file\` is \`{ id, name, type, size, url }\`;
+   store \`file.id\` (and \`file.url\` if served) in your own table, and the
+   uploader's \`x-rally-viewer-id\` from \`request\` if it matters who sent it.
+6. **\`served: true\` shows the file to everyone who can open the site** at
+   \`file.url\`. Leave it \`false\` for anything private, and serve it from your
+   own route with \`this.env.FILES.get(id, request)\` after your own check.
+   \`this.env.FILES.delete(id)\` removes one.
+7. **To hand files to a Sidekick, pass their ids**:
+   \`this.env.SIDEKICKS.<name>.send({ operationId, input, files: [file.id] })\`.
+   The run opens with them attached, images included. Never put bytes or
+   base64 in \`input\`.
+8. **\`ASSETS\` is read-only at runtime.** Files you write while building
+   still go in the site's directory and publish; viewer files only ever go
+   through the endpoint.
+9. Preview a picked image with \`FileReader\` (a \`data:\` URL); \`blob:\` is
+   blocked. The limit is 25 MB per file, one file per request.
+
+Read \`reference/viewer-uploads.md\` for complete examples (a photo board, a
+form that sends a screenshot to a Sidekick, private receipts) before
+building one.
+
 ### Anti-patterns (stateful)
 
+- **Writing viewer files anywhere but the upload endpoint.** Posting bytes
+  to your own route, storing base64 in a table, or trying to write into
+  \`ASSETS\` all fail or bloat the database. Do instead: \`onUpload\` and
+  \`/__rally/files\` (**Viewer uploads** above).
 - **Treating the database as a cache for computed values.** It is the
   system of record and it is versioned by nothing — recompute derived
   values per request; store only what cannot be recomputed.
@@ -954,13 +1000,155 @@ API-then-assets route order, data as a file read through the binding,
 no module-level state, real statuses, nothing external.
 `;
 
+const VIEWER_UPLOAD_EXAMPLES = `Three complete examples of **Viewer uploads**. Each is a stateful site:
+\`index.html\` plus \`index.js\` exporting \`SiteData\`.
+
+## A photo board everyone sees
+
+\`\`\`js
+import { DurableObject } from "cloudflare:workers";
+
+export class SiteData extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(\`CREATE TABLE IF NOT EXISTS photos (
+      file_id TEXT PRIMARY KEY, url TEXT NOT NULL, caption TEXT NOT NULL,
+      added_at TEXT NOT NULL DEFAULT (datetime('now')))\`);
+  }
+
+  async onUpload(file, { fields }) {
+    if (!file.type.startsWith("image/")) return { keep: false, status: 403, reply: { error: "images only" } };
+    const caption = String(fields.caption ?? "").slice(0, 200);
+    this.ctx.storage.sql.exec("INSERT INTO photos (file_id, url, caption) VALUES (?, ?, ?)", file.id, file.url, caption);
+    // Served: every viewer of the board sees it at file.url.
+    return { keep: true, served: true, reply: { url: file.url } };
+  }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    if (url.pathname === "/api/photos") {
+      const photos = this.ctx.storage.sql.exec("SELECT url, caption FROM photos ORDER BY added_at DESC").toArray();
+      return Response.json({ photos });
+    }
+    return this.env.ASSETS.fetch(request);
+  }
+}
+\`\`\`
+
+\`\`\`html
+<form id="add"><input type="file" name="file" accept="image/*" required>
+  <input name="caption" placeholder="Caption"><button>Add photo</button></form>
+<p id="status" role="status"></p><div id="board"></div>
+<script>
+  const status = document.getElementById("status");
+  document.getElementById("add").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    status.textContent = "Uploading…";
+    // fetch, never the form's own submit: a native post can lose the viewer.
+    const res = await fetch("/__rally/files", { method: "POST", body: new FormData(event.target) });
+    if (!res.ok) {
+      // A gate refusal is HTML, so read JSON only when it says it is JSON.
+      const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
+      status.textContent = body?.reply?.error ?? "That photo could not be added.";
+      return;
+    }
+    status.textContent = "";
+    event.target.reset();
+    load();
+  });
+  async function load() {
+    const res = await fetch("/api/photos");
+    if (!res.ok) return;
+    const { photos } = await res.json();
+    const board = document.getElementById("board");
+    board.replaceChildren(...photos.map(({ url, caption }) => {
+      const figure = document.createElement("figure");
+      const img = document.createElement("img");
+      img.src = url; img.alt = caption;
+      const text = document.createElement("figcaption");
+      text.textContent = caption;
+      figure.append(img, text);
+      return figure;
+    }));
+  }
+  load();
+</script>
+\`\`\`
+
+## A bug report form that sends a screenshot to a Sidekick
+
+Create the Sidekick first (see **Give an app semantic functionality**), bound as
+\`triage\`. The hook keeps the file unserved and passes its id:
+
+\`\`\`js
+async onUpload(file, { fields, request }) {
+  const reporter = request.headers.get("x-rally-viewer-id");
+  if (!reporter) return { keep: false, status: 401, reply: { error: "sign in to report" } };
+  const note = String(fields.note ?? "").slice(0, 2000);
+  // operationId: the file id, so a retried upload does not start a second run.
+  const { runId } = await this.env.SIDEKICKS.triage.send({
+    operationId: file.id, input: { note }, files: [file.id],
+  });
+  this.ctx.storage.sql.exec(
+    "INSERT INTO reports (file_id, reporter_id, note, run_id) VALUES (?, ?, ?, ?)",
+    file.id, reporter, note, runId);
+  return { keep: true, served: false, reply: { runId } };
+}
+\`\`\`
+
+The page posts the same way as the photo board, with \`note\` as a text field.
+The run opens with the screenshot attached and reads it like a chat image.
+
+## Private receipts, each seen only by its owner
+
+Keep receipts unserved and serve them yourself after checking the viewer:
+
+\`\`\`js
+async onUpload(file, { request }) {
+  const owner = request.headers.get("x-rally-viewer-id");
+  if (!owner) return { keep: false, status: 401, reply: { error: "sign in first" } };
+  this.ctx.storage.sql.exec("INSERT INTO receipts (file_id, owner_id, name) VALUES (?, ?, ?)", file.id, owner, file.name);
+  return { keep: true, served: false, reply: { id: file.id } };
+}
+
+async fetch(request) {
+  const url = new URL(request.url);
+  const viewer = request.headers.get("x-rally-viewer-id");
+  const match = url.pathname.match(/^\\/api\\/receipts\\/([^/]+)$/);
+  if (match) {
+    const row = this.ctx.storage.sql.exec(
+      "SELECT file_id FROM receipts WHERE file_id = ? AND owner_id = ?", match[1], viewer ?? "").toArray()[0];
+    if (!row) return new Response("Not found", { status: 404 });
+    // FILES.get forwards Range and conditionals and sets the safe headers.
+    return this.env.FILES.get(row.file_id, request);
+  }
+  if (url.pathname === "/api/receipts" && request.method === "DELETE") {
+    const { id } = await request.json();
+    const row = this.ctx.storage.sql.exec(
+      "SELECT file_id FROM receipts WHERE file_id = ? AND owner_id = ?", id, viewer ?? "").toArray()[0];
+    if (!row) return Response.json({ error: "not found" }, { status: 404 });
+    await this.env.FILES.delete(row.file_id);
+    this.ctx.storage.sql.exec("DELETE FROM receipts WHERE file_id = ?", row.file_id);
+    return new Response(null, { status: 204 });
+  }
+  return this.env.ASSETS.fetch(request);
+}
+\`\`\`
+
+Each example creates its table in the constructor with
+\`CREATE TABLE IF NOT EXISTS\`, as the photo board does.
+`;
+
 export const BUILDING_LIVE_SITES_SKILL: HarnessSkill = {
   name: "building-live-sites",
   description:
-    "How to build a reactive web page or small app governed by its Canvas artifact audience: choose static, active, or stateful, keep data from connected accounts current with a Sidekick, write its handler or storage class, serve media and files, and revise it in place.",
+    "How to build a reactive web page or small app governed by its Canvas artifact audience: choose static, active, or stateful, keep data from connected accounts current with a Sidekick, write its handler or storage class, serve media, files and uploads, and revise it in place.",
   whenToUse:
     "When building or updating a page, dashboard, tracker, calculator, or small app someone will open, or configuring a Sidekick to refresh an existing site.",
   body: BUILDING_LIVE_SITES_BODY,
   ownerPlugin: "rally:terminal",
-  resources: [{ path: "reference/worked-examples.md", body: WORKED_EXAMPLES }],
+  resources: [
+    { path: "reference/worked-examples.md", body: WORKED_EXAMPLES },
+    { path: "reference/viewer-uploads.md", body: VIEWER_UPLOAD_EXAMPLES },
+  ],
 };

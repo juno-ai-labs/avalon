@@ -1117,7 +1117,7 @@ shows its saved quote and image. The script and trust boundaries are owned by
 
 ## Changelog
 
-### 2026-12-02 — A stateful site takes viewer uploads through Rally's own route
+### 2026-12-02 — A stateful site takes viewer uploads, sends them to Sidekicks, and lists them for takedown
 
 **What changed:** A `SiteData` that defines `onUpload` opts its site into
 `POST /__rally/files` (manifest `uploads: true`). The supervisor stores the file
@@ -1126,7 +1126,16 @@ keeps, indexes and optionally serves the file, or deletes it. Kept files answer
 at `/__rally/files/<id>/<name>` when served, and through `env.FILES` in the
 site's code. `ArtifactHostDO` migration 5 adds `uploaded_files` and
 `upload_attempts`; WorkspaceDO gains `createArtifactUpload`,
-`keepArtifactUpload` and `deleteArtifactUpload`.
+`keepArtifactUpload` and `deleteArtifactUpload`. `send({ files })` hands kept
+uploads to a Sidekick run ([Automation lifecycle](automation-lifecycle.md)).
+Editors see every upload in the Stored data menu's Uploaded files list
+(`GET`/`DELETE /resources/:id/artifact/files`), with whether it is shown and
+which runs it was sent to, and can delete one. The browser frame sandbox,
+now `ARTIFACT_FRAME_SANDBOX` in `@rally/contracts`, gained `allow-downloads`
+and `allow-storage-access-by-user-activation`, and iOS saves a site's file
+through the share sheet ([Mobile canvas client](mobile-canvas-client.md)).
+`publish_resource` reports `uploads`, and `building-live-sites` teaches the
+endpoint, with examples in its `reference/viewer-uploads.md`.
 
 **Why:** People ask for sites that take files, mostly to hand to a Sidekick,
 and site code had no way to keep one: `ASSETS` is read-only, SQLite caps a blob
@@ -1147,9 +1156,11 @@ cannot treat an uploaded HTML file as a page.
 file; never serve an index entry without checking it. Every by-id path reads
 the artifact's own index, and every WorkspaceDO call names the artifact, so an
 id never crosses artifacts. Do not widen the inline allowlist to a type that can
-run script (SVG, HTML, any `+xml`). The Sidekick handoff (`send({ files })`)
-and the Uploaded files list in the Stored data panel are the next parts of the
-PRD and are not in this change.
+run script (SVG, HTML, any `+xml`). A file sent to a run stays while the run
+holds it, even after an editor deletes it from the site: deleting removes the
+index entry, so the site loses it at once, but not the run's copy. The frame
+gets no popup tokens; see
+[Canvas artifact access](canvas-artifact-access.md#framed-sites-in-safari).
 
 ### 2026-12-02 — New hostname stubs are random alphanumeric characters
 

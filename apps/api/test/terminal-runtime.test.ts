@@ -288,7 +288,7 @@ function fixture(
       publishKind: "site", resourceType: "generated_site", provider: "rally_generated", attachmentKind: "site",
       slug: "site-slug",
       url: `https://${"1".repeat(8)}-g.rallyusercontent.test`,
-      mode: site.mode, stateful: site.stateful, version: 1,
+      mode: site.mode, stateful: site.stateful, uploads: site.uploads === true, version: 1,
       mimeType: SITE_MANIFEST_MIME_TYPE, fileCount: site.files.length,
       totalBytes: site.files.reduce((total, file) => total + siteFileSize(file), 0),
       manifestSha256: "c".repeat(64), createdAt: "2026-08-13T12:00:00.000Z",
@@ -1509,12 +1509,25 @@ describe("Daytona Terminal runtime", () => {
       mode: "active",
       // The class is exported, so the site gets a database.
       stateful: true,
+      uploads: false,
       fileCount: 3,
     });
     const [, , site] = vi.mocked(resources.publishSiteResource).mock.calls[0]!;
     expect(site.files.map((file) => file.path).sort()).toEqual(["index.html", "index.js", "style.css"]);
     expect(site.serverModuleSha256).toMatch(/^[0-9a-f]{64}$/u);
     expect(provider.readFile).toHaveBeenCalledWith("sandbox-runtime", "/workspace/.rally-output/rsvp/index.js");
+  });
+
+  it("reports that a storage class with onUpload takes uploads", async () => {
+    const { files, runtime } = fixture();
+    files.set("/workspace/.rally-output/board/index.html", new TextEncoder().encode("<h1>Board</h1>"));
+    files.set(
+      "/workspace/.rally-output/board/index.js",
+      new TextEncoder().encode("export class SiteData extends DurableObject {\n  async onUpload(file) { return { keep: true }; }\n  async fetch() {}\n}\n"),
+    );
+    await expect(runtime.publishResource(context, { filePath: "board" })).resolves.toMatchObject({
+      mode: "active", stateful: true, uploads: true,
+    });
   });
 
   it("settles each site file as already stored, streamed, or read, and counts each budget on its own", async () => {

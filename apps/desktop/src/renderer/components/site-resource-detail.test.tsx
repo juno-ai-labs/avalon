@@ -818,6 +818,46 @@ describe('the data a stateful site collected', () => {
     await waitFor(() => expect(props.surface.copyText)
       .toHaveBeenCalledWith('"name","answer"\r\n"Ada","yes"\r\n"Grace",""'));
   });
+
+  it('lists the site’s uploads with what happened to each, and deletes one', async () => {
+    const list = vi.fn(async () => [
+      { id: 'f1', name: 'receipt.pdf', type: 'application/pdf', size: 2_400_000, served: false, url: null,
+        createdAt: Date.UTC(2026, 11, 1), sentTo: [{ automationId: 'a1', runId: 'r1' }, { automationId: 'a1', runId: 'r2' }] },
+      { id: 'f2', name: '<b>avatar</b>.png', type: 'image/png', size: 900, served: true, url: 'https://x/__rally/files/f2/avatar.png',
+        createdAt: Date.UTC(2026, 11, 2), sentTo: [] },
+    ]);
+    const remove = vi.fn(async () => undefined);
+    const { props } = setup({ uploadedFiles: { list, remove } });
+    await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
+    fireEvent.click(storedDataToggle());
+
+    const group = await screen.findByRole('group', { name: 'Uploaded files' });
+    expect(list).toHaveBeenCalledWith(RESOURCE);
+    const rows = await within(group).findAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      `receipt.pdfapplication/pdf · 2.3 MB · ${new Date(Date.UTC(2026, 11, 1)).toLocaleDateString()} · Not shown on site · Sent to 2 runsDelete`,
+      `<b>avatar</b>.pngimage/png · 900 B · ${new Date(Date.UTC(2026, 11, 2)).toLocaleDateString()} · Shown on siteDelete`,
+    ]);
+
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(within(group).getAllByRole('listitem')).toHaveLength(1));
+    expect(remove).toHaveBeenCalledWith(RESOURCE, 'f1');
+  });
+
+  it('keeps an upload it could not delete and says so', async () => {
+    const list = vi.fn(async () => [{ id: 'f1', name: 'a.txt', type: 'text/plain', size: 3, served: false, url: null, createdAt: 0, sentTo: [] }]);
+    const remove = vi.fn(async () => { throw new Error('artifact_file_not_found'); });
+    const { props } = setup({ uploadedFiles: { list, remove } });
+    await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
+    fireEvent.click(storedDataToggle());
+    const group = await screen.findByRole('group', { name: 'Uploaded files' });
+    fireEvent.click(await within(group).findByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText('Could not delete a.txt.')).toBeInTheDocument();
+    // The notice is modal, so the list under it leaves the accessibility tree
+    // while it shows; the row is still there.
+    expect(within(group).getAllByRole('listitem', { hidden: true })).toHaveLength(1);
+  });
 });
 
 describe('rendering one stored value', () => {

@@ -12,7 +12,7 @@ export interface ResourceLinkSource {
 
 export function resourceLinkDescriptor(row: ResourceLinkSource) {
   const text = (value: unknown) => value == null ? null : String(value);
-  let metadata: unknown = {};
+  let metadata: unknown;
   try {
     metadata = JSON.parse(String(row.metadata_json ?? "{}"));
   } catch {

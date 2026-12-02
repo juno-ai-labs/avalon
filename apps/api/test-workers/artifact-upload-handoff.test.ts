@@ -13,7 +13,7 @@ import { createCanvas } from "../src/services/canvas-service";
 import { createAutomation } from "../src/services/automation-service";
 import artifactWorker from "../src/artifacts/index";
 import { ArtifactOpenService } from "../src/services/artifact-open-service";
-import { AuthorizationService } from "../src/services/authorization-service";
+import { AuthorizationService, type ResourceReadMetadata } from "../src/services/authorization-service";
 import { ApiError } from "../src/lib/api-error";
 import { seedWorkspaceControlPlane } from "./helpers/substream-fixture";
 import { SCOPE_SHARE_TABLES } from "./helpers/scope-share-tables";
@@ -129,10 +129,11 @@ async function upload(fields: Record<string, string>) {
  * unit test; the host index and the Organization's sends are real.
  */
 function reader(canEdit: boolean) {
-  vi.spyOn(AuthorizationService.prototype, "readResource").mockResolvedValue({
+  const metadata: ResourceReadMetadata = {
     canEditArtifact: canEdit, placementAffinity: null, resource: { uploaded_by_user_id: author },
     artifact: { artifact_id: artifactId, workstream_id: canvasId, mode: "active", stateful: 1, hostname_stub: null },
-  } as unknown as Awaited<ReturnType<AuthorizationService["readResource"]>>);
+  };
+  vi.spyOn(AuthorizationService.prototype, "readResource").mockResolvedValue(metadata);
   return new ArtifactOpenService(env, {
     userId: author, workspaceId, sessionId: "session", region: env.AVALON_REGION, role: "member", analyticsWorkspaceId: null,
   });
