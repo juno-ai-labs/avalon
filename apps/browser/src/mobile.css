@@ -72,6 +72,11 @@ html[data-mobile-host],html[data-mobile-host] body,html[data-mobile-host] #root 
    transcript showing beside it. Here it is a full-width sheet, as on a desktop
    window at phone width. */
 .mobile-conversation-stack{--rail-slot:100vw;--rail-shown:100vw}
+/* Its header clears the native header, as the conversation under it does, and a
+   sheet that fills the width has no edge to resize from (iPad is wider than the
+   desktop's phone breakpoint, where the handle would otherwise show). */
+.mobile-conversation-stack .rail-surface{padding-top:var(--mobile-top-inset);box-sizing:border-box}
+.mobile-conversation-stack .rail-resizer{display:none}
 .mobile-view-canvas{display:flex;align-items:center;gap:8px;flex-shrink:0;align-self:flex-end;margin:8px 16px;border:1px solid var(--mobile-line);background:var(--mobile-surface);color:var(--mobile-ink);border-radius:20px;min-height:44px;padding:10px 18px}
 
 /* The mobile shell omits the shared title row. */

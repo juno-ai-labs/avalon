@@ -8244,6 +8244,11 @@ button.decision-button:focus-visible { box-shadow: 0 0 0 2px var(--av-sys-color-
   .attachment-file-open { min-height: var(--av-sys-size-touch-target); }
   .elicitation-header-actions button,
   :is(.attachment-file-download, .attachment-lightbox-action) { height: var(--av-sys-size-touch-target); width: var(--av-sys-size-touch-target); }
+  /* A panel title's trailing buttons space themselves as the composer's do, so
+     each keeps the full square rather than the height-only target of a button
+     beside another. */
+  .title-pill-trailing { gap: var(--av-sys-size-touch-gap); }
+  .title-pill-trailing .icon-button:not(.microphone-menu-trigger)::before { width: max(var(--av-sys-size-touch-target), 100%); }
 }
 
 /* A density boundary re-establishes base text as <body> does: custom properties
