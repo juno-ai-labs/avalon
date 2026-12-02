@@ -536,7 +536,9 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
   const bottomTabInset = 0;
   const web = useRef<CanvasWebViewHandle>(null);
   const [url, setUrl] = useState(() => {
-    if (home) return HOME_URL;
+    // A Home mounted again (native tabs remount every tab when a pin is added
+    // or removed) opens the organization shown now, not the one saved at launch.
+    if (home) return shownDirectory ? mobileUrl(APP_URL, shownDirectory.workspacePath) : HOME_URL;
     if (!shownDirectory) return START_URL;
     const initial = new URL(mobileUrl(APP_URL, shownDirectory.workspacePath));
     initial.hash = `/canvases/${encodeURIComponent(canvasId)}?tab=1${artifactId ? `&artifact=${encodeURIComponent(artifactId)}` : ''}`;
