@@ -3,7 +3,8 @@ import { GoogleConnectRow } from './GoogleConnectRow';
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type ComponentRef, type Ref } from 'react';
 import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { initialWindowMetrics, SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
+import { useVerticalBarEdgeIOS } from 'expo-status-bar';
 import { movePin, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from './protocol';
 import { useTheme } from './theme';
 import { SidebarDragRow } from './SidebarDragRow';
@@ -36,8 +37,18 @@ const OPEN_MS = 280;
 const CLOSE_MS = 220;
 export function Sidebar({ visible, snapshot, close, send, openSettings, pull, ref, docked }: Props) {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
+  // The docked column takes its insets from the split view's column. The
+  // drawer is a Modal over the whole window, so it reads the window's own
+  // insets from a provider inside it: the screen that opens it may count a
+  // tab bar in its own (a pinned tab does).
+  const columnInsets = useSafeAreaInsets();
+  // Where the header runs across the top, the drawer's heading takes the
+  // header's row, so "Rally" and its close button sit where the header's
+  // buttons were. On iPhone Duo the header is in the side rail.
+  const headerRow = useVerticalBarEdgeIOS() === null;
   const { width } = useWindowDimensions();
+  // Side insets are the window's on every screen; the slide animation needs the width.
+  const drawerWidth = Math.min(width - columnInsets.right - 44, 336 + columnInsets.left);
   const [editing, setEditing] = useState(false);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -59,7 +70,6 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
       || (previous?.target?.section === 'pins' ? previous.target.index : null) !== (value?.target?.section === 'pins' ? value.target.index : null)) setDrag(value);
   };
   const dragging = drag !== null;
-  const drawerWidth = Math.min(width - insets.right - 44, 336 + insets.left);
   // The Modal stays up while the drawer slides out, then goes. It presents
   // with no animation of its own; the drawer and scrim animate inside it.
   const [mounted, setMounted] = useState(visible);
@@ -211,8 +221,8 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
     style={({ pressed }) => [styles.control, { opacity: disabled ? 0.35 : pressed ? 0.6 : 1 }]}>
     <Ionicons name={name} size={20} color={colors.muted} />
   </Pressable>;
-  const panel = <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? styles.docked : [drawerMotion, { width: drawerWidth }], { paddingLeft: 14 + insets.left, paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12, backgroundColor: docked ? 'transparent' : colors.sidebar }]}>
-        <View style={styles.heading}><Text style={[styles.brand, { color: colors.text }]}>Rally</Text>{!docked && iconButton('menu-outline', 'Close sidebar', close)}</View>
+  const panel = (insets: EdgeInsets) => <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? styles.docked : [drawerMotion, { width: drawerWidth }], { paddingLeft: 14 + insets.left, paddingTop: insets.top + (docked || !headerRow ? 12 : 0), paddingBottom: insets.bottom + 12, backgroundColor: docked ? 'transparent' : colors.sidebar }]}>
+        <View style={[styles.heading, !docked && headerRow && styles.headerRow]}><Text style={[styles.brand, { color: colors.text }]}>Rally</Text>{!docked && iconButton('menu-outline', 'Close sidebar', close)}</View>
         <View ref={viewport} style={{ flex: 1 }} onLayout={() => measureViewport()}>
         <ScrollView ref={scroll} scrollEnabled={!dragging} onScroll={({ nativeEvent }) => { scrollY.current = nativeEvent.contentOffset.y; }} scrollEventThrottle={16}
           onContentSizeChange={(_, height) => { contentHeight.current = height; }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" style={{ flex: 1 }}>
@@ -272,13 +282,15 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
   const ghost = drag && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.row, { position: 'absolute', left: viewportBounds.current.x, top: 0, transform: [{ translateY: dragY }], width: viewportBounds.current.width, paddingHorizontal: 12, gap: 12, backgroundColor: colors.surface, boxShadow: '0 5px 18px rgba(0, 0, 0, 0.18)' }]}>
         <CanvasIcon canvas={snapshot.canvases.find((canvas) => canvas.id === drag.id)} size={21} /><Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{titleFor(drag.id)}</Text>
       </Animated.View>;
-  if (docked) return <View style={styles.overlay}>{panel}{ghost}</View>;
+  if (docked) return <View style={styles.overlay}>{panel(columnInsets)}{ghost}</View>;
   return <Modal transparent visible={mounted} animationType="none" onRequestClose={close} onShow={() => { resetScroll(); measureViewport(); if (visibleRef.current) animateOpen(); }}>
     <View style={styles.overlay}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim, opacity: position }]}>
         <Pressable style={StyleSheet.absoluteFill} accessibilityLabel="Close sidebar" accessibilityRole="button" onPress={close} />
       </Animated.View>
-      {panel}
+      <SafeAreaProvider initialMetrics={initialWindowMetrics} style={styles.passThrough}>
+        <SafeAreaInsetsContext.Consumer>{(insets) => panel(insets ?? columnInsets)}</SafeAreaInsetsContext.Consumer>
+      </SafeAreaProvider>
       {ghost}
     </View>
   </Modal>;
@@ -288,6 +300,10 @@ const styles = StyleSheet.create({
   // The split view draws the column's edge and sidebar material; the column only fills it.
   docked: { flex: 1, borderTopRightRadius: 0, borderBottomRightRadius: 0 },
   heading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 12, marginBottom: 12 },
+  // The navigation bar's row: 44pt, straight under the status bar.
+  headerRow: { height: 44, marginBottom: 16 },
+  // The drawer's provider fills the window over the scrim; taps beside the drawer close it.
+  passThrough: { position: 'absolute', top: 0, bottom: 0, left: 0, pointerEvents: 'box-none' },
   brand: { fontSize: 24, fontWeight: '600', letterSpacing: -0.8 }, section: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingLeft: 12, minHeight: 44, marginTop: 8 },
   label: { fontSize: 10, fontWeight: '500', letterSpacing: 1.3 }, edit: { padding: 12, minWidth: 48 },
   row: { height: ROW_HEIGHT, flexDirection: 'row', alignItems: 'center', borderRadius: 13 },
