@@ -87,6 +87,7 @@ import { MessageIssueProvider } from './message-issue-dialog';
 import { MessageActions } from './workstream-blocks';
 import { asSubstreamId } from '@rally/contracts';
 import { installHapticSink, type HapticKind } from '../lib/haptics';
+import { clearAllDrafts } from '../lib/draft-cache';
 
 const workstream: WorkstreamDetail = {
   id: 'workstream-1',
@@ -136,9 +137,12 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   Reflect.deleteProperty(HTMLButtonElement.prototype, 'setPointerCapture');
   vi.unstubAllGlobals();
+  // Every test writes to the same draft key, and the draft cache outlives a
+  // render: a draft one test left would arm the next test's Send.
+  await clearAllDrafts();
 });
 
 describe('WorkstreamComposer live dictation', () => {

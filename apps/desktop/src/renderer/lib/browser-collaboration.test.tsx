@@ -228,16 +228,15 @@ it('does not leave a reopened chat for an artifact published while it was hidden
     const socket = workspaceSockets()[0]!;
     act(() => socket.open());
     await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: null }));
-    // Leave the chat (it stays mounted, hidden), and publish while it is.
+    // Leave the chat (it stays mounted, hidden), and publish while it is: the
+    // publication's list update arrives on Home's live socket meanwhile.
     navigateTo('#/canvases');
     await waitFor(() => expect(snapshot()?.view).toBe('home'));
     published = true;
-    navigateTo(`#/canvases/${fresh}?view=chat`);
-    // Reopened, the chat still shows what it read before it hid.
-    await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: null }));
-    // The publication's list update reaches the reopened chat and it reads the canvas again.
     const row = { ...canvas, updatedAt: '2026-09-18T00:00:00.000Z', artifactKind: 'site', unread: false, presentUserIds: [], pinnedPosition: null, sharedWithMe: true };
     act(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'workspace_canvas_list', occurredAt: at, waterline: 1, items: [row] }) })));
+    // Reopened, the chat reads the canvas again and shows the artifact.
+    navigateTo(`#/canvases/${fresh}?view=chat`);
     await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: site }));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(events.filter(({ event }) => event.type === 'open-canvas')).toEqual([]);

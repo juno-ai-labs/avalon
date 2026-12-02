@@ -117,8 +117,10 @@ itself by `--av-sys-size-touch-gap` so each keeps the full square. An enabled
 control dims on touch-down, at the opacities the native screens use: 0.6 for a
 control, 0.8 for a card. WebKit's grey tap flash is off, since the pressed
 state replaces it, and a long press on a control neither selects its label nor
-opens a callout. The generic pressed rule is wrapped in `:where()`, so a
-component that sets its own opacity keeps it. WebKit on iOS applies `:active`
+opens a callout. The press is a `filter: opacity()`, which multiplies with a
+control's own opacity, so a control a component keeps hidden stays hidden. A
+microphone press is never a pan (`touch-action: none`), so a drag cannot
+cancel it while the microphone opens. WebKit on iOS applies `:active`
 only beneath a touch listener, which `installMobileBridge` adds.
 
 ## Invariants
