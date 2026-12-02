@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
 import type { SplitViewProps } from 'expo-router/unstable-split-view';
 import { Sidebar } from './Sidebar';
 import type { MobileCommand, MobileSnapshot } from './protocol';
+import { USES_SPLIT_VIEW } from './split-device';
 
 /** What the focused screen would show in its sidebar, and where its commands go. */
 export interface SidebarContent {
@@ -16,6 +16,10 @@ interface Dock {
   docked: boolean;
   /** The sidebar column is on screen: docked and not hidden by the person. */
   shown: boolean;
+  /** The split view is collapsed (iPhone Duo closed, a narrow iPad window): the
+   * system back button reaches the sidebar, so Rally shows no sidebar button,
+   * drawer or edge pull of its own. */
+  systemBack: boolean;
   /** Hide or show the sidebar column; UIKit animates the change. */
   toggle: () => void;
   show: (owner: string, content: SidebarContent) => void;
@@ -45,10 +49,11 @@ export function useSidebarDock(): Dock {
  */
 export function SidebarDockProvider({ children }: { children: ReactNode }) {
   // The split starts expanded and reports a collapse after mount (as Expo Router's SplitView assumes).
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(USES_SPLIT_VIEW);
   const [collapsed, setCollapsed] = useState(false);
   const [registration, setRegistration] = useState<{ owner: string; content: SidebarContent } | null>(null);
-  const docked = Platform.OS === 'ios' && expanded;
+  const docked = USES_SPLIT_VIEW && expanded;
+  const systemBack = USES_SPLIT_VIEW && !expanded;
   const shown = docked && !collapsed;
   const actions = useMemo(() => ({
     toggle: () => setCollapsed((value) => !value),
@@ -62,7 +67,7 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
     // A system gesture can hide or show the sidebar too; follow it.
     onDisplayModeWillChange: ({ nativeEvent }) => setCollapsed(nativeEvent.nextDisplayMode === 'secondaryOnly'),
   }), [collapsed]);
-  const dock = useMemo<Dock>(() => ({ docked, shown, split, ...actions }), [docked, shown, split, actions]);
+  const dock = useMemo<Dock>(() => ({ docked, shown, systemBack, split, ...actions }), [docked, shown, systemBack, split, actions]);
   return <SidebarDockContext value={dock}><SidebarContentContext value={registration?.content ?? null}>{children}</SidebarContentContext></SidebarDockContext>;
 }
 
