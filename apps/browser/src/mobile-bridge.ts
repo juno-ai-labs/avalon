@@ -69,6 +69,9 @@ export function installMobileBridge(): void {
   // Artifact content resets itself to the default density.
   document.documentElement.dataset.density = 'touch';
   installDynamicType();
+  // WebKit on iOS applies `:active` only under a touch listener, and the
+  // pressed states in the stylesheet are the touch feedback.
+  document.addEventListener('touchstart', () => undefined, { passive: true });
   // Native compares this with the deployed entry on resume, to reload a stale Home while it is hidden.
   const build = document.querySelector('script[type="module"][src^="/assets/"]')?.getAttribute('src') ?? undefined;
   const ready = () => { postMobileEvent({ type: 'ready', waitForContent: true, build }); if (screenReady) postMobileEvent({ type: 'screen-ready' }); if (latest) postMobileEvent(latest); if (latestArtifact) postMobileEvent(latestArtifact); for (const prepared of preparedCanvases.values()) postMobileEvent(prepared); };

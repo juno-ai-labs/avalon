@@ -109,6 +109,20 @@ since they have no keyword of their own. A line height that has to hold a fixed 
 against its role, `calc(var(--av-sys-type-callout) * 18 / 13)`, so it is the
 same px on desktop and grows with the text under touch.
 
+On a touch screen (`hover: none` and `pointer: coarse`), whatever the density,
+controls answer the finger the way iOS controls do. Every target is at least
+`--av-sys-size-touch-target` (44px): a control drawn smaller either grows or
+carries a transparent `::before` square, and a group of icon buttons spaces
+itself by `--av-sys-size-touch-gap` so each keeps the full square. An enabled
+control dims on touch-down, at the opacities the native screens use: 0.6 for a
+control, 0.8 for a card. WebKit's grey tap flash is off, since the pressed
+state replaces it, and a long press on a control neither selects its label nor
+opens a callout. The press is a `filter: opacity()`, which multiplies with a
+control's own opacity, so a control a component keeps hidden stays hidden. A
+microphone press is never a pan (`touch-action: none`), so a drag cannot
+cancel it while the microphone opens. WebKit on iOS applies `:active`
+only beneath a touch listener, which `installMobileBridge` adds.
+
 ## Invariants
 
 - **No literal font sizes.** Every `font-size` names a role or a token built on
@@ -328,6 +342,27 @@ registration. Remote font URLs are not exposed directly to the renderer; main
 serves only generated IDs and enforces the cache's size and integrity checks.
 
 ## Changelog
+
+### 2026-12-02 — Touch screens get pressed states and 44pt targets throughout
+
+**What changed:** On touch, enabled buttons, links, menu rows, options and tabs
+dim to 0.6 while pressed, and cards to 0.8. WebKit's tap highlight is off, and
+controls neither select their label nor open a callout on a long press. Menu
+items, the capsule's field, a question card's controls, an attachment's open
+and download controls and a panel title's trailing buttons reach 44pt.
+
+**Why:** The mobile app had no pressed state at all: a tap showed WebKit's grey
+flash or nothing until the release, where an iOS control answers on
+touch-down. A measured pass at iPhone, iPad and Duo sizes found those controls
+between 29 and 42pt.
+
+**Considered and rejected:** A scale on press for every control: iOS dims
+controls and only some cards scale, and a transform would move targets
+mid-tap. A transition on the base state: it would override transitions
+components already declare, so release snaps back instead.
+
+**What to respect:** a new control drawn under 44px needs a `::before` square
+or a touch override in the same block, and a group of them the touch gap.
 
 ### 2026-11-15 — A type scale and a touch density replace the reading multiplier
 

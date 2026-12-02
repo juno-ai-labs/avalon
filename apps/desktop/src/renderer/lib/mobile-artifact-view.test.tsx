@@ -10,6 +10,7 @@ vi.mock('../../../../mobile/node_modules/expo-crypto', () => ({ randomUUID: () =
 vi.mock('../../../../mobile/node_modules/expo-web-browser', () => ({ openAuthSessionAsync: async () => ({ type: 'cancel' }) }));
 vi.mock('../../../../mobile/src/theme', () => ({ useTheme: () => ({ colors: { text: '#000' } }) }));
 vi.mock('../../../../mobile/src/diagnostics', () => ({ recordFailure: () => undefined }));
+vi.mock('../../../../mobile/src/haptics', () => ({ playHaptic: () => undefined }));
 const native = vi.hoisted(() => ({
   openURL: vi.fn(),
   callbacks: null as null | {

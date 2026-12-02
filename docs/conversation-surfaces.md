@@ -801,6 +801,11 @@ value and again a frame later when the capsule's height animation has settled;
 the mention highlight layer follows the same scroll. The newest words are
 therefore always the ones on screen while dictation runs.
 
+The microphone is tap to start and tap to stop; a press that started recording
+and is held for 350 ms also stops on release. A `pointercancel` stops it too,
+but only once the microphone is open: while the attempt is still `requesting`,
+a cancel is ignored.
+
 A pointer or focus reaching the microphone calls `prefetch`, which asks the API
 client for a ticket ahead of the press (`prefetchTranscriptionSocketTicket`).
 The client hands that ticket to the next `getTranscriptionSocketTicket` once,
@@ -920,6 +925,24 @@ captured pin IDs. [Artifact annotations](artifact-annotations.md) owns the
 selection and message protocol.
 
 ## Changelog
+
+### 2026-12-02 — The permission alert no longer cancels the press that asked for it
+
+**What changed:** The microphone ignores `pointercancel` while dictation is
+still `requesting`. A cancel once capture is listening still stops it.
+
+**Why:** On iOS the first tap after each launch did nothing. An event log on
+the iPhone simulator showed `pointerdown`, the `getUserMedia` call, then
+`pointercancel` 67 ms later with no `pointerup`: WebKit cancels the touch as
+the permission alert opens. The cancel handler then stopped an attempt that had
+not opened the microphone, `stop` in `requesting` returns to idle without an
+error, and the person answered Allow over a recording that had already ended.
+
+**Considered and rejected:** Dropping `pointercancel` entirely: a hold that a
+scroll takes over after capture is running should still stop.
+
+**What to respect:** a cancel before the microphone opens says nothing about
+what the person wants; only an explicit press stops a `requesting` attempt.
 
 ### 2026-11-15 — A turn's actions meet 44pt on touch
 

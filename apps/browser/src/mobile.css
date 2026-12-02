@@ -7,10 +7,10 @@ html[data-mobile-host],html[data-mobile-host] body,html[data-mobile-host] #root 
 .mobile-dashboard h1{font-size: var(--av-sys-type-large-title);font-weight:600;letter-spacing:-1.4px;margin:0 0 23px;overflow-wrap:anywhere}
 /* The title keeps its line at phone width; Marketplace sits under it. */
 .mobile-dashboard-heading h1{margin-bottom:12px}
-.mobile-secondary{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:20px;min-height:40px;padding:8px 15px;margin-bottom:22px;background:var(--mobile-surface);color:var(--mobile-ink);font-size: var(--av-sys-type-footnote)}
+.mobile-secondary{display:inline-flex;align-items:center;gap:7px;border:0;border-radius:22px;min-height:var(--av-sys-size-touch-target);padding:8px 15px;margin-bottom:22px;background:var(--mobile-surface);color:var(--mobile-ink);font-size: var(--av-sys-type-footnote)}
 /* One row that scrolls sideways at phone width, so the cards keep their place below it. */
 .mobile-filters{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:-12px -24px 24px;padding:0 24px}
-.mobile-filters button{flex-shrink:0;border:0;border-radius:18px;min-height:36px;padding:8px 14px;background:var(--mobile-surface);color:var(--mobile-muted);font-size: var(--av-sys-type-footnote)}
+.mobile-filters button{flex-shrink:0;border:0;border-radius:22px;min-height:var(--av-sys-size-touch-target);padding:8px 14px;background:var(--mobile-surface);color:var(--mobile-muted);font-size: var(--av-sys-type-footnote)}
 .mobile-filters button[aria-pressed=true]{background:var(--mobile-ink);color:var(--mobile-bg)}
 .mobile-marketplace{max-width:900px;margin:auto;padding:calc(var(--mobile-top-inset) + 25px) 24px 36px}
 .mobile-marketplace h1{font-size: var(--av-sys-type-large-title);font-weight:600;letter-spacing:-1.4px;margin:0 0 10px}
@@ -18,7 +18,7 @@ html[data-mobile-host],html[data-mobile-host] body,html[data-mobile-host] #root 
 /* Desktop's catalog (`CanvasMarketplace`), with its categories in the dashboard's sideways filter row. */
 .mobile-marketplace .canvas-marketplace{margin:0}
 .mobile-marketplace .canvas-template-categories{flex-wrap:nowrap;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -24px 24px;padding:0 24px}
-.mobile-marketplace .canvas-template-categories button{flex-shrink:0;border-radius:18px;min-height:36px;padding:8px 14px;background:var(--mobile-surface);color:var(--mobile-muted);font-size: var(--av-sys-type-footnote)}
+.mobile-marketplace .canvas-template-categories button{flex-shrink:0;border-radius:22px;min-height:var(--av-sys-size-touch-target);padding:8px 14px;background:var(--mobile-surface);color:var(--mobile-muted);font-size: var(--av-sys-type-footnote)}
 .mobile-marketplace .canvas-template-categories button[aria-pressed=true]{background:var(--mobile-ink);color:var(--mobile-bg)}
 .mobile-marketplace .dashboard-grid{gap:13px}
 .mobile-marketplace .notice{margin-bottom:16px}
@@ -65,7 +65,15 @@ html[data-mobile-host],html[data-mobile-host] body,html[data-mobile-host] #root 
 .mobile-card:first-child{grid-column:span 2;grid-row:span 2}
 .mobile-card:first-child .mobile-card-art{height:230px}}
 
-.mobile-conversation-stack{display:flex;flex-direction:column;height:100%;min-height:0}
+/* The conversation's side panel (a file) reads its width from variables the
+   desktop sets on `.workspace-shell`, which this host does not render. Here it
+   is a full-width sheet, as on a desktop window at phone width. */
+.mobile-conversation-stack{display:flex;flex-direction:column;height:100%;min-height:0;--rail-slot:100vw;--rail-shown:100vw}
+/* Its header clears the native header, as the conversation under it does, and a
+   sheet that fills the width has no edge to resize from (iPad is wider than the
+   desktop's phone breakpoint, where the handle would otherwise show). */
+.mobile-conversation-stack .rail-surface{padding-top:var(--mobile-top-inset);box-sizing:border-box}
+.mobile-conversation-stack .rail-resizer{display:none}
 .mobile-view-canvas{display:flex;align-items:center;gap:8px;flex-shrink:0;align-self:flex-end;margin:8px 16px;border:1px solid var(--mobile-line);background:var(--mobile-surface);color:var(--mobile-ink);border-radius:20px;min-height:44px;padding:10px 18px}
 
 /* The mobile shell omits the shared title row. */

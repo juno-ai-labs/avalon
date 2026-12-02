@@ -25,7 +25,9 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/SidebarDock.tsx`, `split-device.tsx`, `split-decision.ts`, `modules/rally-size-class/` | Whether the window's size class uses the split view (reported by a local native module), the docked sidebar column and whether the person has hidden it; the focused screen supplies the sidebar's content. |
 | `apps/mobile/src/EdgePull.tsx`, `edge-swipe.ts` | iOS pull from the leading edge that drags the focused screen's sidebar open. |
 | `apps/mobile/src/FloatingHeader.tsx` | The sidebar and chat buttons drawn over a native artifact in place of the native header, in the artifact's tone. |
-| `apps/mobile/src/ArtifactPicker.tsx` | A pin's native artifact picker, for a canvas with several artifacts. |
+| `apps/mobile/src/ArtifactPicker.tsx` | The native artifact picker over any canvas with several artifacts, a pin's or one Home shows. |
+| `apps/mobile/src/present-target.ts` | What a notification link presents, and which tab slot holds a canvas: the pure half of `present`. |
+| `apps/browser/src/primary-artifact.ts` | Which artifact a canvas shows: the one asked for, else the first site, else the first. |
 | `apps/mobile/src/remembered-sites.ts`, `canonical-first.ts` | The site each canvas last showed, by canonical URL, so a dashboard tap reopens it on its cookie; and whether Home's later fresh access replaces that view. |
 | `apps/mobile/src/saved-pins.ts` | The tab-bar pins' descriptors and canonical artifact URLs, saved per account so a pinned tab opens on its cookie at launch. |
 | `apps/mobile/src/saved-directory.ts` | The last directory, saved on the device per account and removed on sign-out; launch opens Home at its organization. |
@@ -59,7 +61,7 @@ The app opens the browser host with `?mobile=1`. The browser keeps its cookie au
 
 Home uses `#/canvases`; opening a canvas uses `#/canvases/:id`, just like desktop. The conversation view adds `?view=chat` to that same canvas URL; canonical `?artifact=` links select the named artifact, and validated `?turn=&sequence=` links reveal the named message through the embedded conversation’s explicit scroll request. Canonical path rewrites preserve the mobile and preview host parameters. Creation is local form state on the dashboard, then navigates to the created canvas. There are no separate mobile dashboard, artifact, conversation, or creation paths.
 
-The dashboard consumes the current socket-owned Canvas directory. Each dashboard card wears its Canvas's appearance through the desktop's `canvasMark`, drawing its icon in that colour's ink on its tint, so a card matches its sidebar row and desktop card. The lead card deepens that tint toward the hue in a gradient. Opening a Canvas reads `GET /canvases/:id` and its published artifacts, preferring a site, then the newest file. Multiple resources expose an artifact picker. One mobile owner refreshes details when the matching directory row changes publication timestamp, artifact kind, title or visibility, or disappears. The first directory reconciles a detail read before it arrived; reconnects reconcile missed updates. Shared resource-head state advances existing artifact versions directly. Detail queries remain fresh between those events, and mounting a second observer does not repeat the read. Unrelated resource-topic, presence and pin updates do not refetch Canvas details. An empty canvas routes to chat and stays there while the user writes; View canvas explicitly returns to the artifact. Fetch failures show recovery rather than being mistaken for an empty canvas.
+The dashboard consumes the current socket-owned Canvas directory. Each dashboard card wears its Canvas's appearance through the desktop's `canvasMark`, drawing its icon in that colour's ink on its tint, so a card matches its sidebar row and desktop card. The lead card deepens that tint toward the hue in a gradient. Opening a Canvas reads `GET /canvases/:id` and its published artifacts, preferring a site, then the newest file. Multiple resources expose an artifact picker, which the shell draws when it declares `canvas-artifact-picker`. One mobile owner refreshes details when the matching directory row changes publication timestamp, artifact kind, title or visibility, or disappears. The first directory reconciles a detail read before it arrived; reconnects reconcile missed updates. Shared resource-head state advances existing artifact versions directly. Detail queries remain fresh between those events, and mounting a second observer does not repeat the read. Unrelated resource-topic, presence and pin updates do not refetch Canvas details. An empty canvas routes to chat and stays there while the user writes; View canvas explicitly returns to the artifact. Fetch failures show recovery rather than being mistaken for an empty canvas.
 
 The dashboard offers desktop's filters as a sideways row under the search. Home
 sends each Canvas's filter `facts` (`@rally/contracts/canvas-filters`) in its
@@ -114,7 +116,9 @@ Files, pins opened before their descriptor is ready, and multi-artifact canvases
 
 Already loaded artifact views stay mounted and attached to preserve local scroll and form state during tab changes. Inactive native views use zero opacity, disabled pointer events, and hidden accessibility descendants; `display: none` can detach WKWebView and replay its consumed access URL. The native containers disable view flattening so changing visibility or accessibility does not replace their children. Fragment navigation does not reset the shell, and full application-page loading retains artifact instances until the authenticated user or organization changes. File artifacts use the shared InspectorRail. Reactive sites use the existing `openArtifact` API to obtain an `openUrl` on their hosted artifact origin. Access queries belong to one mounted artifact/version instance and are discarded on unmount, so switching A → B → A obtains fresh access. That one-time URL establishes artifact access and redirects to the canonical hosted URL; the canonical URL alone requires an existing artifact cookie, which the native pin preparation establishes ahead of a tap. The browser preview frames the same hosted document directly. Native sites open in separate WebViews so their cookies are first-party on iOS, avoiding Safari's cross-site iframe restriction on interactive writes. Those views receive no application commands or authentication bridge. A presentation-only `onMessage` handler accepts only the artifact-ready marker from the artifact origin, outside authentication bootstrap paths. The document-ready script applies the inset and signals after two animation frames, without waiting for images; `onLoadEnd` remains the fallback on engines that miss early injection. HTTP/network/process failures retain their existing recovery. This signal describes document presentation, not completion of a generated app’s own data fetches.
 
-On hosts advertising `inlineChat`, the Chat button selects the existing Home browser and sends `open-chat`. The browser saves its prior route and displays the shared transcript/composer in place. Native tabs hide during this full-screen editor; Close and Android Back restore the previous tab and Home route through `close-chat`. The most recent chat stays mounted when hidden, so its draft, scroll and conversation socket survive reopening. Opening another chat replaces that retained editor, and account/organization changes destroy the scoped browser tree. Hidden chat uses the shared visibility context so it does not acknowledge unseen messages. Closing Chat sends no refresh fan-out; publication pushes keep artifacts current. Older hosts keep the native sheet fallback. This avoids reparenting WKWebView between native screens or retaining popped native-stack routes, neither of which is a supported reuse mechanism. Native camera, photo-library, and microphone usage descriptions support its attachment and dictation controls; permission prompts occur when used. Creation uses the shared attachment lease and draft mechanisms. Creation first reserves the Canvas through `POST /canvases`, then sends its opening message and attachments through the existing HTTP conversation admission route. A create attempt retains its message receipt key, operation ID, and Canvas ID while the submitted content is unchanged, so either step can be retried safely. The form stays mounted through navigation while a request is pending; completion refreshes the directory without redirecting someone who already left the form. Edited retries keep the reserved Canvas ID and mint new message/operation receipts. The composer blocks submission while creation is pending and uses the same authorized member roster for mention confirmation and payload resolution.
+On hosts advertising `inlineChat`, the Chat button selects the existing Home browser and sends `open-chat`. The browser saves its prior route and displays the shared transcript/composer in place. Native tabs hide during this full-screen editor; Close and Android Back restore the previous tab and Home route through `close-chat`. A chat Home reached by itself (the create flow, a message notification, an empty canvas) is marked as open too, so it has the same Close and hidden tabs; its Close presents the canvas once it has an artifact, and returns to the dashboard otherwise. The most recent chat stays mounted when hidden, so its draft, scroll and conversation socket survive reopening. Opening another chat replaces that retained editor, and account/organization changes destroy the scoped browser tree. Hidden chat uses the shared visibility context so it does not acknowledge unseen messages. Closing Chat sends no refresh fan-out; publication pushes keep artifacts current. Older hosts keep the native sheet fallback. This avoids reparenting WKWebView between native screens or retaining popped native-stack routes, neither of which is a supported reuse mechanism. Native camera, photo-library, and microphone usage descriptions support its attachment and dictation controls; permission prompts occur when used. Creation uses the shared attachment lease and draft mechanisms. Creation first reserves the Canvas through `POST /canvases`, then sends its opening message and attachments through the existing HTTP conversation admission route. A create attempt retains its message receipt key, operation ID, and Canvas ID while the submitted content is unchanged, so either step can be retried safely. The form stays mounted through navigation while a request is pending; completion refreshes the directory without redirecting someone who already left the form. Edited retries keep the reserved Canvas ID and mint new message/operation receipts. The composer blocks submission while creation is pending and uses the same authorized member roster for mention confirmation and payload resolution.
+
+The application WebView sets `mediaCapturePermissionGrantType` to `grantIfSameHostElsePrompt`: Rally's own origin uses the microphone permission the app already holds, and a cross-origin frame is still asked. The create screen's composer receives the API client and opts into the touch capsule (`has-message-capsule`), as the conversation's does. Shared screens name a haptic with `haptic(kind)` (`apps/desktop/src/renderer/lib/haptics.ts`), which does nothing until a host installs a sink; the mobile host's sink posts a `haptic` event, and the shell plays it with `expo-haptics` (`src/haptics.ts`). An older shell drops the event. Dictation opening, a recording ending, a dictation failure, a send, and a Canvas created or failing are felt.
 
 Navigation uses Expo Router (`apps/mobile/app/`), following Expo's iPhone Duo
 guide. The root layout is Expo Router's `SplitView` in a regular-width window
@@ -346,6 +350,32 @@ Home's screen and the hosted tab-bar pins live in `CanvasStage` (`App.tsx`), a l
 Hosted tab-bar pins load from launch in `PinStage`, part of the canvas stage, one frame after the first draw. iOS creates a WKWebView only once its view is in a window, and a native tab's content is not until that tab is first shown, so the artifact views live in a layer beside the tab navigator, not inside the tabs. Each pinned tab screen is an empty frame that reports its window rectangle and whether it is in front; the pin in front is placed over that frame, so the header, tab bar and sidebar stay outside it, and the others stay attached at zero opacity with touches and accessibility off. Artifact code of those four pins therefore runs while hidden, by the founder's decision; other canvases still load only when opened. A tap on a pin already drawn is recorded as one frame in `pin_tap_to_artifact`.
 
 A pin with several artifacts is native too when one of them is a site: Home prepares its first site, the one the browser host opens, and lists every artifact. The pin shows a native picker under the header (`ArtifactPicker.tsx`); choosing another site opens it on its own access, and choosing a plain file, which needs the browser inspector, hands that tab to the browser renderer at the file. Home sends the list only to a shell that declares the `artifact-picker` capability in `window.__RALLY_MOBILE_CAPABILITIES__`, because an older shell would show the site alone and lose the files; such a shell keeps the browser renderer for these canvases. A canvas with no site still uses the browser renderer.
+
+### Presenting a canvas
+
+An artifact is what a canvas is for, so it opens the same way from every place
+that can open it. The dashboard, the sidebar, a pin's own screen, chat's View
+canvas and artifact cards, the conversation sheet and a notification all reach
+one `present` in the canvas stage (`App.tsx`), with the canvas and, where one is
+named, the artifact. A pinned canvas shows in its tab at that artifact: a site
+switches the staged pin natively, a file hands the tab to the browser renderer.
+Any other canvas opens in Home, with the dashboard's canonical-first open on a
+remembered cookie. An open chat closes first. The page asks for this with
+`open-canvas` (optionally `artifactId`); the shell answers with `open`. Which
+artifact a canvas shows when none is named is `primaryArtifact`, used by the
+pin, the canvas route and View canvas alike.
+
+A shell that declares `canvas-artifact-picker` draws the artifact picker over
+every canvas Home or a browser-rendered pin shows, not only over a staged pin;
+the page then reports the list in its snapshot (`artifacts`) and draws no
+picker of its own. The same capability lets chat hand a canvas's own artifact
+to the shell: `installArtifactPresenter` (`apps/desktop/src/renderer/lib/artifact-presenter.ts`)
+is the shared hook, `MobileConversation` installs it while its chat is in
+front, and a tap on that canvas's artifact (a card, a chip) leaves chat for the
+artifact; chat is the header's button away. An uploaded file keeps the
+conversation's side panel. A canvas whose first artifact publishes while its
+chat is in front presents that artifact at once. An older shell keeps the
+page's picker and the side panel.
 
 Where an artifact's buttons go depends on where the native header sits (`useArtifactHeader`): beside it in iPhone Duo's rail, across the top with the tab bar on iPad, and over it on other iPhones. Because staged artifacts draw above the routes, iPad keeps its native header: hiding it would let the artifact cover the top tab bar, and the frame below header and tab bar already keeps the site out from under the bar's fade. On other iPhones a screen with a native artifact in front (a pinned site, or a site Home opened) hides the native header and shows the same buttons floating over the artifact (`FloatingHeader.tsx`), at the header's last height so the inset does not move. iOS 26 fades content under a native navigation bar in the app's own appearance, a white band over a dark site; the navigation library's `scrollEdgeEffects` reaches only the first scroll view in its first descendant chain and its `ScrollViewMarker` cannot see inside a WebView, so removing the bar is the one fix that ships over the air. The presentation script also reports the page's background colour (`artifact-presentation.ts`): the first opaque background under the status bar, from the element at the top centre up to `html`, converted to sRGB; while that artifact is in front, the status bar text and the floating buttons take whichever of light or dark reads over it. The dashboard, chat and pages the browser renders keep the native header.
 
@@ -691,6 +721,31 @@ remount the routes, so anything that must survive them stays in the stage. On
 iPad that is every crossing into or out of Split View, Slide Over or a narrow
 Stage Manager window, where it used to collapse in place: a browser-rendered pin
 reloads and Settings loses its scroll. That was not checked on screen.
+
+### 2026-12-02 — Every canvas opens through one presentation
+
+**What changed:** One `present` in the canvas stage opens a canvas for every
+entry point, at a named artifact where there is one. Behind
+`canvas-artifact-picker`, the native picker covers every canvas, a canvas's own
+artifact tapped in chat leaves chat for it, and a first artifact published
+while its chat is in front is presented at once. A chat Home reached by itself
+closes back onto its canvas. The shell plays haptics the page names.
+
+**Why:** The same artifact opened four ways depending on where it was tapped
+(a native view in a pin tab, a native view over Home's page, an iframe in the
+chat's side panel, Home even for a pinned canvas), five copies of the open
+logic disagreed, and there were two pickers. The artifact is the primary thing
+in the product, so it presents the same way everywhere.
+
+**Considered and rejected:** A sheet over chat for a tapped artifact: it keeps
+two places an artifact can appear.
+
+**Consequences:** A new way to open a canvas sends `open-canvas` (or calls
+`present`) rather than navigating itself. `expo-haptics` is a native module:
+haptics need a new build, a JavaScript update never reaches a build without it
+(the runtime version is the native fingerprint), and an older shell drops the
+event. A desktop rule that reads a variable `.workspace-shell` defines reaches
+this host undefined; restate it on the mobile container.
 
 ### 2026-12-01 — Expo Router, with the split view on iPad and iPhone Duo
 
