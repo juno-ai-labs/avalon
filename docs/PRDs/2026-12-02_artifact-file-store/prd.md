@@ -124,7 +124,7 @@ async fetch(request) {
     const id = url.pathname.slice(11);
     const owner = this.ctx.storage.sql.exec("SELECT viewer FROM reports WHERE file_id = ?", id).toArray()[0]?.viewer;
     if (!owner || owner !== request.headers.get("x-rally-viewer-id")) return new Response("Not found", { status: 404 });
-    return (await this.env.FILES.get(id)) ?? new Response("Not found", { status: 404 });
+    return (await this.env.FILES.get(id, request)) ?? new Response("Not found", { status: 404 });
   }
   return this.env.ASSETS.fetch(request);
 }
@@ -163,7 +163,7 @@ type SiteFile = {
 | 404 | `{ error: "artifact_file_unavailable" }` | The Canvas is archived. |
 | 413 | `{ error: "artifact_file_too_large" }` | Over `MAX_ATTACHMENT_BYTES`, the cap chat uploads already use. Nothing is stored. |
 | 422 | `{ error: "artifact_file_empty" }` or `{ error: "artifact_file_invalid:<field>" }` | No `file` part, zero bytes, or a malformed field, named through `zodDiagnosticCode`. Nothing is stored. |
-| 500 | `{ error: "artifact_upload_hook_failed" }` or `{ error: "artifact_upload_decision_invalid:<field>" }` | The hook threw, or returned something that is not an `UploadDecision` (the field named through `zodDiagnosticCode`). The stored file is deleted. The hook's own error text goes to the site's error log, where the builder reads it, never into the response: the uploader may be an anonymous stranger, and a thrown error can carry row data. |
+| 500 | `{ error: "artifact_upload_hook_failed" }` or `{ error: "artifact_upload_decision_invalid:<field>" }` | The hook threw, or returned something that is not an `UploadDecision` (the field named through `zodDiagnosticCode`). The stored file is deleted. The hook's own error text never goes into the response: the uploader may be an anonymous stranger, and a thrown error can carry row data. It is recorded with `recordError` as a failed `fetch` is: for an identified uploader only, so anonymous requests cannot flood the error ring. |
 
 ### The binding
 
@@ -171,7 +171,7 @@ Site code gets `env.FILES` beside `ASSETS` and `SIDEKICKS`, for files it already
 
 | Call | Result | Notes |
 | --- | --- | --- |
-| `get(id)` | `Response \| null` | Streams the bytes with the same headers as the served URL (below). Honors `Range`. |
+| `get(id, request?)` | `Response \| null` | Streams the bytes with the same headers as the served URL (below). Pass the viewer's request, as with `ASSETS.fetch(request)`, so its `Range`, `If-Range` and `If-None-Match` reach the stored file; without it the answer is the whole file. |
 | `delete(id)` | `void` | Idempotent. A file already handed to a Sidekick stays readable by that run (see Data model). |
 
 Both answer `null` (or do nothing) for an id this artifact does not own.
@@ -186,8 +186,8 @@ Rally answers `GET /__rally/files/<id>/<name>` for a served file before the site
 
 Both the served URL and `get` set:
 
-- `cache-control: private, no-cache` and an `etag` from the file's digest, the policy Rally already uses for an artifact's stored bytes ([Canvas artifact access](../../canvas-artifact-access.md)). The browser checks back on every load, Rally runs the gate, and answers 304 when access still holds. A photo board downloads each image once, and lost access or an archived Canvas takes effect on the next load.
-- `Range` support, so `<video>` plays in every browser.
+- The cache policy Rally already uses for stored artifact bytes ([Reactive web artifacts](../../reactive-web-artifacts.md)). The served URL loaded by the page (an `<img>`, a `<video>`) is `private, no-cache` with an `etag` from the file's digest: the browser checks back on every load, Rally runs the gate and checks the file is still served and the Canvas open, and only then answers 304. A photo board downloads each image once, and lost access or an archived Canvas takes effect on the next load. A served URL opened by a document navigation (a viewer clicks a PDF link) is `private, no-store`, since a browser shows its back-forward copy without asking. A `get` response returned by the site's own route is `private, no-store`, as is everything an active site's code returns.
+- `Range` support on both paths (for `get`, when the site passes the request), so `<video>` plays in every browser.
 - `x-content-type-options: nosniff` and `content-security-policy: sandbox`, so no stored file can run script in the site's origin, whatever its type.
 - `content-disposition: inline` for raster images, PDF, audio, video and plain text; `attachment` for everything else, SVG and HTML included.
 
@@ -264,9 +264,9 @@ Ships to everybody on merge. No flag. Sites published before the change are unaf
 2. On the photo board, a JPEG kept with `served: true` shows in an `<img>` by its URL on the root page and on a nested page, a second load is a 304 with no body, and a request from outside a private site's audience is refused by the gate before Rally reads the file.
 3. A `POST /__rally/files` from another origin is refused and the hook never runs.
 4. A site published without `onUpload` answers 404 at `POST /__rally/files` and stores nothing; adding the hook and republishing turns uploads on.
-5. A hook that declines leaves nothing stored and the page receives 403 and its `reply`. A hook that throws leaves nothing stored, the page receives `artifact_upload_hook_failed` without the error text, and the text appears in the site's error log.
+5. A hook that declines leaves nothing stored and the page receives 403 and its `reply`. A hook that throws leaves nothing stored, the page receives `artifact_upload_hook_failed` without the error text, and for a signed-in uploader the text appears in the site's error log.
 6. A file kept without `served` answers 404 at its URL.
-7. An MP4 kept with `served: true` plays in `<video>` in Safari (Range honored).
+7. An MP4 kept with `served: true` plays in `<video>` in Safari, and so does one kept private and served by the site's route through `FILES.get(id, request)` (Range honored on both).
 8. A 10 MB PNG uploaded through the screenshot form reaches a bound Sidekick, and the run's first turn shows the image. A PDF uploaded the same way is readable with `read_resource`.
 9. A file over `MAX_ATTACHMENT_BYTES` is refused with 413 and nothing is stored.
 10. Site B cannot `get`, `send` or load at its own `/__rally/files/` path an id from site A (workers test on real workerd, proved to fail with the artifact check removed).
