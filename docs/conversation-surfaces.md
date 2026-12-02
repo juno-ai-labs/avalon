@@ -804,9 +804,7 @@ therefore always the ones on screen while dictation runs.
 The microphone is tap to start and tap to stop; a press that started recording
 and is held for 350 ms also stops on release. A `pointercancel` stops it too,
 but only once the microphone is open: while the attempt is still `requesting`,
-a cancel is ignored. iOS cancels the touch as its microphone permission alert
-opens, about 70 ms into the tap and before any `pointerup`, so stopping there
-ended the attempt the person was about to allow.
+a cancel is ignored.
 
 A pointer or focus reaching the microphone calls `prefetch`, which asks the API
 client for a ticket ahead of the press (`prefetchTranscriptionSocketTicket`).

@@ -456,11 +456,19 @@ function CanvasStage({ children }: { children: ReactNode }) {
    * any other opens in Home. An open chat closes first, since the canvas is
    * what was asked for.
    */
+  const closeHomeChat = useCallback(() => {
+    Keyboard.dismiss();
+    // Marked only when the close reaches Home's page: its leaving the chat is
+    // what clears the mark, so a close that went nowhere must not leave it set.
+    const page = controls.current.get('Home');
+    if (page) { chatClosing.current = true; page.send({ type: 'close-chat' }); }
+    setChatReturn(null);
+  }, [controls, chatClosing, setChatReturn]);
   const live = useRef({ home, routeCanvases, chatReturn, browserPins, canvases: prepared.canvases });
   live.current = { home, routeCanvases, chatReturn, browserPins, canvases: prepared.canvases };
   const present = useCallback((target: Presentation) => {
     const { home: registration, routeCanvases: routes, chatReturn: chat, browserPins: handedOff, canvases } = live.current;
-    if (chat) { chatClosing.current = true; controls.current.get('Home')?.send({ type: 'close-chat' }); setChatReturn(null); }
+    if (chat) closeHomeChat();
     const slot = pinSlotFor(target.canvasId, routes, PIN_ROUTES);
     if (!slot) {
       registration?.navigation.navigate(HOME_ROUTE);
@@ -481,7 +489,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
     else if (target.artifactId === canvas.resourceId) stageActions.select(target.canvasId, null);
     else if (artifact?.kind === 'site') stageActions.select(target.canvasId, target.artifactId);
     else if (artifact) stageActions.browser(target.canvasId, target.artifactId);
-  }, [controls, setChatReturn, chatClosing, stageActions]);
+  }, [controls, closeHomeChat, stageActions]);
   useLayoutEffect(() => { presentRef.current = present; return () => { if (presentRef.current === present) presentRef.current = null; }; }, [present, presentRef]);
   // Staged views are placed in window coordinates, less this layer's own origin.
   const layer = useRef<ComponentRef<typeof View>>(null);
@@ -728,17 +736,18 @@ function useChatNavigation(navigation: TabScreenProps['navigation'], returnCanva
       router.push({ pathname: '/conversation', params: { id, title, workspacePath: directory.workspacePath } });
       return;
     }
+    chatClosing.current = false;
     setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, canvas: returnCanvas });
     controls.current.get('Home')?.send({ type: 'open-chat', id });
     navigation.navigate(HOME_ROUTE);
-  }, [controls, directory, navigation, returnCanvas, setChatReturn]);
+  }, [controls, chatClosing, directory, navigation, returnCanvas, setChatReturn]);
   const closeChat = useCallback(() => {
     Keyboard.dismiss();
-    chatClosing.current = true;
-    controls.current.get('Home')?.send({ type: 'close-chat' });
+    const page = controls.current.get('Home');
+    if (page) { chatClosing.current = true; page.send({ type: 'close-chat' }); }
     // Slots are fixed routes: the canvas may have been unpinned, or another
     // pin may hold its old slot, so return to its slot now or to Home.
-    const slot = PIN_ROUTES.find((name) => chatReturn && routeCanvases[name] === chatReturn.canvas);
+    const slot = chatReturn ? pinSlotFor(chatReturn.canvas, routeCanvases, PIN_ROUTES) : null;
     setChatReturn(null);
     navigation.navigate(slot ?? HOME_ROUTE);
   }, [chatReturn, chatClosing, controls, navigation, routeCanvases, setChatReturn]);
@@ -906,7 +915,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     if (!chatReturn && !chatClosing.current && focused) setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, canvas: 'Home', auto: true });
   }, [home, directory, conversationCanvas, chatReturn, focused, chatClosing, setChatReturn]);
   const closeConversation = useCallback(() => {
-    if (chatReturn?.auto && conversationCanvas && conversationArtifact) { Keyboard.dismiss(); present.current?.({ canvasId: conversationCanvas }); }
+    if (chatReturn?.auto && conversationCanvas && conversationArtifact) present.current?.({ canvasId: conversationCanvas });
     else closeChat();
   }, [chatReturn?.auto, conversationCanvas, conversationArtifact, present, closeChat]);
   useEffect(() => {

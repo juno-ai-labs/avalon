@@ -65,13 +65,10 @@ html[data-mobile-host],html[data-mobile-host] body,html[data-mobile-host] #root 
 .mobile-card:first-child{grid-column:span 2;grid-row:span 2}
 .mobile-card:first-child .mobile-card-art{height:230px}}
 
-.mobile-conversation-stack{display:flex;flex-direction:column;height:100%;min-height:0}
-/* The conversation's side panel (a file, a site) reads its width from variables
-   the desktop sets on `.workspace-shell`, which this host does not render. Without
-   them the fixed, right-anchored panel shrank to its content and left the
-   transcript showing beside it. Here it is a full-width sheet, as on a desktop
-   window at phone width. */
-.mobile-conversation-stack{--rail-slot:100vw;--rail-shown:100vw}
+/* The conversation's side panel (a file) reads its width from variables the
+   desktop sets on `.workspace-shell`, which this host does not render. Here it
+   is a full-width sheet, as on a desktop window at phone width. */
+.mobile-conversation-stack{display:flex;flex-direction:column;height:100%;min-height:0;--rail-slot:100vw;--rail-shown:100vw}
 /* Its header clears the native header, as the conversation under it does, and a
    sheet that fills the width has no edge to resize from (iPad is wider than the
    desktop's phone breakpoint, where the handle would otherwise show). */

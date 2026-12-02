@@ -99,7 +99,6 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
       // Undefined until the roster loads: the API then reads it itself, if the text mentions anyone.
       mentions: await api.messageMentionPayload(text, mentions, roster.data),
     }, attempt.current.operationId);
-    haptic('success');
     created(result.canvasId);
   };
   if (marketplace) {

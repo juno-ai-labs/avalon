@@ -10,11 +10,8 @@ type HapticKind = Extract<MobileEvent, { type: 'haptic' }>['kind'];
  * not worth a diagnostic: the tap it accompanies already happened.
  */
 export function playHaptic(kind: HapticKind): void {
-  const played = kind === 'selection' ? Haptics.selectionAsync()
-    : kind === 'light' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-      : kind === 'medium' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
-        : Haptics.notificationAsync(kind === 'success' ? Haptics.NotificationFeedbackType.Success
-          : kind === 'warning' ? Haptics.NotificationFeedbackType.Warning
-            : Haptics.NotificationFeedbackType.Error);
+  const played = kind === 'light' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    : kind === 'medium' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium)
+      : Haptics.notificationAsync(kind === 'success' ? Haptics.NotificationFeedbackType.Success : Haptics.NotificationFeedbackType.Error);
   void played.catch(() => undefined);
 }
