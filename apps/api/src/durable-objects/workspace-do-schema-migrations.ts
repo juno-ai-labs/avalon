@@ -3531,8 +3531,8 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
 }, {
   version: 157,
   description: "admit random alphanumeric artifact hostname stubs",
-  // New stubs are random lowercase letters and digits, eight today with room
-  // to grow (artifact-hostname.ts). Four-word stubs already issued stay valid: they
+  // New stubs are 8 to 62 random lowercase letters and digits
+  // (artifact-hostname.ts). Four-word stubs already issued stay valid: they
   // are permanent public origins. `GLOB` is case-sensitive, so the character
   // classes alone refuse upper case, which the dropped `lower()` test did.
   statements: [

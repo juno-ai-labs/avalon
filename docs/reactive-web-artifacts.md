@@ -273,11 +273,10 @@ outcomes retain their normal access rules.
 
 The artifact serving Worker is a second entrypoint in `apps/api`, deployed as its
 own Worker on its own origin. A public address is
-`<stub><region>.rallyusercontent.com` for a new stub, which is random
-lowercase letters and digits (eight today) followed directly by the region's
-one-character suffix: `k3x9q2mzg`. The suffix is always the label's last
-character, so the stub can grow without a parser change. An older four-word
-stub keeps its hyphenated form, `<stub>-<region>`. The Worker reads exactly one
+`<stub><region>.rallyusercontent.com` for a new stub: random lowercase
+letters and digits followed directly by the region's one-character suffix,
+`k3x9q2mzg`. An older four-word stub keeps its hyphenated form,
+`<stub>-<region>`. The Worker reads exactly one
 indexed row from the content-free `rally-platform` D1 database to recover the
 artifact UUID, then reaches the existing UUID-addressed supervisor. Legacy UUID
 hosts keep parsing so an old bookmark remains valid; every newly minted or lazily
@@ -1056,6 +1055,14 @@ character, which is what lets the stub grow: the schema and both database
 checks already admit 8 to 62 characters, so a longer stub is a change to
 `STUB_LENGTH` alone. 36^8 stubs make collisions rare, but the
 allocation-attempt limit is still open and the team's to set.
+
+Desktop and mobile builds bundle `parseArtifactHost`, and builds that predate
+this change cannot read a random stub: until they update, new artifacts do not
+preview or pop out on desktop, and site cookie renewal fails on mobile. The
+team chose to ship the reader and the allocator together and accept that.
+For the same reason, rolling the Worker back past this change breaks every
+random stub issued in between. A future change of address shape should ship
+the reader to clients first and switch the allocator after.
 
 ### 2026-11-16 — The facet's loader callback reads its module on every run
 

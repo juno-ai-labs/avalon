@@ -317,20 +317,16 @@ export function artifactIsolateId(artifactId: string, version: number): string {
 /**
  * The public, non-authoritative label one artifact origin carries.
  *
- * New stubs are random lowercase letters and digits: eight today, and longer
- * if the space runs short, up to the 62 a DNS label leaves beside the
- * one-character region suffix. Stubs reserved
- * before that are four hyphenated words from the friendly identifier
- * vocabulary; they are permanent origins, so both shapes keep parsing. The
- * regional allocator reserves a stub before publication; this parser only
+ * Either random lowercase letters and digits (8 to 62 of them) or, for stubs
+ * reserved before those, four hyphenated words. Both are permanent origins.
+ * The regional allocator reserves a stub before publication; this parser only
  * establishes the wire shape.
  */
 const RANDOM_STUB_PATTERN = /^[a-z0-9]{8,62}$/u;
 const WORD_STUB_PATTERN = /^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/u;
-const HOSTNAME_STUB_PATTERN = /^(?:[a-z0-9]{8,62}|[a-z]+-[a-z]+-[a-z]+-[a-z]+)$/u;
 
 export const ArtifactHostnameStubSchema = deferredZodSchema(() => z.string()
-  .regex(HOSTNAME_STUB_PATTERN)
+  .refine((stub) => RANDOM_STUB_PATTERN.test(stub) || WORD_STUB_PATTERN.test(stub))
   .brand<"ArtifactHostnameStub">());
 export type ArtifactHostnameStub = z.infer<typeof ArtifactHostnameStubSchema>;
 

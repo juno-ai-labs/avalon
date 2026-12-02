@@ -1,5 +1,4 @@
--- New artifact hostname stubs are random lowercase letters and digits (eight
--- today, room to grow to the 62 a DNS label leaves beside the region suffix)
+-- New artifact hostname stubs are 8 to 62 random lowercase letters and digits
 -- rather than four generated words. Stubs already reserved keep their
 -- four-word shape: they are permanent origins, so the check admits both.
 -- SQLite cannot alter a CHECK in place, so the table is rebuilt as in 0003.
