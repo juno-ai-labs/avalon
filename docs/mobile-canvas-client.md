@@ -127,7 +127,11 @@ not created per canvas, so Home and four pin slot routes (`pin-1`…`pin-4`) are
 always declared: a pin fills a slot and keeps it while others move, an empty
 slot's tab is hidden, and a slot that empties under the person returns them to
 Home. Tab images are the rasterized canvas glyphs with their accessibility
-names, and labels are hidden. Expo Router carries its own React Navigation, so
+names, and labels are hidden. iOS places the bar: at the bottom on iPhone, in the side
+rail on iPhone Duo, and at the top centre of a full-width iPad window (at the
+bottom again in a narrow one). A custom bottom bar on iPad was considered and
+rejected: it would rebuild the native bar's accessibility, pointer and keyboard
+behaviour for a placement iPadOS does not use. Expo Router carries its own React Navigation, so
 the screens import hooks from `expo-router/react-navigation`. The focused
 canvas updates the stack's header; `app/+native-intent.tsx` sends a launch URL
 to Home and ignores later ones, since sign-in and notifications do not route by
