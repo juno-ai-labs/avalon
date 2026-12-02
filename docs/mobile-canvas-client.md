@@ -8,7 +8,8 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 
 | Path | Responsibility |
 | --- | --- |
-| `apps/mobile/App.tsx` | Native tab navigator and headers, retained per-tab browser content, shared full-screen conversation navigation, session scope and foreground refresh. |
+| `apps/mobile/App.tsx` | The session shell (`AppShell`), the canvas stage above the routes (`CanvasStage`: Home's screen, the hosted pins and the floating header), and the screen components the routes render: canvas tabs and their headers, retained per-tab browser content, the conversation sheet, session scope and foreground refresh. |
+| `apps/mobile/app/` | Expo Router routes: the root layout (split view or plain routes), the stack, the native tabs with Home and four pin slots, Settings, Diagnostics and the conversation sheet. |
 | `apps/mobile/src/NativeTabIcon.tsx` | Rasterizes saved Lucide glyphs after native layout; Android uses content-addressed PNG files in Expo FileSystem’s cache. |
 | `apps/mobile/src/prepared-canvases.ts` | Keeps account-scoped pin descriptors and prepared session URLs; matches fresh access replies from Home. |
 | `apps/mobile/src/pin-routes.ts` | Assigns Android’s four native pin destinations while preserving each canvas’s identity across reordering. |
@@ -21,6 +22,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/dashboard-visibility.ts` | When the native dashboard covers Home's page. |
 | `apps/mobile/src/directory.ts` | Compares Home snapshots on the fields the shell shows, so Home's own navigation does not re-render every tab, nor do `updatedAt` ticks while no Canvas from another Organization is listed. With one listed, the dashboard sorts both by date, so the dates count. |
 | `apps/mobile/src/artifact-access.ts` | The one data request the native shell makes itself: fresh access to a pinned artifact on the shared session cookie, so renewal never waits for Home. |
+| `apps/mobile/src/SidebarDock.tsx`, `split-device.ts` | Whether this device uses the split view, the docked sidebar column and whether the split is collapsed; the focused screen supplies the sidebar's content. |
 | `apps/mobile/src/EdgePull.tsx`, `edge-swipe.ts` | iOS pull from the leading edge that drags the focused screen's sidebar open. |
 | `apps/mobile/src/FloatingHeader.tsx` | The sidebar and chat buttons drawn over a native artifact in place of the native header, in the artifact's tone. |
 | `apps/mobile/src/ArtifactPicker.tsx` | A pin's native artifact picker, for a canvas with several artifacts. |
@@ -114,36 +116,27 @@ Already loaded artifact views stay mounted and attached to preserve local scroll
 
 On hosts advertising `inlineChat`, the Chat button selects the existing Home browser and sends `open-chat`. The browser saves its prior route and displays the shared transcript/composer in place. Native tabs hide during this full-screen editor; Close and Android Back restore the previous tab and Home route through `close-chat`. The most recent chat stays mounted when hidden, so its draft, scroll and conversation socket survive reopening. Opening another chat replaces that retained editor, and account/organization changes destroy the scoped browser tree. Hidden chat uses the shared visibility context so it does not acknowledge unseen messages. Closing Chat sends no refresh fan-out; publication pushes keep artifacts current. Older hosts keep the native sheet fallback. This avoids reparenting WKWebView between native screens or retaining popped native-stack routes, neither of which is a supported reuse mechanism. Native camera, photo-library, and microphone usage descriptions support its attachment and dictation controls; permission prompts occur when used. Creation uses the shared attachment lease and draft mechanisms. Creation first reserves the Canvas through `POST /canvases`, then sends its opening message and attachments through the existing HTTP conversation admission route. A create attempt retains its message receipt key, operation ID, and Canvas ID while the submitted content is unchanged, so either step can be retried safely. The form stays mounted through navigation while a request is pending; completion refreshes the directory without redirecting someone who already left the form. Edited retries keep the reserved Canvas ID and mint new message/operation receipts. The composer blocks submission while creation is pending and uses the same authorized member roster for mention confirmation and payload resolution.
 
-Navigation uses Callstack's maintained [`react-native-bottom-tabs`](https://oss.callstack.com/react-native-bottom-tabs/docs/guides/usage-with-react-navigation)
-and its React Navigation adapter. A shared native stack owns the header and
-presents diagnostics and the older-host conversation fallback. The documented
-`labeled={false}` and `tabBarIconRenderingMode="original"` options provide
-icon-only tabs with full accessibility names and canvas colors. The Expo config
-plugin owns Android's Material theme. The Android package carries an unchanged backport of merged
-[Callstack PR #623](https://github.com/callstack/react-native-bottom-tabs/pull/623)
-(commit `aa11d707a137ec33200519daa2be4718ac0cf7d1`) because npm 1.5.0 still
-crashes when a tab is inserted before React Native sends its updated items.
-`patches/react-native-bottom-tabs@1.5.0.patch` owns this temporary backport;
-remove it when upgrading to a release containing that commit. No app-specific
-native lifecycle logic or `react-native-screens` patch remains.
-The tab navigator is a screen in the root native
-stack, following React Navigation's documented nesting pattern. The focused
-canvas updates that stack's header; conversation is another root-stack screen.
-There is no stack per canvas: removing a dynamic SwiftUI tab with a nested native
-stack exposed a controller-parent mismatch on iOS 26.5. Keeping the shared stack
-above tabs avoids reparenting native navigation controllers when pins change.
-Home is first. iOS pinned routes use canvas IDs and are scoped by the signed-in
-user and organization. Android keeps four native pin destinations registered and
-uses the supported `tabBarItemHidden` option for empty destinations. A canvas
-keeps its destination while pinned; display order follows server pin order. On
-unpin, its React content unmounts, but the empty native destination remains.
-Removing native destinations exposed a blank selected page even with the
-upstream insertion fix. This stable structure avoids deleting native tab
-containers; it does not keep hidden WebViews or extra workspace sockets alive.
-The assignments reset when account or organization changes. Removing the active
-pin explicitly selects Home, including when an overflow pin immediately replaces
-its Android destination. Unpinning closes that tab, so its unsaved
-in-artifact state is not durable storage.
+Navigation uses Expo Router (`apps/mobile/app/`), following Expo's iPhone Duo
+guide. The root layout is Expo Router's `SplitView` on iPad and iPhone Duo and
+plain routes elsewhere (see below). Inside it a native stack holds the canvas
+tabs, Settings, Diagnostics and the older-host conversation sheet. The tabs are
+Expo Router's `NativeTabs`, react-native-screens' native tab bar. They set no
+`preferredPlacement`: setting one turns on the tab bar's own sidebar, which
+iPad then offers beside the split view's column, while iOS moves the bar into
+iPhone Duo's side rail without it. Native tabs are declared,
+not created per canvas, so Home and four pin slot routes (`pin-1`…`pin-4`) are
+always declared: a pin fills a slot and keeps it while others move, an empty
+slot's tab is hidden, and a slot that empties under the person returns them to
+Home. Tab images are the rasterized canvas glyphs with their accessibility
+names, and labels are hidden. iOS places the bar: at the bottom on iPhone, in the side
+rail on iPhone Duo, and at the top centre of a full-width iPad window (at the
+bottom again in a narrow one). A custom bottom bar on iPad was considered and
+rejected: it would rebuild the native bar's accessibility, pointer and keyboard
+behaviour for a placement iPadOS does not use. Expo Router carries its own React Navigation, so
+the screens import hooks from `expo-router/react-navigation`. The focused
+canvas updates the stack's header; `app/+native-intent.tsx` sends a launch URL
+to Home and ignores later ones, since sign-in and notifications do not route by
+URL. No library is patched.
 
 The previous React Navigation experimental native-tab integration required an
 Android fragment patch and still lost the visible document when the selected
@@ -164,9 +157,11 @@ lets the surrounding KeyboardAvoidingView own keyboard avoidance, preventing a
 second keyboard inset from lifting the composer into the transcript. The same
 WebView behavior applies to the shared conversation view, legacy conversation sheets and hosted artifacts.
 
-The OS places the native tab bar and rail, including Duo’s outer screen, inner orientation changes and either side of Split View. No hinge angle or fixed width threshold chooses native navigation. Native safe-area handling reserves the system rail/bar; content extends behind the transparent header with a measured initial inset that scrolls away. The inset updates when geometry changes without accumulating padding. Header actions are native bar items on iOS, so the system can relocate or overflow them. Android uses its native navigation header with accessible actions. Home has sidebar and create-canvas (+) actions; artifact screens have sidebar/chat actions. Headers have no title or extra Home action. The Muse-inspired sidebar remains shared and custom, including pin/unpin, drag ordering and accessibility move actions. Ordinary swipes scroll; closing the drawer or a changed account, organization or pin list cancels a drag. The drawer slides in over a fading scrim and slides back out; Reduce Motion fades it instead. On iOS, pulling in from the leading edge drags the drawer out under the finger wherever its header button opens it, and taps or scrolls that start at the edge still reach the content. The pan wraps the whole tab shell rather than each screen, because pinned sites draw in the PinStage above every screen. Android leaves that edge to system Back.
+The OS places the native tab bar and rail, including Duo’s outer screen, inner orientation changes and either side of Split View. No hinge angle or fixed width threshold chooses native navigation. Native safe-area handling reserves the system rail and bars: each staged screen sits in a frame inside the safe area (see the canvas stage below), and the inset updates when geometry changes without accumulating padding. Header actions are native bar items on iOS, so the system can relocate or overflow them. Android uses its native navigation header with accessible actions. Home has sidebar and create-canvas (+) actions; artifact screens have sidebar/chat actions. Headers have no title or extra Home action. The Muse-inspired sidebar remains shared and custom, including pin/unpin, drag ordering and accessibility move actions. Ordinary swipes scroll; closing the drawer or a changed account, organization or pin list cancels a drag. The drawer slides in over a fading scrim and slides back out; Reduce Motion fades it instead. The drawer is a Modal over the window, so it reads the window's insets from a provider of its own rather than the opening screen's, which on a pinned tab include the tab bar. Where the header runs across the top, the drawer's heading takes the header's row, so Rally and its close button sit where the header's buttons were. Docked, the split column's own navigation bar clears the heading; `Split.Column` has no header settings yet, so that bar stays empty, and Rally belongs in it as its title once it does. The footer sits on the bottom safe-area line, as an iOS toolbar does. On iOS, pulling in from the leading edge drags the drawer out under the finger wherever its header button opens it, and taps or scrolls that start at the edge still reach the content. The pan wraps the whole tab shell rather than each screen, because pinned sites draw in the PinStage above every screen. Android leaves that edge to system Back.
 
-Android native tab images use cached PNG file URLs because its native image loader does not render PNG data URIs. Native tab images use the same Lucide catalog and Electron bare-mark colors (themed ink for pastel colors, the hue itself for legacy colors), rasterized from SVG for platform tab items with original-color rendering. On iOS the tab image is rasterized at 27pt (22pt glyph), the size react-native-bottom-tabs redraws tab images to, and its source carries the screen `scale`, so neither the image loader nor the tab bar resamples it. Tab glyphs are bare, matching Home; canvas tint tiles remain in the sidebar. Selection uses the platform indicator, and the browser preview follows the same bare-icon treatment. The SVG wrapper positions each complete glyph; Lucide receives `size` rather than `x`/`y` or explicit dimensions, which it would also forward to its child shapes and distort their geometry. Missing icons use PanelsTopLeft. The native theme reads Electron’s base and appearance tokens. iOS supplies Liquid Glass and its accessibility fallbacks; Android supplies native tab behavior and system Back. Predictive Back is disabled through Expo's
+On iPad and iPhone Duo the app sits in the content column of Expo Router's `SplitView`, a native `UISplitViewController`, and the sidebar in its primary column (`app/_layout.tsx`, `SidebarDock.tsx`). `split-device.ts` decides from `Platform.isPad` and whether `expo-hinge` reports a hinge. On the Duo the split view runs only while open: closed, the outer display is compact and the split view would collapse to a stack with a system back button, so Rally renders plain routes as on an iPhone, with its own sidebar behind the sidebar button, matching Muse's closed layout. Folding or unfolding the Duo therefore remounts the routes below the root once. Home's page and the hosted pins live in the canvas stage above them and do not reload; a pin the browser renders does. The session, sign-in and directory included, stays. Other iPhones are always compact, where the split view would only collapse and stack its own navigation bar, which cannot be customised yet, above Rally's header; they keep the tab bar, header and drawer. On a split device UIKit decides when the sidebar fits: a regular-width window (Duo open, iPad) shows both columns, and in book posture the split settles them either side of the fold. A compact iPad window (Split View, Slide Over) collapses to the content, where the system back button and edge swipe reach the sidebar, so Rally shows no sidebar button, drawer or edge pull of its own. Docked, the header's sidebar button hides and shows the column. The column wears the system sidebar material. A destination chosen in the docked sidebar while Settings or Diagnostics is open leaves those screens, so the destination shows rather than changing behind them. In a collapsed split it also brings the content column to the front (`Split.Host`'s `show('secondary')`), since the column is then in front of the content. Staged views stay drawn under the conversation form sheet, which UIKit presents above the whole window, and hide under a pushed screen, which they would otherwise cover. The tab bar shows pin slots in the pin list's order (`pinSlotOrder`), though each slot keeps its canvas. The split applies no side insets (`horizontalSafeAreaInsets="never"`): the screens and sidebar inset themselves, and both doubled the gap beside the Duo's rail. Where the system moves bars to the side (any Duo pose), an artifact keeps the native header instead of the floating one, so iOS places its sidebar and conversation buttons, and the tab bar, in the side rail, and nothing floats over the artifact. The status bar there, and on iPad, keeps the app's style, since it sits over a native bar, not the artifact. The focused canvas screen hands the column its snapshot and commands (`useDockedSidebarContent`), through a context of its own so a registration re-renders only the column; the last focused screen keeps it through Settings. `SplitView` is alpha in SDK 58. Android keeps the drawer.
+
+Android native tab images use cached PNG file URLs because its native image loader does not render PNG data URIs. Native tab images use the same Lucide catalog and Electron bare-mark colors (themed ink for pastel colors, the hue itself for legacy colors), rasterized from SVG for platform tab items with original-color rendering. On iOS the tab image is rasterized at 27pt (22pt glyph), the size iOS draws tab images at, and its source carries the screen `scale`, so neither the image loader nor the tab bar resamples it. Tab glyphs are bare, matching Home; canvas tint tiles remain in the sidebar. Selection uses the platform indicator, and the browser preview follows the same bare-icon treatment. The SVG wrapper positions each complete glyph; Lucide receives `size` rather than `x`/`y` or explicit dimensions, which it would also forward to its child shapes and distort their geometry. Missing icons use PanelsTopLeft. The native theme reads Electron’s base and appearance tokens. iOS supplies Liquid Glass and its accessibility fallbacks; Android supplies native tab behavior and system Back. Predictive Back is disabled through Expo's
 `android.predictiveBackGestureEnabled` setting, following [React Navigation's
 Android setup](https://reactnavigation.org/docs/getting-started/#opting-out-of-predictive-back-on-android).
 Enabling it on the tested Android emulator bypassed navigation and exited the
@@ -319,10 +314,7 @@ privacy questionnaires separately; metadata lint cannot validate those answers.
 The GitHub `mobile-production` environment needs an `EXPO_TOKEN` secret. Set
 `EXPO_PUBLIC_RALLY_APP_URL=https://app.rallywith.ai` in the EAS production
 **environment**, so fingerprint, build and update jobs resolve the same config.
-The pnpm package extension supplies `@expo/config-plugins` to
-`react-native-bottom-tabs@1.5.0`: its published Expo plugin imports the package
-without declaring it, which otherwise fails under EAS's direct config loading.
-Remove this extension when upstream declares the dependency.
+
 
 Deploy compatible API/browser changes before distributing a dependent native
 build. The optional push commands remain compatible with older shells, but an
@@ -349,11 +341,13 @@ no offline canvas content, queued editing system, or background content polling.
 
 Home's dashboard is native (`Dashboard.tsx`). Its cards wear each Canvas's appearance as the browser host's do through `canvasMark`: the chosen glyph (else the unchosen one) in the pastel ink on the pastel tint, and the lead card's 145-degree gradient toward 20% of the hue, mixed in Oklab by `color-mix.ts` to match the stylesheet's `color-mix`. It draws from the live directory, or from the saved copy until Home's page answers, so launch shows the canvases on the first frame. Home's page stays mounted behind it for the socket, inline chat, creation and the canvases it opens. A tap on a pinned canvas switches tabs; any other tap, and Create, is sent to the page (held until the page is ready) and shows a spinner until the page reports that view. The saved copy is for display and for the tab bar: notification and crash-report registration wait for the live directory. The pins' descriptors and canonical URLs are saved too (`saved-pins.ts`, never a one-time open URL), so the tab bar and each hosted pin open at launch on the artifact's cookie without Home. A pin that needs fresh access asks the browser API directly (`artifact-access.ts`), and asks Home only if that fails.
 
-Hosted tab-bar pins load from launch in `PinStage` (`App.tsx`), one frame after the first draw. iOS creates a WKWebView only once its view is in a window, and a native tab's content is not until that tab is first shown, so the artifact views live in a layer beside the tab navigator, not inside the tabs. Each pinned tab screen is an empty frame that reports its window rectangle and whether it is in front; the pin in front is placed over that frame, so the header, tab bar and sidebar stay outside it, and the others stay attached at zero opacity with touches and accessibility off. Artifact code of those four pins therefore runs while hidden, by the founder's decision; other canvases still load only when opened. A tap on a pin already drawn is recorded as one frame in `pin_tap_to_artifact`.
+Home's screen and the hosted tab-bar pins live in `CanvasStage` (`App.tsx`), a layer in the app shell above every route. `NativeTabs` remounts every tab when the set of visible tabs changes, which pinning or unpinning does, and folding a Duo swaps the root layout; a screen inside a tab would reload its page on either. In the stage they stay mounted for the app's life. Each tab route (`HomeRoute`, `PinnedCanvasRoute`) is an empty frame that reports its window rectangle and whether it is in front, and lends the staged screen its navigation; the stage draws the screen over the frame. Frames sit inside the safe area, so a staged screen never covers the native header, tab bar, rail or sidebar column. A frame carries its own identity token, because a remounted route can be handed the same navigation object, and the stage's actions keep one identity so a frame's effects do not rerun (and blur Home) when the header hides. Home's frame clears the header except under the floating header, where it runs under the status bar as a pinned site's does. A frame whose bottom edge sits on the window's bottom safe-area line has only the home indicator below it (iPad, whose tab bar is at the top), so its staged artifact runs to the window's edge and the injected script pads the page's `body` by the inset and sets `--rally-overlay-bottom` (`stageBottomReach` in `layout.ts`). Painting the gap in the page's reported colour was rejected: that colour is sampled under the status bar, once, and a header band would paint the wrong one. A bottom tab bar or the keyboard lifts the frame off that line, so the rule follows measured geometry, not the device. A page that scrolls inside its own full-height wrapper rather than the document does not get the padding, as with the top inset.
+
+Hosted tab-bar pins load from launch in `PinStage`, part of the canvas stage, one frame after the first draw. iOS creates a WKWebView only once its view is in a window, and a native tab's content is not until that tab is first shown, so the artifact views live in a layer beside the tab navigator, not inside the tabs. Each pinned tab screen is an empty frame that reports its window rectangle and whether it is in front; the pin in front is placed over that frame, so the header, tab bar and sidebar stay outside it, and the others stay attached at zero opacity with touches and accessibility off. Artifact code of those four pins therefore runs while hidden, by the founder's decision; other canvases still load only when opened. A tap on a pin already drawn is recorded as one frame in `pin_tap_to_artifact`.
 
 A pin with several artifacts is native too when one of them is a site: Home prepares its first site, the one the browser host opens, and lists every artifact. The pin shows a native picker under the header (`ArtifactPicker.tsx`); choosing another site opens it on its own access, and choosing a plain file, which needs the browser inspector, hands that tab to the browser renderer at the file. Home sends the list only to a shell that declares the `artifact-picker` capability in `window.__RALLY_MOBILE_CAPABILITIES__`, because an older shell would show the site alone and lose the files; such a shell keeps the browser renderer for these canvases. A canvas with no site still uses the browser renderer.
 
-A screen with a native artifact in front (a pinned site, or a site Home opened) hides the native header and shows the same buttons floating over the artifact (`FloatingHeader.tsx`), at the header's last height so the inset does not move. iOS 26 fades content under a native navigation bar in the app's own appearance, a white band over a dark site; the navigation library's `scrollEdgeEffects` reaches only the first scroll view in its first descendant chain and its `ScrollViewMarker` cannot see inside a WebView, so removing the bar is the one fix that ships over the air. The presentation script also reports the page's background colour (`artifact-presentation.ts`): the first opaque background under the status bar, from the element at the top centre up to `html`, converted to sRGB; while that artifact is in front, the status bar text and the floating buttons take whichever of light or dark reads over it. The dashboard, chat and pages the browser renders keep the native header.
+Where an artifact's buttons go depends on where the native header sits (`useArtifactHeader`): beside it in iPhone Duo's rail, across the top with the tab bar on iPad, and over it on other iPhones. Because staged artifacts draw above the routes, iPad keeps its native header: hiding it would let the artifact cover the top tab bar, and the frame below header and tab bar already keeps the site out from under the bar's fade. On other iPhones a screen with a native artifact in front (a pinned site, or a site Home opened) hides the native header and shows the same buttons floating over the artifact (`FloatingHeader.tsx`), at the header's last height so the inset does not move. iOS 26 fades content under a native navigation bar in the app's own appearance, a white band over a dark site; the navigation library's `scrollEdgeEffects` reaches only the first scroll view in its first descendant chain and its `ScrollViewMarker` cannot see inside a WebView, so removing the bar is the one fix that ships over the air. The presentation script also reports the page's background colour (`artifact-presentation.ts`): the first opaque background under the status bar, from the element at the top centre up to `html`, converted to sRGB; while that artifact is in front, the status bar text and the floating buttons take whichever of light or dark reads over it. The dashboard, chat and pages the browser renders keep the native header.
 
 Opening a canvas from the dashboard is canonical-first. The shell remembers, per account, the site each canvas last presented and its canonical URL (`remembered-sites.ts`). A tap on a remembered canvas shows that site at once on its cookie while Home navigates behind it; Home's own view takes over when it reports one. Home's fresh access for the same site does not reload a view already on its cookie, unless it brings a newer version or answers a renewal the view asked for (`canonical-first.ts`). An expired cookie takes the existing renewal path. Nothing is started on touch-down: that would run a canvas's artifact before a tap was certain, and only the four tab-bar pins may run hidden.
 
@@ -658,6 +652,52 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-01 — Expo Router, with the split view on iPad and iPhone Duo
+
+**What changed:** Navigation moved to Expo Router. iPad and iPhone Duo host
+the app in Expo Router's `SplitView` with the sidebar as its primary column;
+other iPhones keep the tab bar and drawer. `NativeTabs` replaces
+react-native-bottom-tabs, with Home and four declared pin slots. On the Duo,
+an artifact's sidebar and chat buttons and the tab bar sit in the side rail.
+Home's screen moved out of its tab into a canvas stage in the app shell, beside
+the hosted pins, so pin changes and folds no longer reload it.
+
+**Why:** The request was for the app to use iPhone Duo and iPad the way iOS
+apps with a sidebar do, with iOS's own pieces and no library patches. Expo's
+iPhone Duo guide builds on Expo Router's `Stack`, `NativeTabs` and `SplitView`.
+The split view brings regular-width detection, the sidebar material, show and
+hide animation and fold-aware columns; react-native-bottom-tabs laid tab
+content beside the Duo's rail and above the home indicator over a white
+container no Rally view could paint.
+
+**Considered and rejected:** A docked column drawn in React Native, then
+react-native-screens' `Split` with a patch hiding its column bars: both
+rebuilt or patched what the platform provides. `SplitView` on every iPhone:
+alpha, its bar cannot be customised, and on a compact iPhone it stacks its own
+bar above Rally's header. `NativeTabs` as the sidebar (`preferredPlacement
+"sidebar"`): the system sidebar holds only tabs, not the canvas list, pin
+editing or account row. Reading the hinge for a 50/50 split: the split view
+settles its columns around the fold itself.
+
+**Consequences:** `SplitView` is alpha in SDK 58 and may break on upgrade. The
+choice of split view is by device class at launch, and by hinge state on the
+Duo, so a change near
+navigation needs checking on an iPhone and on iPad or Duo. Pins are slot
+routes, so `VISIBLE_PIN_COUNT` and `PIN_ROUTES` must match. Screens import
+navigation from `expo-router/react-navigation`; a direct
+`@react-navigation/native` import finds no navigator. A screen that draws a
+sidebar must register through `useDockedSidebarContent`.
+Expo Router's `NativeTabs` remounts every tab when the set of visible tabs
+changes, which pinning or unpinning does, and a Duo fold swaps the root
+layout. Home's page reloaded on both (about 30 seconds, with the tab flashing),
+so Home moved into the canvas stage above the routes beside the hosted pins,
+and its tab became a frame. Anything that must survive a pin change or a fold
+belongs in the stage, not in a tab; a pin the browser renders still lives in
+its tab and reloads. Staged views draw above native chrome, so every frame
+must stay inside the safe area, and the native header stays on iPad, where it
+shares the top with the tab bar. Home on iPhone and iPad no longer scrolls
+under the header and tab bar, the cost of keeping it out of the tabs.
 
 ### 2026-11-25 — The sidebar offers Gmail, then Drive
 

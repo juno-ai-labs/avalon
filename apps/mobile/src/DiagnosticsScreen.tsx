@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-screens/experimental';
 import * as Network from 'expo-network';
 import * as BackgroundTask from 'expo-background-task';
 import { useRuntimeStatus, diagnosticSummary, shareDiagnostics } from './diagnostics';
@@ -16,7 +17,8 @@ export function DiagnosticsScreen() {
     const value = status.timings?.[metric];
     return value ? `${value.ms} ms` : '—';
   };
-  return <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: colors.background }} contentContainerStyle={styles.content}>
+  // The content, not the scroll view, takes the side insets, as in Settings.
+  return <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: colors.background }}><SafeAreaView edges={{ left: true, right: true }}><View style={styles.content}>
     <SettingsGroup title="Status">
       <SettingsRow label="Connection" value={network.isConnected === false ? 'Offline' : network.isConnected ? String(network.type).toLowerCase() : 'Checking…'} />
       <SettingsRow label="Background refresh" value={background ?? 'Check'} onPress={() => {
@@ -37,7 +39,7 @@ export function DiagnosticsScreen() {
     <SettingsGroup title="Details">
       <View style={styles.summary}><Text selectable style={[styles.code, { color: colors.muted }]}>{diagnosticSummary()}</Text></View>
     </SettingsGroup>
-  </ScrollView>;
+  </View></SafeAreaView></ScrollView>;
 }
 
 const styles = StyleSheet.create({
