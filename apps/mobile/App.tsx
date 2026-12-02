@@ -414,7 +414,8 @@ function CanvasStage({ children }: { children: ReactNode }) {
           <PinStage canvases={prepared.canvases} frames={stageFrames} front={frontPin} handedOff={browserPins} origin={origin} />
           {floating && floatingFrame && !chatReturn && <View pointerEvents="box-none"
             style={{ position: 'absolute', left: floatingFrame.x - origin.x, top: floatingFrame.y - origin.y, width: floatingFrame.width, height: floatingFrame.height }}>
-            <SafeAreaProvider><FloatingHeader actions={floating.actions} tone={artifactTone} /></SafeAreaProvider>
+            {/* The provider fills the frame: it must pass touches through to the artifact. */}
+            <SafeAreaProvider style={styles.passThrough}><FloatingHeader actions={floating.actions} tone={artifactTone} /></SafeAreaProvider>
           </View>}
         </View>
       </EdgePull>
@@ -1118,4 +1119,4 @@ function Loading({ failed, retry }: { failed: boolean; retry: () => void }) {
     {failed ? <><Text style={{ color: colors.text }}>Rally couldn’t load. Check your connection.</Text><Pressable accessibilityRole="button" onPress={retry} style={{ padding: 20 }}><Text style={{ color: colors.text }}>Try again</Text></Pressable><Pressable accessibilityRole="button" onPress={() => { void shareDiagnostics().catch(() => undefined); }} style={{ padding: 16 }}><Text style={{ color: colors.text }}>Share diagnostics</Text></Pressable></> : <ActivityIndicator accessibilityLabel="Opening Rally" color={colors.accent} />}
   </View>;
 }
-const styles = StyleSheet.create({ fill: { flex: 1 }, loading: { alignItems: 'center', justifyContent: 'center', padding: 24 } });
+const styles = StyleSheet.create({ fill: { flex: 1 }, passThrough: { pointerEvents: 'box-none' }, loading: { alignItems: 'center', justifyContent: 'center', padding: 24 } });
