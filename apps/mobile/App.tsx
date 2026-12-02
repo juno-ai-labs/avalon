@@ -357,24 +357,26 @@ function CanvasStage({ children }: { children: ReactNode }) {
     show: (owner: string, target: EdgePullTarget) => setEdge({ owner, target }),
     hide: (owner: string) => setEdge((current) => current?.owner === owner ? null : current),
   }), [pullX]);
-  const stage = useMemo(() => ({
-    browserPins,
+  // Actions stay stable, so staged routes' effects rerun only on their own changes.
+  const stageActions = useMemo(() => ({
     browser: (canvasId: string, resourceId: string) => setBrowserPins((pins) => ({ ...pins, [canvasId]: resourceId })),
     frame: (canvasId: string, frame: StageFrame) => setStageFrames((frames) => {
       const known = frames[canvasId];
       return known && known.x === frame.x && known.y === frame.y && known.width === frame.width && known.height === frame.height ? frames : { ...frames, [canvasId]: frame };
     }),
     front: (canvasId: string, focused: boolean) => setFrontPin((front) => focused ? canvasId : front === canvasId ? null : front),
-  }), [browserPins]);
+  }), []);
+  const stage = useMemo(() => ({ ...stageActions, browserPins }), [stageActions, browserPins]);
   const [home, setHome] = useState<HomeRegistration | null>(null);
   const [homeHeaderHidden, setHomeHeaderHidden] = useState(false);
-  const homeStage = useMemo(() => ({
+  // Stable, so the route's effects do not rerun (and blur Home) when the header hides.
+  const homeActions = useMemo(() => ({
     register: (registration: HomeRegistration) => setHome((current) => current && current.frame === registration.frame && current.navigation === registration.navigation && current.focused === registration.focused && current.route === registration.route ? current : registration),
     // A route that unmounts (a remount, a fold) leaves Home mounted behind it, unfocused.
     blur: (frame: object) => setHome((current) => current && current.frame === frame && current.focused ? { ...current, focused: false } : current),
-    headerHidden: homeHeaderHidden,
     setHeaderHidden: setHomeHeaderHidden,
-  }), [homeHeaderHidden]);
+  }), []);
+  const homeStage = useMemo(() => ({ ...homeActions, headerHidden: homeHeaderHidden }), [homeActions, homeHeaderHidden]);
   // Staged views are placed in window coordinates, less this layer's own origin.
   const layer = useRef<ComponentRef<typeof View>>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
@@ -449,7 +451,7 @@ export function HomeRoute() {
   const frame = useRef<ComponentRef<typeof View>>(null);
   const measure = useCallback(() => frame.current?.measureInWindow((x, y, width, height) => {
     if (width > 0 && height > 0) stage.frame('Home', { x, y, width, height });
-  }), [stage]);
+  }), [stage.frame]);
   // A header across the top (not iPhone Duo's side rail) is cleared, unless it
   // gives way to the floating one over an artifact.
   const verticalBarEdge = useVerticalBarEdgeIOS();
@@ -521,7 +523,7 @@ function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas;
   const choose = useCallback((artifact: PreparedArtifact) => {
     if (artifact.kind === 'site') setSelected(artifact.resourceId === canvas.resourceId ? null : artifact.resourceId);
     else stage.browser(canvas.canvasId, artifact.resourceId);
-  }, [canvas.canvasId, canvas.resourceId, stage]);
+  }, [canvas.canvasId, canvas.resourceId, stage.browser]);
   const { access, failed, attempt, retry } = usePreparedSiteAccess(shown, prepared.sessions, prepared.open, ARTIFACT_DOMAIN);
   // A tap on a pin already drawn costs one frame; one still loading is timed
   // from the tap to its first presentation.
@@ -987,9 +989,9 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
   const frame = useRef<ComponentRef<typeof View>>(null);
   const measure = useCallback(() => frame.current?.measureInWindow((x, y, width, height) => {
     if (width > 0 && height > 0) stage.frame(canvas.canvasId, { x, y, width, height });
-  }), [stage, canvas.canvasId]);
-  useEffect(() => { stage.front(canvas.canvasId, focused); if (focused) measure(); }, [stage, canvas.canvasId, focused, measure]);
-  useEffect(() => () => stage.front(canvas.canvasId, false), [stage, canvas.canvasId]);
+  }), [stage.frame, canvas.canvasId]);
+  useEffect(() => { stage.front(canvas.canvasId, focused); if (focused) measure(); }, [stage.front, canvas.canvasId, focused, measure]);
+  useEffect(() => () => stage.front(canvas.canvasId, false), [stage.front, canvas.canvasId]);
   const send = useCallback((command: MobileCommand) => {
     if (command.type === 'open') {
       if (directory?.pins.slice(0, VISIBLE_PIN_COUNT).includes(command.id)) {
