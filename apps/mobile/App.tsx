@@ -345,9 +345,9 @@ export function CanvasTabs() {
     {Object.values(prepared.canvases).map((canvas) => <PrepareArtifactSession key={`${scope}:${canvas.canvasId}:${canvas.resourceId}`} canvas={canvas} scope={scope} />)}
     {tabs.map((id) => <TabIconAsset key={id} id={id} canvas={directory?.canvases.find((canvas) => canvas.id === id)} save={saveImage} />)}
     <CanvasRoutesContext value={routeCanvases}><NativeTabs hidden={!directory || Boolean(chatReturn)}
-      // The tabs stay a tab bar, which iOS moves into iPhone Duo's side rail;
-      // the split view's own sidebar column is the app's sidebar.
-      preferredPlacement="tabBar"
+      // No preferredPlacement: setting it turns on the tab bar's own sidebar,
+      // which iPad offers beside the split view's sidebar column. iOS still
+      // moves the tab bar into iPhone Duo's side rail.
       indicatorColor={colors.selected}
       backgroundColor={Platform.OS === 'android' ? colors.surface : undefined}
       screenListeners={({ route }) => ({ tabPress: () => { if (route.name === HOME_ROUTE) controls.current.get('Home')?.send({ type: 'home' }); } })}>
