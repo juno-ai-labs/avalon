@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ExternalPeopleSchema } from "./external-people";
+import { ExternalPeopleSchema, externalPersonEmail } from "./external-people";
 
 const person = (index: number) => ({ provider: "google", providerTenantId: "account", providerUserId: null,
   handle: null, email: `guest${index}@example.com`, displayName: null, role: "recipient", sourceText: "mail header" });
@@ -31,5 +31,12 @@ describe("external people", () => {
     expect(parsed.map((row) => [row.role, row.providerTenantId])).toEqual([
       ["recipient", "account"], ["sender", "account"], ["recipient", "other-account"],
     ]);
+  });
+
+  it("keeps an email the schema accepts and nulls one it rejects", () => {
+    expect(externalPersonEmail("guest@example.com")).toBe("guest@example.com");
+    expect(externalPersonEmail("room..one@example.com")).toBeNull();
+    expect(externalPersonEmail(`${"a".repeat(250)}@example.com`)).toBeNull();
+    expect(externalPersonEmail(null)).toBeNull();
   });
 });

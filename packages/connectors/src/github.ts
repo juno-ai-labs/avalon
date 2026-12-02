@@ -1,5 +1,5 @@
 import { RegionSchema } from "@rally/contracts/regions";
-import { deduplicateExternalPeople, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
+import { deduplicateExternalPeople, externalPersonEmail, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
 import { z } from "zod";
 import { deferredZodSchema, memoizedValue } from "@rally/contracts/deferred-zod-schema";
 import {
@@ -2954,7 +2954,7 @@ function githubWebhookPeople(
       if (accountType && accountType !== "User") continue;
       const providerUserId = stringValue(value, "id") ?? numberValue(value, "id")?.toString() ?? null;
       const handle = stringValue(value, "login") ?? null;
-      const email = stringValue(value, "email") ?? null;
+      const email = externalPersonEmail(stringValue(value, "email"));
       const displayName = stringValue(value, "name") ?? null;
       if (!providerUserId && !handle && !email && !displayName) continue;
       people.push({

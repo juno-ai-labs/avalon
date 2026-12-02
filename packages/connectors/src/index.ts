@@ -13,6 +13,7 @@ import { ConnectorTextCursorSchema, readConnectorTextPage } from "./text-pages";
 import {
   ConnectorManifestSchema,
   deduplicateExternalPeople,
+  externalPersonEmail,
   IdSchema,
   type ConnectorActivityFilterField,
   type ConnectorManifest,
@@ -4181,8 +4182,8 @@ function googleMailboxPeople(
   if (!header) return [];
   const seen = new Set<string>();
   return [...header.matchAll(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/giu)].flatMap((match) => {
-    const email = match[0]!.toLowerCase();
-    if (seen.has(email)) return [];
+    const email = externalPersonEmail(match[0]!.toLowerCase());
+    if (!email || seen.has(email)) return [];
     seen.add(email);
     return [{
       provider: "google",
@@ -4204,7 +4205,7 @@ function googleStructuredPeople(
   const people: NonNullable<NormalizedActivity["externalPeople"]> = [];
   for (const { person, role } of candidates) {
     const providerUserId = readString(person, "id");
-    const email = readString(person, "emailAddress") ?? readString(person, "email");
+    const email = externalPersonEmail(readString(person, "emailAddress") ?? readString(person, "email"));
     const displayName = readString(person, "displayName");
     if (!providerUserId && !email && !displayName) continue;
     people.push({

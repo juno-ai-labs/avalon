@@ -1,7 +1,7 @@
 import { RegionSchema } from "@rally/contracts/regions";
 import { linearPage } from "./tool-pagination";
 import type { Region } from "@rally/contracts/regions";
-import { deduplicateExternalPeople, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
+import { deduplicateExternalPeople, externalPersonEmail, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
 import { z } from "zod";
 import {
   base64,
@@ -1207,7 +1207,7 @@ function linearWebhookPeople(
       if (candidate.role === "actor" && !externalType && !stringValue(value, "email")) continue;
       const providerUserId = stringValue(value, "id") ?? null;
       const handle = stringValue(value, "username") ?? null;
-      const email = stringValue(value, "email") ?? null;
+      const email = externalPersonEmail(stringValue(value, "email"));
       const displayName = stringValue(value, "displayName") ?? stringValue(value, "name") ?? null;
       if (!providerUserId && !handle && !email && !displayName) continue;
       people.push({

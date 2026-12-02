@@ -154,7 +154,7 @@ Apollo.io uses the personal-only [hosted-MCP connector](hosted-mcp-connectors.md
 
 | Path | Responsibility |
 | --- | --- |
-| `packages/contracts/src/external-people.ts` | Shared deduplication and the 10,000-person activity limit. |
+| `packages/contracts/src/external-people.ts` | Shared deduplication, the 10,000-person activity limit, and `externalPersonEmail`, which every adapter passes a provider's email through. |
 | `apps/api/src/durable-objects/connector-event-people.ts` | Ordered event-owned person rows, legacy readback, and schema-only v122. |
 | `apps/api/src/services/connector-queue-payload.ts` | Canonical-event references for oversized connector delivery context. |
 | `apps/api/src/durable-objects/workspace-event-resources.ts` | Exact workspace/connection/provider identity resolution for incoming event relationships. |
@@ -1561,6 +1561,13 @@ now guards it.
 
 ## Failure modes and limits
 
+- **A provider email the contract rejects is dropped, not the page.** Every
+  adapter builds a person's `email` through `externalPersonEmail`, which returns
+  null for an address `ExternalPersonSchema` would reject. A structured person
+  (Calendar, Drive, Linear, GitHub) is kept by its id or name and its raw
+  record stays in `sourceText`; a Gmail header address with nothing else to
+  identify it is dropped. One rejected address otherwise fails the whole
+  activity page, and a poll repeats that page every run without advancing.
 - **An item longer than its columns allow fails the event's write.**
   `workspace_connector_events.item_type` is bounded to 1–200 characters and
   `item_id` to 1–2,000 by their CHECKs, and the two are set together or not at
@@ -1794,6 +1801,23 @@ surface that tells somebody about connector activity reads
 [Declaring what a digest may read](#declaring-what-a-digest-may-read).
 
 ## Changelog
+
+### 2026-12-02 — A provider email Rally cannot parse no longer stalls a poll
+
+**What changed:** Google, Linear and GitHub adapters pass each person's email
+through `externalPersonEmail` from `@rally/contracts`, which returns null for an
+address `ExternalPersonSchema` rejects, instead of passing the provider's value
+through.
+
+**Why:** Production logs showed one Google connection's poll failing every five
+minutes with `connector_poll_failed:externalPeople.1.email:invalid_format`: a
+Calendar or Drive person carried an email Zod's validator rejects, the
+`NormalizedActivity` parse failed the whole page, and the next run retried the
+same page, so the connection ingested nothing. Validating at the producer keeps
+the schema strict for every reader while making one odd address cost only that
+address. The rejected alternative was `.catch(null)` on the schema field, which
+would hide the same bug from any future producer's tests. A future adapter that
+emits `externalPeople` must route its email through the same function.
 
 ### 2026-11-29 — A Google rate limit tells the run to slow down
 
