@@ -29,7 +29,7 @@ export function statusBarStyleFor(color: string): 'light' | 'dark' {
 }
 
 /** Document readiness does not wait for images or other non-blocking subresources. */
-export function artifactPresentationScript(top: number): string {
+export function artifactPresentationScript(top: number, bottom = 0): string {
   return `(() => {
     if (location.pathname.startsWith('/__rally/')) return;
     // Modern colour spaces (oklch, display-p3) come back as written; drawing one
@@ -45,7 +45,7 @@ export function artifactPresentationScript(top: number): string {
     };
     const present = () => {
       if (!document.body) return;
-      ${artifactInsetScript(top)}
+      ${artifactInsetScript(top, bottom)}
       requestAnimationFrame(() => requestAnimationFrame(() => {
         window.ReactNativeWebView?.postMessage(${JSON.stringify(ARTIFACT_READY)});
         // The colour the page paints under the status bar, so the shell can pick

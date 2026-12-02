@@ -36,6 +36,7 @@ import { SafeAreaView } from 'react-native-screens/experimental';
 import { Menu, MessageCircle, Plus, X } from 'lucide-react-native';
 import { StatusBar, useVerticalBarEdgeIOS } from 'expo-status-bar';
 import { IPAD } from './src/split-device';
+import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
@@ -124,6 +125,15 @@ const HomeStageContext = createContext<{
   setHeaderHidden: (hidden: boolean) => void;
 }>({ register: () => undefined, blur: () => undefined, headerHidden: false, setHeaderHidden: () => undefined });
 type StageFrame = { x: number; y: number; width: number; height: number };
+/** Where a staged view goes, in the stage layer's coordinates, and how far it
+ * reaches past its frame's bottom (`stageBottomReach`), which its page pads. */
+function useStagePlacement(frame: StageFrame, origin: { x: number; y: number }) {
+  const { height: windowHeight } = useWindowDimensions();
+  // The app's root provider: the window's own insets, not a screen's.
+  const insets = useSafeAreaInsets();
+  const reach = stageBottomReach(frame, windowHeight, insets.bottom);
+  return { reach, style: { position: 'absolute' as const, left: frame.x - origin.x, top: frame.y - origin.y, width: frame.width, height: frame.height + reach } };
+}
 /** A screen with a native artifact in front hides the native header and shows these instead. */
 const FloatingHeaderContext = createContext<{ show: (owner: string, actions: FloatingHeaderActions) => void; hide: (owner: string) => void }>({ show: () => undefined, hide: () => undefined });
 /** The focused screen's sidebar for the iOS edge pull; `x` is the finger's offset its drawer follows. */
@@ -480,14 +490,14 @@ function HomeStage({ registration, frame, origin, headerHidden }: { registration
   const { width, height } = useWindowDimensions();
   const known = useKnownHeaderHeight();
   const { setHeaderHidden } = useContext(HomeStageContext);
-  const place = frame ?? { x: 0, y: 0, width, height };
+  const placement = useStagePlacement(frame ?? { x: 0, y: 0, width, height }, origin);
   const visible = registration.focused && frame !== undefined;
   return <View collapsable={false} pointerEvents={visible ? 'auto' : 'none'}
     accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
-    style={{ position: 'absolute', left: place.x - origin.x, top: place.y - origin.y, width: place.width, height: place.height, opacity: visible ? 1 : 0 }}>
+    style={[placement.style, { opacity: visible ? 1 : 0 }]}>
     <CanvasScreenBody navigation={registration.navigation} route={registration.route} focused={registration.focused} canvasId="Home"
       // Below the header the frame already clears it; under the floating header it does not.
-      headerHeight={headerHidden ? known : 0} onHeaderHidden={setHeaderHidden} />
+      headerHeight={headerHidden ? known : 0} bottomReach={placement.reach} onHeaderHidden={setHeaderHidden} />
   </View>;
 }
 
@@ -520,6 +530,7 @@ function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas;
   const knownHeight = useKnownHeaderHeight();
   // A frame below a native header across the top (iPad) already clears it.
   const headerHeight = useArtifactHeader() === 'top' ? 0 : knownHeight;
+  const placement = useStagePlacement(frame, origin);
   const [pageBackground, setPageBackground] = useState<string | null>(null);
   const owner = `pin:${canvas.canvasId}`;
   useEffect(() => {
@@ -559,9 +570,9 @@ function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas;
   }, []);
   return <View collapsable={false} pointerEvents={visible ? 'auto' : 'none'}
     accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
-    style={{ position: 'absolute', left: frame.x - origin.x, top: frame.y - origin.y, width: frame.width, height: frame.height, opacity: visible ? 1 : 0, backgroundColor: colors.background }}>
+    style={[placement.style, { opacity: visible ? 1 : 0, backgroundColor: colors.background }]}>
     <View style={[StyleSheet.absoluteFill, picker && { top: headerHeight + ARTIFACT_PICKER_HEIGHT }]}>
-      {access && <ArtifactView appUrl={APP_URL} key={`${access.resourceId}:${access.version}:${attempt}`} access={access} background={colors.background} topInset={picker ? 0 : headerHeight + 12} focused={visible} onRetry={retry} onPresented={onPresented} onBackground={setPageBackground} />}
+      {access && <ArtifactView appUrl={APP_URL} key={`${access.resourceId}:${access.version}:${attempt}`} access={access} background={colors.background} topInset={picker ? 0 : headerHeight + 12} bottomInset={placement.reach} focused={visible} onRetry={retry} onPresented={onPresented} onBackground={setPageBackground} />}
       {(!access || failed) && visible && <Loading failed={failed} retry={retry} />}
     </View>
     {picker && <ArtifactPicker artifacts={canvas.artifacts!} selected={shown.resourceId} onSelect={choose} top={headerHeight} />}
@@ -647,7 +658,11 @@ export function CanvasScreen(props: TabScreenProps & { canvasId?: string; artifa
 /** A canvas's browser page and the native views over it. Its route supplies
  * navigation, focus and the header height it lays out under: Home's comes from
  * Home's frame (`HomeStage`), a browser-rendered pin's from its own route. */
-function CanvasScreenBody({ route, navigation, focused, headerHeight, canvasId: assignedCanvasId, artifactId, onContentReady, onHeaderHidden }: TabScreenProps & {
+function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReach = 0, canvasId: assignedCanvasId, artifactId, onContentReady, onHeaderHidden }: TabScreenProps & {
+  /** How far the staged screen runs below its frame (`stageBottomReach`). Its
+   * safe area insets the rest of the screen; artifacts reach the edge and pad
+   * their pages instead, unless the keyboard is up. */
+  bottomReach?: number;
   focused: boolean; headerHeight: number; canvasId?: string; artifactId?: string; onContentReady?: () => void; onHeaderHidden?: (hidden: boolean) => void;
 }) {
   const floatingHeader = useContext(FloatingHeaderContext);
@@ -688,6 +703,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, canvasId: 
   const [failed, setFailed] = useState(false);
   const [sidebar, setSidebar] = useState(false);
   const keyboardVisible = useKeyboardVisible();
+  const artifactReach = keyboardVisible ? 0 : bottomReach;
   const scope = useRef<string | null>(null);
   const snapshotSeen = useRef(false);
   // Commands wait until the page answers with a snapshot: `ready` comes from
@@ -944,8 +960,8 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, canvasId: 
       </View>
       {Object.values(artifacts).map((access) => {
         const visible = shownArtifact(access);
-        return <View key={access.canvasId} collapsable={false} accessibilityElementsHidden={!visible || !focused} importantForAccessibility={visible && focused ? 'auto' : 'no-hide-descendants'} pointerEvents={visible ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { top: snapshot?.artifactPicker ? headerHeight + 60 : 0, opacity: visible ? 1 : 0 }]}>
-          <ArtifactView key={access.version} appUrl={APP_URL} topInset={snapshot?.artifactPicker ? 0 : headerHeight + 12} access={access} background={colors.background} focused={focused && visible}
+        return <View key={access.canvasId} collapsable={false} accessibilityElementsHidden={!visible || !focused} importantForAccessibility={visible && focused ? 'auto' : 'no-hide-descendants'} pointerEvents={visible ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { top: snapshot?.artifactPicker ? headerHeight + 60 : 0, bottom: -artifactReach, opacity: visible ? 1 : 0 }]}>
+          <ArtifactView key={access.version} appUrl={APP_URL} topInset={snapshot?.artifactPicker ? 0 : headerHeight + 12} bottomInset={artifactReach} access={access} background={colors.background} focused={focused && visible}
             onPresented={() => rememberSite(access)}
             onBackground={(color) => setPageBackgrounds((known) => known[access.canvasId] === color ? known : { ...known, [access.canvasId]: color })}
             onRetry={() => {

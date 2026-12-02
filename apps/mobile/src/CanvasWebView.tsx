@@ -139,7 +139,7 @@ export function ArtifactSessionPreparation({ access, onReady }: { access: Native
  * A terminated renderer recovers in place: the redeemed cookie lives in the
  * platform cookie store, not the dead process, so a new WebView on the canonical
  * URL needs no fresh access from Home. A lost cookie still reaches `renew`. */
-export function ArtifactView({ access, appUrl, background, topInset, focused = true, onRetry, onPresented, onBackground }: { access: NativeArtifact; appUrl: string; background: string; topInset: number; focused?: boolean; onRetry: () => void; onPresented?: () => void; onBackground?: (color: string) => void }) {
+export function ArtifactView({ access, appUrl, background, topInset, bottomInset = 0, focused = true, onRetry, onPresented, onBackground }: { access: NativeArtifact; appUrl: string; background: string; topInset: number; bottomInset?: number; focused?: boolean; onRetry: () => void; onPresented?: () => void; onBackground?: (color: string) => void }) {
   const { colors } = useTheme();
   const web = useRef<WebView<unknown>>(null);
   const [loading, setLoading] = useState(true);
@@ -178,13 +178,13 @@ export function ArtifactView({ access, appUrl, background, topInset, focused = t
   useEffect(() => { if (focused) recovery.wake(recoveryId); else recovery.settled(recoveryId); }, [focused, recoveryId]);
   useEffect(() => { if (!loading || failed) recovery.settled(recoveryId); }, [loading, failed, recoveryId]);
   useEffect(() => () => recovery.forget(recoveryId), [recoveryId]);
-  useEffect(() => { web.current?.injectJavaScript(artifactInsetScript(topInset)); }, [topInset]);
+  useEffect(() => { web.current?.injectJavaScript(artifactInsetScript(topInset, bottomInset)); }, [topInset, bottomInset]);
   return <View style={{ flex: 1, backgroundColor: background }}>
     <WebView<unknown> key={restart.count} ref={web} source={{ uri }} style={styles.web}
       sharedCookiesEnabled thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows
       contentInsetAdjustmentBehavior="never" automaticallyAdjustContentInsets={false}
       removeIosKeyboardObserver
-      injectedJavaScriptBeforeContentLoaded={artifactPresentationScript(topInset)}
+      injectedJavaScriptBeforeContentLoaded={artifactPresentationScript(topInset, bottomInset)}
       injectedJavaScriptBeforeContentLoadedForMainFrameOnly
       onMessage={(event) => {
         const { data, url } = event.nativeEvent;
@@ -192,7 +192,7 @@ export function ArtifactView({ access, appUrl, background, topInset, focused = t
         const color = artifactBackground(data, url, access.canonicalUrl);
         if (color) onBackground?.(color);
       }}
-      onLoadStart={() => { presentedLoad.current = false; setLoading(true); setFailed(false); }} onLoadEnd={() => { web.current?.injectJavaScript(artifactInsetScript(topInset)); presented(); }}
+      onLoadStart={() => { presentedLoad.current = false; setLoading(true); setFailed(false); }} onLoadEnd={() => { web.current?.injectJavaScript(artifactInsetScript(topInset, bottomInset)); presented(); }}
       onError={() => { recordFailure('artifact_load_failed'); setFailed(true); setLoading(false); }}
       onHttpError={(event) => {
         const action = artifactLoadFailure({ openUrl: uri, canonicalUrl: access.canonicalUrl }, event.nativeEvent.url, event.nativeEvent.statusCode);
