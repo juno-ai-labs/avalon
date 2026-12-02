@@ -191,7 +191,7 @@ type SiteFile = {
 
 Whatever the site renders. Rally adds nothing to the page.
 
-A served file is answered by Rally at `GET /__rally/files/<id>/<name>`, before the site's own handler runs, like the other `/__rally/` paths. The request passes the same audience gate as every other request to the site, so a private site's files reach only its members, and a public site's reach anyone with the link. The response is immutable, so it carries a long `cache-control` and an `etag` of its `sha256`; a viewer scrolling a photo board loads each image once. A file that is not served, or that was deleted, answers 404 there.
+A served file is answered by Rally at `GET /__rally/files/<id>/<name>`, before the site's own handler runs, like the other `/__rally/` paths. The request passes the same audience gate as every other request to the site, so a private site's files reach only its members, and a public site's reach anyone with the link. It carries `private, no-cache` and an `etag` of its `sha256`, the policy Rally already uses for an artifact's stored bytes ([Canvas artifact access](../../canvas-artifact-access.md)). The browser checks back on every load, Rally runs the gate, and answers 304 when access still holds. A viewer scrolling a photo board downloads each image once, and a viewer who lost access, an archived Canvas or `serve(id, false)` takes effect on the next load rather than when a cache expires. A file that is not served, or that was deleted, answers 404 there.
 
 Both the served URL and `get` set the same headers:
 
@@ -280,7 +280,7 @@ Ships to everybody on merge. No flag. Sites published before the change are unaf
 ## Acceptance
 
 1. A builder asked for a photo board, and one asked for a screenshot form, each publish a working site on the first try (the evaluations above).
-2. On the photo board, a JPEG kept with `served: true` shows in an `<img>` by its URL, a second load comes from cache, and a request from outside a private site's audience is refused by the gate before Rally reads the file.
+2. On the photo board, a JPEG kept with `served: true` shows in an `<img>` by its URL, a second load is a 304 with no body, and a request from outside a private site's audience is refused by the gate before Rally reads the file.
 3. A site published without `onUpload` answers 404 at `POST __rally/files` and stores nothing; adding the hook and republishing turns uploads on.
 4. A hook that declines leaves nothing stored and the page receives its status and `reply`. A hook that throws does the same with `artifact_upload_hook_failed` and its message.
 5. A file kept without `served` answers 404 at `/__rally/files/<id>/…`, and shows there after `serve(id, true)`.
@@ -289,7 +289,7 @@ Ships to everybody on merge. No flag. Sites published before the change are unaf
 8. A file over `MAX_ATTACHMENT_BYTES` is refused with 413 and nothing is stored.
 9. Site B cannot `get`, `send` or load at its own `/__rally/files/` path an id from site A (workers test on real workerd, proved to fail with the artifact check removed).
 10. An uploaded `.html` file, through `get` or its served URL, downloads rather than renders.
-11. After the Canvas is archived, uploads and served URLs answer 404, and `get` and `send` refuse with `artifact_file_unavailable`.
+11. After the Canvas is archived, uploads and served URLs answer 404 (a browser that cached the image gets 404 on its next load, not the cached copy), and `get` and `send` refuse with `artifact_file_unavailable`.
 12. Uploads never appear in the Files tab or resource rail.
 
 ## Open questions
