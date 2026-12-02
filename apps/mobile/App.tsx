@@ -28,8 +28,8 @@ import { useNetworkState } from 'expo-network';
 import { type ComponentRef, type ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, BackHandler, Linking, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type KeyboardEvent, type ImageSourcePropType } from 'react-native';
 // Expo Router carries its own React Navigation; hooks must read its contexts.
-import { DefaultTheme, DarkTheme, ThemeProvider, useHeaderHeight, useIsFocused, useNavigation, useRoute, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from 'expo-router/react-navigation';
-import { router, useNavigationContainerRef } from 'expo-router';
+import { DefaultTheme, DarkTheme, ThemeProvider, useHeaderHeight, useIsFocused, useNavigation, useNavigationState, useRoute, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from 'expo-router/react-navigation';
+import { router, useNavigationContainerRef, usePathname } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
@@ -40,7 +40,7 @@ import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
-import { allocatePinSlots } from './src/pin-routes';
+import { allocatePinSlots, pinSlotOrder } from './src/pin-routes';
 import { Sidebar } from './src/Sidebar';
 import { SidebarDockProvider, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
 import { mobileContentReady, mobileUrl, trustedArtifact, VISIBLE_PIN_COUNT, type CanvasSummary, type NativeArtifact, type MobileCommand, type MobileEvent, type MobileSettingsSection, type MobileSnapshot, type PreparedArtifact, type PreparedCanvas, type SharedElsewhereSummary } from './src/protocol';
@@ -78,7 +78,8 @@ export function useTabScreenProps(): TabScreenProps {
   return { navigation, route };
 }
 
-type ChatReturn = { scope: string; tab: string };
+/** Where an inline chat returns: the canvas whose tab opened it ('Home' for Home), found in its slot on close. */
+type ChatReturn = { scope: string; canvas: string };
 type Session = {
   chatReturn: ChatReturn | null;
   setChatReturn: (value: ChatReturn | null) => void;
@@ -114,7 +115,18 @@ const CanvasRoutesContext = createContext<Record<string, string | null>>({});
 /** Each tab's rasterized icon, by canvas id ('Home' for Home). */
 const TabImagesContext = createContext<Record<string, ImageSourcePropType>>({});
 /** What Home's tab route lends Home's staged screen: its navigation, route and focus. */
-type HomeRegistration = { navigation: TabScreenProps['navigation']; route: TabScreenProps['route']; focused: boolean; frame: object };
+type HomeRegistration = { navigation: TabScreenProps['navigation']; route: TabScreenProps['route']; focused: boolean; shown: boolean; frame: object };
+/**
+ * Whether a tab's staged view is drawn. The stage sits above the routes, so it
+ * hides while a screen is pushed over the tabs (it would cover Settings). The
+ * conversation form sheet is presented by UIKit above the whole window, so
+ * the selected tab stays drawn behind it, as content does behind any sheet.
+ */
+function useTabShown(routeKey: string, focused: boolean): boolean {
+  const selected = useNavigationState((state) => state.routes[state.index]?.key === routeKey);
+  const pathname = usePathname();
+  return focused || (selected && pathname === '/conversation');
+}
 /** How Home's tab route and Home's staged screen find each other across remounts. */
 const HomeStageContext = createContext<{
   register: (registration: HomeRegistration) => void;
@@ -398,16 +410,19 @@ function CanvasStage({ children }: { children: ReactNode }) {
   const [homeHeaderHidden, setHomeHeaderHidden] = useState(false);
   // Stable, so the route's effects do not rerun (and blur Home) when the header hides.
   const homeActions = useMemo(() => ({
-    register: (registration: HomeRegistration) => setHome((current) => current && current.frame === registration.frame && current.navigation === registration.navigation && current.focused === registration.focused && current.route === registration.route ? current : registration),
+    register: (registration: HomeRegistration) => setHome((current) => current && current.frame === registration.frame && current.navigation === registration.navigation && current.focused === registration.focused && current.shown === registration.shown && current.route === registration.route ? current : registration),
     // A route that unmounts (a remount, a fold) leaves Home mounted behind it, unfocused.
-    blur: (frame: object) => setHome((current) => current && current.frame === frame && current.focused ? { ...current, focused: false } : current),
+    blur: (frame: object) => setHome((current) => current && current.frame === frame && (current.focused || current.shown) ? { ...current, focused: false, shown: false } : current),
     setHeaderHidden: setHomeHeaderHidden,
   }), []);
   const homeStage = useMemo(() => ({ ...homeActions, headerHidden: homeHeaderHidden }), [homeActions, homeHeaderHidden]);
   // Staged views are placed in window coordinates, less this layer's own origin.
   const layer = useRef<ComponentRef<typeof View>>(null);
   const [origin, setOrigin] = useState({ x: 0, y: 0 });
-  const floatingFrame = floating ? stageFrames[floating.owner] : undefined;
+  // A pin the browser renders draws in its own tab, not the stage, so it
+  // reports no frame; its screen fills the window under the hidden header.
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const floatingFrame = floating ? stageFrames[floating.owner] ?? { x: 0, y: 0, width: windowWidth, height: windowHeight } : undefined;
   return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><HomeStageContext value={homeStage}>
     <CanvasRoutesContext value={routeCanvases}><TabImagesContext value={images}>
       <EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked && !dock.systemBack} style={styles.fill}>
@@ -448,7 +463,9 @@ export function CanvasTabs() {
       {images.Home ? <NativeTabs.Trigger.Icon src={images.Home} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="house" />}
       <NativeTabs.Trigger.Label hidden>Home</NativeTabs.Trigger.Label>
     </NativeTabs.Trigger>
-    {PIN_ROUTES.map((name) => {
+    {/* Slots keep their canvases (so a pin change moves no screen), but the
+        bar shows them in the directory's pin order, then the empty slots. */}
+    {pinSlotOrder(PIN_ROUTES, routeCanvases, directory?.pins ?? []).map((name) => {
       const id = routeCanvases[name];
       const title = id ? directory?.canvases.find((canvas) => canvas.id === id)?.title || 'Canvas' : 'Canvas';
       const image = id ? images[id] : undefined;
@@ -474,7 +491,8 @@ export function HomeRoute() {
   const stage = useContext(PinStageContext);
   // This frame's identity: a remount can hand the next frame the same navigation object.
   const [instance] = useState(() => ({}));
-  useLayoutEffect(() => { home.register({ navigation, route, focused, frame: instance }); }, [home.register, navigation, route, focused, instance]);
+  const shown = useTabShown(route.key, focused);
+  useLayoutEffect(() => { home.register({ navigation, route, focused, shown, frame: instance }); }, [home.register, navigation, route, focused, shown, instance]);
   useEffect(() => () => home.blur(instance), [home.blur, instance]);
   const frame = useRef<ComponentRef<typeof View>>(null);
   const measure = useCallback(() => frame.current?.measureInWindow((x, y, width, height) => {
@@ -496,7 +514,7 @@ function HomeStage({ registration, frame, origin, headerHidden }: { registration
   const known = useKnownHeaderHeight();
   const { setHeaderHidden } = useContext(HomeStageContext);
   const placement = useStagePlacement(frame ?? { x: 0, y: 0, width, height }, origin);
-  const visible = registration.focused && frame !== undefined;
+  const visible = registration.shown && frame !== undefined;
   return <View collapsable={false} pointerEvents={visible ? 'auto' : 'none'}
     accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
     style={[placement.style, { opacity: visible ? 1 : 0 }]}>
@@ -633,25 +651,28 @@ function HeaderButton({ kind, label, onPress }: { kind: 'menu' | 'chat' | 'creat
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ padding: 10, opacity: pressed ? 0.5 : 1 })}><Icon size={24} color={colors.text} /></Pressable>;
 }
 
-function useChatNavigation(navigation: TabScreenProps['navigation'], returnTab: string) {
+function useChatNavigation(navigation: TabScreenProps['navigation'], returnCanvas: string) {
   const { controls, directory, chatReturn, setChatReturn } = useSession();
+  const routeCanvases = useContext(CanvasRoutesContext);
   const openChat = useCallback((id: string, title: string) => {
     if (!directory) return;
     if (!directory.inlineChat) {
       router.push({ pathname: '/conversation', params: { id, title, workspacePath: directory.workspacePath } });
       return;
     }
-    setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, tab: returnTab });
+    setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, canvas: returnCanvas });
     controls.current.get('Home')?.send({ type: 'open-chat', id });
     navigation.navigate(HOME_ROUTE);
-  }, [controls, directory, navigation, returnTab, setChatReturn]);
+  }, [controls, directory, navigation, returnCanvas, setChatReturn]);
   const closeChat = useCallback(() => {
     Keyboard.dismiss();
     controls.current.get('Home')?.send({ type: 'close-chat' });
-    const destination = chatReturn?.tab;
+    // Slots are fixed routes: the canvas may have been unpinned, or another
+    // pin may hold its old slot, so return to its slot now or to Home.
+    const slot = PIN_ROUTES.find((name) => chatReturn && routeCanvases[name] === chatReturn.canvas);
     setChatReturn(null);
-    navigation.navigate(destination && navigation.getState()?.routeNames.includes(destination) ? destination : HOME_ROUTE);
-  }, [chatReturn, controls, navigation, setChatReturn]);
+    navigation.navigate(slot ?? HOME_ROUTE);
+  }, [chatReturn, controls, navigation, routeCanvases, setChatReturn]);
   return { openChat, closeChat, chatReturn };
 }
 
@@ -678,7 +699,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
   const canvasId = assignedCanvasId ?? route.name;
   const routeCanvases = useContext(CanvasRoutesContext);
   const tabs = navigation;
-  const { openChat, closeChat, chatReturn } = useChatNavigation(navigation, route.name);
+  const { openChat, closeChat, chatReturn } = useChatNavigation(navigation, assignedCanvasId ?? route.name);
   const home = canvasId === 'Home';
   useLayoutEffect(() => { if (focused) directoryOwner.current = canvasId; }, [focused, canvasId, directoryOwner]);
   const network = useNetworkState();
@@ -1005,7 +1026,7 @@ export function PinnedCanvasRoute(props: TabScreenProps & { canvasId?: string })
 function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { canvas: PreparedCanvas }) {
   const { directory, controls, receiveCrashEvent, directoryOwner } = useSession();
   const { colors } = useTheme();
-  const { openChat } = useChatNavigation(navigation, route.name);
+  const { openChat } = useChatNavigation(navigation, canvas.canvasId);
   const focused = useIsFocused();
   useLayoutEffect(() => { if (focused) directoryOwner.current = 'Home'; }, [focused, directoryOwner]);
   const routeCanvases = useContext(CanvasRoutesContext);
@@ -1022,7 +1043,8 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
   const measure = useCallback(() => frame.current?.measureInWindow((x, y, width, height) => {
     if (width > 0 && height > 0) stage.frame(canvas.canvasId, { x, y, width, height });
   }), [stage.frame, canvas.canvasId]);
-  useEffect(() => { stage.front(canvas.canvasId, focused); if (focused) measure(); }, [stage.front, canvas.canvasId, focused, measure]);
+  const shown = useTabShown(route.key, focused);
+  useEffect(() => { stage.front(canvas.canvasId, shown); if (shown) measure(); }, [stage.front, canvas.canvasId, shown, measure]);
   useEffect(() => () => stage.front(canvas.canvasId, false), [stage.front, canvas.canvasId]);
   const send = useCallback((command: MobileCommand) => {
     if (command.type === 'open') {

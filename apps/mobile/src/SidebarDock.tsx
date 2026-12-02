@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { router } from 'expo-router';
 import type { SplitViewProps } from 'expo-router/unstable-split-view';
 import { Sidebar } from './Sidebar';
@@ -25,8 +25,12 @@ interface Dock {
   toggle: () => void;
   show: (owner: string, content: SidebarContent) => void;
   hide: (owner: string) => void;
+  /** Show what the sidebar chose: leave the screens stacked over the tabs
+   * (Settings, Diagnostics) and, when the split is collapsed to one column,
+   * bring the content column to the front. */
+  leave: () => void;
   /** The props `app/_layout.tsx` gives Expo Router's SplitView. */
-  split: Pick<SplitViewProps, 'preferredDisplayMode' | 'onCollapse' | 'onExpand' | 'onDisplayModeWillChange'>;
+  split: Pick<SplitViewProps, 'ref' | 'preferredDisplayMode' | 'onCollapse' | 'onExpand' | 'onDisplayModeWillChange'>;
 }
 
 const SidebarDockContext = createContext<Dock | null>(null);
@@ -56,15 +60,23 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
   useEffect(() => { if (splitView) setExpanded(true); }, [splitView]);
   const [collapsed, setCollapsed] = useState(false);
   const [registration, setRegistration] = useState<{ owner: string; content: SidebarContent } | null>(null);
+  const host = useRef<{ show: (column: 'primary' | 'supplementary' | 'secondary') => void }>(null);
+  const collapsedSplit = useRef(false);
+  collapsedSplit.current = systemBackFor(splitView, expanded);
   const docked = splitView && expanded;
-  const systemBack = splitView && !expanded;
+  const systemBack = systemBackFor(splitView, expanded);
   const shown = docked && !collapsed;
   const actions = useMemo(() => ({
     toggle: () => setCollapsed((value) => !value),
     show: (owner: string, next: SidebarContent) => setRegistration({ owner, content: next }),
     hide: (owner: string) => setRegistration((current) => current?.owner === owner ? null : current),
+    leave: () => {
+      if (router.canDismiss()) router.dismissAll();
+      if (collapsedSplit.current) host.current?.show('secondary');
+    },
   }), []);
   const split = useMemo<Dock['split']>(() => ({
+    ref: host,
     preferredDisplayMode: collapsed ? 'secondaryOnly' : 'oneBesideSecondary',
     onCollapse: () => setExpanded(false),
     onExpand: () => setExpanded(true),
@@ -78,14 +90,15 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
 /** The split view's sidebar column: the focused screen's sidebar, docked. */
 export function DockedSidebar() {
   const content = useContext(SidebarContentContext);
-  // The column stays beside Settings and Diagnostics. A destination chosen in
-  // it (the sidebar closes for those) is shown, not left behind them: the
-  // screens stacked over the tabs go, and the tab the command chose stays.
-  return content ? <Sidebar docked visible snapshot={content.snapshot} send={content.send} openSettings={content.openSettings} close={leaveStackedScreens} /> : null;
+  const { leave } = useSidebarDock();
+  // The column stays beside Settings and Diagnostics, or in front of the
+  // content when the split is collapsed. A destination chosen in it (the
+  // sidebar closes for those) is shown, not left behind them.
+  return content ? <Sidebar docked visible snapshot={content.snapshot} send={content.send} openSettings={content.openSettings} close={leave} /> : null;
 }
 
-function leaveStackedScreens() {
-  if (router.canDismiss()) router.dismissAll();
+function systemBackFor(splitView: boolean, expanded: boolean): boolean {
+  return splitView && !expanded;
 }
 
 /** Shows this screen's sidebar content in the docked column while it is focused.

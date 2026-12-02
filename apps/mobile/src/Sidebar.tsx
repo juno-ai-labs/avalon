@@ -42,6 +42,9 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
   // insets from a provider inside it: the screen that opens it may count a
   // tab bar in its own (a pinned tab does).
   const columnInsets = useSafeAreaInsets();
+  const overlay = useRef<ComponentRef<typeof View>>(null);
+  const [overlayOrigin, setOverlayOrigin] = useState({ x: 0, y: 0 });
+  const measureOverlay = () => overlay.current?.measureInWindow((x, y) => setOverlayOrigin((known) => known.x === x && known.y === y ? known : { x, y }));
   // Where the header runs across the top, the drawer's heading takes the
   // header's row, so "Rally" and its close button sit where the header's
   // buttons were. On iPhone Duo the header is in the side rail.
@@ -283,12 +286,13 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
           {iconButton('log-out-outline', 'Sign out', () => action({ type: 'sign-out' }, true))}
         </View>
       </Animated.View>;
-  // The drag ghost is placed in window coordinates: the Modal fills the window,
-  // and the docked column starts at the window's top-leading corner.
-  const ghost = drag && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.row, { position: 'absolute', left: viewportBounds.current.x, top: 0, transform: [{ translateY: dragY }], width: viewportBounds.current.width, paddingHorizontal: 12, gap: 12, backgroundColor: colors.surface, boxShadow: '0 5px 18px rgba(0, 0, 0, 0.18)' }]}>
+  // Drag positions are in window coordinates; the ghost is placed in the
+  // overlay's, which starts at the window's corner for the drawer's Modal but
+  // not for the docked column (below its bar, and inset on iPad).
+  const ghost = drag && <Animated.View pointerEvents="none" accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={[styles.row, { position: 'absolute', left: viewportBounds.current.x - overlayOrigin.x, top: -overlayOrigin.y, transform: [{ translateY: dragY }], width: viewportBounds.current.width, paddingHorizontal: 12, gap: 12, backgroundColor: colors.surface, boxShadow: '0 5px 18px rgba(0, 0, 0, 0.18)' }]}>
         <CanvasIcon canvas={snapshot.canvases.find((canvas) => canvas.id === drag.id)} size={21} /><Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{titleFor(drag.id)}</Text>
       </Animated.View>;
-  if (docked) return <View style={styles.overlay}>{panel(columnInsets)}{ghost}</View>;
+  if (docked) return <View ref={overlay} collapsable={false} onLayout={measureOverlay} style={styles.overlay}>{panel(columnInsets)}{ghost}</View>;
   return <Modal transparent visible={mounted} animationType="none" onRequestClose={close} onShow={() => { resetScroll(); measureViewport(); if (visibleRef.current) animateOpen(); }}>
     <View style={styles.overlay}>
       <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: colors.scrim, opacity: position }]}>
