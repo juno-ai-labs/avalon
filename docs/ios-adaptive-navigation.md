@@ -269,8 +269,8 @@ unfolded, but the app's window is compact.
 
 `apps/mobile` follows rules 1, 5 and 6 with the system navigators: a `Stack`
 holding `NativeTabs` (Home and four declared pin slots), header actions as
-native items with SF Symbols, the sidebar as a split view's primary column on
-iPad and Duo, and screens that inset themselves (`horizontalSafeAreaInsets` is
+native items with SF Symbols, the sidebar as a split view's primary column in
+a regular-width window, and screens that inset themselves (`horizontalSafeAreaInsets` is
 off). It deliberately sets no `preferredPlacement` on the tabs, because the
 sidebar is the split view's (rule 2). Home's page and the hosted pins draw in a
 canvas stage above the routes so pin changes and folds don't reload them
