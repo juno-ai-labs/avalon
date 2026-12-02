@@ -112,11 +112,12 @@ const CanvasRoutesContext = createContext<Record<string, string | null>>({});
 /** Each tab's rasterized icon, by canvas id ('Home' for Home). */
 const TabImagesContext = createContext<Record<string, ImageSourcePropType>>({});
 /** What Home's tab route lends Home's staged screen: its navigation, route and focus. */
-type HomeRegistration = { navigation: TabScreenProps['navigation']; route: TabScreenProps['route']; focused: boolean };
+type HomeRegistration = { navigation: TabScreenProps['navigation']; route: TabScreenProps['route']; focused: boolean; frame: object };
 /** How Home's tab route and Home's staged screen find each other across remounts. */
 const HomeStageContext = createContext<{
   register: (registration: HomeRegistration) => void;
-  blur: (navigation: TabScreenProps['navigation']) => void;
+  /** A frame unmounting; the navigator may hand its successor the same navigation object, so frames are told apart by `frame`. */
+  blur: (frame: object) => void;
   /** Home's screen shows an artifact under the floating header, so its frame runs under the status bar. */
   headerHidden: boolean;
   setHeaderHidden: (hidden: boolean) => void;
@@ -368,9 +369,9 @@ function CanvasStage({ children }: { children: ReactNode }) {
   const [home, setHome] = useState<HomeRegistration | null>(null);
   const [homeHeaderHidden, setHomeHeaderHidden] = useState(false);
   const homeStage = useMemo(() => ({
-    register: (registration: HomeRegistration) => setHome((current) => current && current.navigation === registration.navigation && current.focused === registration.focused && current.route === registration.route ? current : registration),
+    register: (registration: HomeRegistration) => setHome((current) => current && current.frame === registration.frame && current.navigation === registration.navigation && current.focused === registration.focused && current.route === registration.route ? current : registration),
     // A route that unmounts (a remount, a fold) leaves Home mounted behind it, unfocused.
-    blur: (navigation: TabScreenProps['navigation']) => setHome((current) => current && current.navigation === navigation && current.focused ? { ...current, focused: false } : current),
+    blur: (frame: object) => setHome((current) => current && current.frame === frame && current.focused ? { ...current, focused: false } : current),
     headerHidden: homeHeaderHidden,
     setHeaderHidden: setHomeHeaderHidden,
   }), [homeHeaderHidden]);
@@ -441,14 +442,20 @@ export function HomeRoute() {
   useArtifactHeaderHeight();
   const home = useContext(HomeStageContext);
   const stage = useContext(PinStageContext);
-  useLayoutEffect(() => { home.register({ navigation, route, focused }); }, [home.register, navigation, route, focused]);
-  useEffect(() => () => home.blur(navigation), [home.blur, navigation]);
+  // This frame's identity: a remount can hand the next frame the same navigation object.
+  const [instance] = useState(() => ({}));
+  useLayoutEffect(() => { home.register({ navigation, route, focused, frame: instance }); }, [home.register, navigation, route, focused, instance]);
+  useEffect(() => () => home.blur(instance), [home.blur, instance]);
   const frame = useRef<ComponentRef<typeof View>>(null);
   const measure = useCallback(() => frame.current?.measureInWindow((x, y, width, height) => {
     if (width > 0 && height > 0) stage.frame('Home', { x, y, width, height });
   }), [stage]);
-  useEffect(() => { if (focused) measure(); }, [focused, measure, home.headerHidden]);
-  return <SafeAreaView edges={{ top: !home.headerHidden, left: true, right: true, bottom: true }}>
+  // A header across the top (not iPhone Duo's side rail) is cleared, unless it
+  // gives way to the floating one over an artifact.
+  const verticalBarEdge = useVerticalBarEdgeIOS();
+  const clearsHeader = !home.headerHidden && verticalBarEdge === null;
+  useEffect(() => { if (focused) measure(); }, [focused, measure, clearsHeader]);
+  return <SafeAreaView edges={{ top: clearsHeader, left: true, right: true, bottom: true }}>
     <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
   </SafeAreaView>;
 }
