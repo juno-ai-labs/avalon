@@ -8,7 +8,8 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 
 | Path | Responsibility |
 | --- | --- |
-| `apps/mobile/App.tsx` | Native tab navigator and headers, retained per-tab browser content, shared full-screen conversation navigation, session scope and foreground refresh. |
+| `apps/mobile/App.tsx` | The session shell (`AppShell`) and the screen components the routes render: canvas tabs and their headers, retained per-tab browser content, the conversation sheet, session scope and foreground refresh. |
+| `apps/mobile/app/` | Expo Router routes: the root layout (split view or plain routes), the stack, the native tabs with Home and four pin slots, Settings, Diagnostics and the conversation sheet. |
 | `apps/mobile/src/NativeTabIcon.tsx` | Rasterizes saved Lucide glyphs after native layout; Android uses content-addressed PNG files in Expo FileSystem’s cache. |
 | `apps/mobile/src/prepared-canvases.ts` | Keeps account-scoped pin descriptors and prepared session URLs; matches fresh access replies from Home. |
 | `apps/mobile/src/pin-routes.ts` | Assigns Android’s four native pin destinations while preserving each canvas’s identity across reordering. |
@@ -21,7 +22,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/dashboard-visibility.ts` | When the native dashboard covers Home's page. |
 | `apps/mobile/src/directory.ts` | Compares Home snapshots on the fields the shell shows, so Home's own navigation does not re-render every tab, nor do `updatedAt` ticks while no Canvas from another Organization is listed. With one listed, the dashboard sorts both by date, so the dates count. |
 | `apps/mobile/src/artifact-access.ts` | The one data request the native shell makes itself: fresh access to a pinned artifact on the shared session cookie, so renewal never waits for Home. |
-| `apps/mobile/src/SidebarDock.tsx` | The iOS split view: the sidebar in UIKit's primary column beside the app, and the book posture's even split; the focused screen supplies the sidebar's content. |
+| `apps/mobile/src/SidebarDock.tsx`, `split-device.ts` | Whether this device uses the split view, the docked sidebar column and whether the split is collapsed; the focused screen supplies the sidebar's content. |
 | `apps/mobile/src/EdgePull.tsx`, `edge-swipe.ts` | iOS pull from the leading edge that drags the focused screen's sidebar open. |
 | `apps/mobile/src/FloatingHeader.tsx` | The sidebar and chat buttons drawn over a native artifact in place of the native header, in the artifact's tone. |
 | `apps/mobile/src/ArtifactPicker.tsx` | A pin's native artifact picker, for a canvas with several artifacts. |
@@ -115,36 +116,22 @@ Already loaded artifact views stay mounted and attached to preserve local scroll
 
 On hosts advertising `inlineChat`, the Chat button selects the existing Home browser and sends `open-chat`. The browser saves its prior route and displays the shared transcript/composer in place. Native tabs hide during this full-screen editor; Close and Android Back restore the previous tab and Home route through `close-chat`. The most recent chat stays mounted when hidden, so its draft, scroll and conversation socket survive reopening. Opening another chat replaces that retained editor, and account/organization changes destroy the scoped browser tree. Hidden chat uses the shared visibility context so it does not acknowledge unseen messages. Closing Chat sends no refresh fan-out; publication pushes keep artifacts current. Older hosts keep the native sheet fallback. This avoids reparenting WKWebView between native screens or retaining popped native-stack routes, neither of which is a supported reuse mechanism. Native camera, photo-library, and microphone usage descriptions support its attachment and dictation controls; permission prompts occur when used. Creation uses the shared attachment lease and draft mechanisms. Creation first reserves the Canvas through `POST /canvases`, then sends its opening message and attachments through the existing HTTP conversation admission route. A create attempt retains its message receipt key, operation ID, and Canvas ID while the submitted content is unchanged, so either step can be retried safely. The form stays mounted through navigation while a request is pending; completion refreshes the directory without redirecting someone who already left the form. Edited retries keep the reserved Canvas ID and mint new message/operation receipts. The composer blocks submission while creation is pending and uses the same authorized member roster for mention confirmation and payload resolution.
 
-Navigation uses Callstack's maintained [`react-native-bottom-tabs`](https://oss.callstack.com/react-native-bottom-tabs/docs/guides/usage-with-react-navigation)
-and its React Navigation adapter. A shared native stack owns the header and
-presents diagnostics and the older-host conversation fallback. The documented
-`labeled={false}` and `tabBarIconRenderingMode="original"` options provide
-icon-only tabs with full accessibility names and canvas colors. The Expo config
-plugin owns Android's Material theme. The Android package carries an unchanged backport of merged
-[Callstack PR #623](https://github.com/callstack/react-native-bottom-tabs/pull/623)
-(commit `aa11d707a137ec33200519daa2be4718ac0cf7d1`) because npm 1.5.0 still
-crashes when a tab is inserted before React Native sends its updated items.
-`patches/react-native-bottom-tabs@1.5.0.patch` owns this temporary backport;
-remove it when upgrading to a release containing that commit. No app-specific
-native lifecycle logic or `react-native-screens` patch remains.
-The tab navigator is a screen in the root native
-stack, following React Navigation's documented nesting pattern. The focused
-canvas updates that stack's header; conversation is another root-stack screen.
-There is no stack per canvas: removing a dynamic SwiftUI tab with a nested native
-stack exposed a controller-parent mismatch on iOS 26.5. Keeping the shared stack
-above tabs avoids reparenting native navigation controllers when pins change.
-Home is first. iOS pinned routes use canvas IDs and are scoped by the signed-in
-user and organization. Android keeps four native pin destinations registered and
-uses the supported `tabBarItemHidden` option for empty destinations. A canvas
-keeps its destination while pinned; display order follows server pin order. On
-unpin, its React content unmounts, but the empty native destination remains.
-Removing native destinations exposed a blank selected page even with the
-upstream insertion fix. This stable structure avoids deleting native tab
-containers; it does not keep hidden WebViews or extra workspace sockets alive.
-The assignments reset when account or organization changes. Removing the active
-pin explicitly selects Home, including when an overflow pin immediately replaces
-its Android destination. Unpinning closes that tab, so its unsaved
-in-artifact state is not durable storage.
+Navigation uses Expo Router (`apps/mobile/app/`), following Expo's iPhone Duo
+guide. The root layout is Expo Router's `SplitView` on iPad and iPhone Duo and
+plain routes elsewhere (see below). Inside it a native stack holds the canvas
+tabs, Settings, Diagnostics and the older-host conversation sheet. The tabs are
+Expo Router's `NativeTabs`, react-native-screens' native tab bar, with
+`preferredPlacement="tabBar"` so iOS moves the bar into iPhone Duo's side rail
+while the split view's column is the app's sidebar. Native tabs are declared,
+not created per canvas, so Home and four pin slot routes (`pin-1`…`pin-4`) are
+always declared: a pin fills a slot and keeps it while others move, an empty
+slot's tab is hidden, and a slot that empties under the person returns them to
+Home. Tab images are the rasterized canvas glyphs with their accessibility
+names, and labels are hidden. Expo Router carries its own React Navigation, so
+the screens import hooks from `expo-router/react-navigation`. The focused
+canvas updates the stack's header; `app/+native-intent.tsx` sends a launch URL
+to Home and ignores later ones, since sign-in and notifications do not route by
+URL. No library is patched.
 
 The previous React Navigation experimental native-tab integration required an
 Android fragment patch and still lost the visible document when the selected
@@ -167,9 +154,9 @@ WebView behavior applies to the shared conversation view, legacy conversation sh
 
 The OS places the native tab bar and rail, including Duo’s outer screen, inner orientation changes and either side of Split View. No hinge angle or fixed width threshold chooses native navigation. Native safe-area handling reserves the system rail/bar; content extends behind the transparent header with a measured initial inset that scrolls away. The inset updates when geometry changes without accumulating padding. Header actions are native bar items on iOS, so the system can relocate or overflow them. Android uses its native navigation header with accessible actions. Home has sidebar and create-canvas (+) actions; artifact screens have sidebar/chat actions. Headers have no title or extra Home action. The Muse-inspired sidebar remains shared and custom, including pin/unpin, drag ordering and accessibility move actions. Ordinary swipes scroll; closing the drawer or a changed account, organization or pin list cancels a drag. The drawer slides in over a fading scrim and slides back out; Reduce Motion fades it instead. On iOS, pulling in from the leading edge drags the drawer out under the finger wherever its header button opens it, and taps or scrolls that start at the edge still reach the content. The pan wraps the whole tab shell rather than each screen, because pinned sites draw in the PinStage above every screen. Android leaves that edge to system Back.
 
-On iOS the app sits in the secondary column of a native `UISplitViewController`, react-native-screens' experimental `Split`, and the sidebar in its primary column (`SidebarDock.tsx`). UIKit decides when the sidebar fits beside the content: a regular-width window (Duo's open display, iPad) shows both columns, and a compact one (Duo closed, an iPhone) collapses to the app, where each screen keeps its own drawer. The sidebar column wears the system sidebar material and UIKit animates hiding and showing it. In book posture (a Duo partly open, reported as `partiallyOpen` by `expo-hinge`, in a landscape window) the sidebar takes the leading half, so each column sits on its own panel. Where the system moves bars to the side (any Duo pose), an artifact keeps the native header instead of the floating one: the bar sits beside the artifact rather than over it, so iOS places the sidebar and conversation buttons, and the tab bar, in that side bar, and nothing floats over the artifact. The sidebar column has no buttons of its own; the header's sidebar button hides and shows it, and the edge pull is off while docked. The artifact in front claims the window's edges with its page background (`claimStatusBar`), and the split view and the root stack screen take that colour. On iOS 27.1 this does not yet reach the Duo's edges: the native tab view lays tab content beside the side bar and above the home-indicator strip (382×644 of the closed display's 466×678), and a layer above Rally's views paints those strips, and the gap at the fold, white. Ignoring every SwiftUI safe-area region, sizing tab screens to the full container, and clearing every controller under the tab controller each left them white, so the patch keeps none of them. Until that layer is found, the status bar keeps the app's own style where bars sit at the side, so it stays legible over the white bar. The focused canvas screen hands the column its snapshot and commands (`useDockedSidebarContent`), and the last focused one keeps it through Settings. The split always has the same two columns, so folding never remounts screens, WebViews or drafts. The pod compiles `Split` only with `RNS_GAMMA_ENABLED=1`, set for iOS in `eas.json`, and `patches/react-native-screens@4.30.1.patch` hides the navigation bar the library puts on each column and clears the split controller's background so the host's colour shows between columns. Android keeps the drawer until checked on a device.
+On iPad and iPhone Duo the app sits in the content column of Expo Router's `SplitView`, a native `UISplitViewController`, and the sidebar in its primary column (`app/_layout.tsx`, `SidebarDock.tsx`). `split-device.ts` decides once at launch, from `Platform.isPad` and whether `expo-hinge` reports a hinge; a device does not change type, and switching the root layout later would remount every screen. Other iPhones are always compact, where the split view would only collapse and stack its own navigation bar, which cannot be customised yet, above Rally's header; they keep the tab bar, header and drawer. On a split device UIKit decides when the sidebar fits: a regular-width window (Duo open, iPad) shows both columns, and in book posture the split settles them either side of the fold. A compact window (Duo closed, a narrow iPad window) collapses to the content, where the system back button and edge swipe reach the sidebar, so Rally shows no sidebar button, drawer or edge pull of its own. Docked, the header's sidebar button hides and shows the column. The column wears the system sidebar material; its own navigation bar stays, so "Rally" sits where an iOS large title would. The split applies no side insets (`horizontalSafeAreaInsets="never"`): the screens and sidebar inset themselves, and both doubled the gap beside the Duo's rail. Where the system moves bars to the side (any Duo pose), an artifact keeps the native header instead of the floating one, so iOS places its sidebar and conversation buttons, and the tab bar, in the side rail, and nothing floats over the artifact. The status bar there keeps the app's style, since it sits over the rail, not the artifact. The focused canvas screen hands the column its snapshot and commands (`useDockedSidebarContent`), through a context of its own so a registration re-renders only the column; the last focused screen keeps it through Settings. `SplitView` is alpha in SDK 58. Android keeps the drawer.
 
-Android native tab images use cached PNG file URLs because its native image loader does not render PNG data URIs. Native tab images use the same Lucide catalog and Electron bare-mark colors (themed ink for pastel colors, the hue itself for legacy colors), rasterized from SVG for platform tab items with original-color rendering. On iOS the tab image is rasterized at 27pt (22pt glyph), the size react-native-bottom-tabs redraws tab images to, and its source carries the screen `scale`, so neither the image loader nor the tab bar resamples it. Tab glyphs are bare, matching Home; canvas tint tiles remain in the sidebar. Selection uses the platform indicator, and the browser preview follows the same bare-icon treatment. The SVG wrapper positions each complete glyph; Lucide receives `size` rather than `x`/`y` or explicit dimensions, which it would also forward to its child shapes and distort their geometry. Missing icons use PanelsTopLeft. The native theme reads Electron’s base and appearance tokens. iOS supplies Liquid Glass and its accessibility fallbacks; Android supplies native tab behavior and system Back. Predictive Back is disabled through Expo's
+Android native tab images use cached PNG file URLs because its native image loader does not render PNG data URIs. Native tab images use the same Lucide catalog and Electron bare-mark colors (themed ink for pastel colors, the hue itself for legacy colors), rasterized from SVG for platform tab items with original-color rendering. On iOS the tab image is rasterized at 27pt (22pt glyph), the size iOS draws tab images at, and its source carries the screen `scale`, so neither the image loader nor the tab bar resamples it. Tab glyphs are bare, matching Home; canvas tint tiles remain in the sidebar. Selection uses the platform indicator, and the browser preview follows the same bare-icon treatment. The SVG wrapper positions each complete glyph; Lucide receives `size` rather than `x`/`y` or explicit dimensions, which it would also forward to its child shapes and distort their geometry. Missing icons use PanelsTopLeft. The native theme reads Electron’s base and appearance tokens. iOS supplies Liquid Glass and its accessibility fallbacks; Android supplies native tab behavior and system Back. Predictive Back is disabled through Expo's
 `android.predictiveBackGestureEnabled` setting, following [React Navigation's
 Android setup](https://reactnavigation.org/docs/getting-started/#opting-out-of-predictive-back-on-android).
 Enabling it on the tested Android emulator bypassed navigation and exited the
@@ -322,10 +309,7 @@ privacy questionnaires separately; metadata lint cannot validate those answers.
 The GitHub `mobile-production` environment needs an `EXPO_TOKEN` secret. Set
 `EXPO_PUBLIC_RALLY_APP_URL=https://app.rallywith.ai` in the EAS production
 **environment**, so fingerprint, build and update jobs resolve the same config.
-The pnpm package extension supplies `@expo/config-plugins` to
-`react-native-bottom-tabs@1.5.0`: its published Expo plugin imports the package
-without declaring it, which otherwise fails under EAS's direct config loading.
-Remove this extension when upstream declares the dependency.
+
 
 Deploy compatible API/browser changes before distributing a dependent native
 build. The optional push commands remain compatible with older shells, but an
@@ -662,41 +646,38 @@ are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
 
-### 2026-12-01 — The sidebar sits in UIKit's split view on wide iOS windows
+### 2026-12-01 — Expo Router, with the split view on iPad and iPhone Duo
 
-**What changed:** On iOS the app and the sidebar are the two columns of a
-native `UISplitViewController` (react-native-screens' `Split`). iPhone Duo
-open and iPad show the sidebar beside the content; Duo closed and iPhones
-collapse to the app and keep the drawer. A Duo in book posture gives each
-column half the window. On the Duo an artifact's sidebar and chat buttons
-are native bar items in the side bar, beside the tab rail. The edges the
-system bars inset (the side bar, the home-indicator strip, the fold gap)
-still show white: the tab view lays content inside them and paints them from
-a layer not yet found.
+**What changed:** Navigation moved to Expo Router. iPad and iPhone Duo host
+the app in Expo Router's `SplitView` with the sidebar as its primary column;
+other iPhones keep the tab bar and drawer. `NativeTabs` replaces
+react-native-bottom-tabs, with Home and four declared pin slots. On the Duo,
+an artifact's sidebar and chat buttons and the tab bar sit in the side rail.
 
-**Why:** The request was for the app to use the open Duo the way iOS apps with
-a sidebar do, with built-in iOS pieces rather than rebuilt ones. The split
-view brings regular-width detection, the sidebar material, show and hide
-animation and fold-aware column widths; the drawer covered content that had
-room beside it, and the rail repeated what the sidebar lists.
+**Why:** The request was for the app to use iPhone Duo and iPad the way iOS
+apps with a sidebar do, with iOS's own pieces and no library patches. Expo's
+iPhone Duo guide builds on Expo Router's `Stack`, `NativeTabs` and `SplitView`.
+The split view brings regular-width detection, the sidebar material, show and
+hide animation and fold-aware columns; react-native-bottom-tabs laid tab
+content beside the Duo's rail and above the home indicator over a white
+container no Rally view could paint.
 
-**Considered and rejected:** A docked column drawn in React Native with an
-800pt width rule, the first version of this change: it rebuilt what the
-split view does and guessed at regular width. `sidebarAdaptable` on the native
-tabs, which can hold only Home and the four pinned tabs, not the canvas list,
-pin editing or account row. iOS 27.1's `ArrangementView`, which places two
-views either side of the fold but has no React Native binding.
+**Considered and rejected:** A docked column drawn in React Native, then
+react-native-screens' `Split` with a patch hiding its column bars: both
+rebuilt or patched what the platform provides. `SplitView` on every iPhone:
+alpha, its bar cannot be customised, and on a compact iPhone it stacks its own
+bar above Rally's header. `NativeTabs` as the sidebar (`preferredPlacement
+"sidebar"`): the system sidebar holds only tabs, not the canvas list, pin
+editing or account row. Reading the hinge for a 50/50 split: the split view
+settles its columns around the fold itself.
 
-**Consequences:** `Split` is experimental in react-native-screens: it needs
-`RNS_GAMMA_ENABLED=1` at pod install and a patch that hides its column
-navigation bars and clears its background, so a react-native-screens upgrade
-must re-check both. The floating header remains for windows whose bars sit
-over the content (iPhones), where iOS 26 would fade an artifact under a
-native bar. Apple
-advises layout from reserved regions rather than the hinge; the book posture's
-half split reads `expo-hinge` because no React Native API exposes the fold
-region yet. One sidebar is drawn per window, so a screen that draws a sidebar
-must register through `useDockedSidebarContent`.
+**Consequences:** `SplitView` is alpha in SDK 58 and may break on upgrade. The
+choice of split view is by device, made once at launch, so a change near
+navigation needs checking on an iPhone and on iPad or Duo. Pins are slot
+routes, so `VISIBLE_PIN_COUNT` and `PIN_ROUTES` must match. Screens import
+navigation from `expo-router/react-navigation`; a direct
+`@react-navigation/native` import finds no navigator. A screen that draws a
+sidebar must register through `useDockedSidebarContent`.
 
 ### 2026-11-25 — The sidebar offers Gmail, then Drive
 
