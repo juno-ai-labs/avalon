@@ -109,6 +109,18 @@ type Session = {
 };
 const SessionContext = createContext<Session | null>(null);
 const CanvasRoutesContext = createContext<Record<string, string | null>>({});
+/** Each tab's rasterized icon, by canvas id ('Home' for Home). */
+const TabImagesContext = createContext<Record<string, ImageSourcePropType>>({});
+/** What Home's tab route lends Home's staged screen: its navigation, route and focus. */
+type HomeRegistration = { navigation: TabScreenProps['navigation']; route: TabScreenProps['route']; focused: boolean };
+/** How Home's tab route and Home's staged screen find each other across remounts. */
+const HomeStageContext = createContext<{
+  register: (registration: HomeRegistration) => void;
+  blur: (navigation: TabScreenProps['navigation']) => void;
+  /** Home's screen shows an artifact under the floating header, so its frame runs under the status bar. */
+  headerHidden: boolean;
+  setHeaderHidden: (hidden: boolean) => void;
+}>({ register: () => undefined, blur: () => undefined, headerHidden: false, setHeaderHidden: () => undefined });
 type StageFrame = { x: number; y: number; width: number; height: number };
 /** A screen with a native artifact in front hides the native header and shows these instead. */
 const FloatingHeaderContext = createContext<{ show: (owner: string, actions: FloatingHeaderActions) => void; hide: (owner: string) => void }>({ show: () => undefined, hide: () => undefined });
@@ -127,6 +139,11 @@ function useSidebarEdge(owner: string, active: boolean, open: () => void) {
   return { ref: target, pull };
 }
 let knownHeaderHeight = 0;
+/** The header's last known height, for views staged outside the navigators. */
+function useKnownHeaderHeight(): number {
+  const insets = useSafeAreaInsets();
+  return knownHeaderHeight || insets.top + 44;
+}
 /** The header's height, kept while the header is hidden over an artifact, so the
  * artifact's inset does not jump when the native header gives way to the floating one. */
 function useArtifactHeaderHeight(): number {
@@ -283,7 +300,7 @@ function AppContent({ children }: { children: ReactNode }) {
     <StatusBar style={(verticalBarEdge === null ? artifactStatusBar?.style : undefined) ?? (isDark ? 'light' : 'dark')} />
     <SessionContext value={session}>
       <ThemeProvider value={{ ...theme, colors: { ...theme.colors, background: colors.background, card: colors.surface, text: colors.text, primary: colors.accent, border: colors.line } }}>
-        <SidebarDockProvider>{children}</SidebarDockProvider>
+        <SidebarDockProvider><CanvasStage>{children}</CanvasStage></SidebarDockProvider>
       </ThemeProvider>
     </SessionContext>
   </SafeAreaProvider></GestureHandlerRootView>;
@@ -297,25 +314,32 @@ export function SettingsRoute() {
     openDiagnostics={() => router.push('/diagnostics')} />;
 }
 
-/** The tabs layout (`app/(main)/(tabs)/_layout.tsx`): Home and the pinned canvases
- * as native tabs, with the pinned sites' artifacts staged beside them. */
-export function CanvasTabs() {
-  // Tabs draw from the saved directory until Home answers, so pins show at launch.
-  const { shownDirectory: directory, controls, prepared, chatReturn, artifactTone } = useSession();
-  const [images, setImages] = useState<Record<string, ImageSourcePropType>>({});
-  const saveImage = useCallback((id: string, image: ImageSourcePropType) => setImages((current) => ({ ...current, [id]: image })), []);
-  const { colors } = useTheme();
+/**
+ * The canvas stage, in the app shell above every route. Home's screen (its
+ * page is the app's engine: socket, directory, chat, create) and the pinned
+ * sites live here, not inside their tabs, so neither a native-tabs remount (a
+ * pin added or removed changes the visible tabs) nor a root-layout change (the
+ * split view giving way on a closed iPhone Duo) reloads them. Each tab route is
+ * a frame that reports where it is and whether it is in front; the stage draws
+ * the screen over it. Frames sit inside the safe area, so staged screens never
+ * cover the native header, tab bar, rail or sidebar column drawn by the routes.
+ * The floating header and the sidebar's edge pull live here for the same reason.
+ */
+function CanvasStage({ children }: { children: ReactNode }) {
+  const { shownDirectory: directory, prepared, chatReturn, artifactTone } = useSession();
   const dock = useSidebarDock();
   const scope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
   const pins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
+  const [images, setImages] = useState<Record<string, ImageSourcePropType>>({});
+  const saveImage = useCallback((id: string, image: ImageSourcePropType) => setImages((current) => ({ ...current, [id]: image })), []);
   const [allocation, setAllocation] = useState<{ scope: string; slots: (string | null)[] }>({ scope: '', slots: [] });
   const slots = allocatePinSlots(allocation.scope === scope ? allocation.slots : [], pins, VISIBLE_PIN_COUNT);
   if (allocation.scope !== scope || slots.some((id, index) => id !== allocation.slots[index])) {
     setAllocation({ scope, slots });
   }
-  // The pin routes stay declared and mounted; a pin fills a slot, keeps it while
-  // others move, and an empty slot's tab is hidden.
-  const routeCanvases: Record<string, string | null> = Object.fromEntries([[HOME_ROUTE, 'Home'], ...PIN_ROUTES.map((name, index) => [name, slots[index] ?? null])]);
+  // The pin routes stay declared; a pin fills a slot, keeps it while others
+  // move, and an empty slot's tab is hidden.
+  const routeCanvases = useMemo<Record<string, string | null>>(() => Object.fromEntries([[HOME_ROUTE, 'Home'], ...PIN_ROUTES.map((name, index) => [name, slots[index] ?? null])]), [slots.join(';')]);
   const tabs = ['Home', ...pins];
   const [stageFrames, setStageFrames] = useState<Record<string, StageFrame>>({});
   const [frontPin, setFrontPin] = useState<string | null>(null);
@@ -341,33 +365,108 @@ export function CanvasTabs() {
     }),
     front: (canvasId: string, focused: boolean) => setFrontPin((front) => focused ? canvasId : front === canvasId ? null : front),
   }), [browserPins]);
-  return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked && !dock.systemBack} style={styles.fill}>
-    {Object.values(prepared.canvases).map((canvas) => <PrepareArtifactSession key={`${scope}:${canvas.canvasId}:${canvas.resourceId}`} canvas={canvas} scope={scope} />)}
-    {tabs.map((id) => <TabIconAsset key={id} id={id} canvas={directory?.canvases.find((canvas) => canvas.id === id)} save={saveImage} />)}
-    <CanvasRoutesContext value={routeCanvases}><NativeTabs hidden={!directory || Boolean(chatReturn)}
-      // No preferredPlacement: setting it turns on the tab bar's own sidebar,
-      // which iPad offers beside the split view's sidebar column. iOS still
-      // moves the tab bar into iPhone Duo's side rail.
-      indicatorColor={colors.selected}
-      backgroundColor={Platform.OS === 'android' ? colors.surface : undefined}
-      screenListeners={({ route }) => ({ tabPress: () => { if (route.name === HOME_ROUTE) controls.current.get('Home')?.send({ type: 'home' }); } })}>
-      <NativeTabs.Trigger name={HOME_ROUTE} accessibilityLabel="Home">
-        {images.Home ? <NativeTabs.Trigger.Icon src={images.Home} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="house" />}
-        <NativeTabs.Trigger.Label hidden>Home</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
-      {PIN_ROUTES.map((name) => {
-        const id = routeCanvases[name];
-        const title = id ? directory?.canvases.find((canvas) => canvas.id === id)?.title || 'Canvas' : 'Canvas';
-        const image = id ? images[id] : undefined;
-        return <NativeTabs.Trigger key={name} name={name} hidden={!id} accessibilityLabel={title}>
-          {image ? <NativeTabs.Trigger.Icon src={image} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="square.grid.2x2" />}
-          <NativeTabs.Trigger.Label hidden>{title}</NativeTabs.Trigger.Label>
-        </NativeTabs.Trigger>;
-      })}
-    </NativeTabs></CanvasRoutesContext>
-    <PinStage canvases={prepared.canvases} frames={stageFrames} front={frontPin} handedOff={browserPins} />
-    {floating && !chatReturn && <FloatingHeader actions={floating.actions} tone={artifactTone} />}
-  </EdgePull></PinStageContext></SidebarEdgeContext></FloatingHeaderContext>;
+  const [home, setHome] = useState<HomeRegistration | null>(null);
+  const [homeHeaderHidden, setHomeHeaderHidden] = useState(false);
+  const homeStage = useMemo(() => ({
+    register: (registration: HomeRegistration) => setHome((current) => current && current.navigation === registration.navigation && current.focused === registration.focused && current.route === registration.route ? current : registration),
+    // A route that unmounts (a remount, a fold) leaves Home mounted behind it, unfocused.
+    blur: (navigation: TabScreenProps['navigation']) => setHome((current) => current && current.navigation === navigation && current.focused ? { ...current, focused: false } : current),
+    headerHidden: homeHeaderHidden,
+    setHeaderHidden: setHomeHeaderHidden,
+  }), [homeHeaderHidden]);
+  // Staged views are placed in window coordinates, less this layer's own origin.
+  const layer = useRef<ComponentRef<typeof View>>(null);
+  const [origin, setOrigin] = useState({ x: 0, y: 0 });
+  const floatingFrame = floating ? stageFrames[floating.owner] : undefined;
+  return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><HomeStageContext value={homeStage}>
+    <CanvasRoutesContext value={routeCanvases}><TabImagesContext value={images}>
+      <EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked && !dock.systemBack} style={styles.fill}>
+        {children}
+        <View ref={layer} collapsable={false} pointerEvents="box-none" style={StyleSheet.absoluteFill}
+          onLayout={() => layer.current?.measureInWindow((x, y) => setOrigin((known) => known.x === x && known.y === y ? known : { x, y }))}>
+          {home && <HomeStage registration={home} frame={stageFrames.Home} origin={origin} headerHidden={homeHeaderHidden} />}
+          <PinStage canvases={prepared.canvases} frames={stageFrames} front={frontPin} handedOff={browserPins} origin={origin} />
+          {floating && floatingFrame && !chatReturn && <View pointerEvents="box-none"
+            style={{ position: 'absolute', left: floatingFrame.x - origin.x, top: floatingFrame.y - origin.y, width: floatingFrame.width, height: floatingFrame.height }}>
+            <SafeAreaProvider><FloatingHeader actions={floating.actions} tone={artifactTone} /></SafeAreaProvider>
+          </View>}
+        </View>
+      </EdgePull>
+      {Object.values(prepared.canvases).map((canvas) => <PrepareArtifactSession key={`${scope}:${canvas.canvasId}:${canvas.resourceId}`} canvas={canvas} scope={scope} />)}
+      {tabs.map((id) => <TabIconAsset key={id} id={id} canvas={directory?.canvases.find((canvas) => canvas.id === id)} save={saveImage} />)}
+    </TabImagesContext></CanvasRoutesContext>
+  </HomeStageContext></PinStageContext></SidebarEdgeContext></FloatingHeaderContext>;
+}
+
+/** The tabs layout (`app/(main)/(tabs)/_layout.tsx`): Home and the pinned
+ * canvases as native tabs. Their screens are staged in `CanvasStage`. */
+export function CanvasTabs() {
+  // Tabs draw from the saved directory until Home answers, so pins show at launch.
+  const { shownDirectory: directory, controls, chatReturn } = useSession();
+  const routeCanvases = useContext(CanvasRoutesContext);
+  const images = useContext(TabImagesContext);
+  const { colors } = useTheme();
+  return <NativeTabs hidden={!directory || Boolean(chatReturn)}
+    // No preferredPlacement: setting it turns on the tab bar's own sidebar,
+    // which iPad offers beside the split view's sidebar column. iOS still
+    // moves the tab bar into iPhone Duo's side rail.
+    indicatorColor={colors.selected}
+    backgroundColor={Platform.OS === 'android' ? colors.surface : undefined}
+    screenListeners={({ route }) => ({ tabPress: () => { if (route.name === HOME_ROUTE) controls.current.get('Home')?.send({ type: 'home' }); } })}>
+    <NativeTabs.Trigger name={HOME_ROUTE} accessibilityLabel="Home">
+      {images.Home ? <NativeTabs.Trigger.Icon src={images.Home} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="house" />}
+      <NativeTabs.Trigger.Label hidden>Home</NativeTabs.Trigger.Label>
+    </NativeTabs.Trigger>
+    {PIN_ROUTES.map((name) => {
+      const id = routeCanvases[name];
+      const title = id ? directory?.canvases.find((canvas) => canvas.id === id)?.title || 'Canvas' : 'Canvas';
+      const image = id ? images[id] : undefined;
+      return <NativeTabs.Trigger key={name} name={name} hidden={!id} accessibilityLabel={title}>
+        {image ? <NativeTabs.Trigger.Icon src={image} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="square.grid.2x2" />}
+        <NativeTabs.Trigger.Label hidden>{title}</NativeTabs.Trigger.Label>
+      </NativeTabs.Trigger>;
+    })}
+  </NativeTabs>;
+}
+
+/** Home's tab route: a frame over which `CanvasStage` draws Home's screen. It
+ * lends that screen its navigation and focus, and keeps the header height
+ * known for the staged views. The frame takes the whole safe area, below the
+ * header and above the tab bar, so Home never covers native chrome; while Home
+ * shows an artifact under the floating header, the frame runs under the status
+ * bar like a pinned site's. */
+export function HomeRoute() {
+  const { navigation, route } = useTabScreenProps();
+  const focused = useIsFocused();
+  useArtifactHeaderHeight();
+  const home = useContext(HomeStageContext);
+  const stage = useContext(PinStageContext);
+  useLayoutEffect(() => { home.register({ navigation, route, focused }); }, [home.register, navigation, route, focused]);
+  useEffect(() => () => home.blur(navigation), [home.blur, navigation]);
+  const frame = useRef<ComponentRef<typeof View>>(null);
+  const measure = useCallback(() => frame.current?.measureInWindow((x, y, width, height) => {
+    if (width > 0 && height > 0) stage.frame('Home', { x, y, width, height });
+  }), [stage]);
+  useEffect(() => { if (focused) measure(); }, [focused, measure, home.headerHidden]);
+  return <SafeAreaView edges={{ top: !home.headerHidden, left: true, right: true, bottom: true }}>
+    <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
+  </SafeAreaView>;
+}
+
+/** Home's screen, staged over Home's frame and kept mounted for the app's life. */
+function HomeStage({ registration, frame, origin, headerHidden }: { registration: HomeRegistration; frame: StageFrame | undefined; origin: { x: number; y: number }; headerHidden: boolean }) {
+  const { width, height } = useWindowDimensions();
+  const known = useKnownHeaderHeight();
+  const { setHeaderHidden } = useContext(HomeStageContext);
+  const place = frame ?? { x: 0, y: 0, width, height };
+  const visible = registration.focused && frame !== undefined;
+  return <View collapsable={false} pointerEvents={visible ? 'auto' : 'none'}
+    accessibilityElementsHidden={!visible} importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+    style={{ position: 'absolute', left: place.x - origin.x, top: place.y - origin.y, width: place.width, height: place.height, opacity: visible ? 1 : 0 }}>
+    <CanvasScreenBody navigation={registration.navigation} route={registration.route} focused={registration.focused} canvasId="Home"
+      // Below the header the frame already clears it; under the floating header it does not.
+      headerHeight={headerHidden ? known : 0} onHeaderHidden={setHeaderHidden} />
+  </View>;
 }
 
 /**
@@ -379,26 +478,24 @@ export function CanvasTabs() {
  * and the rest stay attached at zero opacity with touches and accessibility
  * off. Hidden pins recover after the screen in front (`recovery-order.ts`).
  */
-function PinStage({ canvases, frames, front, handedOff }: { canvases: Record<string, PreparedCanvas>; frames: Record<string, StageFrame>; front: string | null; handedOff: Record<string, string> }) {
-  const root = useRef<ComponentRef<typeof View>>(null);
-  const [origin, setOrigin] = useState({ x: 0, y: 0 });
+function PinStage({ canvases, frames, front, handedOff, origin }: { canvases: Record<string, PreparedCanvas>; frames: Record<string, StageFrame>; front: string | null; handedOff: Record<string, string>; origin: { x: number; y: number } }) {
   // Start loading after the first frame, so the dashboard draws first.
   const [started, setStarted] = useState(false);
   useEffect(() => { const frame = requestAnimationFrame(() => setStarted(true)); return () => cancelAnimationFrame(frame); }, []);
   // Every pinned tab shares one geometry; until one has reported, use the screen.
+  // Home's frame differs (it clears the header), so it is not a stand-in.
   const { width, height } = useWindowDimensions();
-  const fallback = Object.values(frames)[0] ?? { x: 0, y: 0, width, height };
-  return <View ref={root} collapsable={false} pointerEvents="box-none" style={StyleSheet.absoluteFill}
-    onLayout={() => root.current?.measureInWindow((x, y) => setOrigin((known) => known.x === x && known.y === y ? known : { x, y }))}>
+  const fallback = Object.entries(frames).find(([id]) => id !== 'Home')?.[1] ?? { x: 0, y: 0, width, height };
+  return <>
     {started && Object.values(canvases).filter((canvas) => !handedOff[canvas.canvasId]).map((canvas) => <StagedPin key={canvas.canvasId} canvas={canvas}
       frame={frames[canvas.canvasId] ?? fallback} origin={origin} visible={front === canvas.canvasId} />)}
-  </View>;
+  </>;
 }
 
 function StagedPin({ canvas, frame, origin, visible }: { canvas: PreparedCanvas; frame: StageFrame; origin: { x: number; y: number }; visible: boolean }) {
   const { prepared, claimStatusBar, releaseStatusBar } = useSession();
   const { colors } = useTheme();
-  const headerHeight = useArtifactHeaderHeight();
+  const headerHeight = useKnownHeaderHeight();
   const [pageBackground, setPageBackground] = useState<string | null>(null);
   const owner = `pin:${canvas.canvasId}`;
   useEffect(() => {
@@ -516,7 +613,19 @@ function useChatNavigation(navigation: TabScreenProps['navigation'], returnTab: 
   return { openChat, closeChat, chatReturn };
 }
 
-export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, artifactId, onContentReady }: TabScreenProps & { canvasId?: string; artifactId?: string; onContentReady?: () => void }) {
+/** A canvas screen inside its own tab route (a pin whose artifact the browser renders). */
+export function CanvasScreen(props: TabScreenProps & { canvasId?: string; artifactId?: string; onContentReady?: () => void }) {
+  const focused = useIsFocused();
+  const headerHeight = useArtifactHeaderHeight();
+  return <CanvasScreenBody {...props} focused={focused} headerHeight={headerHeight} />;
+}
+
+/** A canvas's browser page and the native views over it. Its route supplies
+ * navigation, focus and the header height it lays out under: Home's comes from
+ * Home's frame (`HomeStage`), a browser-rendered pin's from its own route. */
+function CanvasScreenBody({ route, navigation, focused, headerHeight, canvasId: assignedCanvasId, artifactId, onContentReady, onHeaderHidden }: TabScreenProps & {
+  focused: boolean; headerHeight: number; canvasId?: string; artifactId?: string; onContentReady?: () => void; onHeaderHidden?: (hidden: boolean) => void;
+}) {
   const floatingHeader = useContext(FloatingHeaderContext);
   const { directory, updateDirectory, controls, homeSender, signIn, signOut, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar } = useSession();
   const { colors } = useTheme();
@@ -525,10 +634,8 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
   const tabs = navigation;
   const { openChat, closeChat, chatReturn } = useChatNavigation(navigation, route.name);
   const home = canvasId === 'Home';
-  const focused = useIsFocused();
   useLayoutEffect(() => { if (focused) directoryOwner.current = canvasId; }, [focused, canvasId, directoryOwner]);
   const network = useNetworkState();
-  const headerHeight = useArtifactHeaderHeight();
   const verticalBarEdge = useVerticalBarEdgeIOS();
   // Native tabs report the tab bar, wherever iOS places it, as part of the
   // safe area, so the screen insets by it as by any other bar.
@@ -762,6 +869,7 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
     // moves bars to the side (iPhone Duo), the bar sits beside the artifact,
     // not over it, so the native header keeps its items there instead.
     if (hosted && !close && front && verticalBarEdge === null) {
+      onHeaderHidden?.(true);
       navigation.getParent()?.setOptions({ headerShown: false });
       // The buttons need the live directory (see PreparedSiteScreen).
       if (!signedIn) { floatingHeader.hide(canvasId); return; }
@@ -769,6 +877,7 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
       return () => floatingHeader.hide(canvasId);
     }
     floatingHeader.hide(canvasId);
+    onHeaderHidden?.(false);
     navigation.getParent()?.setOptions({
       headerShown: true,
       headerTitle: settingsPage ? viewTitle : '',
@@ -777,7 +886,7 @@ export function CanvasScreen({ route, navigation, canvasId: assignedCanvasId, ar
       unstable_headerLeftItems: () => signedIn && menu ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
       unstable_headerRightItems: () => close ? [{ type: 'button', label: closeLabel, icon: { type: 'sfSymbol', name: 'xmark' }, onPress: close }] : create ? [{ type: 'button', label: 'Create a canvas', icon: { type: 'sfSymbol', name: 'plus' }, onPress: create }] : chat ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
     });
-  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, verticalBarEdge]);
+  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, verticalBarEdge, onHeaderHidden]);
   // The status bar reads over the artifact in front, as the floating header does.
   const statusOwner = `screen:${canvasId}`;
   const frontBackground = frontArtifact ? pageBackgrounds[frontArtifact.canvasId] : undefined;

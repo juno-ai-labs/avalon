@@ -1,6 +1,2 @@
-import { CanvasScreen, useTabScreenProps } from '../../../App';
-
-/** Home: the canvas dashboard and the page every other tab talks through. */
-export default function HomeRoute() {
-  return <CanvasScreen {...useTabScreenProps()} canvasId="Home" />;
-}
+/** Home: a frame over which the app shell's canvas stage draws Home's screen. */
+export { HomeRoute as default } from '../../../App';
