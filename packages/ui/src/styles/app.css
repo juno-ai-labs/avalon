@@ -8256,7 +8256,7 @@ button.decision-button:focus-visible { box-shadow: 0 0 0 2px var(--av-sys-color-
      press on a control neither selects its label nor opens a callout. */
   html { -webkit-tap-highlight-color: transparent; }
   :is(button, [role='button']) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-  :where(button, [role='button'], [role='menuitem'], [role='menuitemradio'], [role='option'], [role='tab'], a[href], summary):not(:disabled, [aria-disabled='true']):active { opacity: .6; }
+  :where(button, [role='button'], [role='menuitem'], [role='menuitemradio'], [role='menuitemcheckbox'], [role='option'], [role='tab'], a[href], summary):not(:disabled, [aria-disabled='true']):active { opacity: .6; }
   :is(.canvas-template-card, .rail-card-main, .mobile-card):not(:disabled):active { opacity: .8; }
 }
 
