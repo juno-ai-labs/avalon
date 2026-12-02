@@ -1,4 +1,5 @@
--- New artifact hostname stubs are eight random lowercase letters and digits
+-- New artifact hostname stubs are random lowercase letters and digits (eight
+-- today, room to grow to the 62 a DNS label leaves beside the region suffix)
 -- rather than four generated words. Stubs already reserved keep their
 -- four-word shape: they are permanent origins, so the check admits both.
 -- SQLite cannot alter a CHECK in place, so the table is rebuilt as in 0003.
@@ -23,7 +24,7 @@ CREATE TABLE artifact_hostname_routes (
   UNIQUE (region, artifact_id),
   CHECK (
     (
-      length(hostname_stub) = 8
+      length(hostname_stub) BETWEEN 8 AND 62
       AND hostname_stub NOT GLOB '*[^a-z0-9]*'
     )
     OR (

@@ -7,6 +7,11 @@ export const RegionSchema = deferredZodSchema(() => z.string().regex(/^[a-z][a-z
 export type Region = z.infer<typeof RegionSchema>;
 export interface RegionConfiguration {
   workerName: string;
+  /**
+   * One lowercase letter or digit. A random artifact hostname ends with it and
+   * no separator (`k3x9q2mzg`), so the parser reads the last character as the
+   * region and everything before it as the stub.
+   */
   artifactSuffix: string;
   searchRegion: string;
   apiUrl: string;

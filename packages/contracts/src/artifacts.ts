@@ -317,13 +317,17 @@ export function artifactIsolateId(artifactId: string, version: number): string {
 /**
  * The public, non-authoritative label one artifact origin carries.
  *
- * New stubs are eight random lowercase letters and digits. Stubs reserved
+ * New stubs are random lowercase letters and digits: eight today, and longer
+ * if the space runs short, up to the 62 a DNS label leaves beside the
+ * one-character region suffix. Stubs reserved
  * before that are four hyphenated words from the friendly identifier
  * vocabulary; they are permanent origins, so both shapes keep parsing. The
  * regional allocator reserves a stub before publication; this parser only
  * establishes the wire shape.
  */
-const HOSTNAME_STUB_PATTERN = /^(?:[a-z0-9]{8}|[a-z]+-[a-z]+-[a-z]+-[a-z]+)$/u;
+const RANDOM_STUB_PATTERN = /^[a-z0-9]{8,62}$/u;
+const WORD_STUB_PATTERN = /^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/u;
+const HOSTNAME_STUB_PATTERN = /^(?:[a-z0-9]{8,62}|[a-z]+-[a-z]+-[a-z]+-[a-z]+)$/u;
 
 export const ArtifactHostnameStubSchema = deferredZodSchema(() => z.string()
   .regex(HOSTNAME_STUB_PATTERN)
@@ -352,9 +356,15 @@ export type ArtifactHostnameRoute = z.infer<typeof ArtifactHostnameRouteSchema>;
  * resolves it through the content-free platform D1 database to the artifact UUID, which
  * remains the supervisor object's identity. Legacy UUID labels keep parsing so
  * existing bookmarks remain valid while newly opened artifacts use the stub.
+ *
+ * A random stub takes the region suffix with no hyphen (`k3x9q2mzg`). The
+ * suffix is always the label's last character, so the stub can grow without
+ * the parser knowing its length. A four-word stub keeps its hyphen
+ * (`level-luminous-sequential-schrodinger-g`) so URLs already issued never move.
  */
 export function artifactHostLabel(hostnameStub: ArtifactHostnameStub, region: Region): string {
-  return `${hostnameStub}-${regionConfiguration(region).artifactSuffix}`;
+  const suffix = regionConfiguration(region).artifactSuffix;
+  return RANDOM_STUB_PATTERN.test(hostnameStub) ? `${hostnameStub}${suffix}` : `${hostnameStub}-${suffix}`;
 }
 
 export function artifactOrigin(hostnameStub: ArtifactHostnameStub, region: Region, domain: string): string {
@@ -380,11 +390,24 @@ export function parseArtifactHost(
   region: Region;
 } | null {
   const label = host.trim().toLowerCase().split(":")[0]?.split(".")[0] ?? "";
+  // No hyphen: a random stub whose last character is the region suffix.
+  // Four-word and UUID labels always carry a hyphen.
+  if (!label.includes("-")) {
+    const randomStub = label.slice(0, -1);
+    const randomRegion = Object.entries(regions)
+      .find(([, config]) => config.artifactSuffix === label.slice(-1))?.[0];
+    if (randomRegion === undefined || !RANDOM_STUB_PATTERN.test(randomStub)) return null;
+    return {
+      hostnameStub: ArtifactHostnameStubSchema.parse(randomStub),
+      legacyArtifactId: null,
+      region: randomRegion,
+    };
+  }
   const suffix = Object.entries(regions).find(([, config]) => label.endsWith(`-${config.artifactSuffix}`));
   if (!suffix) return null;
   const region = suffix[0];
   const stubLabel = label.slice(0, -(suffix[1].artifactSuffix.length + 1));
-  if (HOSTNAME_STUB_PATTERN.test(stubLabel)) {
+  if (WORD_STUB_PATTERN.test(stubLabel)) {
     const hostnameStub = ArtifactHostnameStubSchema.safeParse(stubLabel);
     if (!hostnameStub.success) return null;
     return {

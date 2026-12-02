@@ -273,9 +273,11 @@ outcomes retain their normal access rules.
 
 The artifact serving Worker is a second entrypoint in `apps/api`, deployed as its
 own Worker on its own origin. A public address is
-`<stub>-<region>.rallyusercontent.com`, where a new stub is eight random
-lowercase letters and digits and an older one is four hyphenated words. The
-Worker reads exactly one
+`<stub><region>.rallyusercontent.com` for a new stub, which is random
+lowercase letters and digits (eight today) followed directly by the region's
+one-character suffix: `k3x9q2mzg`. The suffix is always the label's last
+character, so the stub can grow without a parser change. An older four-word
+stub keeps its hyphenated form, `<stub>-<region>`. The Worker reads exactly one
 indexed row from the content-free `rally-platform` D1 database to recover the
 artifact UUID, then reaches the existing UUID-addressed supervisor. Legacy UUID
 hosts keep parsing so an old bookmark remains valid; every newly minted or lazily
@@ -1031,13 +1033,15 @@ shows its saved quote and image. The script and trust boundaries are owned by
 
 ## Changelog
 
-### 2026-12-02 — New hostname stubs are eight random characters
+### 2026-12-02 — New hostname stubs are random alphanumeric characters
 
 **What changed:** `ensureArtifactHostname` reserves eight random lowercase
-letters and digits (`k3x9q2mz-g.rallyusercontent.com`) instead of a four-word
-stub from `lib/friendly-identifier.ts`. Platform migration 0004 and WorkspaceDO
-migration 157 widen the stub shape checks to admit both forms, and
-`ArtifactHostnameStubSchema` and `parseArtifactHost` read both.
+letters and digits instead of a four-word stub from
+`lib/friendly-identifier.ts`, and the host label appends the region suffix with
+no hyphen: `k3x9q2mzg.rallyusercontent.com`. Platform migration 0004 and
+WorkspaceDO migration 157 widen the stub shape checks to admit both forms, and
+`ArtifactHostnameStubSchema` and `parseArtifactHost` read both. A region's
+`artifactSuffix` must now be one character.
 
 **Why:** The team asked for short alphanumeric addresses over generated words.
 The draw no longer needs an HMAC key or the workspace id: `UNIQUE (region,
@@ -1046,9 +1050,12 @@ artifact converge on one row, which the deterministic attempt sequence used to
 guarantee, and a stub another artifact holds simply triggers a fresh draw.
 
 **What to respect:** Four-word stubs already issued are permanent origins and
-must keep parsing and serving; never narrow the shape checks back to one form.
-36^8 stubs make collisions rare, but the allocation-attempt limit is still open
-and the team's to set.
+must keep their hyphenated label, parsing and serving; never narrow the shape
+checks back to one form. The region suffix is always the label's last
+character, which is what lets the stub grow: the schema and both database
+checks already admit 8 to 62 characters, so a longer stub is a change to
+`STUB_LENGTH` alone. 36^8 stubs make collisions rare, but the
+allocation-attempt limit is still open and the team's to set.
 
 ### 2026-11-16 — The facet's loader callback reads its module on every run
 

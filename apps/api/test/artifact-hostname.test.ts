@@ -105,6 +105,8 @@ describe("artifact hostname allocation", () => {
     const { env } = fixture(database);
 
     await expect(ensureArtifactHostname(env, { artifactId: ARTIFACT_1 })).resolves.toBe("quiet-green-river-stone");
+    // A longer stub is admitted already, so raising the length needs no migration.
+    reserve(database, "k3x9q2mz7w", "00000000-0000-7000-8000-0000000000b4");
     expect(() => reserve(database, "short1", ARTIFACT_2)).toThrow(/CHECK/u);
     expect(() => reserve(database, "UPPER123", ARTIFACT_2)).toThrow(/CHECK/u);
     expect(() => reserve(database, "abcd-123", ARTIFACT_2)).toThrow(/CHECK/u);

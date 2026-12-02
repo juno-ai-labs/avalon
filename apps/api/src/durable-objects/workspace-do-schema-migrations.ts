@@ -3530,9 +3530,9 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
   ],
 }, {
   version: 157,
-  description: "admit eight-character random artifact hostname stubs",
-  // New stubs are eight random lowercase letters and digits
-  // (artifact-hostname.ts). Four-word stubs already issued stay valid: they
+  description: "admit random alphanumeric artifact hostname stubs",
+  // New stubs are random lowercase letters and digits, eight today with room
+  // to grow (artifact-hostname.ts). Four-word stubs already issued stay valid: they
   // are permanent public origins. `GLOB` is case-sensitive, so the character
   // classes alone refuse upper case, which the dropped `lower()` test did.
   statements: [
@@ -3541,7 +3541,7 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
     `CREATE TRIGGER artifact_registry_hostname_stub_shape_insert
       BEFORE INSERT ON artifact_registry
       WHEN NEW.hostname_stub IS NOT NULL
-        AND NOT (length(NEW.hostname_stub) = 8 AND NEW.hostname_stub NOT GLOB '*[^a-z0-9]*')
+        AND NOT (length(NEW.hostname_stub) BETWEEN 8 AND 62 AND NEW.hostname_stub NOT GLOB '*[^a-z0-9]*')
         AND (
           NEW.hostname_stub GLOB '*[^a-z-]*'
           OR NEW.hostname_stub GLOB '-*'
@@ -3553,7 +3553,7 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
     `CREATE TRIGGER artifact_registry_hostname_stub_shape_update
       BEFORE UPDATE OF hostname_stub ON artifact_registry
       WHEN NEW.hostname_stub IS NOT NULL
-        AND NOT (length(NEW.hostname_stub) = 8 AND NEW.hostname_stub NOT GLOB '*[^a-z0-9]*')
+        AND NOT (length(NEW.hostname_stub) BETWEEN 8 AND 62 AND NEW.hostname_stub NOT GLOB '*[^a-z0-9]*')
         AND (
           NEW.hostname_stub GLOB '*[^a-z-]*'
           OR NEW.hostname_stub GLOB '-*'

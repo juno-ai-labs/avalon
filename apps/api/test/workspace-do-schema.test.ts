@@ -845,7 +845,7 @@ describe("the WorkspaceDO artifact-hostname migration", () => {
 });
 
 describe("the WorkspaceDO random artifact-hostname migration", () => {
-  it("admits an eight-character stub beside a four-word one and refuses other shapes", () => {
+  it("admits a random alphanumeric stub beside a four-word one and refuses other shapes", () => {
     const database = new DatabaseSync(":memory:");
     database.exec("PRAGMA foreign_keys = ON");
     apply(database, RANDOM_ARTIFACT_HOSTNAME_VERSION - 1);
@@ -871,9 +871,11 @@ describe("the WorkspaceDO random artifact-hostname migration", () => {
     apply(database, RANDOM_ARTIFACT_HOSTNAME_VERSION, RANDOM_ARTIFACT_HOSTNAME_VERSION - 1);
 
     register("artifact-new", "k3x9q2mz");
+    register("artifact-longer", "k3x9q2mz7w");
     expect(database.prepare(
       "SELECT artifact_id, hostname_stub FROM artifact_registry ORDER BY artifact_id",
     ).all()).toEqual([
+      { artifact_id: "artifact-longer", hostname_stub: "k3x9q2mz7w" },
       { artifact_id: "artifact-new", hostname_stub: "k3x9q2mz" },
       { artifact_id: "artifact-old", hostname_stub: "level-luminous-sequential-schrodinger" },
     ]);

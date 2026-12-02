@@ -11,8 +11,8 @@ import { RegionSchema } from "@rally/contracts/regions";
  * database.
  *
  * **It remains addressed by artifact UUID, even though the public hostname is
- * readable.** The serving Worker resolves
- * `Host: <stub>-<region>.rallyusercontent.com` through the content-free shared
+ * short and random.** The serving Worker resolves
+ * `Host: <stub><region>.rallyusercontent.com` through the content-free shared
  * platform D1 database, then names this object from the returned UUID. Existing
  * UUID-named objects and their facet databases therefore keep their identity
  * when a public stub is allocated. Everything else the request needs (which

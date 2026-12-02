@@ -30,6 +30,11 @@ import type { Env } from "../env";
 export const MAXIMUM_HOSTNAME_ALLOCATION_ATTEMPTS = Number.POSITIVE_INFINITY;
 
 const STUB_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+/**
+ * Raise this if collisions grow common; the parser, schema and database checks
+ * already accept 8 to 62 characters, since the region suffix is always the
+ * host label's last character.
+ */
 const STUB_LENGTH = 8;
 /** The largest multiple of 36 a byte can hold; bytes at or above it are redrawn so every character is equally likely. */
 const UNBIASED_BYTE_LIMIT = 256 - (256 % STUB_ALPHABET.length);
