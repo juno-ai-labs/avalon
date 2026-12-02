@@ -25,7 +25,7 @@ exists.
 | `apps/api/src/services/terminal/site-publish.ts` | What a published directory *becomes* — the entry-file rule, the stateful-class check, the content-type table, the zip bundler, and the one asymmetric kind transition. |
 | `apps/api/src/services/terminal/site-import.ts` | Reading a version's files back out of the bucket, and the whole-tree replacement that writes them — never a merge. |
 | `apps/api/src/services/terminal/site-resource-bridge.ts` | Writing one version: assets and manifest into the bucket, the registry row, the supervisor's pointer. The order is the contract. |
-| `apps/api/src/services/artifact-hostname.ts` | Reserving a readable four-word hostname in shared platform D1 with permanent collision tombstones. |
+| `apps/api/src/services/artifact-hostname.ts` | Reserving a random eight-character hostname in shared platform D1 with permanent collision tombstones. |
 | `packages/db/platform-migrations/` | The content-free, platform-shared D1 schema used by both product regions and both artifact Workers. |
 | `apps/api/src/services/terminal/runtime.ts` | `inspectPublishTarget` (what a path is) and `publishDirectory` (reading the tree and dispatching). |
 | `apps/api/src/durable-objects/artifact-host-do.ts` | One supervisor object per artifact: version pointer, viewer sessions, error log, and the facet that runs the model's storage class. |
@@ -273,11 +273,13 @@ outcomes retain their normal access rules.
 
 The artifact serving Worker is a second entrypoint in `apps/api`, deployed as its
 own Worker on its own origin. A public address is
-`<four-word-stub>-<region>.rallyusercontent.com`. The Worker reads exactly one
+`<stub>-<region>.rallyusercontent.com`, where a new stub is eight random
+lowercase letters and digits and an older one is four hyphenated words. The
+Worker reads exactly one
 indexed row from the content-free `rally-platform` D1 database to recover the
 artifact UUID, then reaches the existing UUID-addressed supervisor. Legacy UUID
 hosts keep parsing so an old bookmark remains valid; every newly minted or lazily
-migrated URL uses the readable stub.
+migrated URL uses a stub.
 
 Fences apply in this order, all before any model-authored code runs:
 
@@ -951,7 +953,7 @@ Two traps:
   `avalon_generated`, and the same `terminal:<workstream>:<path>` identity file
   publishes use. Its `content_ref` points at the version's **manifest**, so its
   MIME type is `application/vnd.rally.site-manifest+json`.
-- `artifact_registry` (WorkspaceDO, migrations 28–29): `artifact_id` (the
+- `artifact_registry` (WorkspaceDO, migrations 28–29, stub shape widened in 157): `artifact_id` (the
   supervisor/storage UUID), `hostname_stub`, `workspace_id`, `workstream_id`,
   `resource_id`, `mode`, `stateful`, `current_version`, `manifest_ref`, timestamps.
 - Shared platform D1 `artifact_hostname_routes`: `region`, `hostname_stub`,
@@ -1028,6 +1030,25 @@ shows its saved quote and image. The script and trust boundaries are owned by
 [artifact annotations](artifact-annotations.md).
 
 ## Changelog
+
+### 2026-12-02 — New hostname stubs are eight random characters
+
+**What changed:** `ensureArtifactHostname` reserves eight random lowercase
+letters and digits (`k3x9q2mz-g.rallyusercontent.com`) instead of a four-word
+stub from `lib/friendly-identifier.ts`. Platform migration 0004 and WorkspaceDO
+migration 157 widen the stub shape checks to admit both forms, and
+`ArtifactHostnameStubSchema` and `parseArtifactHost` read both.
+
+**Why:** The team asked for short alphanumeric addresses over generated words.
+The draw no longer needs an HMAC key or the workspace id: `UNIQUE (region,
+artifact_id)` on the route table already makes concurrent callers for one
+artifact converge on one row, which the deterministic attempt sequence used to
+guarantee, and a stub another artifact holds simply triggers a fresh draw.
+
+**What to respect:** Four-word stubs already issued are permanent origins and
+must keep parsing and serving; never narrow the shape checks back to one form.
+36^8 stubs make collisions rare, but the allocation-attempt limit is still open
+and the team's to set.
 
 ### 2026-11-16 — The facet's loader callback reads its module on every run
 

@@ -542,9 +542,7 @@ export async function publishSiteVersion(env: Env, workspace: D1Database, input:
   // The public origin before the row. If D1 is unavailable after the row
   // moves, a retry sees equal content, and would otherwise answer with the
   // previous version without ever registering or pointing at these bytes.
-  const hostnameStub = previous?.hostnameStub ?? await ensureArtifactHostname(env, {
-    workspaceId: input.workspaceId, artifactId: written.artifactId,
-  });
+  const hostnameStub = previous?.hostnameStub ?? await ensureArtifactHostname(env, { artifactId: written.artifactId });
   const landed = await input.recordResource({ written, version, hostnameStub });
   if (landed) {
     await activateSiteVersion(env, workspace, {
@@ -578,9 +576,7 @@ export async function activateSiteVersion(env: Env, workspace: D1Database, input
   const { manifest } = input;
   let registered = false;
   if (input.registeredVersion === null || input.registeredVersion < manifest.artifactVersion) {
-    const hostnameStub = input.hostnameStub ?? await ensureArtifactHostname(env, {
-      workspaceId: input.workspaceId, artifactId: manifest.artifactId,
-    });
+    const hostnameStub = input.hostnameStub ?? await ensureArtifactHostname(env, { artifactId: manifest.artifactId });
     registered = await registerArtifact(workspace, {
       artifactId: manifest.artifactId, hostnameStub, workspaceId: input.workspaceId, workstreamId: input.workstreamId,
       resourceId: input.resourceId, mode: manifest.mode, stateful: manifest.stateful, version: manifest.artifactVersion,

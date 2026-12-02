@@ -109,7 +109,7 @@ export class ArtifactOpenService {
   /** Shareable address only: no viewer session is created. */
   async link(resourceId: string): Promise<{artifactId:string;canonicalUrl:string}> {
     const {row}=await this.resolveAuthorized(resourceId);
-    const hostname=row.hostname_stub===null ? await ensureArtifactHostname(this.regionalEnv,{workspaceId:this.auth.workspaceId,artifactId:row.artifact_id})
+    const hostname=row.hostname_stub===null ? await ensureArtifactHostname(this.regionalEnv,{artifactId:row.artifact_id})
       : ArtifactHostnameStubSchema.parse(row.hostname_stub);
     if(row.hostname_stub===null) await this.env.DB.prepare('UPDATE artifact_registry SET hostname_stub=? WHERE workspace_id=? AND artifact_id=? AND hostname_stub IS NULL').bind(hostname,this.auth.workspaceId,row.artifact_id).run();
     return {artifactId:row.artifact_id,canonicalUrl:artifactOrigin(hostname,this.env.AVALON_REGION,this.env.ARTIFACT_SERVING_DOMAIN)};
@@ -133,7 +133,7 @@ export class ArtifactOpenService {
     const hostnameStub = row.hostname_stub === null
       ? await ensureArtifactHostname(
           this.regionalEnv,
-          { workspaceId, artifactId: row.artifact_id },
+          { artifactId: row.artifact_id },
         )
       : ArtifactHostnameStubSchema.parse(row.hostname_stub);
     if (row.hostname_stub === null) {

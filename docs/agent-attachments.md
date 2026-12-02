@@ -786,8 +786,9 @@ Crops and screenshots use ordinary owned draft admission and count toward the
 existing ten-file cap. Target read/version authorization is independent from
 attachment reservation, since a pin usually names an already-sent resource.
 
-Resource aliases, artifact hostnames and generated Git branches share
-`apps/api/src/lib/friendly-identifier.ts`. Its v1 HMAC input and ordered vocabulary
+Resource aliases and generated Git branches share
+`apps/api/src/lib/friendly-identifier.ts`. Artifact hostnames issued before
+2026-12-02 came from it too; new ones are random (`artifact-hostname.ts`). Its v1 HMAC input and ordered vocabulary
 are frozen: three distinct adjectives and one noun. Each caller uses its own
 key namespace and reserves candidates in its own authority. Keep those inputs
 stable so a cleanup cannot rename existing URLs or branches.

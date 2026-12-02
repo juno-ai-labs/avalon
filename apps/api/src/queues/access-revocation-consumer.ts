@@ -365,10 +365,7 @@ export async function applyArtifactAccessChange(
       revision: delivery.snapshot.revision,
       file,
     });
-    const hostnameStub = await ensureArtifactHostname(env, {
-      workspaceId,
-      artifactId: message.artifactId,
-    });
+    const hostnameStub = await ensureArtifactHostname(env, { artifactId: message.artifactId });
     await workspace.canvasRegisterFileHost({
       workspaceId,
       canvasId: message.canvasId,

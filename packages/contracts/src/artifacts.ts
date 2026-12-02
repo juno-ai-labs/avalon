@@ -317,12 +317,16 @@ export function artifactIsolateId(artifactId: string, version: number): string {
 /**
  * The public, non-authoritative label one artifact origin carries.
  *
- * It uses the same frozen four-word vocabulary as work-stream addresses and
- * resource aliases. The regional allocator reserves it before publication;
- * this parser only establishes the wire shape.
+ * New stubs are eight random lowercase letters and digits. Stubs reserved
+ * before that are four hyphenated words from the friendly identifier
+ * vocabulary; they are permanent origins, so both shapes keep parsing. The
+ * regional allocator reserves a stub before publication; this parser only
+ * establishes the wire shape.
  */
+const HOSTNAME_STUB_PATTERN = /^(?:[a-z0-9]{8}|[a-z]+-[a-z]+-[a-z]+-[a-z]+)$/u;
+
 export const ArtifactHostnameStubSchema = deferredZodSchema(() => z.string()
-  .regex(/^[a-z]+-[a-z]+-[a-z]+-[a-z]+$/u)
+  .regex(HOSTNAME_STUB_PATTERN)
   .brand<"ArtifactHostnameStub">());
 export type ArtifactHostnameStub = z.infer<typeof ArtifactHostnameStubSchema>;
 
@@ -344,7 +348,7 @@ export type ArtifactHostnameRoute = z.infer<typeof ArtifactHostnameRouteSchema>;
  * Advanced Certificate Manager was bought and configured. Flattening keeps one
  * wildcard per zone and costs nothing recurring.
  *
- * The label is a permanently reserved, human-readable stub. The serving Worker
+ * The label is a permanently reserved, random stub. The serving Worker
  * resolves it through the content-free platform D1 database to the artifact UUID, which
  * remains the supervisor object's identity. Legacy UUID labels keep parsing so
  * existing bookmarks remain valid while newly opened artifacts use the stub.
@@ -357,7 +361,6 @@ export function artifactOrigin(hostnameStub: ArtifactHostnameStub, region: Regio
   return `https://${artifactHostLabel(hostnameStub, region)}.${domain}`;
 }
 
-const STUB_HOST_LABEL_PATTERN = /^([a-z]+-[a-z]+-[a-z]+-[a-z]+)$/u;
 const LEGACY_HOST_LABEL_PATTERN
   = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
 
@@ -381,9 +384,8 @@ export function parseArtifactHost(
   if (!suffix) return null;
   const region = suffix[0];
   const stubLabel = label.slice(0, -(suffix[1].artifactSuffix.length + 1));
-  const stub = STUB_HOST_LABEL_PATTERN.exec(stubLabel);
-  if (stub?.[1]) {
-    const hostnameStub = ArtifactHostnameStubSchema.safeParse(stub[1]);
+  if (HOSTNAME_STUB_PATTERN.test(stubLabel)) {
+    const hostnameStub = ArtifactHostnameStubSchema.safeParse(stubLabel);
     if (!hostnameStub.success) return null;
     return {
       hostnameStub: hostnameStub.data,

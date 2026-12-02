@@ -611,7 +611,7 @@ export function createTerminalResourceBridge(
     // publish into a failure the model would retry; it is logged by name and
     // the result goes back without a link, as a file outside a Canvas would.
     try {
-      const hostnameStub = await ensureArtifactHostname(env, { workspaceId, artifactId: published.resourceId });
+      const hostnameStub = await ensureArtifactHostname(env, { artifactId: published.resourceId });
       // The URL ends in the file's own name where it has one, as podcast apps
       // and download managers read a file's type from it.
       const origin = artifactOrigin(hostnameStub, env.AVALON_REGION, env.ARTIFACT_SERVING_DOMAIN);
@@ -1151,10 +1151,7 @@ export function createTerminalResourceBridge(
       if (settled && previous && settled.content_sha256 === contentDigest && currentHasSocialPreview) {
         // Equal content covers both a crash-replay of a settled call and a
         // republish that changed nothing.
-        const hostnameStub = previous.hostnameStub ?? await ensureArtifactHostname(env, {
-          workspaceId: context.workspaceId,
-          artifactId: previous.artifactId,
-        });
+        const hostnameStub = previous.hostnameStub ?? await ensureArtifactHostname(env, { artifactId: previous.artifactId });
         if (previous.hostnameStub === null) {
           await workspace.prepare(
             `UPDATE artifact_registry SET hostname_stub = ?
