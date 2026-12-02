@@ -28,7 +28,7 @@ People ask Rally for sites that take files, and most want a Sidekick to act on t
 6. A site that did not opt in takes no uploads, and no site reads, serves or sends another site's files.
 7. A kept file becomes unreachable when its Canvas is archived or its Organization retired.
 8. The builder builds a working upload, with or without a Sidekick, on its first attempt.
-9. Uploading, viewing and downloading work on day 1 in every client: the desktop app, the browser, and the mobile app on iOS and Android.
+9. Uploading, viewing and downloading work on day 1 in every client: the desktop app, the browser (Safari included), and the mobile app on iOS and Android.
 
 ## Non-goals
 
@@ -111,11 +111,26 @@ Files survive a republish. Republished without the hook, uploads answer 404 and 
 
 A file that downloads has to download wherever the site runs. Today it does nothing in two places, and the launch fixes both.
 
-- **Browser.** The site frame's `sandbox` lacks `allow-downloads`, so the browser drops the download. Both frames gain it: `ARTIFACT_FRAME_SANDBOX` in `site-resource-detail.tsx` and the mobile-layout frame in `apps/browser/src/mobile.tsx`. It lets any site start a download, not only of an upload; a site can already link anywhere, so this adds no new reach. In Safari, which refuses the partitioned viewer cookie, a protected site's download goes out anonymous and gets a 401, as the rest of that site already does.
+- **Browser.** The site frame's `sandbox` lacks `allow-downloads`, so the browser drops the download. Both frames gain it: `ARTIFACT_FRAME_SANDBOX` in `site-resource-detail.tsx` and the mobile-layout frame in `apps/browser/src/mobile.tsx`. It lets any site start a download, not only of an upload; a site can already link anywhere, so this adds no new reach. Safari needs more than this; see the next section.
 - **Desktop app.** The site runs in a main-process view, not a frame, and nothing handles its downloads, so Electron's default save dialog should apply. This is checked in a real window; if it fails, the view gains a `will-download` handler.
 - **Mobile app, iOS.** The WebView ignores a response it cannot show unless the shell handles `onFileDownload`, which it does not today. The shell handles it: it fetches the file through the page, using a copy of `fetch` the app's existing before-content script keeps before site code runs, so the request carries the WebView's HttpOnly viewer cookie, which native code cannot read. The page passes the bytes to the shell in chunks, the shell writes them to the cache with `expo-file-system`, and React Native's `Share` opens the share sheet, from which the person saves to Files or opens another app. Both modules are already in the binary, so this ships over the air. A site that swaps its own `fetch` can only change what its own file looks like.
 - **Mobile app, Android.** The WebView hands a download to the system download manager with its cookies, which saves to Downloads and shows a notification. The shell keeps that path; it is checked on a device.
 - **Uploads on mobile.** A file input opens the system picker in both WebViews, and the camera and photo-library permissions are already declared. This is checked on a device for camera, photo library and Files.
+
+
+### Protected sites in Safari
+
+Today a protected site does not work in Safari's browser client at all, so neither do its uploads or downloads. Safari blocks every third-party cookie, the frame's partitioned viewer cookie included, so the frame stays signed out: a private site answers 401, and a site that admits anonymous visitors loads without the viewer, so its hook sees no `x-rally-viewer-id`. This launch fixes it for every protected site, using the Storage Access API, Safari's supported way for a frame to get its cookies after a person agrees.
+
+1. **Redeem checks before it spends the ticket.** A framed `GET /__rally/redeem` answers a small Rally page instead of redeeming at once. The page tests whether the frame can keep a cookie: it writes a `SameSite=None; Secure; Partitioned` probe cookie and reads it back, or `document.hasStorageAccess()` reports access. If so, it POSTs the ticket to redeem, which spends it, sets the viewer cookie and answers 303 to the site, as the GET does today. Chrome and Firefox take this path without a visible change, at the cost of one extra round trip on opening a framed site. A browser check, not user-agent sniffing, decides.
+2. **Otherwise the page shows Continue.** A tap calls `document.requestStorageAccess()`, and Safari asks the person. On a grant the page POSTs the ticket, and the cookie is now the frame's to keep.
+3. **The first time, Safari may refuse without asking.** Safari grants storage access only to a site the person has used as a top-level page in the last 30 days. If the request is rejected, Continue opens a one-time Rally window at `/__rally/access` on the artifact's own origin. The person taps Done there, which counts as that use, the window closes, and the frame asks again.
+4. **One grant covers every artifact.** Every artifact is a subdomain of `rallyusercontent.com`, which is not a public suffix, so Safari treats them as one site. A grant for `rallyusercontent.com` under the app's site covers every artifact in that browser, and later frames get it without asking.
+5. **The frame's sandbox grows.** `requestStorageAccess` in a sandboxed frame needs `allow-storage-access-by-user-activation`, and the one-time window needs `allow-popups` and `allow-popups-to-escape-sandbox`. With `allow-downloads`, both frames' `sandbox` gains four tokens. `allow-popups` also lets a site open new tabs from the frame; a site can already link anywhere.
+
+Nothing widens on the server. The cookie is set only on a same-origin redeem, the serving Worker still gives viewer identity only to a same-origin request or a top-level navigation, and a cross-site request still reaches the handler anonymous. Safari sends the cookie only to the frame it granted under the app's site.
+
+None of this can be run in this repository's sandbox, whose WebKit build does not apply Safari's cookie rules. Three things are checked in Safari on macOS and iOS before the plan is final: that the frame's cookie, set after the grant, is sent on the site's later requests and navigations; that a new frame gets the remembered grant without a tap; and that `/__rally/access` counts as the top-level use. If a new frame needs a tap every time, Continue appears once per open, and that is the fallback.
 
 ## Impact on the product contract
 
@@ -123,6 +138,7 @@ None. A site upload reaches a Sidekick under the same untrusted-task-data rule a
 
 ## Decision log
 
+- **2026-12-02: Protected sites work in Safari's browser client, through the Storage Access API, in this PRD.** The requester required Safari for uploads and downloads, which needs protected framed sites to work there at all. Rejected: opening protected sites in their own tab in Safari (loses the framed view), and serving framed artifacts under the app's own site (puts model-written code same-site with the app).
 - **2026-12-02: Downloads work in every client on day 1, mobile included.** The requester ruled out launching with downloads broken in the browser frame or the mobile app. This replaced the open question about sandboxed frames.
 
 ## Key design decisions
@@ -158,7 +174,7 @@ Evaluations on the medium fallback model, each scored as a pass rate over repeat
 
 ## Rollout
 
-Ships to everybody on merge, no flag. Deploy order follows the `assetStore` precedent: the API Worker, whose readers accept `uploads` and `files`, one deploy before the artifact Worker that writes and calls them ([API Worker deployment](../../api-worker-deployment.md)). Code that changes: `facet-host.ts` and `LOADER_ENTRY_SOURCE` in `asset-shim.ts` pass `FILES`; the serving Worker intercepts `/__rally/files`; `ArtifactSidekickDispatcher` gains the create and send paths; `invokeArtifact` and `SidekickRunRow` gain attachments. The browser frames gain `allow-downloads`, and the sentence in [Reactive web artifacts](../../reactive-web-artifacts.md) that names their `sandbox` value changes with them. The mobile download path ships as an over-the-air update and must be live on the production channel before the artifact Worker opens the endpoint. If the device check finds it needs a native module after all, a store build goes first, and the endpoint waits for its approval. To turn it off, Rally stops answering `POST /__rally/files`.
+Ships to everybody on merge, no flag. Deploy order follows the `assetStore` precedent: the API Worker, whose readers accept `uploads` and `files`, one deploy before the artifact Worker that writes and calls them ([API Worker deployment](../../api-worker-deployment.md)). Code that changes: `facet-host.ts` and `LOADER_ENTRY_SOURCE` in `asset-shim.ts` pass `FILES`; the serving Worker intercepts `/__rally/files`; `ArtifactSidekickDispatcher` gains the create and send paths; `invokeArtifact` and `SidekickRunRow` gain attachments. The browser frames gain `allow-downloads`, `allow-storage-access-by-user-activation`, `allow-popups` and `allow-popups-to-escape-sandbox`, and the sentence in [Reactive web artifacts](../../reactive-web-artifacts.md) that names their `sandbox` value changes with them. The framed redeem page and `/__rally/access` live in the serving Worker under the reserved `/__rally/` prefix, are documented in [Canvas artifact access](../../canvas-artifact-access.md), and can ship before uploads, since they fix every protected site. The mobile download path ships as an over-the-air update and must be live on the production channel before the artifact Worker opens the endpoint. If the device check finds it needs a native module after all, a store build goes first, and the endpoint waits for its approval. To turn it off, Rally stops answering `POST /__rally/files`.
 
 ## Acceptance
 
@@ -174,8 +190,9 @@ Ships to everybody on merge, no flag. Deploy order follows the `assetStore` prec
 10. `.svg`, `.html` and an `+xml` upload download; every file response carries `sandbox`.
 11. Deleting from the Uploaded files list makes the URL 404 at once and keeps the bytes for a run that holds them.
 12. After archive or retirement, every path answers through the gate's neutral 404.
-13. A downloadable file (a zip and an SVG) saves from a protected site in Chrome in the browser client, in the desktop app, on an iOS device through the share sheet and on an Android device to Downloads, each with the viewer signed in.
-14. On iOS and Android devices, a site's file input uploads from the camera, the photo library and Files, and a served image, PDF and MP4 show inline.
+13. A downloadable file (a zip and an SVG) saves from a protected site in Chrome and Safari in the browser client, in the desktop app, on an iOS device through the share sheet and on an Android device to Downloads, each with the viewer signed in.
+14. In Safari on macOS and iOS, a private site in the browser client loads signed in after one Continue (and the one-time window when Safari asks for it), its uploads reach the hook with `x-rally-viewer-id`, and a second artifact then opens signed in with no prompt. In Chrome, opening a framed site shows no Continue.
+15. On iOS and Android devices, a site's file input uploads from the camera, the photo library and Files, and a served image, PDF and MP4 show inline.
 
 ## Open questions
 
