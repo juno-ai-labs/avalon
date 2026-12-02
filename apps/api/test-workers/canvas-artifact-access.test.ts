@@ -19,8 +19,11 @@ import {
   asWorkspaceId,
   asAutomationId,
   asSubstreamId,
+  ArtifactHostnameStubSchema,
   ArtifactManifestSchema,
   artifactAssetKey,
+  artifactOrigin,
+  parseArtifactHost,
   artifactBlobKey,
   artifactManifestKey,
   type ArtifactManifest,
@@ -231,10 +234,15 @@ beforeEach(async () => {
   startWaitBudget();
 });
 
+/** The address production mints for a stub, in whichever form the stub takes. */
+function stubOrigin(stub: string): string {
+  return artifactOrigin(ArtifactHostnameStubSchema.parse(stub), "global", "rallyusercontent.com");
+}
+
 async function visit(stub: string, path = "/", cookie?: string) {
   const ctx = createExecutionContext();
   const response = await artifactWorker.fetch(
-    new Request(`https://${stub}-g.rallyusercontent.com${path}`, {
+    new Request(`${stubOrigin(stub)}${path}`, {
       headers: cookie
         ? {
             cookie: `__rally_artifact_session=${cookie}`,
@@ -339,7 +347,7 @@ describe("Canvas artifact access propagated to local serving", () => {
     expect(published.publishKind).toBe("file");
     const url = new URL("url" in published && published.url ? published.url : "https://missing.invalid");
     // The stub is the first label, ahead of the region suffix.
-    const stub = url.hostname.split(".")[0]!.replace(/-g$/u, "");
+    const stub = parseArtifactHost(url.host)!.hostnameStub!;
     await share("public");
     await sync(published.resourceId);
     // The link ends in the file's own name, which podcast apps read its type from.
@@ -446,7 +454,7 @@ describe("Canvas artifact access propagated to local serving", () => {
     // The serving Worker reads the blob through the manifest.
     await share("public");
     await sync(first.artifactId, first.resourceId);
-    const stub = new URL(first.url).hostname.split(".")[0]!.replace(/-g$/u, "");
+    const stub = parseArtifactHost(new URL(first.url).host)!.hostnameStub!;
     const served = await visit(stub, "/episodes/two.mp3");
     expect(served.status).toBe(200);
     expect(await served.text()).toBe("episode two audio");
@@ -464,7 +472,7 @@ describe("Canvas artifact access propagated to local serving", () => {
     // As an anonymous player sends it: no cookie, no fetch metadata.
     const fetchFrom = async (stub: string, init: RequestInit) => {
       const ctx = createExecutionContext();
-      const response = await artifactWorker.fetch(new Request(`https://${stub}-g.rallyusercontent.com/`, init), {
+      const response = await artifactWorker.fetch(new Request(`${stubOrigin(stub)}/`, init), {
         APP_ENV: "test", AVALON_REGION: "global", ARTIFACT_SERVING_DOMAIN: "rallyusercontent.com",
         ARTIFACT_HOSTS: env.ARTIFACT_HOSTS, ARTIFACT_SIDEKICKS: ctx.exports.ArtifactSidekickDispatcher({ props: {} }),
         PLATFORM_DB: env.PLATFORM_DB, PAYLOADS: env.PAYLOADS,
@@ -522,7 +530,7 @@ describe("Canvas artifact access propagated to local serving", () => {
       .bind(FILE).first<{ hostname_stub: string }>())!.hostname_stub;
     const fetchFrom = async (stub: string, init: RequestInit) => {
       const ctx = createExecutionContext();
-      const response = await artifactWorker.fetch(new Request(`https://${stub}-g.rallyusercontent.com/`, init), {
+      const response = await artifactWorker.fetch(new Request(`${stubOrigin(stub)}/`, init), {
         APP_ENV: "test", AVALON_REGION: "global", ARTIFACT_SERVING_DOMAIN: "rallyusercontent.com",
         ARTIFACT_HOSTS: env.ARTIFACT_HOSTS, ARTIFACT_SIDEKICKS: ctx.exports.ArtifactSidekickDispatcher({ props: {} }),
         PLATFORM_DB: env.PLATFORM_DB, PAYLOADS: env.PAYLOADS,
@@ -654,10 +662,10 @@ describe("Canvas artifact access propagated to local serving", () => {
     await sync(published.artifactId, published.resourceId);
     const loader = env.ARTIFACT_LOADER;
     if (!loader) throw new Error("this test needs the worker_loaders binding");
-    const stub = new URL(published.url).hostname.split(".")[0]!.replace(/-g$/u, "");
+    const stub = parseArtifactHost(new URL(published.url).host)!.hostnameStub!;
     const fetchPath = async (path: string) => {
       const ctx = createExecutionContext();
-      const response = await artifactWorker.fetch(new Request(`https://${stub}-g.rallyusercontent.com${path}`), {
+      const response = await artifactWorker.fetch(new Request(`${stubOrigin(stub)}${path}`), {
         APP_ENV: "test", AVALON_REGION: "global", ARTIFACT_SERVING_DOMAIN: "rallyusercontent.com",
         ARTIFACT_HOSTS: env.ARTIFACT_HOSTS, ARTIFACT_SIDEKICKS: ctx.exports.ArtifactSidekickDispatcher({ props: {} }),
         ARTIFACT_LOADER: loader, PLATFORM_DB: env.PLATFORM_DB, PAYLOADS: env.PAYLOADS,
