@@ -267,7 +267,8 @@ drafts and pending work. Watch for the remounts that lose them:
 
 | Window | Size class | Split view | Sidebar reached by | Tab bar |
 | --- | --- | --- | --- | --- |
-| iPhone, portrait or landscape | Compact | Collapsed | The app's own drawer, or Back if a split view is used | Bottom |
+| iPhone, portrait; most iPhones in landscape | Compact | Collapsed | The app's own drawer, or Back if a split view is used | Bottom |
+| Large iPhone (Plus, Pro Max), landscape | Regular | Side by side, if the app mounts one | Always shown, or the drawer if the app keeps one | Bottom |
 | Duo closed | Compact | Collapsed | Same as iPhone | In the rail |
 | Duo open, whole display | Regular | Columns side by side, around the fold | Always shown (or the sidebar toggle) | Rail in landscape and book pose; bottom in portrait |
 | Duo open, one window of Split View | Compact | Collapsed | Back, or the app's drawer | Rail on the window's outer edge |
