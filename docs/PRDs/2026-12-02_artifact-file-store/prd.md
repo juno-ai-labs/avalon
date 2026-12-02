@@ -223,13 +223,20 @@ None yet.
 
 `ArtifactManifestSchema` gains `uploads: z.boolean().optional()`. Absent on versions published before this change, and read as `false`.
 
-No new table. Each upload is a `resources` row in the WorkspaceDO resource domain with:
+No new table and no new column. Each upload is a `resources` row in the WorkspaceDO resource domain, written through the existing upload path:
 
-- origin `artifact_upload`, and the artifact id in the row's relationship to its Canvas conversation, so archive and Organization retirement already reach it;
+- `provider = 'avalon_upload'`, the value chat uploads use, so `requiresAttachment` (`resource-read-rules.ts`), the draft reaper and the attach step all cover it unchanged. A new provider value would fall into "readable by every member without an attachment" and expose per-viewer uploads by id. The row is told apart by `resource_type = 'artifact_upload'` and by its link to the artifact, which is a conversation resource link from the artifact's Canvas conversation.
+- `uploaded_by_user_id` is null: the artifact owns the file (non-goal 7), so no member reads it as its uploader. It is readable by id only through a conversation it is attached to, which is the Canvas, whose members already author the site and can read its rows.
 - `metadata.listing = "unlisted"`, and whether it is served in the same metadata;
-- bytes in the region's `PAYLOADS` bucket under the resource's ordinary object key, written through `ResourceService`.
+- bytes in the region's `PAYLOADS` bucket under the resource's ordinary object key.
 
-`delete`, a declined hook and a failed hook remove the artifact's relationship and queue object cleanup through `resource-object-cleanup.ts`, unless a run link still holds the resource; then the bytes stay until that run's links go, as for any shared resource. `send` links a file to the run's opening the way a chat message reserves a draft; it does not copy bytes. Migration: one CHECK widening for the new origin value, per [`durable-object-sqlite.md`](../../durable-object-sqlite.md).
+Lifecycle:
+
+- The row is inserted `attachment_status = 'draft'` before the hook runs, as every upload is. A `keep` decision commits it `attached` together with its Canvas link, in one WorkspaceDO transaction. A decline or a failed hook deletes it and queues object cleanup through `resource-object-cleanup.ts`. If the serving Worker dies between storing and deciding, the row stays a draft and the existing 24-hour draft reaper removes it, so no new sweep is needed.
+- `delete` removes the Canvas link and queues cleanup, unless a run link still holds the resource; then the bytes stay until that run's links go, as for any shared resource.
+- `send` links an already-attached file to the run's opening through the forwarding path the conversation tools use for linked resources (`validateAttachments`), not the draft reservation. The reservation path selects drafts by uploader and works once per file; a kept site file is attached and has no uploader. It does not copy bytes.
+
+No migration: `resource_type` is free text, and `attachment_status` already allows both values. `ArtifactManifestSchema` is a contract change only.
 
 ## Regional impact
 
@@ -273,6 +280,8 @@ Ships to everybody on merge. No flag. Sites published before the change are unaf
 11. An uploaded `.svg` or `.html` file downloads rather than renders, through `get` and its served URL.
 12. After the Canvas is archived, uploads and served URLs answer 404 (a browser that cached the image gets 404 on its next load, not the cached copy), and `get` and `send` refuse with `artifact_file_unavailable`.
 13. Uploads never appear in the Files tab or resource rail.
+14. A kept file is still served after the draft reaper runs past 24 hours, and an upload whose hook never answered is reaped (workers test, proved to fail with the keep step left as a draft).
+15. An Organization member outside the Canvas cannot read a kept upload by id through the resource routes or a conversation tool.
 
 ## Open questions
 
