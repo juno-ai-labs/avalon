@@ -7,6 +7,7 @@ import { BrowserEntry } from '../../../../browser/src/entry';
 import { cookieClientSession } from '../../../../browser/src/session';
 import BrowserShell from '../../../../browser/src/shell';
 import { MOBILE_COMMAND_EVENT } from '../../../../mobile/src/protocol';
+import { clearAllLocalCache } from './local-cache';
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -55,10 +56,14 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => fetchHandler(input, init)));
 });
 
-afterEach(() => {
+afterEach(async () => {
   history.replaceState(null, '', '/');
   sessionStorage.clear();
   vi.unstubAllGlobals();
+  // Every test signs in as the same person in the same Organization, so the
+  // on-device cache one test fills would paint the next test's lists, and a
+  // cached canvas row followed by the live one reads that canvas twice.
+  await clearAllLocalCache();
 });
 
 it('reopens mobile hosted sites with fresh access and follows live resource heads', async () => {
