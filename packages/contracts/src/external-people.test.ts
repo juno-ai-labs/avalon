@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ExternalPeopleSchema } from "./external-people";
+import { ExternalPeopleSchema, ExternalPersonSchema, externalPerson } from "./external-people";
 
 const person = (index: number) => ({ provider: "google", providerTenantId: "account", providerUserId: null,
   handle: null, email: `guest${index}@example.com`, displayName: null, role: "recipient", sourceText: "mail header" });
@@ -31,5 +31,32 @@ describe("external people", () => {
     expect(parsed.map((row) => [row.role, row.providerTenantId])).toEqual([
       ["recipient", "account"], ["sender", "account"], ["recipient", "other-account"],
     ]);
+  });
+
+  const base = { provider: "google", providerTenantId: "account", role: "attendee", sourceText: "evidence" };
+
+  it("keeps an email the schema accepts and nulls one it rejects", () => {
+    const local = (length: number) => `${"a".repeat(length - "@example.com".length)}@example.com`;
+    expect(externalPerson({ ...base, email: "guest@example.com" })?.email).toBe("guest@example.com");
+    expect(externalPerson({ ...base, email: "room..one@example.com", displayName: "Room" })?.email).toBeNull();
+    expect(externalPerson({ ...base, email: local(254), displayName: "Long" })?.email).toBe(local(254));
+    expect(externalPerson({ ...base, email: local(255), displayName: "Long" })?.email).toBeNull();
+  });
+
+  it("nulls an empty or oversized identifier rather than shortening it", () => {
+    const person = externalPerson({ ...base, providerUserId: "x".repeat(201), handle: "", displayName: "Alex" });
+    expect([person?.providerUserId, person?.handle]).toEqual([null, null]);
+    expect(externalPerson({ ...base, providerUserId: "x".repeat(200) })?.providerUserId).toHaveLength(200);
+  });
+
+  it("shortens a display name and evidence to what the schema accepts", () => {
+    const person = externalPerson({ ...base, providerUserId: "u1", displayName: `${"n".repeat(179)}😀`, sourceText: "s".repeat(1_500) });
+    expect(person?.displayName).toBe("n".repeat(179));
+    expect(person?.sourceText).toHaveLength(1_000);
+    expect(ExternalPersonSchema.safeParse(person).success).toBe(true);
+  });
+
+  it("returns null when nothing identifies the person", () => {
+    expect(externalPerson({ ...base, email: "a..b@example.com", displayName: "" })).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 import { RegionSchema } from "@rally/contracts/regions";
-import { deduplicateExternalPeople, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
+import { deduplicateExternalPeople, externalPerson, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
 import { z } from "zod";
 import { deferredZodSchema, memoizedValue } from "@rally/contracts/deferred-zod-schema";
 import {
@@ -2952,21 +2952,17 @@ function githubWebhookPeople(
       if (!isRecord(value)) continue;
       const accountType = stringValue(value, "type");
       if (accountType && accountType !== "User") continue;
-      const providerUserId = stringValue(value, "id") ?? numberValue(value, "id")?.toString() ?? null;
-      const handle = stringValue(value, "login") ?? null;
-      const email = stringValue(value, "email") ?? null;
-      const displayName = stringValue(value, "name") ?? null;
-      if (!providerUserId && !handle && !email && !displayName) continue;
-      people.push({
+      const person = externalPerson({
         provider: "github",
         providerTenantId,
-        providerUserId,
-        handle,
-        email,
-        displayName,
+        providerUserId: stringValue(value, "id") ?? numberValue(value, "id")?.toString(),
+        handle: stringValue(value, "login"),
+        email: stringValue(value, "email"),
+        displayName: stringValue(value, "name"),
         role: candidate.role,
-        sourceText: JSON.stringify(value).slice(0, 1_000),
+        sourceText: JSON.stringify(value),
       });
+      if (person) people.push(person);
     }
   }
   return deduplicateExternalPeople(people);

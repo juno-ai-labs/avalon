@@ -2,6 +2,7 @@ import { RegionSchema } from "@rally/contracts/regions";
 import { notionPage } from "./tool-pagination";
 import type { Region } from "@rally/contracts/regions";
 import type { NormalizedActivity, ToolDefinition } from "@rally/contracts";
+import { externalPerson } from "@rally/contracts";
 import { z } from "zod";
 import { createHostedMcpPassthrough } from "./hosted-mcp";
 import {
@@ -1093,16 +1094,15 @@ export function normalizeNotionWebhook(
     externalPeople: authors.flatMap((author) => {
       const providerUserId = stringValue(author, "id");
       if (!providerUserId) return [];
-      return [{
+      const person = externalPerson({
         provider: "notion",
         providerTenantId: verified.workspaceId,
         providerUserId,
-        handle: null,
-        email: null,
-        displayName: stringValue(author, "name") ?? null,
+        displayName: stringValue(author, "name"),
         role: "author",
-        sourceText: JSON.stringify(author).slice(0, 1_000),
-      }];
+        sourceText: JSON.stringify(author),
+      });
+      return person ? [person] : [];
     }),
     metadata: {
       subscriptionId: verified.subscriptionId,

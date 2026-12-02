@@ -1,7 +1,7 @@
 import { RegionSchema } from "@rally/contracts/regions";
 import { linearPage } from "./tool-pagination";
 import type { Region } from "@rally/contracts/regions";
-import { deduplicateExternalPeople, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
+import { deduplicateExternalPeople, externalPerson, type NormalizedActivity, type ToolDefinition } from "@rally/contracts";
 import { z } from "zod";
 import {
   base64,
@@ -1205,21 +1205,17 @@ function linearWebhookPeople(
       // feed those IDs/names into the human identity resolver.
       if (externalType && externalType !== "user") continue;
       if (candidate.role === "actor" && !externalType && !stringValue(value, "email")) continue;
-      const providerUserId = stringValue(value, "id") ?? null;
-      const handle = stringValue(value, "username") ?? null;
-      const email = stringValue(value, "email") ?? null;
-      const displayName = stringValue(value, "displayName") ?? stringValue(value, "name") ?? null;
-      if (!providerUserId && !handle && !email && !displayName) continue;
-      people.push({
+      const person = externalPerson({
         provider: "linear",
         providerTenantId,
-        providerUserId,
-        handle,
-        email,
-        displayName,
+        providerUserId: stringValue(value, "id"),
+        handle: stringValue(value, "username"),
+        email: stringValue(value, "email"),
+        displayName: stringValue(value, "displayName") ?? stringValue(value, "name"),
         role: candidate.role,
-        sourceText: JSON.stringify(value).slice(0, 1_000),
+        sourceText: JSON.stringify(value),
       });
+      if (person) people.push(person);
     }
   }
   return deduplicateExternalPeople(people);

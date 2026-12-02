@@ -510,6 +510,43 @@ describe("connectors", () => {
     expectNormalized(result.activities);
   });
 
+  it("fits a Calendar person's provider values to the contract instead of failing the page", async () => {
+    const source = calendarEvent("odd-guest", "Planning", "etag-odd");
+    source.attendees = [
+      { email: "room..one@example.com", displayName: "Room One" },
+      { email: "guest@example.com" },
+      { email: "long@example.com", displayName: "n".repeat(200) },
+    ];
+    const adapter = googleAdapter(async (input) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/events")) return googleJson({ items: [source], nextSyncToken: "calendar-next" });
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+    const result = await adapter.poll!(googleConnection(["calendar.read"], { calendar: { syncToken: "calendar-old" } }), neverAborts());
+    expectNormalized(result.activities);
+    const attendees = result.activities.find((activity) => activity.eventType === "calendar.event_changed")
+      ?.externalPeople?.filter((person) => person.role === "attendee");
+    expect(attendees?.map((person) => [person.email, person.displayName])).toEqual([
+      [null, "Room One"], ["guest@example.com", null], ["long@example.com", "n".repeat(180)],
+    ]);
+    expect(attendees?.[0]?.sourceText).toContain("room..one@example.com");
+  });
+
+  it("drops a Gmail header address the contract rejects and keeps the rest", async () => {
+    const adapter = googleAdapter(async (input) => {
+      const url = requestUrl(input);
+      if (url.pathname.endsWith("/history")) return googleJson({ historyId: "102", history: [{ id: "101", messagesAdded: [{ message: { id: "odd-mail" } }] }] });
+      if (url.pathname.endsWith("/messages/odd-mail")) return googleJson({
+        id: "odd-mail", historyId: "101", labelIds: ["INBOX"],
+        payload: { headers: [{ name: "From", value: "sender@example.com" }, { name: "To", value: "a..b@example.com, c@example.com" }] },
+      });
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+    const result = await adapter.poll!(googleConnection(["gmail.read"], { gmail: { historyId: "100" } }), neverAborts());
+    expectNormalized(result.activities);
+    expect(result.activities[0]?.externalPeople?.map((person) => person.email)).toEqual(["sender@example.com", "c@example.com"]);
+  });
+
   // Google APIs cannot run locally. The HTTP double honors the attachment
   // field mask so omitting it loses the observable transcript, as in production.
   it.each(["change", "completion", "series"] as const)("exposes a Calendar %s transcript and reads its attached Doc without Drive search", async (kind) => {

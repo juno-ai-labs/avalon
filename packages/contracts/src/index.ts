@@ -8,7 +8,7 @@ export * from "./sidekick-sources";
 import { AnnotationsSchema, validateAnnotationAttachments } from './artifact-annotations';
 export * from './artifact-annotations';
 import { ExternalPeopleSchema } from "./external-people";
-export { ExternalPeopleSchema, ExternalPersonSchema, MAX_EXTERNAL_PEOPLE, deduplicateExternalPeople } from "./external-people";
+export { ExternalPeopleSchema, ExternalPersonSchema, MAX_EXTERNAL_PEOPLE, deduplicateExternalPeople, externalPerson, type ExternalPerson } from "./external-people";
 import { z } from "zod";
 import { SidekickDelegationAttentionCodeSchema } from "./sidekick-delegation";
 import { ConversationViewRequestSchema } from "./conversation-view";

@@ -667,6 +667,15 @@ describe("Linear connector", () => {
     )).toThrow(/workspace-only/i);
   });
 
+  it("keeps a Linear actor whose provider values the contract rejects, fitted to it", () => {
+    const verified = verifiedLinearEvent("Issue", { id: "issue-1", identifier: "AVA-1" });
+    verified.event.actor = { email: "a..b@example.com", name: "n".repeat(200) };
+    const activity = normalizeLinearWebhook(linearConnection([]), verified);
+    expect(activity.externalPeople?.filter((person) => person.role === "actor")
+      .map((person) => [person.email, person.displayName])).toEqual([[null, "n".repeat(180)]]);
+    expect(() => NormalizedActivitySchema.parse({ id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", ...activity })).not.toThrow();
+  });
+
   it("verifies the exact raw webhook and normalizes only the installed organization", async () => {
     const now = 1_788_000_000_000;
     const secret = "linear-webhook-secret";
