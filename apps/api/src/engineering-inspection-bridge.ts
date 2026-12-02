@@ -114,7 +114,6 @@ import {
   durableObjectStubForWorkspace,
   workspacePlacementAffinity,
 } from "./lib/durable-object-namespace";
-import { parseRpcInput } from "./lib/rpc-contracts";
 import { ApiError, asApiError } from "./lib/api-error";
 import { WORKSTREAM_DO_SERVING_CONTRACT_VERSION } from "./services/workstream-authority";
 import { createEngineeringOrg } from "./services/engineering-creation";
@@ -482,7 +481,9 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
     } catch (error) {
       // RPC strips ZodError issues and ApiError properties. Preserve the reason
       // as a diagnostic code, without putting names, prompts or emails in logs.
-      const schemaCode = zodDiagnosticCode(error, name);
+      // Every public method runs inside this. The label is snake_case because
+      // the MCP's `isDiagnosticCode` admits only `[a-z][a-z0-9_]*_invalid:`.
+      const schemaCode = zodDiagnosticCode(error, name.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`));
       if (schemaCode) throw new Error(schemaCode, { cause: error });
       // An object's ApiError arrives as a plain Error after its RPC hop.
       const api = asApiError(error);
@@ -536,325 +537,323 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
   }
 
   async listWorkspaces(input: Record<string, never>): Promise<ListEngineeringWorkspacesResult> {
-    parseRpcInput(ListEngineeringWorkspacesInputSchema, input, "listWorkspaces");
-    const result = await this.env.DB.prepare(
-      `SELECT workspace.id, workspace.name, workspace.slug, workspace.region,
-              workspace.placement_affinity,
-              CASE
-                WHEN control.phase = 'durable_object_open'
-                 AND control.serving_contract_version >= control.required_serving_contract_version
-                 AND control.required_serving_contract_version <= ?
-                THEN 'active'
-                ELSE NULL
-              END AS authority_state
-         FROM workspaces workspace
-         LEFT JOIN workstream_authority_control control
-           ON control.id = 1
-        WHERE workspace.region = ?
-        ORDER BY workspace.name COLLATE NOCASE, workspace.id`,
-    ).bind(WORKSTREAM_DO_SERVING_CONTRACT_VERSION, this.env.AVALON_REGION).all<unknown>();
-    const rows = z.array(WorkspaceInventoryRowSchema).parse(result.results ?? []);
-    return ListEngineeringWorkspacesResultSchema.parse({
-      region: this.env.AVALON_REGION,
-      items: rows.map((row) => ({
-        workspaceId: row.id,
-        name: row.name,
-        slug: row.slug,
-        region: row.region,
-        placementAffinity: row.placement_affinity,
-        authorityState: row.authority_state,
-      })),
+    return this.productOperation("listWorkspaces", async () => {
+      ListEngineeringWorkspacesInputSchema.parse(input);
+      const result = await this.env.DB.prepare(
+        `SELECT workspace.id, workspace.name, workspace.slug, workspace.region,
+                workspace.placement_affinity,
+                CASE
+                  WHEN control.phase = 'durable_object_open'
+                   AND control.serving_contract_version >= control.required_serving_contract_version
+                   AND control.required_serving_contract_version <= ?
+                  THEN 'active'
+                  ELSE NULL
+                END AS authority_state
+           FROM workspaces workspace
+           LEFT JOIN workstream_authority_control control
+             ON control.id = 1
+          WHERE workspace.region = ?
+          ORDER BY workspace.name COLLATE NOCASE, workspace.id`,
+      ).bind(WORKSTREAM_DO_SERVING_CONTRACT_VERSION, this.env.AVALON_REGION).all<unknown>();
+      const rows = z.array(WorkspaceInventoryRowSchema).parse(result.results ?? []);
+      return ListEngineeringWorkspacesResultSchema.parse({
+        region: this.env.AVALON_REGION,
+        items: rows.map((row) => ({
+          workspaceId: row.id,
+          name: row.name,
+          slug: row.slug,
+          region: row.region,
+          placementAffinity: row.placement_affinity,
+          authorityState: row.authority_state,
+        })),
+      });
     });
   }
 
   async searchOrganizations(input: unknown): Promise<SearchEngineeringOrganizationsResult> {
-    const filter = parseRpcInput(SearchEngineeringOrganizationsInputSchema, input, "searchOrganizations");
-    // A ZodError reaches the far side of RPC as a bare Error, so its field
-    // would be lost; the MCP reads a diagnostic-shaped message as the code.
-    try {
-      return await this.searchOrganizationsUnchecked(filter);
-    } catch (error) {
-      const code = zodDiagnosticCode(error, "searchOrganizations");
-      throw code ? new Error(code) : error;
-    }
-  }
-
-  private async searchOrganizationsUnchecked(
-    filter: z.infer<typeof SearchEngineeringOrganizationsInputSchema>,
-  ): Promise<SearchEngineeringOrganizationsResult> {
-    const rows = await searchInspectionOrganizations(this.env, filter);
-    return SearchEngineeringOrganizationsResultSchema.parse({
-      region: this.env.AVALON_REGION,
-      items: rows.map((row) => ({
-        workspaceId: row.id,
-        name: row.name,
-        slug: row.slug,
-        region: row.region,
-        plan: row.plan,
-        createdAt: row.created_at,
-        abandonedAt: row.abandoned_at,
-        memberCount: row.member_count,
-        lastSeenAt: row.last_seen_at,
-      })),
+    return this.productOperation("searchOrganizations", async () => {
+      const rows = await searchInspectionOrganizations(this.env, SearchEngineeringOrganizationsInputSchema.parse(input));
+      return SearchEngineeringOrganizationsResultSchema.parse({
+        region: this.env.AVALON_REGION,
+        items: rows.map((row) => ({
+          workspaceId: row.id,
+          name: row.name,
+          slug: row.slug,
+          region: row.region,
+          plan: row.plan,
+          createdAt: row.created_at,
+          abandonedAt: row.abandoned_at,
+          memberCount: row.member_count,
+          lastSeenAt: row.last_seen_at,
+        })),
+      });
     });
   }
 
   async searchUsers(input: unknown): Promise<SearchEngineeringUsersResult> {
-    const filter = parseRpcInput(SearchEngineeringUsersInputSchema, input, "searchUsers");
-    try {
-      return await this.searchUsersUnchecked(filter);
-    } catch (error) {
-      const code = zodDiagnosticCode(error, "searchUsers");
-      throw code ? new Error(code) : error;
-    }
-  }
-
-  private async searchUsersUnchecked(
-    filter: z.infer<typeof SearchEngineeringUsersInputSchema>,
-  ): Promise<SearchEngineeringUsersResult> {
-    const rows = await searchInspectionUsers(this.env, filter);
-    return SearchEngineeringUsersResultSchema.parse({
-      region: this.env.AVALON_REGION,
-      items: rows.map((row) => ({
-        userId: row.id,
-        name: row.name,
-        email: row.email,
+    return this.productOperation("searchUsers", async () => {
+      const rows = await searchInspectionUsers(this.env, SearchEngineeringUsersInputSchema.parse(input));
+      return SearchEngineeringUsersResultSchema.parse({
         region: this.env.AVALON_REGION,
-        createdAt: row.created_at,
-        lastSeenAt: row.last_seen_at,
-        ...(row.shadow_banned_at ? { shadowBannedAt: row.shadow_banned_at } : {}),
-        organizations: row.memberships.map((membership) => ({
-          workspaceId: membership.workspace_id,
-          name: membership.name,
-          slug: membership.slug,
-          role: membership.role,
-          accessClass: membership.access_class,
-          status: membership.status,
-          lastSeenAt: membership.last_seen_at,
+        items: rows.map((row) => ({
+          userId: row.id,
+          name: row.name,
+          email: row.email,
+          region: this.env.AVALON_REGION,
+          createdAt: row.created_at,
+          lastSeenAt: row.last_seen_at,
+          ...(row.shadow_banned_at ? { shadowBannedAt: row.shadow_banned_at } : {}),
+          organizations: row.memberships.map((membership) => ({
+            workspaceId: membership.workspace_id,
+            name: membership.name,
+            slug: membership.slug,
+            role: membership.role,
+            accessClass: membership.access_class,
+            status: membership.status,
+            lastSeenAt: membership.last_seen_at,
+          })),
         })),
-      })),
+      });
     });
   }
 
   async listCanvases(input: unknown): Promise<EngineeringCanvasListLookup> {
-    const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "listCanvases");
-    if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
-      return { found: false };
-    }
-    const workspace = await workspaceStub(this.env, request.workspaceId);
-    const result = await workspace.runInspectionSql({
-      sql: `SELECT canvas_id, title, visibility, created_by_user_id, created_at, updated_at
-              FROM canvas_directory
-             WHERE workspace_id = ?
-             ORDER BY updated_at DESC, canvas_id`,
-      bindings: [request.workspaceId],
-    });
-    return EngineeringCanvasListLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        items: z.array(CanvasDirectoryRowSchema).parse(result.rows).map((row) => ({
-          workspaceId: request.workspaceId,
-          canvasId: row.canvas_id,
+    return this.productOperation("listCanvases", async () => {
+      const request = WorkspaceInspectionInputSchema.parse(input);
+      if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
+        return { found: false };
+      }
+      const workspace = await workspaceStub(this.env, request.workspaceId);
+      const result = await workspace.runInspectionSql({
+        sql: `SELECT canvas_id, title, visibility, created_by_user_id, created_at, updated_at
+                FROM canvas_directory
+               WHERE workspace_id = ?
+               ORDER BY updated_at DESC, canvas_id`,
+        bindings: [request.workspaceId],
+      });
+      return EngineeringCanvasListLookupSchema.parse({
+        found: true,
+        value: {
           region: this.env.AVALON_REGION,
-          title: row.title,
-          visibility: row.visibility,
-          createdByUserId: row.created_by_user_id,
-          createdAt: row.created_at,
-          updatedAt: row.updated_at,
-        })),
-      },
+          workspaceId: request.workspaceId,
+          items: z.array(CanvasDirectoryRowSchema).parse(result.rows).map((row) => ({
+            workspaceId: request.workspaceId,
+            canvasId: row.canvas_id,
+            region: this.env.AVALON_REGION,
+            title: row.title,
+            visibility: row.visibility,
+            createdByUserId: row.created_by_user_id,
+            createdAt: row.created_at,
+            updatedAt: row.updated_at,
+          })),
+        },
+      });
     });
   }
 
   async listSidekicks(input: unknown): Promise<EngineeringSidekickListLookup> {
-    const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "listSidekicks");
-    if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
-      return { found: false };
-    }
-    const workspace = await workspaceStub(this.env, request.workspaceId);
-    // Every lifecycle, deleted included: the object outlives the product row,
-    // and a deleted Sidekick is a common inspection target.
-    const result = await workspace.runInspectionSql({
-      sql: `SELECT automation_id, lifecycle, scope, owning_workstream_id, title,
-                   next_run_at, projected_at
-              FROM automation_directory
-             WHERE workspace_id = ?
-             ORDER BY title COLLATE NOCASE, automation_id`,
-      bindings: [request.workspaceId],
-    });
-    return EngineeringSidekickListLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        items: z.array(SidekickDirectoryRowSchema).parse(result.rows).map((row) => ({
-          workspaceId: request.workspaceId,
-          sidekickId: row.automation_id,
+    return this.productOperation("listSidekicks", async () => {
+      const request = WorkspaceInspectionInputSchema.parse(input);
+      if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
+        return { found: false };
+      }
+      const workspace = await workspaceStub(this.env, request.workspaceId);
+      // Every lifecycle, deleted included: the object outlives the product row,
+      // and a deleted Sidekick is a common inspection target.
+      const result = await workspace.runInspectionSql({
+        sql: `SELECT automation_id, lifecycle, scope, owning_workstream_id, title,
+                     next_run_at, projected_at
+                FROM automation_directory
+               WHERE workspace_id = ?
+               ORDER BY title COLLATE NOCASE, automation_id`,
+        bindings: [request.workspaceId],
+      });
+      return EngineeringSidekickListLookupSchema.parse({
+        found: true,
+        value: {
           region: this.env.AVALON_REGION,
-          lifecycle: row.lifecycle,
-          scope: row.scope,
-          owningWorkstreamId: row.owning_workstream_id,
-          title: row.title,
-          nextRunAt: row.next_run_at,
-          projectedAt: row.projected_at,
-        })),
-      },
+          workspaceId: request.workspaceId,
+          items: z.array(SidekickDirectoryRowSchema).parse(result.rows).map((row) => ({
+            workspaceId: request.workspaceId,
+            sidekickId: row.automation_id,
+            region: this.env.AVALON_REGION,
+            lifecycle: row.lifecycle,
+            scope: row.scope,
+            owningWorkstreamId: row.owning_workstream_id,
+            title: row.title,
+            nextRunAt: row.next_run_at,
+            projectedAt: row.projected_at,
+          })),
+        },
+      });
     });
   }
 
   async listArtifacts(input: unknown): Promise<EngineeringArtifactListLookup> {
-    const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "listArtifacts");
-    if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
-      return { found: false };
-    }
-    const workspace = await workspaceStub(this.env, request.workspaceId);
-    const result = await workspace.runInspectionSql({
-      sql: `SELECT artifact_id, workstream_id, resource_id, mode, stateful,
-                   current_version, hostname_stub, updated_at
-              FROM artifact_registry
-             WHERE workspace_id = ?
-             ORDER BY updated_at DESC, artifact_id`,
-      bindings: [request.workspaceId],
-    });
-    return EngineeringArtifactListLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        items: z.array(ArtifactRegistryRowSchema).parse(result.rows).map((row) => ({
-          workspaceId: request.workspaceId,
-          artifactId: row.artifact_id,
+    return this.productOperation("listArtifacts", async () => {
+      const request = WorkspaceInspectionInputSchema.parse(input);
+      if (!await resolveInspectionWorkspaceRoute(this.env, request.workspaceId)) {
+        return { found: false };
+      }
+      const workspace = await workspaceStub(this.env, request.workspaceId);
+      const result = await workspace.runInspectionSql({
+        sql: `SELECT artifact_id, workstream_id, resource_id, mode, stateful,
+                     current_version, hostname_stub, updated_at
+                FROM artifact_registry
+               WHERE workspace_id = ?
+               ORDER BY updated_at DESC, artifact_id`,
+        bindings: [request.workspaceId],
+      });
+      return EngineeringArtifactListLookupSchema.parse({
+        found: true,
+        value: {
           region: this.env.AVALON_REGION,
-          workstreamId: row.workstream_id,
-          resourceId: row.resource_id,
-          mode: row.mode,
-          stateful: row.stateful === 1,
-          currentVersion: row.current_version,
-          hostnameStub: row.hostname_stub,
-          updatedAt: row.updated_at,
-        })),
-      },
+          workspaceId: request.workspaceId,
+          items: z.array(ArtifactRegistryRowSchema).parse(result.rows).map((row) => ({
+            workspaceId: request.workspaceId,
+            artifactId: row.artifact_id,
+            region: this.env.AVALON_REGION,
+            workstreamId: row.workstream_id,
+            resourceId: row.resource_id,
+            mode: row.mode,
+            stateful: row.stateful === 1,
+            currentVersion: row.current_version,
+            hostnameStub: row.hostname_stub,
+            updatedAt: row.updated_at,
+          })),
+        },
+      });
     });
   }
 
   async resolveWorkspace(input: unknown): Promise<EngineeringWorkspaceTargetLookup> {
-    const request = parseRpcInput(WorkspaceInspectionInputSchema, input, "resolveWorkspace");
-    const route = await resolveInspectionWorkspaceRoute(this.env, request.workspaceId);
-    if (!route) return { found: false };
-    return EngineeringWorkspaceTargetLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        authorityGeneration: route.authority_generation,
-      },
+    return this.productOperation("resolveWorkspace", async () => {
+      const request = WorkspaceInspectionInputSchema.parse(input);
+      const route = await resolveInspectionWorkspaceRoute(this.env, request.workspaceId);
+      if (!route) return { found: false };
+      return EngineeringWorkspaceTargetLookupSchema.parse({
+        found: true,
+        value: {
+          region: this.env.AVALON_REGION,
+          workspaceId: request.workspaceId,
+          authorityGeneration: route.authority_generation,
+        },
+      });
     });
   }
 
   async resolveConversation(input: unknown): Promise<EngineeringConversationTargetLookup> {
-    const request = parseRpcInput(ConversationInspectionInputSchema, input, "resolveConversation");
-    const route = await resolveInspectionConversationRoute(this.env, request);
-    if (!route) return { found: false };
-    return EngineeringConversationTargetLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        conversationId: request.conversationId,
-        authorityGeneration: route.authority_generation,
-      },
+    return this.productOperation("resolveConversation", async () => {
+      const request = ConversationInspectionInputSchema.parse(input);
+      const route = await resolveInspectionConversationRoute(this.env, request);
+      if (!route) return { found: false };
+      return EngineeringConversationTargetLookupSchema.parse({
+        found: true,
+        value: {
+          region: this.env.AVALON_REGION,
+          workspaceId: request.workspaceId,
+          conversationId: request.conversationId,
+          authorityGeneration: route.authority_generation,
+        },
+      });
     });
   }
 
   async resolveArtifact(input: unknown): Promise<EngineeringArtifactTargetLookup> {
-    const request = parseRpcInput(ArtifactInspectionInputSchema, input, "resolveArtifact");
-    const route = await resolveInspectionArtifactRoute(this.env, request);
-    if (!route) return { found: false };
-    return EngineeringArtifactTargetLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        artifactId: request.artifactId,
-        authorityGeneration: route.authority_generation,
-      },
+    return this.productOperation("resolveArtifact", async () => {
+      const request = ArtifactInspectionInputSchema.parse(input);
+      const route = await resolveInspectionArtifactRoute(this.env, request);
+      if (!route) return { found: false };
+      return EngineeringArtifactTargetLookupSchema.parse({
+        found: true,
+        value: {
+          region: this.env.AVALON_REGION,
+          workspaceId: request.workspaceId,
+          artifactId: request.artifactId,
+          authorityGeneration: route.authority_generation,
+        },
+      });
     });
   }
 
   async runWorkspaceSql(input: unknown): Promise<EngineeringSqlLookup> {
-    const request = parseRpcInput(WorkspaceSqlInspectionInputSchema, input, "runWorkspaceSql");
-    if (!await resolveInspectionWorkspaceRoute(
-      this.env,
-      request.workspaceId,
-      request.authorityGeneration,
-    )) return { found: false };
-    const workspace = await workspaceStub(this.env, request.workspaceId);
-    return EngineeringSqlLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        workstreamId: null,
-        substreamId: null,
-        result: await workspace.runInspectionSql(request.query),
-      },
+    return this.productOperation("runWorkspaceSql", async () => {
+      const request = WorkspaceSqlInspectionInputSchema.parse(input);
+      if (!await resolveInspectionWorkspaceRoute(
+        this.env,
+        request.workspaceId,
+        request.authorityGeneration,
+      )) return { found: false };
+      const workspace = await workspaceStub(this.env, request.workspaceId);
+      return EngineeringSqlLookupSchema.parse({
+        found: true,
+        value: {
+          region: this.env.AVALON_REGION,
+          workspaceId: request.workspaceId,
+          workstreamId: null,
+          substreamId: null,
+          result: await workspace.runInspectionSql(request.query),
+        },
+      });
     });
   }
 
   /** A Canvas's or Sidekick's main conversation object, named by the parent's id. */
   async runConversationSql(input: unknown): Promise<EngineeringSqlLookup> {
-    const request = parseRpcInput(ConversationSqlInspectionInputSchema, input, "runConversationSql");
-    const route = await resolveInspectionConversationRoute(this.env, request, request.authorityGeneration);
-    if (!route) return { found: false };
-    const conversation = await durableObjectStubForWorkspace(
-      this.env,
-      this.env.SUBSTREAM_AGENTS,
-      request.workspaceId,
-      conversationObjectName(this.env.AVALON_REGION, request.workspaceId, request.conversationId,
-        asSubstreamId(request.substreamId ?? "0")),
-    );
-    return EngineeringSqlLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        // The storage names of a conversation's address: its parent's id and Main.
-        workstreamId: request.conversationId,
-        substreamId: request.substreamId ?? "0",
-        result: await conversation.runInspectionSql(request.query),
-      },
+    return this.productOperation("runConversationSql", async () => {
+      const request = ConversationSqlInspectionInputSchema.parse(input);
+      const route = await resolveInspectionConversationRoute(this.env, request, request.authorityGeneration);
+      if (!route) return { found: false };
+      const conversation = await durableObjectStubForWorkspace(
+        this.env,
+        this.env.SUBSTREAM_AGENTS,
+        request.workspaceId,
+        conversationObjectName(this.env.AVALON_REGION, request.workspaceId, request.conversationId,
+          asSubstreamId(request.substreamId ?? "0")),
+      );
+      return EngineeringSqlLookupSchema.parse({
+        found: true,
+        value: {
+          region: this.env.AVALON_REGION,
+          workspaceId: request.workspaceId,
+          // The storage names of a conversation's address: its parent's id and Main.
+          workstreamId: request.conversationId,
+          substreamId: request.substreamId ?? "0",
+          result: await conversation.runInspectionSql(request.query),
+        },
+      });
     });
   }
 
   async runArtifactSql(input: unknown): Promise<EngineeringSqlLookup> {
-    const request = parseRpcInput(ArtifactSqlInspectionInputSchema, input, "runArtifactSql");
-    if (!await resolveInspectionArtifactRoute(
-      this.env,
-      request,
-      request.authorityGeneration,
-    )) return { found: false };
-    // The workspace's own affinity, the way the publish path passes it. The
-    // platform honours a location hint only on an object's first lookup and a
-    // registered artifact has had one, so this changes nothing here — but
-    // passing the fallback would be a lie about where the object belongs.
-    const artifact = durableObjectStubForArtifact(
-      this.env,
-      this.env.ARTIFACT_HOSTS,
-      artifactHostDOName(this.env.AVALON_REGION, asArtifactId(request.artifactId)),
-      await workspacePlacementAffinity(this.env, request.workspaceId),
-    );
-    return EngineeringSqlLookupSchema.parse({
-      found: true,
-      value: {
-        region: this.env.AVALON_REGION,
-        workspaceId: request.workspaceId,
-        workstreamId: null,
-        substreamId: null,
-        artifactId: request.artifactId,
-        result: await artifact.runInspectionSql(request.query),
-      },
+    return this.productOperation("runArtifactSql", async () => {
+      const request = ArtifactSqlInspectionInputSchema.parse(input);
+      if (!await resolveInspectionArtifactRoute(
+        this.env,
+        request,
+        request.authorityGeneration,
+      )) return { found: false };
+      // The workspace's own affinity, the way the publish path passes it. The
+      // platform honours a location hint only on an object's first lookup and a
+      // registered artifact has had one, so this changes nothing here — but
+      // passing the fallback would be a lie about where the object belongs.
+      const artifact = durableObjectStubForArtifact(
+        this.env,
+        this.env.ARTIFACT_HOSTS,
+        artifactHostDOName(this.env.AVALON_REGION, asArtifactId(request.artifactId)),
+        await workspacePlacementAffinity(this.env, request.workspaceId),
+      );
+      return EngineeringSqlLookupSchema.parse({
+        found: true,
+        value: {
+          region: this.env.AVALON_REGION,
+          workspaceId: request.workspaceId,
+          workstreamId: null,
+          substreamId: null,
+          artifactId: request.artifactId,
+          result: await artifact.runInspectionSql(request.query),
+        },
+      });
     });
   }
 
@@ -864,23 +863,25 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
    * several statements, D1 runs them all and answers with the last one's.
    */
   async runD1Sql(input: unknown): Promise<EngineeringD1SqlResult> {
-    const request = parseRpcInput(D1SqlInspectionInputSchema, input, "runD1Sql");
-    const result = await this.env[request.database]
-      .prepare(request.query.sql)
-      .bind(...request.query.bindings)
-      .all<Record<string, unknown>>();
-    const rows = result.results.map((row) => Object.fromEntries(
-      Object.entries(row).map(([column, value]) => [column, d1InspectionValue(value)]),
-    ));
-    return EngineeringD1SqlResultSchema.parse({
-      region: this.env.AVALON_REGION,
-      database: request.database,
-      result: {
-        columns: Object.keys(rows[0] ?? {}),
-        rows,
-        rowsRead: result.meta.rows_read,
-        rowsWritten: result.meta.rows_written,
-      },
+    return this.productOperation("runD1Sql", async () => {
+      const request = D1SqlInspectionInputSchema.parse(input);
+      const result = await this.env[request.database]
+        .prepare(request.query.sql)
+        .bind(...request.query.bindings)
+        .all<Record<string, unknown>>();
+      const rows = result.results.map((row) => Object.fromEntries(
+        Object.entries(row).map(([column, value]) => [column, d1InspectionValue(value)]),
+      ));
+      return EngineeringD1SqlResultSchema.parse({
+        region: this.env.AVALON_REGION,
+        database: request.database,
+        result: {
+          columns: Object.keys(rows[0] ?? {}),
+          rows,
+          rowsRead: result.meta.rows_read,
+          rowsWritten: result.meta.rows_written,
+        },
+      });
     });
   }
 }

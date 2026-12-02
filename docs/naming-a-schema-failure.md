@@ -157,6 +157,7 @@ its own is a boundary that drifts.
 | `apps/api/src/lib/api-error.ts` | `ApiError.diagnosticCode` carries what a log may say beyond the public `code`, across an RPC hop and through every regional bridge envelope (`diagnosticCodeField`), and never into the response body; `request_failed` and `diagnosticErrorCode` log it |
 | `apps/api/src/middleware/validation.ts`, `apps/api/src/routes/canvases.ts` | `namedZValidator(label, message)` answers a route's schema rejection to its caller as `<label>_invalid:<path>:<issue>` with the route's own sentence as the message, where `zValidator` says `invalid_request`; the Canvas routes use it for a malformed Canvas id (`canvas_id_invalid:id:invalid_format`) and a retitle's `title` (`canvas_rename_invalid:title:too_small`) |
 | `apps/api/src/queues/access-revocation-consumer.ts` | `access_revocation_message_invalid` names each failing field of a queue message it cannot read, where it formatted the issues by hand and spelled the whole-value case `(root)` |
+| `apps/api/src/engineering-inspection-bridge.ts`, `apps/engineering-mcp/src/server.ts` | every bridge method runs inside `productOperation`, which names an input or row rejection as `<method_in_snake_case>_invalid:<path>:<issue>` before the Service Binding strips it; the MCP's `toolErrorCode` admits it through `isDiagnosticCode` and logs it as `error_code`, where it logged `tool_failed` |
 
 The label a Durable Object entry point passes to `parseRpcInput` is the RPC
 method, in snake case, not the schema: seven Sidekick methods share one actor
