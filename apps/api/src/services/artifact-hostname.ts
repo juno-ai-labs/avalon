@@ -25,17 +25,18 @@ import type { Env } from "../env";
  * Trips: allocation fails with `artifact_hostname_exhausted`; no product or
  *   WorkspaceDO row points at an unreserved hostname.
  * Derive from: the acceptable D1 cost and request duration for one publish,
- *   weighed against the collision probability of 36^8 random stubs.
+ *   weighed against the collision probability of 31^8 random stubs.
  */
 export const MAXIMUM_HOSTNAME_ALLOCATION_ATTEMPTS = Number.POSITIVE_INFINITY;
 
-const STUB_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789";
+/** No vowels, so a public address cannot spell a word. */
+const STUB_ALPHABET = "bcdfghjklmnpqrstvwxyz0123456789";
 /** Raise this if collisions grow common; every check already admits 8 to 62. */
 const STUB_LENGTH = 8;
-/** The largest multiple of 36 a byte can hold; bytes at or above it are redrawn so every character is equally likely. */
+/** The largest multiple of the alphabet's size a byte can hold; bytes at or above it are redrawn so every character is equally likely. */
 const UNBIASED_BYTE_LIMIT = 256 - (256 % STUB_ALPHABET.length);
 
-/** `STUB_LENGTH` random lowercase letters and digits. */
+/** `STUB_LENGTH` random consonants and digits. */
 export function randomArtifactHostnameStub(): ArtifactHostnameStub {
   let stub = "";
   while (stub.length < STUB_LENGTH) {

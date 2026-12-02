@@ -112,9 +112,9 @@ describe("artifact hostname allocation", () => {
     expect(() => reserve(database, "abcd-123", ARTIFACT_2)).toThrow(/CHECK/u);
   });
 
-  it("draws only lowercase letters and digits", () => {
+  it("draws only consonants and digits, so an address cannot spell a word", () => {
     for (let draw = 0; draw < 200; draw += 1) {
-      expect(randomArtifactHostnameStub()).toMatch(/^[a-z0-9]{8}$/u);
+      expect(randomArtifactHostnameStub()).toMatch(/^[b-df-hj-np-tv-z0-9]{8}$/u);
     }
   });
 });

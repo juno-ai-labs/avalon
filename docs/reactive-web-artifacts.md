@@ -1035,7 +1035,7 @@ shows its saved quote and image. The script and trust boundaries are owned by
 ### 2026-12-02 — New hostname stubs are random alphanumeric characters
 
 **What changed:** `ensureArtifactHostname` reserves eight random lowercase
-letters and digits instead of a four-word stub from
+consonants and digits instead of a four-word stub from
 `lib/friendly-identifier.ts`, and the host label appends the region suffix with
 no hyphen: `k3x9q2mzg.rallyusercontent.com`. Platform migration 0004 and
 WorkspaceDO migration 157 widen the stub shape checks to admit both forms, and
@@ -1047,13 +1047,16 @@ The draw no longer needs an HMAC key or the workspace id: `UNIQUE (region,
 artifact_id)` on the route table already makes concurrent callers for one
 artifact converge on one row, which the deterministic attempt sequence used to
 guarantee, and a stub another artifact holds simply triggers a fresh draw.
+The alphabet leaves out vowels so a public address cannot spell a word; the
+parser and database checks still admit any letter, so that choice can change
+without a migration.
 
 **What to respect:** Four-word stubs already issued are permanent origins and
 must keep their hyphenated label, parsing and serving; never narrow the shape
 checks back to one form. The region suffix is always the label's last
 character, which is what lets the stub grow: the schema and both database
 checks already admit 8 to 62 characters, so a longer stub is a change to
-`STUB_LENGTH` alone. 36^8 stubs make collisions rare, but the
+`STUB_LENGTH` alone. 31^8 stubs make collisions rare, but the
 allocation-attempt limit is still open and the team's to set.
 
 Desktop and mobile builds bundle `parseArtifactHost`, and builds that predate
