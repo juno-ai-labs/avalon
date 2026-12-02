@@ -3,7 +3,9 @@ import { useLocation } from 'react-router-dom';
 import { ArrowUpRight, Sparkles } from 'lucide-react';
 import { asWorkstreamId } from '@rally/contracts';
 import { mobileTurnTarget } from './mobile-session';
-import { postMobileEvent } from './mobile-bridge';
+import { mobileCapability, postMobileEvent } from './mobile-bridge';
+import { CANVAS_ARTIFACT_PICKER_CAPABILITY } from '../../mobile/src/protocol';
+import { installArtifactPresenter } from '../../desktop/src/renderer/lib/artifact-presenter';
 import { useMobileCanvasDetail } from './mobile-canvas-detail';
 import type { Descriptor } from './mobile';
 import { useAppSession } from '../../desktop/src/renderer/lib/app-session';
@@ -30,10 +32,37 @@ export function MobileConversation({ id, active, describe }: { id: string; activ
   const detail = useMobileCanvasDetail(id, active);
   const location = useLocation();
   const scrollToTurn = useMemo(() => mobileTurnTarget(location.search), [location.search]);
-  const resource = primaryArtifact(detail.data?.artifacts ?? []);
+  const artifacts = detail.data?.artifacts;
+  const resource = primaryArtifact(artifacts ?? []);
   useEffect(() => {
     if (active && detail.data) describe(id, { title: detail.data.title, view: 'conversation', artifactId: resource?.resourceId ?? null, artifactPicker: false });
   }, [active, describe, id, detail.data, resource]);
+  // A shell that presents artifacts as screens of their own takes this
+  // canvas's artifacts when chat opens one, and leaves chat to show it; any
+  // other resource (an uploaded file) keeps the conversation's side panel.
+  const presents = mobileCapability(CANVAS_ARTIFACT_PICKER_CAPABILITY);
+  const known = useRef(artifacts);
+  known.current = artifacts;
+  useEffect(() => {
+    if (!active || !presents) return;
+    return installArtifactPresenter((canvasId, resourceId) => {
+      if (canvasId !== id || !known.current?.some((item) => item.resourceId === resourceId)) return false;
+      postMobileEvent({ type: 'open-canvas', id, artifactId: resourceId });
+      return true;
+    });
+  }, [active, presents, id]);
+  // A canvas's first artifact, published while its chat is in front, is shown
+  // at once: the artifact is what the canvas is for. Chat is a button away.
+  const artifactCount = useRef<number | null>(null);
+  useEffect(() => {
+    if (!artifacts) return;
+    const before = artifactCount.current;
+    artifactCount.current = artifacts.length;
+    if (active && presents && before === 0 && resource) {
+      haptic('success');
+      postMobileEvent({ type: 'open-canvas', id, artifactId: resource.resourceId });
+    }
+  }, [artifacts, active, presents, id, resource]);
   return <ConversationVisibilityContext value={active}><div className="mobile-conversation-stack">{resource && <button className="mobile-view-canvas" onClick={() => postMobileEvent({ type: 'open-canvas', id, artifactId: resource.resourceId })}>View canvas <ArrowUpRight size={15} aria-hidden="true" /></button>}<ConversationSurface parentKind="canvas" parentId={id} substreamId="0" embedded composerPlaceholder={MOBILE_COMPOSER_PLACEHOLDER} scrollToTurn={active ? scrollToTurn : null} /></div></ConversationVisibilityContext>;
 }
 

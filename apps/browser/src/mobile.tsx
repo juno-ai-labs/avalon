@@ -12,7 +12,7 @@ import { HashRouter, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Plus, Search, Sparkles, Store } from 'lucide-react';
 import type { CanvasSidebarRow } from '@rally/contracts';
 import { CANVAS_FILTERS, ELSEWHERE_CANVAS_FACTS, canvasFilterFacts, matchesCanvasFilter, type CanvasFilter, type CanvasFilterFacts } from '@rally/contracts/canvas-filters';
-import { ARTIFACT_PICKER_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY, MOBILE_COMMAND_EVENT, MOBILE_SETTINGS_SECTIONS, MOBILE_SETTINGS_TITLES, MobileCommandSchema, SETTINGS_CAPABILITY, MobileSettingsSectionSchema, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from '../../mobile/src/protocol';
+import { ARTIFACT_PICKER_CAPABILITY, CANVAS_ARTIFACT_PICKER_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY, MOBILE_COMMAND_EVENT, MOBILE_SETTINGS_SECTIONS, MOBILE_SETTINGS_TITLES, MobileCommandSchema, SETTINGS_CAPABILITY, MobileSettingsSectionSchema, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from '../../mobile/src/protocol';
 import { GUEST_SETTINGS_SECTIONS } from '../../desktop/src/common/settings';
 import { useResourceHeads } from '../../desktop/src/renderer/lib/resource-heads';
 import { useAppSession } from '../../desktop/src/renderer/lib/app-session';
@@ -51,7 +51,7 @@ const MobileSettings = lazy(() => import('./mobile-settings').then(module => ({ 
 const InspectorRail = lazy(() => import('../../desktop/src/renderer/components/inspector-rail').then(module => ({ default: module.InspectorRail })));
 const opening = <div className="mobile-empty" role="status">Opening…</div>;
 
-export type Descriptor = Pick<MobileSnapshot, 'view' | 'title' | 'artifactId' | 'artifactPicker'>;
+export type Descriptor = Pick<MobileSnapshot, 'view' | 'title' | 'artifactId' | 'artifactPicker' | 'artifacts'>;
 
 /** Cookie-authenticated web content. The native shell never receives tokens. */
 export function MobileCanvasApp(): React.JSX.Element | null {
@@ -291,6 +291,7 @@ function MobileContent(): React.JSX.Element {
       view: settingsSection ? 'settings' : creating ? 'create' : conversation ? 'conversation' : canvasId ? descriptor?.view ?? 'artifact' : 'home',
       title: settingsSection ? MOBILE_SETTINGS_TITLES[settingsSection] : marketplace ? 'Marketplace' : creating ? 'New canvas' : canvasId ? descriptor?.title ?? rows.find((row) => row.id === canvasId)?.title ?? 'Canvas' : 'Your canvases',
       artifactId: descriptor?.artifactId ?? null, artifactPicker: descriptor?.artifactPicker ?? false,
+      ...(descriptor?.artifacts ? { artifacts: descriptor.artifacts } : {}),
       settingsSections, googleConnect,
     } });
   }, [session, rows, summaries, sharedElsewhere, pinnedIds, directory, directoryError, pinBusy, pinNotice, canvasId, tabId, creating, marketplace, conversation, descriptors, settingsSection, settingsSections, googleConnect]);
@@ -433,12 +434,17 @@ function Canvas({ id, active, describe }: { id: string; active: boolean; describ
     void navigate(`${canvasRoute(id)}?${params}`, { replace: true });
   };
   const resource = primaryArtifact(artifacts, selected);
+  const nativePicker = mobileCapability(CANVAS_ARTIFACT_PICKER_CAPABILITY);
   useEffect(() => {
     if (!active) return;
     if (query.isError) { describe(id, { title: 'Canvas', artifactId: null, artifactPicker: false, view: 'artifact' }); return; }
     if (!query.data) return;
-    describe(id, { title: query.data.title, artifactId: resource?.resourceId ?? null, artifactPicker: artifacts.length > 1, view: resource ? 'artifact' : 'conversation' });
-  }, [active, describe, id, query.data, query.isError, resource, artifacts.length]);
+    // A shell that draws the picker gets the list and the page draws none.
+    const listed = nativePicker && artifacts.length > 1
+      ? artifacts.map((item) => ({ resourceId: item.resourceId, title: item.title, version: Math.max(item.version, heads[item.resourceId]?.version ?? 0), kind: item.kind }))
+      : undefined;
+    describe(id, { title: query.data.title, artifactId: resource?.resourceId ?? null, artifactPicker: !nativePicker && artifacts.length > 1, view: resource ? 'artifact' : 'conversation', ...(listed ? { artifacts: listed } : {}) });
+  }, [active, describe, id, query.data, query.isError, resource, artifacts, heads, nativePicker]);
   const version = resource ? Math.max(resource.version, heads[resource.resourceId]?.version ?? 0) : undefined;
   const content = useQuery({ queryKey: ['mobile-resource', resource?.resourceId, version], queryFn: () => api!.getResource(resource!.resourceId), enabled: Boolean(api && resource && resource.kind !== 'site' && active) });
   useEffect(() => {
@@ -450,7 +456,7 @@ function Canvas({ id, active, describe }: { id: string; active: boolean; describ
   if (!query.data) return <div className="mobile-empty" role="status">Opening canvas…</div>;
   if (!resource) return null;
   return <>
-    {artifacts.length > 1 && <label className="mobile-artifact-picker">Artifact <select aria-label="Choose artifact" value={resource.resourceId} onChange={(event) => selectArtifact(event.target.value)}>{artifacts.map((item) => <option key={item.resourceId} value={item.resourceId}>{item.title}</option>)}</select></label>}
+    {artifacts.length > 1 && !nativePicker && <label className="mobile-artifact-picker">Artifact <select aria-label="Choose artifact" value={resource.resourceId} onChange={(event) => selectArtifact(event.target.value)}>{artifacts.map((item) => <option key={item.resourceId} value={item.resourceId}>{item.title}</option>)}</select></label>}
     {resource.kind === 'site'
       ? <HostedSite key={`${resource.resourceId}:${version}`} canvasId={id} resourceId={resource.resourceId} version={version ?? resource.version} title={resource.title} active={active} />
       : content.isError ? <Recovery title="This artifact couldn’t load" retry={() => void content.refetch()} /> : !content.data ? <div className="mobile-empty" role="status">Opening artifact…</div>

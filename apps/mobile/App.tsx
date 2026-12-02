@@ -79,11 +79,16 @@ export function useTabScreenProps(): TabScreenProps {
   return { navigation, route };
 }
 
-/** Where an inline chat returns: the canvas whose tab opened it ('Home' for Home), found in its slot on close. */
-type ChatReturn = { scope: string; canvas: string };
+/** Where an inline chat returns: the canvas whose tab opened it ('Home' for Home),
+ * found in its slot on close. `auto` marks a chat Home arrived at by itself (the
+ * create flow, a notification, an empty canvas): it closes onto its canvas. */
+type ChatReturn = { scope: string; canvas: string; auto?: boolean };
 type Session = {
   chatReturn: ChatReturn | null;
   setChatReturn: (value: ChatReturn | null) => void;
+  /** Set while a chat is closing, until Home's page leaves it, so its last
+   * snapshot does not mark the chat open again. */
+  chatClosing: React.RefObject<boolean>;
   prepared: ReturnType<typeof usePreparedCanvases>;
   directory: MobileSnapshot | null;
   updateDirectory: (snapshot: MobileSnapshot | null) => void;
@@ -253,6 +258,7 @@ function AppContent({ children }: { children: ReactNode }) {
   const homeSender = useRef<((command: MobileCommand) => void) | null>(null);
   const directoryOwner = useRef('Home');
   const [chatReturn, setChatReturn] = useState<ChatReturn | null>(null);
+  const chatClosing = useRef(false);
   const accountScope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
   useEffect(() => { if (chatReturn && chatReturn.scope !== accountScope) setChatReturn(null); }, [accountScope, chatReturn]);
   const [pendingNotification, setPendingNotification] = useState<string | null>(null);
@@ -349,7 +355,7 @@ function AppContent({ children }: { children: ReactNode }) {
       return { ...sites, [access.canvasId]: { scope: shownScope, resourceId: access.resourceId, version: access.version, canonicalUrl: access.canonicalUrl } };
     });
   }, [shownScope]);
-  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand, present }),
+  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, chatClosing, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand, present }),
     [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
   // Only under the floating header does the status bar sit over the artifact;
   // elsewhere it sits over a native bar and keeps the app's own style.
@@ -385,7 +391,7 @@ export function SettingsRoute() {
  * The floating header and the sidebar's edge pull live here for the same reason.
  */
 function CanvasStage({ children }: { children: ReactNode }) {
-  const { shownDirectory: directory, prepared, chatReturn, setChatReturn, artifactTone, controls, present: presentRef } = useSession();
+  const { shownDirectory: directory, prepared, chatReturn, setChatReturn, chatClosing, artifactTone, controls, present: presentRef } = useSession();
   const dock = useSidebarDock();
   const scope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
   const pins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
@@ -454,7 +460,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
   live.current = { home, routeCanvases, chatReturn, browserPins, canvases: prepared.canvases };
   const present = useCallback((target: Presentation) => {
     const { home: registration, routeCanvases: routes, chatReturn: chat, browserPins: handedOff, canvases } = live.current;
-    if (chat) { controls.current.get('Home')?.send({ type: 'close-chat' }); setChatReturn(null); }
+    if (chat) { chatClosing.current = true; controls.current.get('Home')?.send({ type: 'close-chat' }); setChatReturn(null); }
     const slot = pinSlotFor(target.canvasId, routes, PIN_ROUTES);
     if (!slot) {
       registration?.navigation.navigate(HOME_ROUTE);
@@ -471,7 +477,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
     else if (target.artifactId === canvas.resourceId) stageActions.select(target.canvasId, null);
     else if (artifact?.kind === 'site') stageActions.select(target.canvasId, target.artifactId);
     else if (artifact) stageActions.browser(target.canvasId, target.artifactId);
-  }, [controls, setChatReturn, stageActions]);
+  }, [controls, setChatReturn, chatClosing, stageActions]);
   useLayoutEffect(() => { presentRef.current = present; return () => { if (presentRef.current === present) presentRef.current = null; }; }, [present, presentRef]);
   // Staged views are placed in window coordinates, less this layer's own origin.
   const layer = useRef<ComponentRef<typeof View>>(null);
@@ -710,7 +716,7 @@ function HeaderButton({ kind, label, onPress }: { kind: 'menu' | 'chat' | 'creat
 }
 
 function useChatNavigation(navigation: TabScreenProps['navigation'], returnCanvas: string) {
-  const { controls, directory, chatReturn, setChatReturn } = useSession();
+  const { controls, directory, chatReturn, setChatReturn, chatClosing } = useSession();
   const routeCanvases = useContext(CanvasRoutesContext);
   const openChat = useCallback((id: string, title: string) => {
     if (!directory) return;
@@ -724,13 +730,14 @@ function useChatNavigation(navigation: TabScreenProps['navigation'], returnCanva
   }, [controls, directory, navigation, returnCanvas, setChatReturn]);
   const closeChat = useCallback(() => {
     Keyboard.dismiss();
+    chatClosing.current = true;
     controls.current.get('Home')?.send({ type: 'close-chat' });
     // Slots are fixed routes: the canvas may have been unpinned, or another
     // pin may hold its old slot, so return to its slot now or to Home.
     const slot = PIN_ROUTES.find((name) => chatReturn && routeCanvases[name] === chatReturn.canvas);
     setChatReturn(null);
     navigation.navigate(slot ?? HOME_ROUTE);
-  }, [chatReturn, controls, navigation, routeCanvases, setChatReturn]);
+  }, [chatReturn, chatClosing, controls, navigation, routeCanvases, setChatReturn]);
   return { openChat, closeChat, chatReturn };
 }
 
@@ -752,7 +759,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
   focused: boolean; headerHeight: number; canvasId?: string; artifactId?: string; onContentReady?: () => void; onHeaderHidden?: (hidden: boolean) => void;
 }) {
   const floatingHeader = useContext(FloatingHeaderContext);
-  const { directory, updateDirectory, controls, homeSender, signIn, signOut, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, present } = useSession();
+  const { directory, updateDirectory, controls, homeSender, signIn, signOut, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, chatClosing, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, present } = useSession();
   const homeStage = useContext(HomeStageContext);
   const { colors } = useTheme();
   const canvasId = assignedCanvasId ?? route.name;
@@ -879,17 +886,43 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     if (focused && ready && reconnected) web.current?.send({ type: 'refresh' });
   }, [focused, ready, network.isConnected]);
 
+  // A chat always sits over its canvas and closes back to it. One Home arrived
+  // at by itself (the create flow, a notification, an empty canvas) has no tab
+  // to return to, so it is marked here, and its close presents the canvas once
+  // the canvas has an artifact to show (else the dashboard, as before).
+  const conversationCanvas = snapshot?.view === 'conversation' ? snapshot.canvasId : null;
+  const conversationArtifact = snapshot?.view === 'conversation' ? snapshot.artifactId : null;
+  useEffect(() => {
+    if (!home || !directory) return;
+    if (!conversationCanvas) {
+      chatClosing.current = false;
+      if (chatReturn?.auto) setChatReturn(null);
+      return;
+    }
+    if (!chatReturn && !chatClosing.current && focused) setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, canvas: 'Home', auto: true });
+  }, [home, directory, conversationCanvas, chatReturn, focused, chatClosing, setChatReturn]);
+  const closeConversation = useCallback(() => {
+    if (chatReturn?.auto && conversationCanvas && conversationArtifact) { Keyboard.dismiss(); present.current?.({ canvasId: conversationCanvas }); }
+    else closeChat();
+  }, [chatReturn?.auto, conversationCanvas, conversationArtifact, present, closeChat]);
   useEffect(() => {
     if (!home || !focused || !chatReturn) return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { closeChat(); return true; });
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { closeConversation(); return true; });
     return () => back.remove();
-  }, [home, focused, chatReturn, closeChat]);
+  }, [home, focused, chatReturn, closeConversation]);
   // Home is refreshed once for the whole app on resume; other shells refresh themselves.
   useAppResume(() => { if (!home && focused && ready) web.current?.send({ type: 'refresh' }); });
   const shownArtifact = (access: NativeArtifact) => optimistic === access.canvasId
     || (snapshot?.view === 'artifact' && snapshot.canvasId === access.canvasId && snapshot.artifactId === access.resourceId);
   const frontArtifact = Object.values(artifacts).find(shownArtifact);
   const hosted = frontArtifact !== undefined;
+  // The shell draws the artifact picker over every canvas with several, as over
+  // a pin; the page then draws none. An older page sends no list and keeps its own.
+  const pickerArtifacts = snapshot?.view === 'artifact' && !(home && chatReturn) && (snapshot.artifacts?.length ?? 0) > 1 ? snapshot.artifacts! : null;
+  const pickerHeight = pickerArtifacts ? ARTIFACT_PICKER_HEIGHT : 0;
+  const choosePickerArtifact = useCallback((artifact: PreparedArtifact) => {
+    if (snapshot?.canvasId) web.current?.send({ type: 'open', id: snapshot.canvasId, pinned: !home, artifactId: artifact.resourceId });
+  }, [snapshot?.canvasId, home]);
   const [pageBackgrounds, setPageBackgrounds] = useState<Record<string, string>>({});
   // Header items are native views: rebuild them only when what they show changes.
   const view = snapshot?.view;
@@ -969,7 +1002,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     // A Settings page Home shows closes back to the native Settings list.
     const settingsPage = home && view === 'settings';
     const closeSettings = () => { sendHome({ type: 'home' }); openSettingsScreen(); };
-    const close = home && chatReturn ? closeChat : settingsPage ? closeSettings : undefined;
+    const close = home && chatReturn ? closeConversation : settingsPage ? closeSettings : undefined;
     const closeLabel = settingsPage && !chatReturn ? 'Back to settings' : 'Close conversation';
     // Docked, the button hides and shows the split view's sidebar column.
     const menu = dock.docked ? dock.toggle : () => setSidebar(true);
@@ -999,7 +1032,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
       unstable_headerLeftItems: () => signedIn ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
       unstable_headerRightItems: () => close ? [{ type: 'button', label: closeLabel, icon: { type: 'sfSymbol', name: 'xmark' }, onPress: close }] : create ? [{ type: 'button', label: 'Create a canvas', icon: { type: 'sfSymbol', name: 'plus' }, onPress: create }] : chat ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
     });
-  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, artifactHeader, onHeaderHidden]);
+  }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeConversation, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, artifactHeader, onHeaderHidden]);
   // The status bar reads over the artifact in front, as the floating header does.
   const statusOwner = `screen:${canvasId}`;
   const frontBackground = frontArtifact ? pageBackgrounds[frontArtifact.canvasId] : undefined;
@@ -1013,7 +1046,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
   return <SafeAreaView edges={{ left: true, right: true, bottom: true }} style={{ backgroundColor: colors.background }}>
     <KeyboardAvoidingView enabled={keyboardVisible} style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View collapsable={false} style={styles.fill} accessibilityElementsHidden={hosted || showDashboard || !focused} importantForAccessibility={hosted || showDashboard || !focused ? 'no-hide-descendants' : 'auto'}>
-        <CanvasWebView ref={web} url={url} appUrl={APP_URL} background={colors.background} topInset={headerHeight + 12} onEvent={receive}
+        <CanvasWebView ref={web} url={url} appUrl={APP_URL} background={colors.background} topInset={headerHeight + 12 + pickerHeight} onEvent={receive}
           focused={focused && !hosted} recoveryId={`web:${canvasId}`}
           onTerminated={() => setAnswering(false)}
           onLoading={() => {
@@ -1033,8 +1066,8 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
       </View>
       {Object.values(artifacts).map((access) => {
         const visible = shownArtifact(access);
-        return <View key={access.canvasId} collapsable={false} accessibilityElementsHidden={!visible || !focused} importantForAccessibility={visible && focused ? 'auto' : 'no-hide-descendants'} pointerEvents={visible ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { top: snapshot?.artifactPicker ? headerHeight + 60 : 0, bottom: -artifactReach, opacity: visible ? 1 : 0 }]}>
-          <ArtifactView key={access.version} appUrl={APP_URL} topInset={snapshot?.artifactPicker ? 0 : headerHeight + 12} bottomInset={artifactReach} access={access} background={colors.background} focused={focused && visible}
+        return <View key={access.canvasId} collapsable={false} accessibilityElementsHidden={!visible || !focused} importantForAccessibility={visible && focused ? 'auto' : 'no-hide-descendants'} pointerEvents={visible ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, { top: snapshot?.artifactPicker ? headerHeight + 60 : pickerArtifacts ? headerHeight + pickerHeight : 0, bottom: -artifactReach, opacity: visible ? 1 : 0 }]}>
+          <ArtifactView key={access.version} appUrl={APP_URL} topInset={snapshot?.artifactPicker || pickerArtifacts ? 0 : headerHeight + 12} bottomInset={artifactReach} access={access} background={colors.background} focused={focused && visible}
             onPresented={() => rememberSite(access)}
             onBackground={(color) => setPageBackgrounds((known) => known[access.canvasId] === color ? known : { ...known, [access.canvasId]: color })}
             onRetry={() => {
@@ -1046,6 +1079,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
             }} />
         </View>;
       })}
+      {pickerArtifacts && !showDashboard && snapshot?.artifactId && <ArtifactPicker artifacts={pickerArtifacts} selected={snapshot.artifactId} onSelect={choosePickerArtifact} top={headerHeight} />}
       {showDashboard && <View style={StyleSheet.absoluteFill}>
         {/* The page reports a directory it could not load (a socket refusal or an
             update it needs) as directoryError; the dashboard covers the page's
