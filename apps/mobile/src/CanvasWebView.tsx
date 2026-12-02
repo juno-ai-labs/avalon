@@ -10,6 +10,7 @@ import { randomUUID } from 'expo-crypto';
 import { openAuthSessionAsync } from 'expo-web-browser';
 import { MOBILE_CONNECTOR_CALLBACK } from '@rally/contracts/connector-oauth-claim';
 import { MOBILE_CAPABILITIES, MOBILE_CAPABILITIES_GLOBAL, artifactAuthHandoff, artifactLoadFailure, artifactPreparationNavigation, commandScript, isAppUrl, parseMobileEvent, type MobileCommand, type MobileEvent, type NativeArtifact } from './protocol';
+import { playHaptic } from './haptics';
 
 export interface CanvasWebViewHandle { send: (command: MobileCommand) => void; reload: () => void }
 export interface CanvasWebViewProps {
@@ -85,6 +86,7 @@ export const CanvasWebView = forwardRef<CanvasWebViewHandle, CanvasWebViewProps>
     onRenderProcessGone={terminated}
     onMessage={(event) => {
       const message = parseMobileEvent(event.nativeEvent.data, event.nativeEvent.url, props.appUrl, token.current);
+      if (message?.type === 'haptic') { playHaptic(message.kind); return; }
       if (message?.type === 'open-external') { void Linking.openURL(message.url); return; }
       if (message?.type === 'connector-authorize') {
         // Safari has no Rally session, so the page that started this claims

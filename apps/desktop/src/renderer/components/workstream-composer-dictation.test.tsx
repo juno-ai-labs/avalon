@@ -86,6 +86,7 @@ import { WorkstreamComposer } from './workstream-composer';
 import { MessageIssueProvider } from './message-issue-dialog';
 import { MessageActions } from './workstream-blocks';
 import { asSubstreamId } from '@rally/contracts';
+import { installHapticSink, type HapticKind } from '../lib/haptics';
 
 const workstream: WorkstreamDetail = {
   id: 'workstream-1',
@@ -643,6 +644,43 @@ describe('WorkstreamComposer live dictation', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeVisible());
     fireEvent.pointerCancel(screen.getByRole('button', { name: 'Stop dictation' }), { pointerId: 1 });
     await waitFor(() => expect(dictationHarness.stop).toHaveBeenCalledOnce());
+  });
+
+  it('plays a haptic when the microphone opens and when the recording ends, not on the press', async () => {
+    const played: HapticKind[] = [];
+    installHapticSink((kind) => played.push(kind));
+    dictationHarness.startState = 'requesting';
+    try {
+      render(
+        <Tooltip.Provider>
+          <WorkstreamComposer
+            draftKey="test-draft"
+            api={{ getTranscriptionSocketTicket: vi.fn(), prefetchTranscriptionSocketTicket: vi.fn() }}
+            attachments={[]}
+            fileInputRef={createRef<HTMLInputElement>()}
+            members={[]}
+            onAttach={() => undefined}
+            onOpenAttachment={() => undefined}
+            onRemoveAttachment={() => undefined}
+            onRetryAttachment={() => undefined}
+            onSend={async () => undefined}
+            onStop={async () => undefined}
+            sending={false}
+            uploading={false}
+            workstream={workstream}
+          />
+        </Tooltip.Provider>,
+      );
+
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Start voice input' }), { button: 0, pointerId: 1 });
+      await waitFor(() => expect(dictationHarness.start).toHaveBeenCalledOnce());
+      expect(played).toEqual([]);
+      act(() => dictationHarness.setState?.('listening'));
+      expect(played).toEqual(['medium']);
+      act(() => dictationHarness.setState?.('finalizing'));
+      act(() => dictationHarness.setState?.('error'));
+      expect(played).toEqual(['medium', 'light', 'error']);
+    } finally { installHapticSink(() => undefined); }
   });
 
   it('arms the microphone on the press, and fills it only once capture is listening', async () => {

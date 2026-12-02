@@ -184,6 +184,8 @@ export const MobileEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('connector-authorize'), url: HttpUrlSchema }),
   z.object({ type: z.literal('signed-out') }),
   z.object({ type: z.literal('snapshot'), snapshot: MobileSnapshotSchema }),
+  /** A tap felt in the hand (`haptics.ts` in the shared renderer). An older shell drops it. */
+  z.object({ type: z.literal('haptic'), kind: z.enum(['selection', 'light', 'medium', 'success', 'warning', 'error']) }),
 ]);
 export type MobileEvent = z.infer<typeof MobileEventSchema>;
 

@@ -8247,8 +8247,17 @@ button.decision-button:focus-visible { box-shadow: 0 0 0 2px var(--av-sys-color-
   /* A panel title's trailing buttons space themselves as the composer's do, so
      each keeps the full square rather than the height-only target of a button
      beside another. */
-  .title-pill-trailing { gap: var(--av-sys-size-touch-gap); }
+  .title-pill-trailing,
+  .title-pill-trailing .icon-group { gap: var(--av-sys-size-touch-gap); }
   .title-pill-trailing .icon-button:not(.microphone-menu-trigger)::before { width: max(var(--av-sys-size-touch-target), 100%); }
+  /* A control answers the finger on touch-down, as an iOS control does, at the
+     opacities the native screens use: 0.6 for a control, 0.8 for a card. The
+     pressed state is the feedback, so WebKit's grey flash is off, and a long
+     press on a control neither selects its label nor opens a callout. */
+  html { -webkit-tap-highlight-color: transparent; }
+  :is(button, [role='button']) { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  :where(button, [role='button'], [role='menuitem'], [role='menuitemradio'], [role='option'], [role='tab'], a[href], summary):not(:disabled, [aria-disabled='true']):active { opacity: .6; }
+  :is(.canvas-template-card, .rail-card-main, .mobile-card):not(:disabled):active { opacity: .8; }
 }
 
 /* A density boundary re-establishes base text as <body> does: custom properties

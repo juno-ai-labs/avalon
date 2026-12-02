@@ -26,6 +26,7 @@ import { useOtherOrganizationCanvases, type OtherOrganizationCanvas } from '../.
 import { mobileCapability, mobileScreenReady, postMobileEvent, shellExternalLinkOpener } from './mobile-bridge';
 import { setExternalLinkOpener } from '../../desktop/src/renderer/lib/platform';
 import { selectMobileConnectorHandoff } from '../../desktop/src/renderer/lib/mobile-connector-handoff';
+import { installHapticSink } from '../../desktop/src/renderer/lib/haptics';
 import { GoogleConnectOffer, type GoogleConnectOfferState } from '../../desktop/src/renderer/components/google-connect-offer';
 import { ConnectorOAuthClaimSchema, parseConnectorClaimLink } from '@rally/contracts/connector-oauth-claim';
 import { BrowserApiError, browserRequest } from './transport';
@@ -34,6 +35,8 @@ import { BrowserApiError, browserRequest } from './transport';
 setExternalLinkOpener(shellExternalLinkOpener);
 // A shell with an auth session takes connector authorizations back itself.
 if (mobileCapability(CONNECTOR_AUTH_SESSION_CAPABILITY)) selectMobileConnectorHandoff();
+// Shared screens name a haptic; the shell plays it. An older shell drops the event.
+installHapticSink((kind) => postMobileEvent({ type: 'haptic', kind }));
 import './mobile.css';
 import { useMobileCanvasDetail, useMobileCanvasUpdates } from './mobile-canvas-detail';
 // Chat/composition and file previews are paid for only when those screens open.

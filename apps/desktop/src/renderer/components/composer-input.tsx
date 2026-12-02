@@ -27,6 +27,7 @@ import {
 } from '../lib/markdown-lists';
 import { normalizeMentionLabels, splitMentionHighlights } from '../lib/mention-highlight';
 import { appendDictationTranscript, type RealtimeDictationApi, useRealtimeDictation } from '../lib/use-realtime-dictation';
+import { haptic } from '../lib/haptics';
 import { useFileDrop } from '../lib/use-file-drop';
 import { useFilePaste } from '../lib/use-file-paste';
 import { MAX_ATTACHMENTS } from '../lib/attachment-limits';
@@ -425,6 +426,17 @@ export const ComposerInput = forwardRef<HTMLTextAreaElement, ComposerInputProps>
     onLevel: (level) => microphoneControlRef.current?.style.setProperty('--dictation-level', level.toFixed(3)),
   });
   const dictationActive = !['idle', 'error'].includes(dictation.state);
+  // The microphone opening, a recording ending and a failure are felt where the
+  // host has haptics: the press is answered before the permission prompt and
+  // the provider are, so the state, not the press, is what is played.
+  const previousDictationState = useRef(dictation.state);
+  useEffect(() => {
+    const previous = previousDictationState.current;
+    previousDictationState.current = dictation.state;
+    if (dictation.state === 'listening' && previous === 'requesting') haptic('medium');
+    else if (dictation.state === 'finalizing') haptic('light');
+    else if (dictation.state === 'error' && previous !== 'error') haptic('error');
+  }, [dictation.state]);
   // Dictation owns the text while it is running: the transcript is written into
   // the same field, so a caret in there would fight it. Sending is no longer on
   // this list — `submit` stops dictation and sends what it heard instead.
@@ -492,6 +504,7 @@ export const ComposerInput = forwardRef<HTMLTextAreaElement, ComposerInputProps>
     // draft rather than the empty one the stop was allowed on. Nothing to send
     // — or an attachment still uploading — leaves the draft where it is.
     if (submitBlocked || submitDisabled) return;
+    haptic('light');
     void onSubmit();
   }, [dictation.state, onSubmit, sendAfterDictation, submitBlocked, submitDisabled]);
 
@@ -510,6 +523,7 @@ export const ComposerInput = forwardRef<HTMLTextAreaElement, ComposerInputProps>
     }
     if (submitDisabled) return;
     dictation.clearError();
+    haptic('light');
     await onSubmit();
   };
 

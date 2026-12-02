@@ -17,6 +17,7 @@ import { uuidV7 } from '../../desktop/src/renderer/lib/telemetry';
 import { ConversationVisibilityContext } from '../../desktop/src/renderer/lib/conversation-visibility';
 import { CanvasMarketplace } from '../../desktop/src/renderer/components/canvas-template-picker';
 import { ErrorNotice } from '@rally/ui/components/error-notice';
+import { haptic } from '../../desktop/src/renderer/lib/haptics';
 
 /** The mentions a composer hands its send. */
 type MentionDrafts = Parameters<React.ComponentProps<typeof WorkstreamComposer>['onSend']>[1];
@@ -68,6 +69,7 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
       // Undefined until the roster loads: the API then reads it itself, if the text mentions anyone.
       mentions: await api.messageMentionPayload(text, mentions, roster.data),
     }, attempt.current.operationId);
+    haptic('success');
     created(result.canvasId);
   };
   if (marketplace) {
@@ -77,7 +79,7 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
     return <MobileMarketplace disabled={sending} failed={failed} onStart={async (prompt) => {
       if (sending) return;
       setSending(true); setFailed(false);
-      try { await begin(prompt, [], [], []); } catch { setFailed(true); } finally { setSending(false); }
+      try { await begin(prompt, [], [], []); } catch { setFailed(true); haptic('error'); } finally { setSending(false); }
     }} />;
   }
   return <div className="mobile-create"><Sparkles size={36} strokeWidth={1.2} /><h1>What would you<br />like to make?</h1><p>A plan, a tiny tool, a space for something you love. Start with an idea.</p>
@@ -97,7 +99,7 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
           lease = await attachments.leaseReady();
           await begin(text, mentions, participantIds, lease.attachments.flatMap((item) => item.resource ? [item.resource.id] : []));
           attachments.commitLease(lease.leaseId);
-        } catch (error) { if (lease) await attachments.restoreLease(lease.leaseId); setFailed(true); throw error; }
+        } catch (error) { if (lease) await attachments.restoreLease(lease.leaseId); setFailed(true); haptic('error'); throw error; }
         finally { setSending(false); }
       }} />
     </div><AttachmentLightbox preview={preview} onClose={() => setPreview(null)} />
