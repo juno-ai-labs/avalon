@@ -5,6 +5,7 @@ import { createExecutionContext, reset } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { asUserId, asWorkspaceId } from "@rally/contracts";
+import { isDiagnosticCode } from "@rally/contracts/zod-diagnostics";
 
 import { workspaceDOName } from "../src/durable-objects/names";
 import { EngineeringInspectionBridge } from "../src/engineering-inspection-bridge";
@@ -82,7 +83,11 @@ describe("engineering inspection of a workspace", () => {
         bindings: [WORKSPACE_ID, USER_ID],
       });
 
-    await expect(inspection.listCanvases({ workspaceId: WORKSPACE_ID }))
-      .rejects.toThrow(/^listCanvases_invalid:value\.items\.0\.canvasId:invalid_format$/);
+    const failure = await inspection.listCanvases({ workspaceId: WORKSPACE_ID }).then(() => null, (error: unknown) => error);
+    expect(failure).toBeInstanceOf(Error);
+    const message = (failure as Error).message;
+    expect(message).toBe("list_canvases_invalid:value.items.0.canvasId:invalid_format");
+    // What the MCP's `toolErrorCode` applies to the bare Error after the hop.
+    expect(isDiagnosticCode(message)).toBe(true);
   });
 });

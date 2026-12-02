@@ -645,7 +645,7 @@ Access identity is never silently mapped to a product user.
 - A SQLite error is returned to the authenticated caller and logged only as the
   fixed `tool_failed` code.
 - A row the regional bridge's schema rejects, on a read or a write, fails the
-  tool as `<method>_invalid:<path>:<issue>`: every `EngineeringInspectionBridge`
+  tool as `<method_in_snake_case>_invalid:<path>:<issue>`: every `EngineeringInspectionBridge`
   method runs inside `productOperation`, which names the rejection before the
   RPC hop strips it.
 - A regional Service Binding failure fails the tool. There is no one-region
@@ -871,6 +871,11 @@ could not be found.
 
 **Rejected:** decoding the issue JSON on the MCP side, since that message is
 not a contract and could carry a rejected value.
+
+The label is the method name in snake_case. The MCP accepts a message as a code
+only when `isDiagnosticCode` admits it (`[a-z][a-z0-9_]*_invalid:`), so the
+camelCase labels the bridge's writes and searches had always composed were
+logged as `tool_failed` too.
 
 **Consequences:** A new bridge method belongs inside `productOperation`. A
 SQLite or object error still passes through unchanged, so an engineer running

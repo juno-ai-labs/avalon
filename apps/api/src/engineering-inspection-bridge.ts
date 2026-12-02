@@ -485,7 +485,10 @@ export class EngineeringInspectionBridge extends WorkerEntrypoint<Env>
       // Every bridge method runs inside this, reads included: a list whose
       // row schema rejected a stored row reached the MCP as a bare Error and
       // was logged `tool_failed`, with the field it rejected lost.
-      const schemaCode = zodDiagnosticCode(error, name);
+      // The label is snake_case because the MCP reads a message as a code only
+      // when `isDiagnosticCode` admits it, and that wants `[a-z][a-z0-9_]*`:
+      // `listCanvases_invalid:…` crossed the hop and was still `tool_failed`.
+      const schemaCode = zodDiagnosticCode(error, name.replace(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`));
       if (schemaCode) throw new Error(schemaCode, { cause: error });
       // An object's ApiError arrives as a plain Error after its RPC hop.
       const api = asApiError(error);
