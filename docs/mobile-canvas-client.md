@@ -682,6 +682,12 @@ routes, so `VISIBLE_PIN_COUNT` and `PIN_ROUTES` must match. Screens import
 navigation from `expo-router/react-navigation`; a direct
 `@react-navigation/native` import finds no navigator. A screen that draws a
 sidebar must register through `useDockedSidebarContent`.
+Expo Router's `NativeTabs` remounts every tab when the set of visible tabs
+changes, which pinning or unpinning does: Home's page reloads (a remounted
+Home opens the organization shown, not the one saved at launch), and the
+reloaded page can report its cached directory before the fresh one, so the
+tab may appear and vanish once. Pinned sites survive, since their WebViews
+live in the stage outside the tabs.
 
 ### 2026-11-25 — The sidebar offers Gmail, then Drive
 
