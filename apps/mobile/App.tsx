@@ -425,7 +425,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
   const floatingFrame = floating ? stageFrames[floating.owner] ?? { x: 0, y: 0, width: windowWidth, height: windowHeight } : undefined;
   return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><HomeStageContext value={homeStage}>
     <CanvasRoutesContext value={routeCanvases}><TabImagesContext value={images}>
-      <EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked && !dock.systemBack} style={styles.fill}>
+      <EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked} style={styles.fill}>
         {children}
         <View ref={layer} collapsable={false} pointerEvents="box-none" style={StyleSheet.absoluteFill}
           onLayout={() => layer.current?.measureInWindow((x, y) => setOrigin((known) => known.x === x && known.y === y ? known : { x, y }))}>
@@ -921,8 +921,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     const close = home && chatReturn ? closeChat : settingsPage ? closeSettings : undefined;
     const closeLabel = settingsPage && !chatReturn ? 'Back to settings' : 'Close conversation';
     // Docked, the button hides and shows the split view's sidebar column.
-    // A collapsed split view reaches the sidebar through the system back button.
-    const menu = dock.systemBack ? undefined : dock.docked ? dock.toggle : () => setSidebar(true);
+    const menu = dock.docked ? dock.toggle : () => setSidebar(true);
     const menuLabel = !dock.docked ? 'Open sidebar' : dock.shown ? 'Hide sidebar' : 'Show sidebar';
     const create = showDashboard ? createFromDashboard : undefined;
     // A native artifact in front owns its pixels: the native header gives way to
@@ -944,9 +943,9 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
     navigation.getParent()?.setOptions({
       headerShown: true,
       headerTitle: settingsPage ? viewTitle : '',
-      headerLeft: signedIn && menu ? () => <HeaderButton kind="menu" label={menuLabel} onPress={menu} /> : undefined,
+      headerLeft: signedIn ? () => <HeaderButton kind="menu" label={menuLabel} onPress={menu} /> : undefined,
       headerRight: close ? () => <HeaderButton kind="close" label={closeLabel} onPress={close} /> : create ? () => <HeaderButton kind="create" label="Create a canvas" onPress={create} /> : chat ? () => <HeaderButton kind="chat" label="Open conversation" onPress={chat} /> : undefined,
-      unstable_headerLeftItems: () => signedIn && menu ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
+      unstable_headerLeftItems: () => signedIn ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
       unstable_headerRightItems: () => close ? [{ type: 'button', label: closeLabel, icon: { type: 'sfSymbol', name: 'xmark' }, onPress: close }] : create ? [{ type: 'button', label: 'Create a canvas', icon: { type: 'sfSymbol', name: 'plus' }, onPress: create }] : chat ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
     });
   }, [signedIn, focused, navigation, view, viewCanvas, viewTitle, home, chatReturn, closeChat, openChat, showDashboard, createFromDashboard, hosted, frontArtifact, floatingHeader, canvasId, sendHome, dock, artifactHeader, onHeaderHidden]);
@@ -1005,7 +1004,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
       </View>}
       {!showDashboard && !optimistic && (opening !== null || !contentReady || failed) && <Loading failed={failed && opening === null} retry={() => { setFailed(false); web.current?.reload(); }} />}
     </KeyboardAvoidingView>
-    {sidebarContent && !dock.docked && !dock.systemBack && <Sidebar visible={sidebar} {...sidebarContent} close={() => setSidebar(false)} ref={edgePull.ref} pull={edgePull.pull} />}
+    {sidebarContent && !dock.docked && <Sidebar visible={sidebar} {...sidebarContent} close={() => setSidebar(false)} ref={edgePull.ref} pull={edgePull.pull} />}
   </SafeAreaView>;
 }
 
@@ -1081,8 +1080,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
     if (!focused) return;
     // Both buttons need the live directory: the sidebar mounts with it and the
     // chat opens through it. A saved copy alone shows the site without them.
-    // A collapsed split view reaches the sidebar through the system back button.
-    const menu = dock.systemBack ? undefined : dock.docked ? dock.toggle : () => setSidebar(true);
+    const menu = dock.docked ? dock.toggle : () => setSidebar(true);
     const menuLabel = !dock.docked ? 'Open sidebar' : dock.shown ? 'Hide sidebar' : 'Show sidebar';
     const chat = () => openChat(canvas.canvasId, canvas.title);
     // Where the native bar does not cover the site (iPhone Duo's rail, iPad's
@@ -1091,7 +1089,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
       floatingHeader.hide(canvas.canvasId);
       navigation.getParent()?.setOptions({
         headerShown: true, headerTitle: '', headerLeft: undefined, headerRight: undefined,
-        unstable_headerLeftItems: () => directory && menu ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
+        unstable_headerLeftItems: () => directory ? [{ type: 'button', label: menuLabel, icon: { type: 'sfSymbol', name: 'sidebar.left' }, onPress: menu }] : [],
         unstable_headerRightItems: () => directory ? [{ type: 'button', label: 'Open conversation', icon: { type: 'sfSymbol', name: 'bubble.left' }, onPress: chat }] : [],
       });
       return;
@@ -1105,7 +1103,7 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
     <KeyboardAvoidingView enabled={keyboardVisible} style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <View ref={frame} collapsable={false} style={styles.fill} onLayout={measure} />
     </KeyboardAvoidingView>
-    {sidebarContent && !dock.docked && !dock.systemBack && <Sidebar visible={sidebar} {...sidebarContent} close={() => setSidebar(false)} ref={edgePull.ref} pull={edgePull.pull} />}
+    {sidebarContent && !dock.docked && <Sidebar visible={sidebar} {...sidebarContent} close={() => setSidebar(false)} ref={edgePull.ref} pull={edgePull.pull} />}
   </SafeAreaView>;
 }
 
