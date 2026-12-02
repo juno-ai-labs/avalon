@@ -14,6 +14,8 @@ type LocalOnlyTranscriptOperation =
   // join the object transaction locally; no generic RPC may impersonate one.
   | "appendParticipantMessage"
   | "appendPreparedParticipantMessage"
+  // Joins the caller's transaction: a message append attaches its files.
+  | "insertPendingAttachments"
   | "prepareToolLifecycle"
   | "upsertPreparedToolLifecycle"
   | "finalizePreparedAssistantTurn"

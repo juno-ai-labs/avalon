@@ -1497,10 +1497,19 @@ async function projectModelProtocolTranscript(
       || message.structuredContent?.kind === "artifact_invocation") {
       if (message.id === input.triggerMessageId) {
         const appInvocation = message.structuredContent.kind === "artifact_invocation";
+        const text = renderRunTriggerMessage(appInvocation, modelMessageContent(message));
+        // Files an app sent with its task (`send({ files })`): the model sees
+        // them on this turn as it sees a person's attachments.
+        const parts = message.attachments.length === 0 ? [] : await buildAttachmentModelParts(env.PAYLOADS,
+          message.attachments.map((attachment) => attachmentSources.get(attachment.id) ?? {
+            id: attachment.id, fileName: attachment.fileName, mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes, contentRef: null,
+            modelContentStatus: "failed" as const, modelContentErrorCode: "source_unavailable",
+          }), { database: env.DB, images: env.IMAGES, documentProcessor: env.DOCUMENT_PROCESSOR });
         projected.push(modelDerivative(
           {
             role: "user",
-            content: renderRunTriggerMessage(appInvocation, modelMessageContent(message)),
+            content: parts.length > 0 ? [{ type: "text", text }, ...parts] : text,
           },
           "participant_turn",
           message.id,

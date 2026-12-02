@@ -136,6 +136,24 @@ export const ArtifactUploadDecisionSchema = deferredZodSchema(() => z.union([
 export type ArtifactUploadDecision = z.infer<typeof ArtifactUploadDecisionSchema>;
 
 /**
+ * One file a site's viewers uploaded and the site kept, as the Uploaded files
+ * list shows it to whoever can edit the Canvas: whether the site serves it at
+ * its URL, and each Sidekick run it was sent to.
+ */
+export const ArtifactUploadedFileSchema = deferredZodSchema(() => z.strictObject({
+  id: z.string().uuid(),
+  name: z.string(),
+  type: z.string(),
+  size: z.number().int().nonnegative(),
+  served: z.boolean(),
+  url: z.string(),
+  createdAt: z.number().int().nonnegative(),
+  sentTo: z.array(z.strictObject({ automationId: z.string().uuid(), runId: z.string().uuid() })),
+}));
+export type ArtifactUploadedFile = z.infer<typeof ArtifactUploadedFileSchema>;
+export const ArtifactUploadedFileListSchema = deferredZodSchema(() => z.strictObject({ files: z.array(ArtifactUploadedFileSchema) }));
+
+/**
  * Reduce a caller-supplied return target to a path on this site.
  *
  * Anything that is not a plain same-origin path, or that points back into

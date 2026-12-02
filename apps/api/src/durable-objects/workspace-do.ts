@@ -103,6 +103,7 @@ import {
   asWorkspaceId,
   asArtifactId,
   IdSchema,
+  ArtifactIdSchema,
   UserIdSchema,
   SubstreamIdSchema,
   WORKSPACE_SOCKET_INVALID_MESSAGE_CODE,
@@ -463,6 +464,7 @@ import {
   claimWorkspaceResourceSlug,
   createWorkspaceUploadDraft,
   deleteWorkspaceUploadDraft,
+  artifactUploadSends,
   createWorkspaceArtifactUpload,
   deleteWorkspaceArtifactUpload,
   keepWorkspaceArtifactUpload,
@@ -6980,6 +6982,15 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
     const request = WorkspaceArtifactUploadDeleteRequestSchema.parse(input);
     this.assertWorkspace(request.workspaceId);
     return deleteWorkspaceArtifactUpload(this.state.storage, request);
+  }
+
+  /** Where each of an artifact's uploads was sent, for its Uploaded files list. */
+  async artifactUploadSends(input: { workspaceId: string; artifactId: string }) {
+    await this.initialized;
+    const request = z.strictObject({ workspaceId: WorkspaceIdSchema, artifactId: ArtifactIdSchema })
+      .parse(input);
+    this.assertWorkspace(request.workspaceId);
+    return artifactUploadSends(this.state.storage.sql, request.artifactId);
   }
 
   /** Delete an unsent, unreserved draft the caller uploaded, or say it is gone. */

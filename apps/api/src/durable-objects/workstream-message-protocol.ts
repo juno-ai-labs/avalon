@@ -21,6 +21,18 @@ export const AppendMessageInputSchema = z.strictObject({
   structuredContentJson: z.string().max(MESSAGE_MAX_CHARACTERS).nullable(),
   producedByRunId: z.string().min(1).nullable(),
   now: z.number().finite(),
+  /** Linked to the appended turn and the conversation; see `PendingInputAttachmentDescriptor`. */
+  attachments: z.array(z.strictObject({
+    resourceId: z.string().min(1),
+    position: z.number().int().nonnegative(),
+    attachmentJson: z.string().min(2),
+    attachedByUserId: z.string().min(1).nullable(),
+    watchEnabled: z.boolean(),
+    relationshipType: z.string().min(1),
+    resourceJson: z.string().min(2),
+    attachedAt: z.number().int().nonnegative(),
+    updatedAt: z.number().int().nonnegative(),
+  })).optional(),
 });
 
 /**

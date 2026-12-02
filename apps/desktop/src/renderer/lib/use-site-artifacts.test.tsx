@@ -36,6 +36,8 @@ describe('useSiteArtifacts', () => {
       openArtifact: vi.fn(async () => opened),
       describeArtifactData: vi.fn(),
       readArtifactTable: vi.fn(),
+      listArtifactUploadedFiles: vi.fn(),
+      deleteArtifactUploadedFile: vi.fn(),
     } satisfies SiteArtifactsApi;
 
     const { result } = renderHook(() => useSiteArtifacts(api));

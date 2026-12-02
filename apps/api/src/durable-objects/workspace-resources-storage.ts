@@ -276,7 +276,8 @@ export function deleteWorkspaceArtifactUpload(
   return storage.transactionSync(() => {
     const row = storage.sql.exec<{ held: number }>(
       `SELECT EXISTS (SELECT 1 FROM canvas_artifacts WHERE resource_id = resources.id)
-           OR EXISTS (SELECT 1 FROM pending_attachment_reservations WHERE resource_id = resources.id) AS held
+           OR EXISTS (SELECT 1 FROM pending_attachment_reservations WHERE resource_id = resources.id)
+           OR EXISTS (SELECT 1 FROM artifact_upload_sends WHERE resource_id = resources.id) AS held
          FROM resources WHERE ${ARTIFACT_UPLOAD_ROW}`,
       request.resourceId,
       request.workspaceId,
@@ -292,6 +293,67 @@ export function deleteWorkspaceArtifactUpload(
     ).toArray()[0];
     return WorkspaceArtifactUploadDeleteResultSchema.parse({ outcome: deleted ? "deleted" : "not_found" });
   });
+}
+
+/** What a run's opening says about one file a site sent it. */
+export type ArtifactUploadSent = { id: string; name: string; type: string; size: number };
+
+/**
+ * The files a site names in `send({ files })`, in the order it named them, or
+ * null when any is not an upload this artifact owns. A draft counts: the hook
+ * that sends a file runs before Rally keeps it.
+ */
+export function artifactUploadsForSend(
+  sql: SqlStorage,
+  request: { workspaceId: string; artifactId: string; resourceIds: readonly string[] },
+): ArtifactUploadSent[] | null {
+  const rows = new Map(sql.exec<{ id: string; title: string; mime_type: string | null; size: number | null }>(
+    `SELECT id, title, mime_type, json_extract(metadata_json, '$.size') AS size FROM resources
+      WHERE id IN (SELECT value FROM json_each(?)) AND workspace_id = ? AND provider = 'avalon_upload'
+        AND resource_type = 'artifact_upload' AND json_extract(metadata_json, '$.artifactId') = ?`,
+    JSON.stringify(request.resourceIds), request.workspaceId, request.artifactId,
+  ).toArray().map((row) => [row.id, row]));
+  const files: ArtifactUploadSent[] = [];
+  for (const id of request.resourceIds) {
+    const row = rows.get(id);
+    if (!row) return null;
+    files.push({ id, name: row.title, type: row.mime_type ?? "application/octet-stream", size: Number(row.size ?? 0) });
+  }
+  return files;
+}
+
+/**
+ * A run now holds these files. Each is committed, so neither the draft
+ * reaper nor the hook's own decline can take it, and recorded against the
+ * run, which is what keeps its bytes through a takedown.
+ */
+export function recordArtifactUploadSends(
+  sql: SqlStorage,
+  request: { workspaceId: string; artifactId: string; automationId: string; runId: string; resourceIds: readonly string[]; now: number },
+): void {
+  for (const resourceId of request.resourceIds) {
+    sql.exec(
+      `UPDATE resources SET attachment_status = 'attached', updated_at = ?
+        WHERE ${ARTIFACT_UPLOAD_ROW} AND attachment_status = 'draft'`,
+      new Date(request.now).toISOString(), resourceId, request.workspaceId, request.artifactId,
+    );
+    sql.exec(
+      `INSERT INTO artifact_upload_sends (resource_id, artifact_id, automation_id, run_id, sent_at)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT(resource_id, run_id) DO NOTHING`,
+      resourceId, request.artifactId, request.automationId, request.runId, request.now,
+    );
+  }
+}
+
+/** Where each of an artifact's uploads was sent, oldest first. */
+export function artifactUploadSends(
+  sql: SqlStorage,
+  artifactId: string,
+): { resourceId: string; automationId: string; runId: string; sentAt: number }[] {
+  return sql.exec<{ resource_id: string; automation_id: string; run_id: string; sent_at: number }>(
+    `SELECT resource_id, automation_id, run_id, sent_at FROM artifact_upload_sends
+      WHERE artifact_id = ? ORDER BY resource_id, sent_at`, artifactId,
+  ).toArray().map((row) => ({ resourceId: row.resource_id, automationId: row.automation_id, runId: row.run_id, sentAt: row.sent_at }));
 }
 
 /**

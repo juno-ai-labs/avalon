@@ -2,7 +2,7 @@ import { ArtifactLinkSchema } from '@rally/contracts/artifact-access';
 import { RALLY_HEADERS, readRallyHeader } from "@rally/contracts/http-headers";
 import { Hono, type Context } from "hono";
 import { zValidator } from "../middleware/validation";
-import { IdSchema, ResourceRevisionSchema, ResourceSchema } from "@rally/contracts";
+import { ArtifactUploadedFileListSchema, IdSchema, ResourceRevisionSchema, ResourceSchema } from "@rally/contracts";
 import { HttpUrlSchema } from "@rally/contracts/url-schemas";
 import { z } from "zod";
 import type { HonoAppEnv } from "../env";
@@ -163,6 +163,22 @@ resourceRoutes.get(
       await artifactReader(c)
         .pageData(param.id, param.table, c.req.valid("query").offset),
     ));
+  },
+);
+/** The files a site's viewers uploaded and the site kept: its Uploaded files list. */
+resourceRoutes.get("/:id/artifact/files", zValidator("param", idParam), async (c) =>
+  c.json(ArtifactUploadedFileListSchema.parse({
+    files: await artifactReader(c).uploadedFiles(c.req.valid("param").id),
+  })),
+);
+/** Take one uploaded file off the site. */
+resourceRoutes.delete(
+  "/:id/artifact/files/:fileId",
+  zValidator("param", idParam.extend({ fileId: IdSchema })),
+  async (c) => {
+    const param = c.req.valid("param");
+    await artifactReader(c).deleteUploadedFile(param.id, param.fileId);
+    return c.body(null, 204);
   },
 );
 resourceRoutes.get("/:id/versions", zValidator("param", idParam), async (c) =>

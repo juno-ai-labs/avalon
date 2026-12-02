@@ -71,6 +71,7 @@ interface InspectorRailProps {
     openArtifact: SiteResourceDetailProps['openArtifact'];
     describeData: SiteResourceDetailProps['describeData'];
     loadTable: SiteResourceDetailProps['loadTable'];
+    uploadedFiles?: SiteResourceDetailProps['uploadedFiles'];
     surface: SiteResourceDetailProps['surface'];
   };
   workstream?: WorkstreamDetail;
@@ -642,6 +643,7 @@ function InspectorDetail({
           editable={artifactEditable}
           describeData={siteArtifacts.describeData}
           loadTable={siteArtifacts.loadTable}
+          uploadedFiles={siteArtifacts.uploadedFiles}
           openArtifact={siteArtifacts.openArtifact}
           resourceId={resource.id}
           version={resource.currentVersion}

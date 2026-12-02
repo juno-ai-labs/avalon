@@ -11,6 +11,7 @@ import { composeTranscript, orderedTranscriptMessages, transcriptOverlaysQueryKe
 import { sidekickRunSearch } from '../lib/sidekick-status';
 import type { AutomationSummary, Message } from '../lib/types';
 import { orderedTranscriptQueryKey, useWorkstreamSocket } from '../lib/use-workstream-socket';
+import { type AttachmentPreview, MessageAttachments } from './attachments';
 import { RelativeTime } from './relative-time';
 import { ElicitationPanel } from './workstream-blocks';
 import { AutomationGlyph } from './workstream-glyph';
@@ -73,7 +74,11 @@ export function useSidekickRunNumber(sidekickId: string, runId: string | null): 
  * The row is the server's projection of the run (`automation_activation` with
  * `run`), so it moves as the run does; `docs/automation-lifecycle.md` owns it.
  */
-export function SidekickRunRow({ message }: { message: Message }): React.JSX.Element | null {
+export function SidekickRunRow({ message, loadAttachmentContent, onOpenAttachment }: {
+  message: Message;
+  loadAttachmentContent?: ((id: string, signal?: AbortSignal) => Promise<Blob>) | undefined;
+  onOpenAttachment?: ((preview: AttachmentPreview) => void) | undefined;
+}): React.JSX.Element | null {
   const activation = message.automationActivation;
   const run = activation?.run;
   // The Sidekick's own mark, from the list the workspace socket keeps; the
@@ -110,6 +115,11 @@ export function SidekickRunRow({ message }: { message: Message }): React.JSX.Ele
       // it arrives, and the reply stands in until then.
       ? <SidekickRunQuestion fallback={run.reply} runId={activation.runId} sidekickId={activation.automationId} />
       : run.reply && <p aria-hidden="true" className="sidekick-run-row-preview">{run.reply}</p>}
+    {/* The files an app sent with the run (`send({ files })`), shown as a
+        sent message shows its own, so the row says what the run was given. */}
+    {message.attachments?.length && loadAttachmentContent && onOpenAttachment
+      ? <MessageAttachments attachments={message.attachments} loadContent={loadAttachmentContent} onOpen={onOpenAttachment} />
+      : null}
   </article>;
 }
 

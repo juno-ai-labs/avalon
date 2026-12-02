@@ -3563,4 +3563,25 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
         )
       BEGIN SELECT RAISE(ABORT, 'artifact_hostname_stub_invalid'); END`,
   ],
+}, {
+  version: 158,
+  description: "record the runs a site's uploaded file was sent to",
+  // A site sends its viewers' uploads to a Sidekick run (`send({ files })`).
+  // A file a run holds stays as long as the run does, as any attachment
+  // would, so the takedown path reads this table to keep its bytes, and the
+  // Uploaded files list reads it to show where each file went. The cascade
+  // follows the resource row: nothing deletes a held row, and anything that
+  // does (a Workspace purge) takes its sends with it.
+  statements: [
+    `CREATE TABLE artifact_upload_sends (
+      resource_id TEXT NOT NULL CHECK (length(resource_id) = 36)
+        REFERENCES resources(id) ON DELETE CASCADE,
+      artifact_id TEXT NOT NULL CHECK (length(artifact_id) = 36),
+      automation_id TEXT NOT NULL CHECK (length(automation_id) = 36),
+      run_id TEXT NOT NULL CHECK (length(run_id) = 36),
+      sent_at INTEGER NOT NULL CHECK (sent_at >= 0),
+      PRIMARY KEY (resource_id, run_id)
+    ) STRICT`,
+    `CREATE INDEX artifact_upload_sends_artifact_idx ON artifact_upload_sends(artifact_id, resource_id)`,
+  ],
 }];

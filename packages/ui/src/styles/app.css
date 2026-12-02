@@ -5087,6 +5087,16 @@ body:has(.attachment-lightbox) .tooltip { z-index: 1005; }
 .site-data-scroll td { padding: 6px 9px; text-align: left; border-bottom: .5px solid var(--av-sys-color-border-default); white-space: nowrap; }
 .site-data-scroll th { position: sticky; top: 0; background: var(--av-sys-color-surface-raised); font-weight: 600; }
 .site-data-scroll tr:last-child td { border-bottom: none; }
+/* The Stored data panel's Uploaded files list: what the site's viewers uploaded and it kept. */
+.site-uploaded-files { display: flex; flex-direction: column; gap: 6px; padding: 0 16px 16px; }
+.site-uploaded-files-title { margin: 0; font-size: var(--av-cmp-control-font-size); font-weight: 600; }
+.site-uploaded-files .site-detail-status { padding: 0; }
+.site-uploaded-files-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; max-height: 240px; overflow: auto; }
+.site-uploaded-file { align-items: center; display: grid; gap: 2px 12px; grid-template-columns: minmax(0, 1fr) auto; padding: 6px 0; border-bottom: .5px solid var(--av-sys-color-border-default); font-size: var(--av-cmp-control-font-size); }
+.site-uploaded-file:last-child { border-bottom: none; }
+.site-uploaded-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.site-uploaded-file-facts { grid-column: 1; color: var(--av-sys-color-text-muted); overflow-wrap: anywhere; }
+.site-uploaded-file-delete { grid-column: 2; grid-row: 1 / span 2; }
 /* History under the actions: what the resource is comes first, what it was
    comes after. The rows are their own grid so the version number, the author
    and the time line up down the column rather than per row. */
@@ -8891,6 +8901,7 @@ button.mark-bridge-mark:focus-visible { outline: 2px solid var(--av-sys-color-bo
 .artifact-menu-tiles .title-menu-tile { white-space:normal; line-height:1.2; }
 
 .title-pill-menu .site-data { padding:0; min-width:0; }
+.title-pill-menu .site-uploaded-files { padding:12px 0 0; min-width:0; }
 
 .title-menu-view:has(.site-data) { width:min(640px, var(--title-menu-room)); }
 .title-pill-menu .site-data-toolbar .segmented { min-width:0; overflow-x:auto; }

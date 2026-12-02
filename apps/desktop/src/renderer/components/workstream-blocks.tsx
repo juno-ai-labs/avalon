@@ -3078,7 +3078,7 @@ export function MessageBlock({
   // A run's own row in its Sidekick's shared conversation: collapsed to the
   // run's state and reply, ahead of the authored row an activation otherwise
   // draws, since the run's work lives in its own conversation.
-  if (message.automationActivation?.run) return <SidekickRunRow message={message} />;
+  if (message.automationActivation?.run) return <SidekickRunRow loadAttachmentContent={loadAttachmentContent} message={message} onOpenAttachment={onOpenAttachment} />;
   // Ahead of the system branch for the same reason as the card below: a
   // clamped paragraph would bury what the room is being asked to decide.
   if (message.draftProposed) {

@@ -43,6 +43,7 @@ import {
   prepareConversationTurn,
   type PreparedConversationTurn,
   type ConversationTurnInput,
+  type PendingInputAttachmentDescriptor,
   WorkstreamTranscriptStorage,
 } from "./workstream-transcript-storage";
 
@@ -112,6 +113,8 @@ export type MessageAppendInput = Omit<
   authorType: "agent" | "external" | "system";
   authorUserId: null;
   messageType: "text" | "system" | "elicitation" | "automation_activation";
+  /** Attached to the appended turn and linked to the conversation, as a sent message's files are. */
+  attachments?: readonly PendingInputAttachmentDescriptor[] | undefined;
 };
 
 const MESSAGE_COLUMNS = `part.id, part.client_message_id,
@@ -517,8 +520,9 @@ export class WorkstreamMessageStorage {
    * would write a row the retired trigger would have branched away from.
    */
   async prepareMessage(input: MessageAppendInput): Promise<PreparedConversationTurn> {
+    const { attachments: _attachments, ...turn } = input;
     return prepareConversationTurn({
-      ...input,
+      ...turn,
       sequenceNumber: 0,
       attentionOrdinal: null,
     });
@@ -526,10 +530,26 @@ export class WorkstreamMessageStorage {
 
   async appendMessage(input: MessageAppendInput): Promise<MessageAppendOutcome> {
     const prepared = await this.prepareMessage(input);
-    return this.storage.transactionSync(() => this.appendPreparedMessage(prepared));
+    return this.storage.transactionSync(() => this.appendPreparedMessage(prepared, input.attachments));
   }
 
-  appendPreparedMessage(prepared: PreparedConversationTurn): MessageAppendOutcome {
+  /**
+   * `attachments` are linked to the turn and to this conversation in the same
+   * write, as a sent message's are, and only when the turn is new: a replay
+   * keeps the links its first append made.
+   */
+  appendPreparedMessage(
+    prepared: PreparedConversationTurn,
+    attachments: readonly PendingInputAttachmentDescriptor[] = [],
+  ): MessageAppendOutcome {
+    const outcome = this.appendPreparedTurn(prepared);
+    if (outcome.outcome === "appended" && attachments.length > 0) {
+      new WorkstreamTranscriptStorage(this.storage).insertPendingAttachments(outcome.messageId, attachments);
+    }
+    return outcome;
+  }
+
+  private appendPreparedTurn(prepared: PreparedConversationTurn): MessageAppendOutcome {
       const { input } = prepared;
       if (input.authorType === "human" || input.authorUserId !== null) {
         throw new Error("message_append_human_author_forbidden");

@@ -15,8 +15,8 @@ import { desktopBridge } from './platform';
  * then renders a site as the ordinary resource card, which still lists,
  * versions, and removes it.
  */
-/** The three reads a site surface needs: access, its data shape, and a table. */
-export type SiteArtifactsApi = Pick<RallyApi, 'openArtifact' | 'describeArtifactData' | 'readArtifactTable'>;
+/** What a site surface needs: access, its data shape, a table, and its viewers' uploaded files. */
+export type SiteArtifactsApi = Pick<RallyApi, 'openArtifact' | 'describeArtifactData' | 'readArtifactTable' | 'listArtifactUploadedFiles' | 'deleteArtifactUploadedFile'>;
 
 export function useSiteArtifacts(api: SiteArtifactsApi | null) {
   const annotationDraft = useAnnotationDraft();
@@ -30,6 +30,10 @@ export function useSiteArtifacts(api: SiteArtifactsApi | null) {
       openArtifact: (resourceId: string) => api.openArtifact(resourceId),
       describeData: (resourceId: string) => api.describeArtifactData(resourceId),
       loadTable: (resourceId: string, table: string) => api.readArtifactTable(resourceId, table),
+      uploadedFiles: {
+        list: (resourceId: string) => api.listArtifactUploadedFiles(resourceId),
+        remove: (resourceId: string, fileId: string) => api.deleteArtifactUploadedFile(resourceId, fileId),
+      },
       surface: {
         present: bridge.presentArtifactPreview,
         setBounds: bridge.setArtifactPreviewBounds,
