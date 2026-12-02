@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import type { SplitViewProps } from 'expo-router/unstable-split-view';
 import { Sidebar } from './Sidebar';
 import type { MobileCommand, MobileSnapshot } from './protocol';
-import { USES_SPLIT_VIEW } from './split-device';
+import { useSplitView } from './split-device';
 
 /** What the focused screen would show in its sidebar, and where its commands go. */
 export interface SidebarContent {
@@ -16,9 +16,9 @@ interface Dock {
   docked: boolean;
   /** The sidebar column is on screen: docked and not hidden by the person. */
   shown: boolean;
-  /** The split view is collapsed (iPhone Duo closed, a narrow iPad window): the
-   * system back button reaches the sidebar, so Rally shows no sidebar button,
-   * drawer or edge pull of its own. */
+  /** The split view is collapsed (a narrow iPad window): the system back button
+   * reaches the sidebar, so Rally shows no sidebar button, drawer or edge pull
+   * of its own. */
   systemBack: boolean;
   /** Hide or show the sidebar column; UIKit animates the change. */
   toggle: () => void;
@@ -48,12 +48,15 @@ export function useSidebarDock(): Dock {
  * column's content with `useDockedSidebarContent`.
  */
 export function SidebarDockProvider({ children }: { children: ReactNode }) {
+  const splitView = useSplitView();
   // The split starts expanded and reports a collapse after mount (as Expo Router's SplitView assumes).
-  const [expanded, setExpanded] = useState(USES_SPLIT_VIEW);
+  const [expanded, setExpanded] = useState(true);
+  // A split view mounted again (iPhone Duo unfolded) starts expanded too.
+  useEffect(() => { if (splitView) setExpanded(true); }, [splitView]);
   const [collapsed, setCollapsed] = useState(false);
   const [registration, setRegistration] = useState<{ owner: string; content: SidebarContent } | null>(null);
-  const docked = USES_SPLIT_VIEW && expanded;
-  const systemBack = USES_SPLIT_VIEW && !expanded;
+  const docked = splitView && expanded;
+  const systemBack = splitView && !expanded;
   const shown = docked && !collapsed;
   const actions = useMemo(() => ({
     toggle: () => setCollapsed((value) => !value),
