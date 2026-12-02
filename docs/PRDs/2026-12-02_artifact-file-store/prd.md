@@ -55,7 +55,7 @@ Leaving it costs every site that needs a file: the builder either fails after se
 ### How an upload flows
 
 1. The page posts `multipart/form-data` to `/__rally/files`: one part named `file`, plus any text fields the site wants, such as a caption. The path is root-absolute, so it resolves the same on a nested page and under a prior version's `<base>`.
-2. Rally admits the request through the site's audience gate and its fetch-metadata check, as for any other request to the site. A `POST` from another origin, a sibling artifact included, is refused there and never reaches the hook.
+2. Rally admits the request through the site's audience gate, as for any other request to the site, and refuses it with 403 when `classifyFetchMetadata` returns `refused` (a `POST` whose `Origin` is another origin, a sibling artifact included), as `/__rally/redeem` already does. Elsewhere on a site such a request reaches the handler anonymously; this endpoint refuses it instead, so only the site's own pages can upload to it.
 3. Rally checks the live version's manifest. Without `uploads: true` it answers 404.
 4. Rally streams the file into a new unlisted resource through the existing upload path, which verifies its type and enforces `MAX_ATTACHMENT_BYTES`.
 5. Rally calls the site's `onUpload` once, with the stored `SiteFile`, the text fields, and a body-less copy of the request carrying the viewer headers it would carry to `fetch`. The hook is not retried.
@@ -245,7 +245,7 @@ Bytes and rows stay in the Organization's region, the same as chat uploads. The 
 ## Security and trust model
 
 - **Only sites that opted in take uploads.** The manifest flag is set from the published code, and Rally checks it before reading a byte.
-- **Anyone the audience admits can upload, from the site's own origin.** A public site that opted in takes files from anonymous visitors on its own pages, as it already takes form posts. A `POST` from any other origin, a sibling artifact included, is refused by the fetch-metadata check (`classifyFetchMetadata`) before the hook runs.
+- **Anyone the audience admits can upload, from the site's own origin.** A public site that opted in takes files from anonymous visitors on its own pages, as it already takes form posts. A `POST` from any other origin, a sibling artifact included, is refused before the hook runs. This is stricter than the rest of a site, where `classifyFetchMetadata`'s `refused` verdict only withholds the session and the request reaches the handler anonymously; only `/__rally/redeem` refuses it outright today. The endpoint follows `redeem` because nothing legitimate uploads to a site from another origin, and refusing it stops one site filling another's store.
 - **Site code never sees the bytes.** It gets the stored file's metadata and decides.
 - **The uploader learns only codes.** Refusals carry issue codes and declared field names, never the hook's error text, per [naming a schema failure](../../naming-a-schema-failure.md).
 - **An uploaded file is untrusted data at the model boundary.** It reaches the run through the attachment manifest and derivatives, never as instructions, the same rule an invocation `input` and a chat upload from another member follow.
