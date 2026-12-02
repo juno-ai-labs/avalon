@@ -221,7 +221,11 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
     style={({ pressed }) => [styles.control, { opacity: disabled ? 0.35 : pressed ? 0.6 : 1 }]}>
     <Ionicons name={name} size={20} color={colors.muted} />
   </Pressable>;
-  const panel = (insets: EdgeInsets) => <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? styles.docked : [drawerMotion, { width: drawerWidth }], { paddingLeft: 14 + insets.left, paddingTop: insets.top + (docked || !headerRow ? 12 : 0), paddingBottom: insets.bottom + 12, backgroundColor: docked ? 'transparent' : colors.sidebar }]}>
+  // Top: docked, the split column's own bar already clears the heading;
+  // over a header row the heading takes that row; elsewhere (a closed Duo,
+  // whose header is in the rail) it keeps a margin. Bottom: the footer sits on
+  // the safe-area line, as an iOS toolbar does, or a margin where there is none.
+  const panel = (insets: EdgeInsets) => <Animated.View accessibilityViewIsModal={!docked} style={[styles.drawer, docked ? styles.docked : [drawerMotion, { width: drawerWidth }], { paddingLeft: 14 + insets.left, paddingTop: insets.top + (docked || headerRow ? 0 : 12), paddingBottom: Math.max(insets.bottom, 12), backgroundColor: docked ? 'transparent' : colors.sidebar }]}>
         <View style={[styles.heading, !docked && headerRow && styles.headerRow]}><Text style={[styles.brand, { color: colors.text }]}>Rally</Text>{!docked && iconButton('menu-outline', 'Close sidebar', close)}</View>
         <View ref={viewport} style={{ flex: 1 }} onLayout={() => measureViewport()}>
         <ScrollView ref={scroll} scrollEnabled={!dragging} onScroll={({ nativeEvent }) => { scrollY.current = nativeEvent.contentOffset.y; }} scrollEventThrottle={16}
