@@ -255,7 +255,7 @@ export function WorkspaceOnboardingJourney({ workspace, children }: { workspace:
     // A Canvas or Sidekick the person was already opening when the journey
     // covered it (a shared link, or a template that started or will start a
     // Canvas) is where they were going, so they stay there. Anyone else lands
-    // on the Canvases home, whose empty state offers "Start from a prompt".
+    // on the Canvases home, which shows the Marketplace while they have no Canvases.
     // Through the hook, so the finished journey is replaced rather than left
     // behind for Back.
     if (!KEPT_ROUTE.test(location.pathname)) openLanding();

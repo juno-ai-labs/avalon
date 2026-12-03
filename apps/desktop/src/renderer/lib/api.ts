@@ -1337,8 +1337,8 @@ export class RallyApi {
   // -------------------------------------------------------------------------
 
   /**
-   * A new Canvas with no artifacts; `prompt` is the "Start from a prompt"
-   * card's first message. The id is minted here, so a retry of this request
+   * A new Canvas with no artifacts; `prompt` is a Marketplace template's
+   * first message. The id is minted here, so a retry of this request
    * answers the Canvas the first made rather than making a second.
    */
   createCanvas(input: CreateCanvasRequest = {}): Promise<CreatedCanvas> {

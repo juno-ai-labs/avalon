@@ -11,7 +11,7 @@ A Canvas is one piece of work: a conversation with Rally on one side and the thi
 
 There are two ways in, and both end in the same place.
 
-- **Start from a prompt.** On the Canvases home page, the **Start from a prompt** card has a box. Type what you want and send it. Rally makes a new Canvas and starts on your request straight away.
+- **Start from a template.** Click **Marketplace** on the Canvases home page and pick a template. Until you have a Canvas, the home page shows the Marketplace for you. Rally makes a new Canvas and starts on the template straight away.
 - **New Canvas.** Click **New Canvas** on the Canvases home page. A new, empty Canvas opens with the message box ready. Type what you want and press <kbd>Return</kbd>.
 
 <kbd>⇧ Shift</kbd> <kbd>Return</kbd> gives you a new line instead of sending.

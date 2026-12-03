@@ -77,7 +77,7 @@ export class CanvasService {
   }
 
   /**
-   * A new Canvas, and for the "Start from a prompt" card its first message,
+   * A new Canvas, and for a Marketplace template its first message,
    * sent to the Chat as the creator's through the ordinary message admission.
    * A guest makes none: a Canvas is the Organization's.
    *

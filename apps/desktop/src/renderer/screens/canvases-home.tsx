@@ -2,7 +2,7 @@ import type { CanvasSidebarRow } from '@rally/contracts';
 import { CANVAS_FILTERS, ELSEWHERE_CANVAS_FACTS, canvasFilterFacts, isReactiveCanvas, matchesCanvasFilter, type CanvasFilter } from '@rally/contracts/canvas-filters';
 import { IconBolt, IconDatabase, IconHexagon } from '@tabler/icons-react';
 import { SidekickStack } from '@rally/ui/components/sidekick-stack';
-import { ChevronLeft, Plus, Sparkles, Store } from 'lucide-react';
+import { ChevronLeft, Plus, Store } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
@@ -37,7 +37,8 @@ function cardTitle(card: HomeCard): string {
  * with the Canvases shared with them in their other Organizations among them
  * (`workspace_shared_canvases`, `docs/canvas-share-federation.md`).
  * Canvases stay in activity order; Live and Data match their card badges.
- * Members can start a Canvas from the Marketplace even before their list arrives.
+ * A member with no Canvases lands on the Marketplace, since a template is the
+ * quickest way to a first one.
  */
 export function CanvasesHomeScreen(): React.JSX.Element {
   const { api, session } = useCollaborationSession();
@@ -47,12 +48,9 @@ export function CanvasesHomeScreen(): React.JSX.Element {
   const elsewhere = useOtherOrganizationCanvases();
   const openElsewhere = useOpenOtherOrganizationCanvas();
   const [marketplaceOpen, setMarketplaceOpen] = useState(false);
-  const showMarketplace = !guest && marketplaceOpen;
-  useDocumentTitle(showMarketplace ? 'Marketplace' : 'Canvases');
   const { membersById } = useCanvasNameSources(api);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<CanvasFilter>('all');
-  const [draftPrompt, setDraftPrompt] = useState('');
   const create = useCreateCanvas();
   const needle = search.trim().toLocaleLowerCase();
   // This Organization's list is already in activity order; another's Canvas goes in by date.
@@ -60,6 +58,10 @@ export function CanvasesHomeScreen(): React.JSX.Element {
     : [...rows.map((row): HomeCard => ({ kind: 'own', row })), ...elsewhere.map((item): HomeCard => ({ kind: 'shared', item }))]
       .sort((a, b) => cardDate(b).localeCompare(cardDate(a)));
   const hasCanvases = cards.length > 0;
+  // Only once the list has arrived, so a member with Canvases never sees it flash.
+  const firstRun = rows !== undefined && !hasCanvases;
+  const showMarketplace = !guest && (marketplaceOpen || firstRun);
+  useDocumentTitle(showMarketplace ? 'Marketplace' : 'Canvases');
   const shown = cards.filter((card) => matchesCanvasFilter(card.kind === 'own' ? canvasFilterFacts(card.row, currentUserId) : ELSEWHERE_CANVAS_FACTS, filter)
     && (needle === '' || cardTitle(card).toLocaleLowerCase().includes(needle)));
   const sharedCard = ({ canvas, organization }: OtherOrganizationCanvas): React.JSX.Element => {
@@ -116,7 +118,8 @@ export function CanvasesHomeScreen(): React.JSX.Element {
   return <main className="sidekicks-library dashboard-home">
     {showMarketplace ? <header className="sidekicks-library-heading canvases-home-heading window-drag">
       <div className="canvases-home-title">
-        <button className="canvases-home-back window-no-drag" onClick={() => setMarketplaceOpen(false)} type="button"><ChevronLeft aria-hidden="true" size={16} />Canvases</button>
+        {/* With no Canvases there is no list to go back to. */}
+        {!firstRun && <button className="canvases-home-back window-no-drag" onClick={() => setMarketplaceOpen(false)} type="button"><ChevronLeft aria-hidden="true" size={16} />Canvases</button>}
         <h1>Marketplace</h1><p>Templates to start a Canvas from. Pick one and Rally builds it with you.</p>
       </div>
       <div className="sidekicks-library-actions window-no-drag">{newCanvas}</div>
@@ -135,7 +138,7 @@ export function CanvasesHomeScreen(): React.JSX.Element {
     </div>}
     {showMarketplace ? <CanvasMarketplace onStart={create} />
       : rows === undefined ? <PushedListPending label="Loading Canvases…" noun="Canvases" />
-      : cards.length === 0 ? <CanvasesEmptyState guest={guest} onPromptChange={setDraftPrompt} onStart={create} prompt={draftPrompt} />
+      : cards.length === 0 ? <EmptyState description="A Canvas someone shares with you appears here." title="No Canvases yet" />
         : <section aria-labelledby="canvases-recent-title" className="canvases-home-group">
           <div className="sidekick-results-heading"><h2 id="canvases-recent-title">{needle ? 'Search results' : 'Recent'}</h2><span>{`${shown.length} ${shown.length === 1 ? 'Canvas' : 'Canvases'}`}</span></div>
           {shown.length === 0
@@ -143,28 +146,4 @@ export function CanvasesHomeScreen(): React.JSX.Element {
             : <ul className="dashboard-grid">{shown.map((card) => card.kind === 'own' ? row(card.row) : sharedCard(card.item))}</ul>}
         </section>}
   </main>;
-}
-
-/**
- * A first-run Canvases page: New Canvas, and a card that starts one from a
- * prompt, which becomes the Chat's first message.
- */
-function CanvasesEmptyState({ guest, onPromptChange, onStart, prompt }: {
-  guest: boolean;
-  onPromptChange: (prompt: string) => void;
-  onStart: (prompt?: string) => void;
-  prompt: string;
-}): React.JSX.Element {
-  if (guest) return <EmptyState description="A Canvas someone shares with you appears here." title="No Canvases yet" />;
-  return <section aria-label="Start from a prompt" className="canvas-prompt-card">
-    <h2><Sparkles aria-hidden="true" size={16} />Start from a prompt</h2>
-    <p>Say what you want to make, and Rally starts it in a new Canvas.</p>
-    <form onSubmit={(event) => {
-      event.preventDefault();
-      if (prompt.trim()) onStart(prompt);
-    }}>
-      <textarea aria-label="Prompt" onChange={(event) => onPromptChange(event.target.value)} placeholder="A tracker for our Q1 hiring plan" rows={3} value={prompt} />
-      <Button className="button-primary" disabled={!prompt.trim()} type="submit">Start</Button>
-    </form>
-  </section>;
 }
