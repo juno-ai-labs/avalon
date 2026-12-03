@@ -16,6 +16,8 @@ import { edgePullOpens } from './edge-swipe';
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 interface Props {
   openSettings?: () => void;
+  /** Shown below Home while the account is unclaimed (`docs/unclaimed-accounts.md`). */
+  signIn?: () => void;
   visible: boolean;
   snapshot: MobileSnapshot;
   close: () => void;
@@ -36,7 +38,7 @@ const ROW_HEIGHT = 52;
 const AUTO_SCROLL_ROWS_PER_SECOND = 8;
 const OPEN_MS = 280;
 const CLOSE_MS = 220;
-export function Sidebar({ visible, snapshot, close, send, openSettings, pull, ref, docked }: Props) {
+export function Sidebar({ visible, snapshot, close, send, openSettings, signIn, pull, ref, docked }: Props) {
   const { colors } = useTheme();
   // The docked column takes its insets from the split view's column. The
   // drawer is a Modal over the whole window, so it reads the window's own
@@ -245,6 +247,10 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
             <Pressable style={styles.destination} accessibilityRole="button" accessibilityLabel="Home" onPress={() => action({ type: 'home' }, true)}><Ionicons name="home-outline" size={21} color={colors.text} /><Text style={[styles.title, { color: colors.text }]}>Home</Text></Pressable>
             {editing && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.control}><Ionicons name="lock-closed-outline" size={14} color={colors.muted} /></View>}
           </View>
+          {snapshot.unclaimed && signIn && <View style={styles.row}>
+            <Pressable style={styles.destination} accessibilityRole="button" accessibilityLabel="Sign in" accessibilityHint="Keeps everything you made here"
+              onPress={() => { setEditing(false); close(); signIn(); }}><Ionicons name="log-in-outline" size={21} color={colors.accent} /><Text style={[styles.title, { color: colors.accent }]}>Sign in</Text></Pressable>
+          </View>}
           <View onLayout={({ nativeEvent: { layout } }) => { pinBounds.current = { ...pinBounds.current, y: layout.y, height: layout.height }; }}>
             <View style={styles.section}><Text style={[styles.label, { color: colors.muted }]}>PINNED</Text><Pressable accessibilityRole="button" accessibilityLabel={editing ? 'Done editing tabs' : 'Edit tabs'} onPress={() => setEditing(!editing)} style={styles.edit}><Text style={{ color: colors.accent }}>{editing ? 'Done' : 'Edit'}</Text></Pressable></View>
             <View onLayout={({ nativeEvent: { layout } }) => { pinBounds.current.rowsY = layout.y; }} style={{ minHeight: ROW_HEIGHT }}>

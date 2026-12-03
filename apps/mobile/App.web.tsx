@@ -117,7 +117,7 @@ function CanvasApp() {
       {snapshot.view === 'artifact' && snapshot.canvasId && <Glass style={styles.toolbarButton}>{action('chatbubble-outline', 'Open conversation', () => setConversation(snapshot.canvasId))}</Glass>}
     </View>}
     {showChrome && !keyboardVisible && <TabBar snapshot={snapshot} bottomInset={insets.bottom} send={send} />}
-    {snapshot && <Sidebar visible={sidebar} snapshot={snapshot} close={() => setSidebar(false)} send={send} openSettings={() => setSettings(true)} />}
+    {snapshot && <Sidebar visible={sidebar} snapshot={snapshot} close={() => setSidebar(false)} send={send} openSettings={() => setSettings(true)} signIn={() => { void signIn(); }} />}
     {/* The preview has no device notifications; the list is the native one. */}
     {snapshot && <Modal visible={settings} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setSettings(false)}>
       <SafeAreaProvider><View style={{ flex: 1, backgroundColor: colors.background, paddingTop: insets.top }}>

@@ -10,6 +10,8 @@ export interface SidebarContent {
   snapshot: MobileSnapshot;
   send: (command: MobileCommand) => void;
   openSettings: () => void;
+  /** Claims an unclaimed account (`docs/unclaimed-accounts.md`); the sidebar offers it only while `snapshot.unclaimed`. */
+  signIn?: () => void;
 }
 
 interface Dock {
@@ -74,7 +76,7 @@ export function DockedSidebar() {
   const { leave } = useSidebarDock();
   // The column stays beside Settings and Diagnostics. A destination chosen in
   // it (the sidebar closes for those) is shown, not left behind them.
-  return content ? <Sidebar docked visible snapshot={content.snapshot} send={content.send} openSettings={content.openSettings} close={leave} /> : null;
+  return content ? <Sidebar docked visible snapshot={content.snapshot} send={content.send} openSettings={content.openSettings} signIn={content.signIn} close={leave} /> : null;
 }
 
 /** Shows this screen's sidebar content in the docked column while it is focused.

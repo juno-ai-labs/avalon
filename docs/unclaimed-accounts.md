@@ -27,7 +27,7 @@ browser never make one.
 | `apps/api/src/durable-objects/workspace-do.ts` | `canvasSetArtifactAudience` refuses "anyone with the link" for an unclaimed account. |
 | `apps/api/src/services/email.ts`, `workspace-service.ts`, `routes/sharing.ts` | Never send mail to, and never invite or share with, a placeholder address. |
 | `apps/mobile/src/device-integrity.ts`, `modules/rally-device-integrity/` | The Keychain secret, Apple's proofs, `deviceSignInRequest`, and `retireDeviceAccount`. |
-| `apps/mobile/App.tsx`, `src/protocol.ts`, `src/SettingsScreen.tsx` | The `device-sign-in` command, retry and retire handling, the sign-in prompt, the Settings "Sign in" row. |
+| `apps/mobile/App.tsx`, `src/protocol.ts`, `src/SettingsScreen.tsx`, `src/Sidebar.tsx` | The `device-sign-in` command, retry and retire handling, the sign-in prompt, and the "Sign in" rows in Settings and in the sidebar below Home. |
 | `apps/browser/src/entry.tsx`, `apps/browser/src/mobile.tsx` | The page side: boot screen while waiting, `/mobile/device`, `/mobile/claim`, and `sign-in-required` when a gated action is asked for. |
 | `packages/db/migrations/0138_unclaimed_accounts.sql` | `users.unclaimed_at` and `unclaimed_device_claims`. |
 

@@ -1049,8 +1049,8 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
-    send, openSettings: () => openSettingsScreen(),
-  } : null, [directory, snapshot, home, canvasId, send]);
+    send, openSettings: () => openSettingsScreen(), signIn: () => { void signIn(controls.current.get('Home') ?? null); },
+  } : null, [directory, snapshot, home, canvasId, send, signIn, controls]);
   useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
@@ -1166,7 +1166,7 @@ export function PinnedCanvasRoute(props: TabScreenProps & { canvasId?: string })
 /** A hosted pin uses Home's existing API/socket session and opens its actual URL.
  * Other artifact types retain the shared browser renderer. */
 function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { canvas: PreparedCanvas }) {
-  const { directory, controls, receiveCrashEvent, directoryOwner, present } = useSession();
+  const { directory, controls, receiveCrashEvent, directoryOwner, present, signIn } = useSession();
   const { colors } = useTheme();
   const { openChat } = useChatNavigation(navigation, canvas.canvasId);
   const focused = useIsFocused();
@@ -1209,8 +1209,8 @@ function PreparedSiteScreen({ canvas, navigation, route }: TabScreenProps & { ca
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
-    send, openSettings: () => openSettingsScreen(),
-  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send]);
+    send, openSettings: () => openSettingsScreen(), signIn: () => { void signIn(controls.current.get('Home') ?? null); },
+  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send, signIn, controls]);
   useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
