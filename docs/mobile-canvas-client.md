@@ -38,6 +38,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/CanvasWebView.web.tsx` | Development-only iframe preview of the native shell. |
 | `apps/mobile/src/background.ts`, `runtime.ts` | Top-level background update task and registration; downloads never interrupt an open canvas. |
 | `apps/mobile/src/notifications.ts`, `notification-target.ts` | Platform permission/token lifecycle and canonical notification routing. |
+| `apps/mobile/src/device-integrity.ts`, `modules/rally-device-integrity/` | The device sign-in secret (Keychain, this device only) and what Apple can prove for it: App Attest over `mobileDeviceClientData`, a DeviceCheck token and the StoreKit app transaction. A failed proof is left out and recorded as `device_integrity_failed`. |
 | `apps/mobile/src/GoogleConnectRow.tsx`, `google-marks.ts` | The sidebar's Google row (`googleConnect`, `connect-google`), its rolling mark and name, and Google's inlined mono marks. |
 | `apps/mobile/src/SettingsScreen.tsx`, `SettingsList.tsx` | Native Settings: an inset grouped list of the shared Settings pages Home can show, this device's notifications and updates, Diagnostics and sign-out. |
 | `apps/mobile/src/diagnostics.ts`, `DiagnosticsScreen.tsx`, `RecoveryBoundary.tsx` | Local content-free diagnostics, user-requested sharing and recovery. |

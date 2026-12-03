@@ -20,6 +20,10 @@ const config: ExpoConfig = {
   userInterfaceStyle: 'automatic',
   ios: {
     supportsTablet: true, bundleIdentifier: 'ai.rallywith.mobile',
+    // App Attest for device sign-in (`modules/rally-device-integrity`). One
+    // config serves every build profile, so development builds attest in
+    // production too; App Store and TestFlight builds always do.
+    entitlements: { 'com.apple.developer.devicecheck.appattest-environment': 'production' },
     infoPlist: {
       ITSAppUsesNonExemptEncryption: false,
       NSCameraUsageDescription: 'Add a photo to your canvas conversation.',
