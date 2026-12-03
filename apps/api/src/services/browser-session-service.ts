@@ -61,8 +61,9 @@ export class BrowserSessionService {
   }
 
   async read(credential: string, workspaceId?: string): Promise<IdentityAuthContext> {
-    const { unclaimed: _unclaimed, ...resolved } = await this.resolve(credential, workspaceId);
-    return authenticateSession(this.env, resolved);
+    const resolved = await this.resolve(credential, workspaceId);
+    return authenticateSession(this.env, { sessionId: resolved.sessionId, userId: resolved.userId,
+      workspaceId: resolved.workspaceId, region: resolved.region });
   }
 
   /** As `read`, refusing an unclaimed account by name: what follows needs a real identity. */

@@ -1,6 +1,6 @@
-import { MOBILE_COMMAND_EVENT, MobileCommandSchema } from '../../mobile/src/protocol';
+import { DEVICE_SIGN_IN_CAPABILITY, MOBILE_COMMAND_EVENT, MobileCommandSchema } from '../../mobile/src/protocol';
 import { forgetMobileWorkspace, mobileStorage, restoreMobileWorkspace } from './mobile-session';
-import { isMobileHost, postMobileEvent } from './mobile-bridge';
+import { isMobileHost, mobileCapability, postMobileEvent } from './mobile-bridge';
 import { PasswordSignInForm } from '../../desktop/src/renderer/components/password-sign-in-form';
 import { uuidV7 } from '../../desktop/src/renderer/lib/telemetry';
 import { providerSignInError, type SignInProvider } from '../../desktop/src/renderer/lib/sign-in-provider';
@@ -14,7 +14,7 @@ import { ActivityCountBadge, Button, ConnectorMark, ErrorNotice, RallyMark, acti
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
 import { z } from "zod";
 import { configuredRegions, ConfiguredRegionSchema, IDENTITY_REGION } from "@rally/contracts/regions";
-import { BrowserGoogleStartedSchema, BrowserSessionSchema, BrowserWorkspaceAttentionSchema, BrowserWorkspacesSchema, EmailLoginStartedSchema, EmailLoginRedeemSchema, type BrowserSession } from "@rally/contracts/browser-session";
+import { BrowserGoogleStartedSchema, BrowserSessionSchema, MobileDeviceSessionSchema, BrowserWorkspaceAttentionSchema, BrowserWorkspacesSchema, EmailLoginStartedSchema, EmailLoginRedeemSchema, type BrowserSession } from "@rally/contracts/browser-session";
 import { browserRequest, BrowserApiError, BrowserResponseError } from "./transport";
 import { scheduleSessionDeadline } from "./session-timer";
 import { acceptInvitation as acceptInvitationRequest, createOrganization as createOrganizationRequest, declineInvitation as declineInvitationRequest, listInvitations, type PendingInvitation } from "./organization-actions";
@@ -177,6 +177,11 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated }: { ren
   const [checking, setChecking] = useState(true);
   const [sessionAbsent, setSessionAbsent] = useState(false);
   useEffect(() => { if (!checking && !session && sessionAbsent) postMobileEvent({ type: 'signed-out' }); }, [checking, session, sessionAbsent]);
+  // Signed out in a shell that declares device sign-in, the boot screen stays
+  // up until the shell answers with an unclaimed account or with none
+  // (docs/unclaimed-accounts.md); only then is sign-in offered.
+  const [deviceSignIn, setDeviceSignIn] = useState<'waiting' | 'unavailable'>(() =>
+    Reflect.get(window, 'ReactNativeWebView') && mobileCapability(DEVICE_SIGN_IN_CAPABILITY) ? 'waiting' : 'unavailable');
   const [error, setError] = useState<string | null>(null);
   // Kept apart from `error`, which the session read clears when it finds no session.
   const [providerNotice, setProviderNotice] = useState<string | null>(null);
@@ -417,9 +422,37 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated }: { ren
     if (!Reflect.get(window, 'ReactNativeWebView')) return;
     const receive = (event: Event) => {
       const command = MobileCommandSchema.safeParse((event as CustomEvent<unknown>).detail);
-      if (!command.success || command.data.type !== 'sign-in-complete' || mobileExchangePending.current) return;
+      if (!command.success || mobileExchangePending.current) return;
+      if (command.data.type === 'device-sign-in-unavailable') { setDeviceSignIn('unavailable'); return; }
+      if (command.data.type === 'device-sign-in') {
+        if (session) return;
+        mobileExchangePending.current = true;
+        void browserRequest(IDENTITY_REGION, '/mobile/device', MobileDeviceSessionSchema, command.data.request)
+          .then(async ({ organization, ...current }) => {
+            await adopt(current, IDENTITY_REGION);
+            postMobileEvent({ type: 'device-sign-in-result', ok: true });
+            // Straight into the Organization the account owns: the composer, not a picker.
+            enterWorkspace(organization.region, organization.workspaceId);
+          })
+          .catch((cause: unknown) => {
+            setDeviceSignIn('unavailable');
+            postMobileEvent({ type: 'device-sign-in-result', ok: false, code: cause instanceof BrowserApiError && cause.code ? cause.code : 'device_sign_in_failed' });
+          })
+          .finally(() => { mobileExchangePending.current = false; });
+        return;
+      }
+      if (command.data.type !== 'sign-in-complete') return;
       const proof = command.data.proof;
       mobileExchangePending.current = true;
+      // An unclaimed account keeps its cookie and becomes the person who signed in.
+      if (session?.unclaimed) {
+        void browserRequest(proof.region, '/mobile/claim', BrowserSessionSchema, proof)
+          .then(() => { postMobileEvent({ type: 'claim-result', ok: true }); refreshSession.current?.(false); })
+          .catch((cause: unknown) => postMobileEvent({ type: 'claim-result', ok: false,
+            message: cause instanceof BrowserApiError || cause instanceof BrowserResponseError ? cause.message : 'Please try again.' }))
+          .finally(() => { mobileExchangePending.current = false; });
+        return;
+      }
       setBusy(true); setError(null);
       void browserRequest(proof.region, '/mobile/exchange', BrowserSessionSchema, proof)
         .then((current) => adopt(current, proof.region))
@@ -582,6 +615,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated }: { ren
       <Button onClick={() => { setChecking(true); setError(null); refreshSession.current?.(false); }}>Try again</Button>
     </section></main>;
   }
+  if (!checking && !session && sessionAbsent && Reflect.get(window, 'ReactNativeWebView') && deviceSignIn === 'waiting') return <BrowserBoot />;
   if (!checking && !session && sessionAbsent && Reflect.get(window, 'ReactNativeWebView')) {
     return <main className="onboarding-shell signin-shell entry"><EntryReady /><section className="signin-card entry-card" aria-busy={busy}>
       <RallyMark className="signin-mark" /><h1>Welcome to Rally</h1><p>Your canvases, wherever you are.</p>

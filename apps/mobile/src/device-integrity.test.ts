@@ -26,7 +26,7 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => { keychain.delete(key); },
 }));
 
-const { collectDeviceProofs, forgetDeviceSecret, loadOrCreateDeviceSecret } = await import('./device-integrity');
+const { collectDeviceProofs, deviceSignInRequest, forgetDeviceSecret, loadOrCreateDeviceSecret, retireDeviceAccount } = await import('./device-integrity');
 const { recordFailure } = await import('./diagnostics');
 
 const secret = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
@@ -78,4 +78,24 @@ it('returns an existing secret without creating one, until it is forgotten', asy
   await forgetDeviceSecret();
   randomBytes.next = Uint8Array.from({ length: 32 }, (_, index) => index);
   expect(await loadOrCreateDeviceSecret()).toEqual({ secret, created: true });
+});
+
+it('asks Apple only for a new secret, or when the server asks a known one to prove itself', async () => {
+  randomBytes.next = new Uint8Array(32);
+  native.deviceCheckToken.mockResolvedValue('ZGV2aWNlLWNoZWNr');
+  const first = await deviceSignInRequest();
+  expect(first).toEqual({ secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    attestation: { keyId: 'a2V5', object: 'b2JqZWN0' }, deviceCheckToken: 'ZGV2aWNlLWNoZWNr', appTransaction: jws });
+  expect(await deviceSignInRequest()).toEqual({ secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' });
+  expect(await deviceSignInRequest(true)).toMatchObject({ secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', deviceCheckToken: 'ZGV2aWNlLWNoZWNr' });
+  expect(native.appAttest).toHaveBeenCalledTimes(2);
+});
+
+it('makes no account again on a device whose account was claimed or refused', async () => {
+  await loadOrCreateDeviceSecret();
+  await retireDeviceAccount();
+  expect(keychain.has('rally-device-secret')).toBe(false);
+  expect(keychain.get('rally-device-account-retired')).toEqual({ value: '1', options: { keychainAccessible: 'after-first-unlock-this-device-only' } });
+  expect(await deviceSignInRequest()).toBeNull();
+  expect(native.appAttest).not.toHaveBeenCalled();
 });

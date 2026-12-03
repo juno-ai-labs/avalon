@@ -144,10 +144,10 @@ beforeEach(async () => {
       (?1,?3,'member','member','active','reader-incarnation',1,NULL,NULL)`,
     ).bind(workspaceId, OWNER, READER),
     env.DB.prepare(
-      "CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,email TEXT)",
+      "CREATE TABLE users(id TEXT PRIMARY KEY,name TEXT,email TEXT,unclaimed_at TEXT)",
     ),
     env.DB.prepare(
-      "INSERT INTO users VALUES(?,'Owner',NULL),(?,'Reader',NULL)",
+      "INSERT INTO users VALUES(?,'Owner',NULL,NULL),(?,'Reader',NULL,NULL)",
     ).bind(OWNER, READER),
   ]);
   await env.PLATFORM_DB.prepare(
@@ -984,6 +984,21 @@ describe("Canvas artifact access propagated to local serving", () => {
     // The editor audience is left as it was.
     expect(detail.visibility).toBe("participants");
     expect(detail.participantUserIds).toEqual([READER]);
+  });
+
+  it("refuses an unclaimed account opening its artifacts to anyone with the link, and lets it open them to the Organization", async () => {
+    // The Expo app made OWNER's account with no sign-in (docs/unclaimed-accounts.md).
+    await env.DB.prepare("UPDATE users SET unclaimed_at='2026-12-03T00:00:00.000Z' WHERE id=?").bind(OWNER).run();
+    try {
+      const tool = audited([createArtifactAudienceTool(env, { workspaceId, canvasId: CANVAS, userId: OWNER })])[0]!;
+      await expect(tool.execute({ audience: "public", personAsked: true }, {} as never)).rejects.toMatchObject({ code: "sign_in_required" });
+      await sync(SITE_HOST, SITE);
+      expect((await visit("quiet-blue-river-garden")).status).toBe(401);
+      expect((await tool.execute({ audience: "organization", personAsked: true }, {} as never)).output)
+        .toEqual({ audience: "organization", changed: true });
+    } finally {
+      await env.DB.prepare("UPDATE users SET unclaimed_at=NULL WHERE id=?").bind(OWNER).run();
+    }
   });
 
   it("names the Organization audience organization to the model and stores it as workspace", async () => {

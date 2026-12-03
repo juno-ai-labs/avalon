@@ -147,7 +147,7 @@ beforeEach(async () => {
       revision INTEGER NOT NULL DEFAULT 1, joined_at TEXT, last_seen_at TEXT, PRIMARY KEY(workspace_id,user_id))`),
     env.DB.prepare("INSERT INTO workspace_members(workspace_id,user_id,access_class,role,status) VALUES (?,?,'member','member','active')")
       .bind(WORKSPACE_ID, CREATOR),
-    env.DB.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, analytics_person_id TEXT, name TEXT, email TEXT)"),
+    env.DB.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, analytics_person_id TEXT, name TEXT, email TEXT, unclaimed_at TEXT)"),
     env.DB.prepare("INSERT INTO users (id, name) VALUES (?, 'Casey Creator'), (?, NULL)").bind(CREATOR, GUEST),
     ...SCOPE_SHARE_TABLES.map((sql) => env.DB.prepare(sql)),
     env.DB.prepare("INSERT INTO user_verified_emails (email, user_id) VALUES (?, ?)").bind(GUEST_EMAIL, GUEST),
