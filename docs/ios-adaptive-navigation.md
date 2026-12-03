@@ -84,6 +84,14 @@ Navigation's `unstable_headerLeftItems` / `unstable_headerRightItems` with SF
 Symbols. A custom `headerLeft` / `headerRight` view is a custom view, and a
 custom view never goes into the rail.
 
+Make the tab bar the root, with a stack inside each tab; never put the tabs
+inside a stack, even one whose bar is hidden. A stack around the tabs hands
+the tab bar controller a bar container with the vertical bar turned off, so a
+tab's header items never share the rail with the tab bar: iOS pins them to the
+top and the tab bar to the bottom, and on a closed Duo in landscape with five
+tabs the buttons sat on the tab bar. At the root, iOS fits both into the rail
+and moves header items into its "…" menu when it runs short.
+
 ### 2. Choose the top-level shape by what the app navigates
 
 Apple's order of preference on iPhone and iPad:
@@ -290,6 +298,11 @@ against:
   leaving Split View or Slide Over, or resizing a Stage Manager window across
   the boundary. Home and stage-hosted pins survive; a pin the browser renders
   reloads, and Settings loses its scroll position. Not yet checked on screen.
+- **On an open Duo in portrait, the tab bar's leading end sits under the
+  docked sidebar.** Seen on the simulator.
+- **After a visit in landscape, the floating buttons can overlap a site's own
+  header** on iPhone: the header height kept from landscape has no status bar
+  (`isIPhone && isLandscape` gives a top inset of 0).
 
 ## Testing
 

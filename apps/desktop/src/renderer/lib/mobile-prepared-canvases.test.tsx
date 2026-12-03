@@ -13,7 +13,7 @@ it('fences prepared descriptors and pending access replies to the signed-in orga
   const artifact = { canvasId: 'shopping', resourceId: 'site', version: 1, openUrl: 'https://site.rallyusercontent.com/open#one', canonicalUrl: 'https://site.rallyusercontent.com/' };
   const sent: MobileCommand[] = [];
   const send = (command: MobileCommand) => { sent.push(command); };
-  const hook = renderHook(({ directory }) => usePreparedCanvases(directory, send, () => undefined), { initialProps: { directory } });
+  const hook = renderHook(({ directory }) => usePreparedCanvases(directory, directory.pins, send, () => undefined), { initialProps: { directory } });
   act(() => { hook.result.current.receive({ type: 'snapshot', snapshot: directory }); });
   act(() => { hook.result.current.receive({ type: 'prepared-canvas', userId: 'alice', workspaceId: 'work', canvasId: 'shopping', canvas: descriptor }); });
   expect(hook.result.current.canvases.shopping).toEqual(descriptor);
@@ -43,7 +43,7 @@ it('holds opens while the shared browser reloads and re-sends them once it is au
   const sent: MobileCommand[] = [];
   const send = (command: MobileCommand) => { sent.push(command); };
   const wake = vi.fn();
-  const hook = renderHook(() => usePreparedCanvases(directory, send, wake));
+  const hook = renderHook(() => usePreparedCanvases(directory, directory.pins, send, wake));
   let opening!: Promise<unknown>;
   act(() => { opening = hook.result.current.open(descriptor); });
   expect(wake).toHaveBeenCalledOnce();
@@ -77,7 +77,7 @@ it('opens saved pins before Home answers, saves what Home prepares, and forgets 
   };
   const saved: unknown[] = [];
   const store = { initial, save: (pins: unknown) => { saved.push(pins); } };
-  const hook = renderHook(({ directory }) => usePreparedCanvases(directory, () => undefined, () => undefined, { store }), { initialProps: { directory } });
+  const hook = renderHook(({ directory }) => usePreparedCanvases(directory, directory.pins, () => undefined, () => undefined, { store }), { initialProps: { directory } });
   expect(hook.result.current.canvases.shopping).toEqual(shopping);
   expect(hook.result.current.sessions.shopping?.openUrl).toBe(site);
   const notes = { canvasId: 'notes', resourceId: 'notes-site', version: 1, title: 'Notes' };
@@ -97,7 +97,7 @@ it('gets fresh access without Home when it can, and asks Home only when that fai
   const wake = vi.fn();
   let answer: typeof fresh | null = fresh;
   const direct = vi.fn(async () => answer);
-  const hook = renderHook(() => usePreparedCanvases(directory, (command) => { sent.push(command); }, wake, { direct }));
+  const hook = renderHook(() => usePreparedCanvases(directory, directory.pins, (command) => { sent.push(command); }, wake, { direct }));
   act(() => { hook.result.current.receive({ type: 'snapshot', snapshot: directory }); });
   await expect(hook.result.current.open(descriptor)).resolves.toEqual(fresh);
   expect(direct).toHaveBeenCalledWith(directory, descriptor);
@@ -112,4 +112,19 @@ it('gets fresh access without Home when it can, and asks Home only when that fai
   act(() => { hook.result.current.receive({ type: 'prepared-artifact', requestId: request.requestId, artifact: fresh }); });
   await expect(fallback).resolves.toEqual(fresh);
   hook.unmount();
+});
+
+it('keeps a held tab\'s descriptor and session after the directory unpins it, until the tabs let go', () => {
+  const directory = { userId: 'alice', workspaceId: 'work', pins: ['shopping'], loading: false } as MobileSnapshot;
+  const descriptor = { canvasId: 'shopping', resourceId: 'site', version: 1, title: 'Shopping' };
+  const artifact = { canvasId: 'shopping', resourceId: 'site', version: 1, openUrl: 'https://site.rallyusercontent.com/open#one', canonicalUrl: 'https://site.rallyusercontent.com/' };
+  const hook = renderHook(({ directory, pins }) => usePreparedCanvases(directory, pins, () => undefined, () => undefined), { initialProps: { directory, pins: ['shopping'] } });
+  act(() => { hook.result.current.receive({ type: 'prepared-canvas', userId: 'alice', workspaceId: 'work', canvasId: 'shopping', canvas: descriptor }); });
+  act(() => hook.result.current.rememberSession('alice:work', artifact));
+  act(() => hook.rerender({ directory: { ...directory, pins: [] }, pins: ['shopping'] }));
+  expect(hook.result.current.canvases.shopping).toEqual(descriptor);
+  expect(hook.result.current.sessions.shopping).toEqual({ ...artifact, openUrl: 'https://site.rallyusercontent.com/' });
+  act(() => hook.rerender({ directory: { ...directory, pins: [] }, pins: [] }));
+  expect(hook.result.current.canvases).toEqual({});
+  expect(hook.result.current.sessions).toEqual({});
 });
