@@ -434,7 +434,9 @@ describe('showing a reactive artifact in the rail', () => {
     const { props } = setup({ surface: surface({ framed: true }) }, { strict: true });
     const frame = await within(await screen.findByTestId('site-preview-pane')).findByTitle('Offsite RSVP');
     expect(frame.tagName).toBe('IFRAME');
-    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+    // Downloads and Safari's storage access on a tap; never popups, which
+    // could escape the sandbox and send the Rally tab elsewhere.
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-downloads allow-storage-access-by-user-activation');
     expect(frame.getAttribute('src')).toMatch(/__rally\/open#code-\d+$/u);
     expect(props.surface.present).not.toHaveBeenCalled();
     expect(screen.queryByText('Preview unavailable here')).toBeNull();
@@ -815,6 +817,59 @@ describe('the data a stateful site collected', () => {
     fireEvent.click(screen.getByRole('button', { name: /Copy as CSV/u }));
     await waitFor(() => expect(props.surface.copyText)
       .toHaveBeenCalledWith('"name","answer"\r\n"Ada","yes"\r\n"Grace",""'));
+  });
+
+  it('lists the site’s uploads with what happened to each, and deletes one after asking', async () => {
+    const list = vi.fn(async () => ({ uploads: true, files: [
+      { id: 'f1', name: 'receipt.pdf', type: 'application/pdf', size: 2_400_000, served: false, url: 'https://x/__rally/files/f1/receipt.pdf',
+        createdAt: Date.UTC(2026, 11, 1), sentTo: [{ automationId: 'a1', runId: 'r1' }, { automationId: 'a1', runId: 'r2' }] },
+      { id: 'f2', name: '<b>avatar</b>.png', type: 'image/png', size: 900, served: true, url: 'https://x/__rally/files/f2/avatar.png',
+        createdAt: Date.UTC(2026, 11, 2), sentTo: [] },
+    ] }));
+    const remove = vi.fn(async () => undefined);
+    const { props } = setup({ uploadedFiles: { list, remove } });
+    await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
+    fireEvent.click(storedDataToggle());
+
+    const group = await screen.findByRole('group', { name: 'Uploaded files' });
+    expect(list).toHaveBeenCalledWith(RESOURCE);
+    const rows = await within(group).findAllByRole('listitem');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      `receipt.pdf2.4 MB · ${new Date(Date.UTC(2026, 11, 1)).toLocaleDateString()} · Site controls access · Sent to 2 runsDelete`,
+      `<b>avatar</b>.png900 B · ${new Date(Date.UTC(2026, 11, 2)).toLocaleDateString()} · Has its own linkDelete`,
+    ]);
+
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Delete receipt.pdf' }));
+    const ask = within(rows[0]!).getByRole('group', { name: 'Delete receipt.pdf? Rally cannot bring it back.' });
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(within(group).getAllByRole('listitem')).toHaveLength(1));
+    expect(remove).toHaveBeenCalledWith(RESOURCE, 'f1');
+  });
+
+  it('keeps an upload it could not delete and says so', async () => {
+    const list = vi.fn(async () => ({ uploads: true, files: [{ id: 'f1', name: 'a.txt', type: 'text/plain', size: 3, served: false, url: 'https://x/__rally/files/f1/a.txt', createdAt: 0, sentTo: [] }] }));
+    const remove = vi.fn(async () => { throw new Error('artifact_file_not_found'); });
+    const { props } = setup({ uploadedFiles: { list, remove } });
+    await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
+    fireEvent.click(storedDataToggle());
+    const group = await screen.findByRole('group', { name: 'Uploaded files' });
+    fireEvent.click(await within(group).findByRole('button', { name: 'Delete a.txt' }));
+    fireEvent.click(within(within(group).getByRole('group', { name: 'Delete a.txt? Rally cannot bring it back.' })).getByRole('button', { name: 'Delete' }));
+
+    expect(await screen.findByText('Could not delete a.txt.')).toBeInTheDocument();
+    // The notice is modal, so the list under it leaves the accessibility tree
+    // while it shows; the row is still there.
+    expect(within(group).getAllByRole('listitem', { hidden: true })).toHaveLength(1);
+  });
+
+  it('leaves the list out for a site that takes no uploads and holds none', async () => {
+    const list = vi.fn(async () => ({ uploads: false, files: [] }));
+    const { props } = setup({ uploadedFiles: { list, remove: vi.fn() } });
+    await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
+    fireEvent.click(storedDataToggle());
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Uploaded files' })).toBeNull());
   });
 });
 

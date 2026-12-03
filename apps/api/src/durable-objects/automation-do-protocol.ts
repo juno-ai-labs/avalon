@@ -406,6 +406,13 @@ export const SidekickRunRowProjectionSchema = z.strictObject({
    * and it is how a row whose version ran ahead of its run is repaired.
    */
   replay: z.boolean().default(false),
+  /**
+   * The files an app sent with the run, attached to the row's turn when it is
+   * appended, each as the descriptor a conversation link freezes
+   * (`resourceLinkDescriptor`). Optional so a projection queued before the
+   * field still parses.
+   */
+  attachments: z.array(z.strictObject({ resourceId: IdSchema, resourceJson: z.string().min(2) })).optional(),
 });
 export type SidekickRunRowProjection = z.input<typeof SidekickRunRowProjectionSchema>;
 

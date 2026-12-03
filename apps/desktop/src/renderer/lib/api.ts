@@ -8,7 +8,7 @@ import { ProductAnalyticsPreferenceClient } from '../../common/product-analytics
 import { ArtifactLinkSchema } from '@rally/contracts/artifact-access';
 import { BillingStatusSchema, BillingUrlSchema, BillingCreditsSchema, BillingOveragePreferenceSchema } from '@rally/contracts/billing';
 import { MessageIssueReceiptSchema, type CreateMessageIssue, type MessageIssueReceipt } from '@rally/contracts/message-issues';
-import { connectorAuthorizationStatus } from '@rally/contracts';
+import { ArtifactUploadedFileListSchema, connectorAuthorizationStatus, type ArtifactUploadedFileList } from '@rally/contracts';
 import { ConnectorOAuthClaimSchema, type ConnectorOAuthClaim } from '@rally/contracts/connector-oauth-claim';
 import { SidekickDelegatesResultSchema, SidekickDelegationMutationResultSchema } from '@rally/contracts';
 import { AddWorkspaceMemberResponseSchema, type AddWorkspaceMemberResponse } from '@rally/contracts';
@@ -1821,6 +1821,25 @@ export class RallyApi {
     );
     if (!response.ok) return this.throwResponseError(response);
     return response.json();
+  }
+
+  /** The files a site's viewers uploaded and the site kept, for its Uploaded files list. */
+  async listArtifactUploadedFiles(resourceId: string): Promise<ArtifactUploadedFileList> {
+    const response = await this.execute(
+      `/resources/${encodeURIComponent(resourceId)}/artifact/files`,
+      { method: 'GET' },
+    );
+    if (!response.ok) return this.throwResponseError(response);
+    return ArtifactUploadedFileListSchema.parse(await response.json());
+  }
+
+  /** Take one uploaded file off its site. */
+  async deleteArtifactUploadedFile(resourceId: string, fileId: string): Promise<void> {
+    const response = await this.execute(
+      `/resources/${encodeURIComponent(resourceId)}/artifact/files/${encodeURIComponent(fileId)}`,
+      { method: 'DELETE' },
+    );
+    if (!response.ok) return this.throwResponseError(response);
   }
 
   async listResources(input: {

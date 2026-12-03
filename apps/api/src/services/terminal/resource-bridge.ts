@@ -1164,6 +1164,7 @@ export function createTerminalResourceBridge(
           version: previous.version,
           mode: previous.mode,
           stateful: site.stateful,
+          uploads: site.uploads === true,
           fileCount: site.files.length,
           totalBytes: site.files.reduce((total, file) => total + siteFileSize(file), 0),
           manifestSha256: settled.content_sha256 ?? "",
@@ -1189,6 +1190,7 @@ export function createTerminalResourceBridge(
         claimant: effectIntentId,
         mode: site.mode,
         stateful: site.stateful,
+        uploads: site.uploads,
         files: site.files,
         fallbackTitle: title,
         serverModuleSha256: site.serverModuleSha256,
@@ -1287,6 +1289,7 @@ export function createTerminalResourceBridge(
         version,
         mode: site.mode,
         stateful: site.stateful,
+        uploads: site.uploads === true,
         fileCount: site.files.length,
         totalBytes: written.manifest.totalBytes,
         manifestSha256: written.manifestSha256,
@@ -1369,6 +1372,7 @@ function siteOutput(
     version: number;
     mode: "static" | "active";
     stateful: boolean;
+    uploads: boolean;
     fileCount: number;
     totalBytes: number;
     manifestSha256: string;
@@ -1390,6 +1394,7 @@ function siteOutput(
     url: artifactOrigin(site.hostnameStub, env.AVALON_REGION, env.ARTIFACT_SERVING_DOMAIN),
     mode: site.mode,
     stateful: site.stateful,
+    uploads: site.uploads,
     version: site.version,
     mimeType: SITE_MANIFEST_MIME_TYPE,
     fileCount: site.fileCount,

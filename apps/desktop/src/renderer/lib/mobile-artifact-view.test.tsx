@@ -9,6 +9,8 @@ vi.mock('../../../../mobile/node_modules/react', async () => import('react'));
 vi.mock('../../../../mobile/node_modules/expo-crypto', () => ({ randomUUID: () => crypto.randomUUID() }));
 vi.mock('../../../../mobile/node_modules/expo-web-browser', () => ({ openAuthSessionAsync: async () => ({ type: 'cancel' }) }));
 vi.mock('../../../../mobile/src/theme', () => ({ useTheme: () => ({ colors: { text: '#000' } }) }));
+// The iOS download path's file writes; this test drives no download.
+vi.mock('../../../../mobile/node_modules/expo-file-system', () => ({ Directory: class {}, File: class {}, Paths: {} }));
 vi.mock('../../../../mobile/src/diagnostics', () => ({ recordFailure: () => undefined }));
 vi.mock('../../../../mobile/src/haptics', () => ({ playHaptic: () => undefined }));
 const native = vi.hoisted(() => ({
@@ -25,6 +27,7 @@ vi.mock('../../../../mobile/node_modules/react-native', () => ({
   Text: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
   Pressable: ({ children, onPress }: { children?: ReactNode; onPress: () => void }) => <button onClick={onPress}>{children}</button>,
   ActivityIndicator: () => <span>Loading</span>,
+  Alert: { alert: () => undefined }, Share: { share: async () => undefined },
 }));
 vi.mock('../../../../mobile/node_modules/react-native-webview', () => ({
   WebView: (props: NonNullable<typeof native.callbacks>) => { native.callbacks = props; return null; },

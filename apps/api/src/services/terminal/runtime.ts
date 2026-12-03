@@ -30,6 +30,7 @@ import {
   assertKindTransitionAllowed,
   bundleArchive,
   declaresStorageClass,
+  declaresUploadHook,
   resolveDirectoryPublish,
   directoryListingCommands,
   type DirectoryEntry,
@@ -160,6 +161,8 @@ export interface TerminalResourceBridge {
     site: {
       mode: "static" | "active";
       stateful: boolean;
+      /** The stateful module defines `onUpload`, so the site takes uploads. */
+      uploads?: boolean | undefined;
       files: readonly SitePublishFile[];
       serverModuleSha256: string | null;
     },
@@ -875,6 +878,9 @@ export function createDaytonaTerminalRuntime(
       // is a loud serve-time error rather than a silent one.
       stateful: serverModule
         ? declaresStorageClass(new TextDecoder().decode(serverModule.bytes))
+        : false,
+      uploads: serverModule
+        ? declaresUploadHook(new TextDecoder().decode(serverModule.bytes))
         : false,
       files: siteFiles,
       serverModuleSha256: serverModule?.sha256 ?? null,

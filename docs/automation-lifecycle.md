@@ -690,6 +690,18 @@ name and operation ID; their opening carries the input and resource ID. See
 [the app runtime](reactive-web-artifacts.md#calling-dedicated-sidekicks) for binding
 ownership, lifecycle, input admission and the asynchronous response.
 
+An app can send its viewers' uploads with the task: `send({ operationId,
+input, files })`. `invokeArtifact` checks each id is a kept or draft upload of
+the invoking artifact that an editor has not taken off the site
+(`artifactUploadsForSend`), else `sidekick_invocation_file_not_found`, and names the files in the opening's text
+and `structuredContent.files`. A newly admitted run records each in
+`artifact_upload_sends` (WorkspaceDO migration 158), which also holds the file
+against the site's own delete. Provisioning appends the opening with the files
+as attachments, as a chat message's are, so the run's conversation links them
+and the model receives them on its first turn (`buildAttachmentModelParts`).
+The run's row in the shared conversation carries them too, and `SidekickRunRow`
+draws their tiles.
+
 **Connector events** follow one regional path. The regional activity Queue
 hands a normalized event to `WorkspaceDO.ingestConnectorEvent`; a second,
 ID-only delivery claims it for processing and calls
@@ -2437,6 +2449,25 @@ conversation-object SQLite; the vocabulary, `StatusDot`, the
 survive as described above.
 
 ## Changelog
+
+### 2026-12-02 — A run can open with files an app's viewers uploaded
+
+**What changed:** `send` from an app takes `files`, ids of the app's
+uploads, kept or still a draft (the hook that sends one runs before Rally keeps
+it). The run's opening attaches them as a chat message's attachments are,
+its row in the shared conversation shows them, and `artifact_upload_sends`
+records each send.
+
+**Why:** Most sites that take files take them to hand to a Sidekick (a
+screenshot to triage, a receipt to file). Attaching them as resources reuses
+the path a chat image takes to the model, so the run sees the image on its
+first turn and `list_resources` shows it. Rejected: putting bytes or a URL in
+`input`, which would leave the model fetching a file it cannot authenticate to,
+and copying the file per run.
+
+**What to respect:** A file is checked against the invoking artifact, never
+another. A recorded send holds the file's row and bytes after the site deletes
+it; the run's conversation owns that copy as it owns any attachment.
 
 ### 2026-11-17 — Starting a run keeps to whose event started it
 

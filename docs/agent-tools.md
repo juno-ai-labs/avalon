@@ -1200,7 +1200,7 @@ would be invisible until serve time.
 
 | Root entry | Publishes as | Output adds |
 | --- | --- | --- |
-| `index.js` | An **active site** Rally executes per request | `resourceType: "generated_site"`, `attachmentKind: "site"`, `slug`, `url`, `mode: "active"`, `stateful`, `version`, `fileCount`, `totalBytes`, `manifestSha256`; `mimeType` is the site-manifest type |
+| `index.js` | An **active site** Rally executes per request | `resourceType: "generated_site"`, `attachmentKind: "site"`, `slug`, `url`, `mode: "active"`, `stateful`, `uploads` (whether a `SiteData` `onUpload` hook was found, so viewers can upload files), `version`, `fileCount`, `totalBytes`, `manifestSha256`; `mimeType` is the site-manifest type |
 | `index.html`, no `index.js` | A **static site** | The same, with `mode: "static"` |
 | Neither | One downloadable **zip** | Today's file shape over the zip, plus `fileCount` and `totalBytes` |
 

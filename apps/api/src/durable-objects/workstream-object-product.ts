@@ -1,6 +1,7 @@
 import { annotationCommentText } from "@rally/contracts";
 import { AnnotationsSchema, SidekickMessageIntentSchema, validateAnnotationAttachments } from "@rally/contracts";
 import { ResourceService } from "../services/resource-service";
+import { resourceLinkDescriptor } from "./resource-link-descriptor";
 import { resolveShareableResources } from "../services/resource-share-rules";
 import { AGENT_MESSAGE_CONTENT_KIND } from "@rally/contracts";
 import { WorkstreamAppearanceSchema } from "@rally/contracts";
@@ -2453,18 +2454,7 @@ export class WorkstreamObjectProductService {
         (sql) => {
           for (const resourceId of linked) {
             const resource = rows.get(resourceId)!;
-            const descriptor = {
-              id: resourceId,
-              connectionId: resource.connection_id == null ? null : String(resource.connection_id),
-              type: String(resource.resource_type),
-              provider: String(resource.provider),
-              providerResourceId: resource.provider_resource_id == null ? null : String(resource.provider_resource_id),
-              title: String(resource.title),
-              mimeType: resource.mime_type == null ? null : String(resource.mime_type),
-              contentRef: resource.content_ref == null ? null : String(resource.content_ref),
-              canonicalUrl: resource.canonical_url == null ? null : String(resource.canonical_url),
-              metadata: parseJson(String(resource.metadata_json ?? "{}"), {}),
-            };
+            const descriptor = { ...resourceLinkDescriptor(resource), id: resourceId };
             sql.exec(
               `INSERT INTO workstream_resource_links
                  (resource_id, attached_by_user_id, watch_enabled, relationship_type,
@@ -2510,18 +2500,7 @@ export class WorkstreamObjectProductService {
     }
     const resource = [...resolved.rows.values()][0]!;
     this.locallyAuthorizedRoot(auth);
-    const descriptor = {
-      id: resourceId,
-      connectionId: resource.connection_id == null ? null : String(resource.connection_id),
-      type: String(resource.resource_type),
-      provider: String(resource.provider),
-      providerResourceId: resource.provider_resource_id == null ? null : String(resource.provider_resource_id),
-      title: String(resource.title),
-      mimeType: resource.mime_type == null ? null : String(resource.mime_type),
-      contentRef: resource.content_ref == null ? null : String(resource.content_ref),
-      canonicalUrl: resource.canonical_url == null ? null : String(resource.canonical_url),
-      metadata: parseJson(String(resource.metadata_json ?? "{}"), {}),
-    };
+    const descriptor = { ...resourceLinkDescriptor(resource), id: resourceId };
     const now = Date.now();
     await this.objectStore.commitWithRegionalEffects(
       (sql) => {
@@ -2578,18 +2557,7 @@ export class WorkstreamObjectProductService {
       draftUploadedByUserId: null,
     })).items[0];
     if (!resource) throw new ApiError(404, "resource_not_found", "Resource not found");
-    const descriptor = {
-      id: resourceId,
-      connectionId: resource.connection_id == null ? null : String(resource.connection_id),
-      type: String(resource.resource_type),
-      provider: String(resource.provider),
-      providerResourceId: resource.provider_resource_id == null ? null : String(resource.provider_resource_id),
-      title: String(resource.title),
-      mimeType: resource.mime_type == null ? null : String(resource.mime_type),
-      contentRef: resource.content_ref == null ? null : String(resource.content_ref),
-      canonicalUrl: resource.canonical_url == null ? null : String(resource.canonical_url),
-      metadata: parseJson(String(resource.metadata_json ?? "{}"), {}),
-    };
+    const descriptor = { ...resourceLinkDescriptor(resource), id: resourceId };
     const now = Date.now();
     await this.objectStore.commitWithRegionalEffects(
       (sql) => {
@@ -3472,17 +3440,7 @@ export class WorkstreamObjectProductService {
       if (!resource) throw new ApiError(422, "agent_attachment_unavailable", "The agent attachment is unavailable");
       return {
         resourceId, position,
-        resourceJson: JSON.stringify({
-          id: resourceId,
-          connectionId: resource.connection_id == null ? null : String(resource.connection_id),
-          type: String(resource.resource_type), provider: String(resource.provider),
-          providerResourceId: resource.provider_resource_id == null ? null : String(resource.provider_resource_id),
-          title: String(resource.title),
-          mimeType: resource.mime_type == null ? null : String(resource.mime_type),
-          contentRef: resource.content_ref == null ? null : String(resource.content_ref),
-          canonicalUrl: resource.canonical_url == null ? null : String(resource.canonical_url),
-          metadata: parseJson(String(resource.metadata_json ?? "{}"), {}),
-        }),
+        resourceJson: JSON.stringify({ ...resourceLinkDescriptor(resource), id: resourceId }),
         attachmentJson: JSON.stringify({ attachedAt: new Date(input.now).toISOString() }),
         attachedByUserId: input.executionPrincipal.type === "user" ? input.executionPrincipal.userId : null,
         watchEnabled: false, relationshipType: "message_attachment",
@@ -4142,18 +4100,7 @@ export class WorkstreamObjectProductService {
           attachedByUserId: auth.userId,
           watchEnabled: false,
           relationshipType: "message_attachment",
-          resourceJson: JSON.stringify({
-            id: resourceId,
-            connectionId: row.connection_id == null ? null : String(row.connection_id),
-            type: String(row.resource_type),
-            provider: String(row.provider),
-            providerResourceId: row.provider_resource_id == null ? null : String(row.provider_resource_id),
-            title: String(row.title),
-            mimeType: row.mime_type == null ? null : String(row.mime_type),
-            contentRef: row.content_ref == null ? null : String(row.content_ref),
-            canonicalUrl: row.canonical_url == null ? null : String(row.canonical_url),
-            metadata: parseJson(String(row.metadata_json ?? "{}"), {}),
-          }),
+          resourceJson: JSON.stringify({ ...resourceLinkDescriptor(row), id: resourceId }),
           attachedAt: now,
           updatedAt: now,
         };
@@ -4388,18 +4335,7 @@ export class WorkstreamObjectProductService {
         const transcriptSequence = this.transcript.appendPreparedParticipantMessage(transcriptMessage);
         input.attachmentIds.forEach((resourceId, position) => {
           const row = attachmentRows.find((candidate) => String(candidate.id) === resourceId)!;
-          const descriptor = {
-            id: resourceId,
-            connectionId: row.connection_id == null ? null : String(row.connection_id),
-            type: String(row.resource_type),
-            provider: String(row.provider),
-            providerResourceId: row.provider_resource_id == null ? null : String(row.provider_resource_id),
-            title: String(row.title),
-            mimeType: row.mime_type == null ? null : String(row.mime_type),
-            contentRef: row.content_ref == null ? null : String(row.content_ref),
-            canonicalUrl: row.canonical_url == null ? null : String(row.canonical_url),
-            metadata: parseJson(String(row.metadata_json ?? "{}"), {}),
-          };
+          const descriptor = { ...resourceLinkDescriptor(row), id: resourceId };
           sql.exec(
             `INSERT INTO participant_transcript_attachments(turn_id, resource_id, position, attachment_json)
              VALUES (?, ?, ?, ?)`,

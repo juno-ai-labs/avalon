@@ -75,6 +75,26 @@ export function verifyAttachmentMimeType(
   return "text/plain";
 }
 
+/**
+ * The audio or video container the bytes start with, or `null`: MP4 and M4A
+ * (an ISO `ftyp` box) and WebM (EBML naming the `webm` doc type). Separate
+ * from `verifyAttachmentMimeType` because only a site's uploads serve these
+ * inline; a chat attachment keeps the generic type its parsers expect. HEIF
+ * shares the `ftyp` box, so its brands are left to the caller's first check.
+ */
+export function sniffMediaContainerMime(bytes: Uint8Array): string | null {
+  if (hasAscii(bytes, 4, "ftyp")) {
+    const brand = ascii(bytes, 8, 4);
+    if (/^(?:heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1)$/u.test(brand)) return null;
+    return brand === "M4A " || brand === "M4B " ? "audio/mp4" : "video/mp4";
+  }
+  if (hasPrefix(bytes, [0x1a, 0x45, 0xdf, 0xa3])) {
+    // The doc type sits in the EBML header, within its first few dozen bytes.
+    return ascii(bytes, 4, 64).includes("webm") ? "video/webm" : null;
+  }
+  return null;
+}
+
 function sniffOoxmlMime(bytes: Uint8Array): string | null {
   if (!hasPrefix(bytes, [0x50, 0x4b, 0x03, 0x04])) return null;
   const names = zipCentralDirectoryNames(bytes);

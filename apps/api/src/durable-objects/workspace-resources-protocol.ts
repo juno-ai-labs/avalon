@@ -100,6 +100,52 @@ export const WorkspaceUploadDraftDeleteResultSchema = deferredZodSchema(() => z.
   outcome: z.enum(["deleted", "not_found"]),
 }));
 
+/**
+ * A file a site's viewer uploaded, as a draft the site's hook has not decided
+ * on yet. No member uploaded it: the artifact owns it, so `artifactId` is the
+ * only provenance and every later by-id path checks it.
+ */
+export const WorkspaceArtifactUploadCreateRequestSchema = deferredZodSchema(() => z.strictObject({
+  workspaceId: IdSchema,
+  resourceId: IdSchema,
+  artifactId: IdSchema,
+  title: z.string(),
+  mimeType: z.string(),
+  contentRef: z.string(),
+  contentSha256: z.string(),
+  metadataJson: z.string(),
+  at: TimestampSchema,
+}));
+
+export const WorkspaceArtifactUploadCreateResultSchema = deferredZodSchema(() => z.strictObject({
+  outcome: z.enum(["created", "draft_exists"]),
+}));
+
+/** The hook kept the file: the draft becomes `attached`, so the reaper spares it. */
+export const WorkspaceArtifactUploadKeepRequestSchema = deferredZodSchema(() => z.strictObject({
+  workspaceId: IdSchema,
+  resourceId: IdSchema,
+  artifactId: IdSchema,
+}));
+
+export const WorkspaceArtifactUploadKeepResultSchema = deferredZodSchema(() => z.strictObject({
+  outcome: z.enum(["kept", "not_found"]),
+}));
+
+/**
+ * Remove an artifact's upload unless a conversation holds it. `held` keeps
+ * the row and its bytes for that conversation; the site has already lost it.
+ */
+export const WorkspaceArtifactUploadDeleteRequestSchema = deferredZodSchema(() => z.strictObject({
+  workspaceId: IdSchema,
+  resourceId: IdSchema,
+  artifactId: IdSchema,
+}));
+
+export const WorkspaceArtifactUploadDeleteResultSchema = deferredZodSchema(() => z.strictObject({
+  outcome: z.enum(["deleted", "held", "not_found"]),
+}));
+
 export const WorkspaceConnectorResourceResolveRequestSchema = deferredZodSchema(() => z.strictObject({
   workspaceId: IdSchema,
   /** The id the row gets if no canonical row exists yet. */
@@ -347,6 +393,12 @@ export type WorkspaceUploadDraftDeleteRequest = z.infer<
 export type WorkspaceUploadDraftDeleteResult = z.infer<
   typeof WorkspaceUploadDraftDeleteResultSchema
 >;
+export type WorkspaceArtifactUploadCreateRequest = z.infer<typeof WorkspaceArtifactUploadCreateRequestSchema>;
+export type WorkspaceArtifactUploadCreateResult = z.infer<typeof WorkspaceArtifactUploadCreateResultSchema>;
+export type WorkspaceArtifactUploadKeepRequest = z.infer<typeof WorkspaceArtifactUploadKeepRequestSchema>;
+export type WorkspaceArtifactUploadKeepResult = z.infer<typeof WorkspaceArtifactUploadKeepResultSchema>;
+export type WorkspaceArtifactUploadDeleteRequest = z.infer<typeof WorkspaceArtifactUploadDeleteRequestSchema>;
+export type WorkspaceArtifactUploadDeleteResult = z.infer<typeof WorkspaceArtifactUploadDeleteResultSchema>;
 export type WorkspaceConnectorResourceResolveRequest = z.infer<
   typeof WorkspaceConnectorResourceResolveRequestSchema
 >;

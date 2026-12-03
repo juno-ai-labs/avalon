@@ -10,6 +10,7 @@ export { WorkspaceDO } from "./durable-objects/workspace-do";
 export { CrashSymbolicatorContainer } from "./crash-symbolicator-container";
 export { ArtifactHostDO } from "./durable-objects/artifact-host-do";
 export { ArtifactAssetLoopback } from "./artifacts/asset-loopback";
+export { ArtifactFilesLoopback } from "./artifacts/uploaded-files";
 export { ConnectorPollWorkflow } from "./workflows/connector-poll";
 export { ConnectorEventWorkflow } from "./workflows/connector-event";
 export { RegionalIdentityBridge } from "./regional-identity-bridge";

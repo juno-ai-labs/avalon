@@ -10,11 +10,12 @@ import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { HashRouter, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Plus, Search, Sparkles, Store } from 'lucide-react';
-import type { CanvasSidebarRow } from '@rally/contracts';
+import { ARTIFACT_FRAME_SANDBOX, type CanvasSidebarRow } from '@rally/contracts';
 import { CANVAS_FILTERS, ELSEWHERE_CANVAS_FACTS, canvasFilterFacts, matchesCanvasFilter, type CanvasFilter, type CanvasFilterFacts } from '@rally/contracts/canvas-filters';
 import { ARTIFACT_PICKER_CAPABILITY, CANVAS_ARTIFACT_PICKER_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY, MOBILE_COMMAND_EVENT, MOBILE_SETTINGS_SECTIONS, MOBILE_SETTINGS_TITLES, MobileCommandSchema, SETTINGS_CAPABILITY, MobileSettingsSectionSchema, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from '../../mobile/src/protocol';
 import { GUEST_SETTINGS_SECTIONS } from '../../desktop/src/common/settings';
 import { useResourceHeads } from '../../desktop/src/renderer/lib/resource-heads';
+import { useArtifactAccessWindow } from '../../desktop/src/renderer/lib/artifact-access-window';
 import { useAppSession } from '../../desktop/src/renderer/lib/app-session';
 import { LocalCacheScopeProvider } from '../../desktop/src/renderer/lib/local-cache-scope';
 import { localCacheScope } from '../../desktop/src/renderer/lib/local-cache';
@@ -468,16 +469,20 @@ function HostedSite({ canvasId, resourceId, version, title, active }: { canvasId
   const { api } = useAppSession();
   const native = Boolean(Reflect.get(window, 'ReactNativeWebView'));
   const instance = useId();
+  const frameRef = useRef<HTMLIFrameElement | null>(null);
   const access = useQuery({ queryKey: ['mobile-site-access', canvasId, resourceId, version, instance], queryFn: () => api!.openArtifact(resourceId), enabled: active && Boolean(api), staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false });
   useEffect(() => {
     if (!native) return;
     if (active && access.isError) { postMobileEvent({ type: 'artifact-unavailable', canvasId, resourceId }); return; }
     if (active && access.data) postMobileEvent({ type: 'artifact', artifact: { canvasId, resourceId, version, openUrl: access.data.openUrl, canonicalUrl: access.data.canonicalUrl } });
   }, [native, active, access.data, access.isError, canvasId, resourceId, version]);
+  const { refetch } = access;
+  const reloadFrame = useCallback(() => { void refetch(); }, [refetch]);
+  useArtifactAccessWindow(frameRef, native ? null : access.data?.openUrl ?? null, reloadFrame);
   if (access.isError) return <Recovery title="This canvas couldn’t open" retry={() => void access.refetch()} />;
   // Native uses a first-party WebView; the browser preview frames that same
   // hosted document. Neither surface receives the application's bridge.
-  if (!native && access.data) return <iframe className="mobile-hosted-artifact" title={title || 'Canvas artifact'} src={access.data.openUrl} sandbox="allow-scripts allow-same-origin allow-forms" referrerPolicy="no-referrer" />;
+  if (!native && access.data) return <iframe ref={frameRef} className="mobile-hosted-artifact" title={title || 'Canvas artifact'} src={access.data.openUrl} sandbox={ARTIFACT_FRAME_SANDBOX} referrerPolicy="no-referrer" />;
   return <div className="mobile-empty" role="status">Opening canvas…</div>;
 }
 

@@ -4,10 +4,11 @@ import type { MobileEvent } from './protocol';
 type HapticKind = Extract<MobileEvent, { type: 'haptic' }>['kind'];
 
 /**
- * Plays the haptic a page named. The page decides when; this decides how it
- * feels, on the platform's own generators. A device without a haptic engine,
- * or with system haptics off, makes these calls do nothing, and a failure is
- * not worth a diagnostic: the tap it accompanies already happened.
+ * Plays a haptic named by a page or by the shell's own native controls. The
+ * caller decides when; this decides how it feels, on the platform's own
+ * generators. A device without a haptic engine, or with system haptics off,
+ * makes these calls do nothing, and a failure is not worth a diagnostic: the
+ * tap it accompanies already happened.
  */
 export function playHaptic(kind: HapticKind): void {
   const played = kind === 'light' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
