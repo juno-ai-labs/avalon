@@ -57,7 +57,7 @@ describe('ConnectingCard', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  it('says a live screen lost its room, that Rally is still trying, and lets the person try now', () => {
+  it('says a live screen lost its room, that Rally is still trying, and lets the person retry at once', () => {
     const onRetry = vi.fn();
     render(
       <ConnectingCard
@@ -75,9 +75,9 @@ describe('ConnectingCard', () => {
     expect(screen.getByText('Messages you send now go out once Rally reconnects')).toBeInTheDocument();
     // Not a failure: no dialog, Rally keeps retrying on its own.
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    const tryNow = screen.getByRole('button', { name: 'Try now' });
-    expect(tryNow).toHaveClass('button-primary', 'connecting-card-action');
-    fireEvent.click(tryNow);
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry).toHaveClass('button-primary', 'connecting-card-action');
+    fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

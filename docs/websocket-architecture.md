@@ -674,7 +674,7 @@ move the workspace synchronization socket or dictation transport into Node.
   (its storage, say) answers every ticket 500, and the retries above never
   succeed. Once a reconnect attempt after a drop has failed, the feed hook
   reports `interrupted`; the Chat shows the connecting card's `interrupted`
-  state ("Can’t reach <name>. Retrying…", **Try now**) and marks each send
+  state ("Can’t reach <name>. Retrying…", **Retry**) and marks each send
   still awaiting the room's acceptance **Not sent yet**. Both clear when a
   socket opens or the acceptance arrives. A drop that reconnects on its first
   attempt shows neither.
@@ -843,7 +843,7 @@ platform resources.
 
 **What changed:** `useWorkstreamSocket` reports `interrupted` once a reconnect
 attempt after a drop has failed, and clears it when a socket opens, on
-**Try now**, and on revocation. The conversation surface shows the connecting
+**Retry**, and on revocation. The conversation surface shows the connecting
 card in a new `interrupted` state while it is set, and provides
 `ConversationConnectionContext`, from which `MessageBlock` marks a send still
 in `deliveryState: 'sending'` **Not sent yet**. `platformErrorCode` names the

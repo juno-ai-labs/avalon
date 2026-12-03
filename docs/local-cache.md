@@ -242,7 +242,7 @@ error and a **Retry** that restarts the opening sequence once the three
 attempts are spent; the line saying what waits for the connection stays on the
 failed card, since that is the moment someone tries to send. A conversation
 that was live and has lost its socket shows the fourth state,
-`Can’t reach <name>. Retrying…` with **Try now**, once a reconnect attempt has
+`Can’t reach <name>. Retrying…` with **Retry**, once a reconnect attempt has
 failed; there the second line says messages sent now go out once Rally
 reconnects, because the room's replay queue holds them. Its lifecycle is
 [`websocket-architecture.md`](websocket-architecture.md#failure-modes-and-limits)'s. A conversation
