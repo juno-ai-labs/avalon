@@ -4,6 +4,7 @@ import type { AddCanvasSidekickRequest, AddedCanvasSidekick, CanvasAccess, Canva
 import { conversationObjectName, workspaceDOName } from "../durable-objects/names";
 import type { AuthContext, Env } from "../env";
 import { ApiError } from "../lib/api-error";
+import { unclaimedRefusal } from "./browser-session-service";
 import { createAutomation } from "./automation-service";
 import { ConversationService } from "./conversation-service";
 import { durableObjectStubForWorkspace } from "../lib/durable-object-namespace";
@@ -185,6 +186,13 @@ export class CanvasService {
   }
 
   async setAudience(canvasId: string, update: CanvasAudienceUpdate): Promise<CanvasDetail> {
+    // Anyone with the link is sharing, which needs a real identity, as
+    // `WorkspaceDO.canvasSetArtifactAudience` holds for the agent's tool.
+    if (update.artifactVisibility === "public") {
+      const account = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
+        .bind(this.auth.userId).first<{ unclaimed_at: string | null }>();
+      if (account?.unclaimed_at) throw unclaimedRefusal();
+    }
     return (await this.workspace()).canvasSetAudience({ workspaceId: asWorkspaceId(this.auth.workspaceId), canvasId, actor: this.actor(), update });
   }
 

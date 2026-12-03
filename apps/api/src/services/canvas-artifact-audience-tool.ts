@@ -65,6 +65,13 @@ export function createArtifactAudienceTool(env: Env, input: {
         throw new ArtifactDataToolError("artifact_audience_not_manager",
           `The artifact audience was not changed: the person you are acting for does not manage this Canvas. ${reason}`, { reason });
       }
+      if (result.outcome === "sign_in_required") {
+        const reason = "The person has not signed in with Apple, Google or email yet, so this Canvas's artifacts cannot open "
+          + "to anyone with the link until they sign in from Settings. Audience \"organization\" or \"editors\" still works.";
+        throw new ArtifactDataToolError("sign_in_required",
+          `The artifact audience was not changed. ${reason} Tell the person to tap Sign in in Settings, and call again `
+          + "with the same arguments only after they say they have signed in.", { reason });
+      }
       if (result.outcome === "not_found") {
         throw new ArtifactDataToolError("canvas_not_found",
           "This Canvas is archived or no longer exists, so its artifact audience cannot change.",
@@ -86,7 +93,10 @@ export function createArtifactAudienceTool(env: Env, input: {
         output: {
           audience: modelName(ORGANIZATION_MODEL_NAMES, result.artifactVisibility),
           changed: true,
-          ...(result.artifactVisibility !== args.audience
+          ...(result.signInForLink
+            ? { note: "Anyone with the link needs the person to sign in first, so the artifacts are open to the Organization. "
+              + "Say so in your reply, and that signing in from Settings lets anyone with the link open them." }
+            : result.artifactVisibility !== args.audience
             ? { note: "The Canvas's Chat is open to the whole Organization, so its artifacts cannot be narrower than that. "
               + "This Canvas can still be made narrower: ask the person to choose who can open it in its Share screen, "
               + "and once they say it is done, call this tool again with the same arguments. Starting another Canvas is not needed." } : {}),

@@ -99,7 +99,8 @@ authRoutes.post("/support/session", requireIdentityAuth, authBodyLimit, zValidat
 // Both entrypoints are POST-only. Loading a link never consumes a challenge.
 authRoutes.post("/email/start", authBodyLimit, zValidator("json",EmailLoginStartSchema), async (c) => {
   c.header("Cache-Control","no-store");
-  const started = await startEmailLogin(c.env,c.req.valid("json"), 'desktop');
+  // Holding a sign-in is for the Expo app's unclaimed accounts only.
+  const started = await startEmailLogin(c.env,{ ...c.req.valid("json"),claim:undefined }, 'desktop');
   await deliverEmailLogin(c.env,started.challengeId);
   return c.json(EmailLoginStartedSchema.parse(started),202);
 });
@@ -111,6 +112,7 @@ authRoutes.get("/email/redeem", (c) => {
 authRoutes.post("/email/redeem", authBodyLimit, zValidator("json",EmailLoginRedeemSchema), async (c) => {
   c.header("Cache-Control","no-store");
   const receipt = await redeemEmailLogin(c.env,c.req.valid("json"), 'desktop');
+  if (receipt.held) throw new ApiError(409,"email_login_invalid","This sign-in attempt is invalid");
   return c.json(SessionSchema.parse(await new AuthService(c.env).resumeEmailLogin(receipt, 'desktop')));
 });
 

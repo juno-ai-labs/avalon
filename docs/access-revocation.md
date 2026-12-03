@@ -129,7 +129,11 @@ The producers are:
 - **A session is revoked.** `AuthService.logout` returns the rows it revoked
   (`RETURNING id, user_id, workspace_id`) and publishes one message per row,
   carrying that session's id. Only the windows that presented that session are
-  closed; the person's other windows are still theirs.
+  closed; the person's other windows are still theirs. `logout({ userId })`
+  revokes every session the person holds, and publishes the same way; a switch
+  away from an unclaimed account uses it, and a claim in place revokes in its
+  own batch and publishes the rows it returns
+  ([unclaimed-accounts.md](unclaimed-accounts.md)).
 - **Rally access ends.** `revokeSupportSessions` (`services/support-access.ts`)
   expires support sessions at once, publishes one message per row, and marks
   revoked only the rows it announced. One whose message fails stays expired

@@ -209,6 +209,18 @@ export interface Env extends FeatureFlagEnvironment {
   APPLE_OAUTH_TEAM_ID?: string;
   APPLE_OAUTH_KEY_ID?: string;
   APPLE_OAUTH_PRIVATE_KEY?: string;
+  /**
+   * Global only. Unclaimed accounts on the Expo app (`docs/unclaimed-accounts.md`):
+   * `off` (unset), `attested`, or `unattested` in development alone.
+   */
+  MOBILE_UNCLAIMED_ACCOUNTS?: string;
+  /** Apple's App ID for the iOS app, `<team id>.<bundle id>`: App Attest's relying party and StoreKit's bundle. */
+  APPLE_APP_ATTEST_APP_ID?: string;
+  /** `production` (unset) or `development`: which App Attest and DeviceCheck environment the iOS build uses. */
+  APPLE_DEVICE_INTEGRITY_ENVIRONMENT?: string;
+  /** A .p8 key with DeviceCheck enabled, and its id. */
+  APPLE_DEVICE_CHECK_KEY_ID?: string;
+  APPLE_DEVICE_CHECK_PRIVATE_KEY?: string;
   GOOGLE_CONNECTOR_OAUTH_CLIENT_ID?: string;
   GOOGLE_CONNECTOR_OAUTH_CLIENT_SECRET?: string;
   GITHUB_APP_ID?: string;

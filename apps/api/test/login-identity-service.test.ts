@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { migratedSqliteDatabase, sqliteD1 } from "./helpers/sqlite-d1";
 import { databaseThroughMigration } from "./helpers/migrated-schema";
-import { persistVerifiedGoogleIdentity, persistVerifiedProviderIdentity, resolveVerifiedEmailIdentity } from "../src/services/login-identity-service";
+import { attachToUnclaimedAccount, isNewIdentity, persistVerifiedGoogleIdentity, persistVerifiedProviderIdentity, resolveVerifiedEmailIdentity } from "../src/services/login-identity-service";
 
 const databases: DatabaseSync[] = [];
 function database() {
@@ -232,5 +232,71 @@ describe("verified login identities", () => {
     // than running the current service against a deliberately historical schema.
     expect(db.prepare("SELECT user_id FROM user_verified_emails WHERE email = ?").get("mixed@example.com"))
       .toEqual({ user_id: "u" });
+  });
+
+  describe("a held sign-in attached to an unclaimed account", () => {
+    function unclaimedAccount(db: DatabaseSync) {
+      const at = new Date().toISOString();
+      db.prepare(`INSERT INTO users (id, email, name, created_at, updated_at, platform_user_id, unclaimed_at)
+        VALUES ('unclaimed', 'unclaimed@rallywithai.internal', 'Rally user', ?, ?, 'unclaimed', ?)`).run(at, at, at);
+      db.prepare("INSERT INTO user_login_identities (provider, subject, user_id, verified_at) VALUES ('device', 'secret', 'unclaimed', ?)").run(at);
+    }
+    const identities = (db: DatabaseSync) => db.prepare("SELECT provider, subject, user_id FROM user_login_identities ORDER BY provider").all();
+
+    it("makes a first Google sign-in that account, and later Google sign-ins find it", async () => {
+      const db = database();
+      unclaimedAccount(db);
+      const binding = sqliteD1(db);
+      expect(await isNewIdentity(binding, "google", google.subject, google.email)).toBe(true);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).not.toBeNull();
+      expect(db.prepare("SELECT id, email, name, google_subject, unclaimed_at FROM users").all())
+        .toEqual([{ id: "unclaimed", email: "person@example.com", name: "Person", google_subject: "google-subject", unclaimed_at: null }]);
+      expect(identities(db)).toEqual([{ provider: "google", subject: "google-subject", user_id: "unclaimed" }]);
+      expect(db.prepare("SELECT email, user_id FROM user_verified_emails").all()).toEqual([{ email: "person@example.com", user_id: "unclaimed" }]);
+      expect(await persistVerifiedGoogleIdentity(binding, google)).toEqual({ id: "unclaimed", created: false });
+      expect(await isNewIdentity(binding, "google", google.subject, google.email)).toBe(false);
+    });
+
+    it("makes a first Apple sign-in that account", async () => {
+      const db = database();
+      unclaimedAccount(db);
+      const apple = { subject: "apple-subject", email: "relay@privaterelay.appleid.com", name: "Apple Person", avatarUrl: null };
+      expect(await attachToUnclaimedAccount(sqliteD1(db), "unclaimed", "apple", apple.subject, apple)).not.toBeNull();
+      expect(identities(db)).toEqual([{ provider: "apple", subject: "apple-subject", user_id: "unclaimed" }]);
+      expect(await persistVerifiedProviderIdentity(sqliteD1(db), "apple", apple)).toEqual({ id: "unclaimed", created: false });
+    });
+
+    it("attaches nothing that another account already holds, and leaves the unclaimed account as it was", async () => {
+      const db = database();
+      const binding = sqliteD1(db);
+      await persistVerifiedGoogleIdentity(binding, google);
+      unclaimedAccount(db);
+      expect(await isNewIdentity(binding, "email", "person@example.com", "person@example.com")).toBe(false);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).toBeNull();
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "email", "person@example.com",
+        { email: "person@example.com", name: "person@example.com", avatarUrl: null })).toBeNull();
+      expect(db.prepare("SELECT email, unclaimed_at IS NOT NULL AS unclaimed FROM users WHERE id = 'unclaimed'").get())
+        .toEqual({ email: "unclaimed@rallywithai.internal", unclaimed: 1 });
+      expect(db.prepare("SELECT provider FROM user_login_identities WHERE user_id = 'unclaimed'").all()).toEqual([{ provider: "device" }]);
+    });
+
+    it("attaches a second identity to nothing once the account is claimed or its work is moving", async () => {
+      const db = database();
+      const binding = sqliteD1(db);
+      unclaimedAccount(db);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).not.toBeNull();
+      // A second claim that raced the first: the account is no longer unclaimed.
+      const apple = { subject: "apple-subject", email: "other@example.com", name: "Other", avatarUrl: null };
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "apple", apple.subject, apple)).toBeNull();
+      expect(db.prepare("SELECT email, google_subject FROM users WHERE id = 'unclaimed'").get())
+        .toEqual({ email: "person@example.com", google_subject: "google-subject" });
+      expect(identities(db)).toEqual([{ provider: "google", subject: "google-subject", user_id: "unclaimed" }]);
+
+      const moving = database();
+      unclaimedAccount(moving);
+      moving.prepare("UPDATE users SET unclaimed_moving_to = 'someone' WHERE id = 'unclaimed'").run();
+      expect(await attachToUnclaimedAccount(sqliteD1(moving), "unclaimed", "apple", apple.subject, apple)).toBeNull();
+      expect(moving.prepare("SELECT email FROM users WHERE id = 'unclaimed'").get()).toEqual({ email: "unclaimed@rallywithai.internal" });
+    });
   });
 });

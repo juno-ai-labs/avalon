@@ -5,9 +5,16 @@ import { McpAuthorizationApprovalSchema, McpAuthorizationDescriptionSchema, McpA
   McpAuthorizationRequestSchema } from "@rally/contracts/mcp-oauth";
 import { McpOAuthError, McpOAuthService } from "../services/mcp-oauth-service";
 import { observeSignup, observeSignupProgress } from '../telemetry/signup';
-import { authBodyLimit } from "../middleware/auth-body-limit";
+import { authBodyLimit, deviceProofBodyLimit } from "../middleware/auth-body-limit";
+import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
+import { UnclaimedAccountService, unclaimedAccountMoving } from "../services/unclaimed-account-service";
+import { redeemHeldSignIn } from "../services/held-sign-in-service";
+import { attachToUnclaimedAccount } from "../services/login-identity-service";
+import { publishSessionRevocations } from "../services/access-revocation";
+import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { getPath } from "hono/utils/url";
 import { z } from "zod";
 import { IdSchema, MobileAuthStartSchema, MobileAuthExchangeSchema, MobileAuthTicketSchema, StartSupportSessionRequestSchema, SupportPeopleSchema, SupportWorkspacesSchema, WorkspaceIdSchema } from "@rally/contracts";
 import { SupportAccessService } from "../services/support-access";
@@ -15,7 +22,7 @@ import { RALLY_HEADERS, rallyHeaderAliases } from "@rally/contracts/http-headers
 import type { Env, HonoAppEnv } from "../env";
 import { ApiError } from "../lib/api-error";
 import { browserOrigin } from "../lib/browser-origin";
-import { logEvent } from "../observability/logger";
+import { diagnosticErrorCode, logEvent, logInfo, logWarn } from "../observability/logger";
 import { codeShaped } from "@rally/contracts/zod-diagnostics";
 import { zValidator } from "../middleware/validation";
 import { AppleCallbackFormSchema } from "../services/apple-identity";
@@ -26,9 +33,9 @@ import { PlatformOnboardingService } from "../services/platform-onboarding-servi
 import { membershipAttention } from "../services/workspace-attention-service";
 import { resolveSiteForViewer } from "../services/artifact-site-resolution";
 import { IDENTITY_REGION, configuredRegions, type Region } from "@rally/contracts/regions";
-import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema } from "../services/browser-session-service";
+import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema, MobileClaimSessionSchema, MobileDeviceSessionSchema, requiresClaimedAccount, unclaimedRefusal } from "../services/browser-session-service";
 import { BrowserGoogleStartSchema, BrowserGoogleStartedSchema, BrowserInvitationAcceptSchema, BrowserInvitationDeclineSchema, BrowserInvitationsSchema, BrowserSiteResolutionSchema, BrowserSiteResolveSchema, BrowserWorkspaceActivateSchema, BrowserWorkspaceAttentionSchema,
-  BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
+  BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, MobileHeldTicketSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
 import { decideSourceRequestByLink } from "../services/sidekick-source-decision-link";
 import { startEmailLogin, deliverEmailLogin, redeemEmailLogin, EmailLoginStartSchema,
   EmailLoginRedeemSchema, EmailLoginStartedSchema } from "../services/email-login-service";
@@ -105,7 +112,9 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
   // The system browser and native WebView have separate cookie stores. Only
   // a single-use, PKCE-bound ticket crosses that boundary; never the cookie.
   routes.post('/mobile/handoff', authBodyLimit, zValidator('json', MobileAuthStartSchema), async (c) => {
-    const auth = await new BrowserSessionService(c.env).read(credential(c));
+    // An unclaimed account has no sign-in to hand over; its own ticket would
+    // make a claim move it to itself (`docs/unclaimed-accounts.md`).
+    const auth = await new BrowserSessionService(c.env).readClaimed(credential(c));
     const ticket = await new AuthService(c.env).issueLoginTicket({ userId: auth.userId, audience: 'browser', ...c.req.valid('json') });
     return c.json(MobileAuthTicketSchema.parse(ticket));
   });
@@ -114,6 +123,74 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     const cookie = await new BrowserSessionService(c.env).register(session);
     writeCookie(c, cookie.credential, cookie.expiresAt);
     return c.json(BrowserSessionSchema.parse(cookie.session));
+  });
+  /**
+   * The Expo app's Keychain secret: restores the unclaimed account it names, or
+   * makes one with its Organization (`docs/unclaimed-accounts.md`). Answers the
+   * same cookie and description as any other sign-in, plus the Organization.
+   */
+  routes.post('/mobile/device', deviceProofBodyLimit, zValidator('json', MobileDeviceSignInSchema), async (c) => {
+    const service = new UnclaimedAccountService(c.env, (work) => { try { c.executionCtx.waitUntil(work); } catch { void work; } });
+    const signedIn = await service.signIn(c.req.valid('json'), c.req.raw.cf);
+    const cookie = await new BrowserSessionService(c.env).register(signedIn.session);
+    writeCookie(c, cookie.credential, cookie.expiresAt);
+    return c.json(MobileDeviceSessionSchema.parse({ ...cookie.session, organization: { region: c.env.AVALON_REGION, workspaceId: signedIn.workspaceId } }));
+  });
+  /**
+   * Claims this browser's unclaimed account with a sign-in the system browser
+   * finished. Either way every session the unclaimed account held ends, since
+   * each was proved only by the Keychain secret, and this browser gets a new one.
+   */
+  routes.post('/mobile/claim', authBodyLimit, zValidator('json', MobileAuthExchangeSchema), async (c) => {
+    const sessions = new BrowserSessionService(c.env);
+    const current = credential(c);
+    const { unclaimed: isUnclaimed, ...resolved } = await sessions.resolve(current);
+    // Before a ticket is spent: a claim that cannot happen keeps the sign-in.
+    if (!isUnclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
+    const auth = await authenticateSession(c.env, resolved);
+    // A sign-in new to Rally was held for this attempt. Here, and only here,
+    // the unclaimed cookie, the ticket and the verifier meet, so this is where
+    // it becomes this account.
+    const identity = new AuthService(c.env);
+    const held = await redeemHeldSignIn(c.env, c.req.valid('json'));
+    if (held) {
+      const attached = await attachToUnclaimedAccount(c.env.DB, auth.userId, held.provider, held.subject, held);
+      if (!attached) {
+        // Either the identity found an account first, or a switch already chose where this one's work goes.
+        if (await new UnclaimedAccountService(c.env, () => undefined).moving(auth.userId)) throw unclaimedAccountMoving();
+        throw new ApiError(409, "sign_in_already_used", "That sign-in is already used by a Rally account. Sign in again to switch to it.");
+      }
+      // The claim ended every session from before it, a copy of this cookie
+      // included, in its own batch; their open sockets are told now. The new
+      // session joins Canvases already shared to the address, as any sign-in does.
+      await publishSessionRevocations(c.env, attached.revoked, "session_revoked");
+      const cookie = await sessions.register(await identity.createIdentitySession(auth.userId));
+      writeCookie(c, cookie.credential, cookie.expiresAt);
+      logInfo(c.env, "unclaimed_account_claimed", { userId: auth.userId });
+      return c.json(MobileClaimSessionSchema.parse(cookie.session));
+    }
+    const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
+    // Only a real sign-in claims or moves the account, never its own ticket.
+    if (redeemed.userId === auth.userId) throw unclaimedRefusal();
+    // The sign-in already uses Rally: this browser becomes theirs, and what
+    // the unclaimed account made goes with them. A move that fails ends here,
+    // before anything is retired, so the unclaimed account and its work stay
+    // reachable and signing in again retries the move.
+    const unclaimed = new UnclaimedAccountService(c.env, () => undefined);
+    const moved = await unclaimed.moveOrganization(auth.userId, redeemed.userId).catch((error: unknown) => {
+      if (error instanceof ApiError && error.code === unclaimedAccountMoving().code) throw error;
+      const code = diagnosticErrorCode(error, "unclaimed_organization_move_failed");
+      logWarn(c.env, "unclaimed_organization_move_failed", { code });
+      throw new ApiError(502, "unclaimed_organization_move_failed", "Rally could not bring your work across. Sign in again to retry.");
+    });
+    // Retired before the new session: from here a failure means signing in
+    // again, never a Keychain secret restoring an account that has moved out.
+    await unclaimed.retire(auth.userId);
+    await identity.logout({ userId: auth.userId });
+    const cookie = await sessions.register(await identity.createIdentitySession(redeemed.userId));
+    writeCookie(c, cookie.credential, cookie.expiresAt);
+    return c.json(MobileClaimSessionSchema.parse({ ...cookie.session,
+      ...(moved ? { organization: { region: c.env.AVALON_REGION, workspaceId: moved } } : {}) }));
   });
   routes.post('/password', authBodyLimit, zValidator('json', PasswordLoginRequestSchema), async (c) => {
     const session = await passwordLogin(c.env, c.req.valid('json'));
@@ -132,7 +209,8 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
   });
   for (const provider of ["google","apple"] as const satisfies readonly LoginProvider[]) {
     routes.post(`/${provider}/start`,authBodyLimit,zValidator("json",BrowserGoogleStartSchema),async (c) => {
-      const { url,state } = await new AuthService(c.env).beginBrowserIdentity(c.req.valid("json"),provider);
+      const { claim,...input } = c.req.valid("json");
+      const { url,state } = await new AuthService(c.env).beginBrowserIdentity(input,provider,claim ?? null);
       const binding = stateCookie(c.env,provider,state);
       setCookie(c,binding.name,state,binding.attributes);
       return c.json(BrowserGoogleStartedSchema.parse({ url }));
@@ -167,7 +245,11 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
         if (!declined) logEvent(c,"warn",`browser_${provider}_sign_in_failed`,{ code,providerError:codeShaped(query.error ?? "missing_code") });
         return c.redirect(`${returnUrl}#${provider}_error=${code}`,status);
       }
-      const { session,returnUrl } = await service.consumeBrowserIdentityCallback(query.code,query.state,provider,extras);
+      const finished = await service.consumeBrowserIdentityCallback(query.code,query.state,provider,extras);
+      // A held sign-in returns to the app's sign-in page with its ticket, and
+      // signs this browser in as no one (docs/unclaimed-accounts.md).
+      if ("held" in finished) return c.redirect(`${finished.returnUrl}#${new URLSearchParams({ ...finished.held })}`,status);
+      const { session,returnUrl } = finished;
       const cookie = await new BrowserSessionService(c.env).register(session);
       writeCookie(c,cookie.credential,cookie.expiresAt);
       return c.redirect(returnUrl,status);
@@ -203,6 +285,7 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
   routes.get("/email/redeem",(c) => { c.header("Allow","POST");return c.body(null,405); });
   routes.post("/email/redeem",authBodyLimit,zValidator("json",EmailLoginRedeemSchema),async (c) => {
     const receipt = await redeemEmailLogin(c.env,c.req.valid("json"), 'browser');
+    if (receipt.held) return c.json(MobileHeldTicketSchema.parse({ mobileTicket:receipt.held }));
     const session = await new AuthService(c.env).resumeEmailLogin(receipt, 'browser');
     const service = new BrowserSessionService(c.env);
     const cookie = await service.register(session);
@@ -306,7 +389,7 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     const { name,operationId } = c.req.valid("json");
     const region = c.env.AVALON_REGION;
     if (region !== IDENTITY_REGION) throw new ApiError(409,"global_identity_required","Create an organization through Rally's identity deployment");
-    const auth = await new BrowserSessionService(c.env).read(credential(c));
+    const auth = await new BrowserSessionService(c.env).readClaimed(credential(c));
     observeSignupProgress(c.env, auth.userId, 'signup_organization_requested', 'new_organization', 'browser');
     const telemetryId = telemetryOperationId(operationId);
     try {
@@ -385,7 +468,7 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     return c.json(McpAuthorizationDescriptionSchema.parse(await mcpConsent(() => new McpOAuthService(c.env).describe(c.req.valid("query")))));
   });
   routes.post("/oauth/approve",authBodyLimit,zValidator("json",McpAuthorizationApprovalSchema),async (c) => {
-    const identity = await new BrowserSessionService(c.env).read(credential(c));
+    const identity = await new BrowserSessionService(c.env).readClaimed(credential(c));
     const redirectUrl = await mcpConsent(() => new McpOAuthService(c.env).approve(identity,c.req.valid("json")));
     return c.json(McpAuthorizationRedirectSchema.parse({ redirectUrl }));
   });
@@ -426,7 +509,10 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
       throw new ApiError(404,"not_found","This browser operation is unavailable");
     }
     if (c.req.header("upgrade")) throw new ApiError(400,"browser_socket_route_required","Use the socket ticket endpoint");
-    const auth = await new BrowserSessionService(c.env).resolve(credential(c),workspaceId);
+    const { unclaimed,...auth } = await new BrowserSessionService(c.env).resolve(credential(c),workspaceId);
+    // Matched as the router will see it: Hono decodes percent escapes before
+    // routing, so `/workspace/%6Dembers` must count as `/workspace/members`.
+    if (unclaimed && requiresClaimedAccount(c.req.method,getPath(new Request(url)))) throw unclaimedRefusal();
     const headers = new Headers(c.req.raw.headers);
     headers.delete("cookie");
     for (const key of [RALLY_HEADERS.DEV_USER_ID,RALLY_HEADERS.DEV_WORKSPACE_ID]) {

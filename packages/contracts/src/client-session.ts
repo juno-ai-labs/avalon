@@ -35,6 +35,11 @@ export interface ClientSession {
 /** A same-origin cookie session never carries a JavaScript bearer credential. */
 export interface CookieClientSession extends ClientSession {
   authentication: "cookie";
+  /**
+   * The Expo app made this account with no sign-in (`docs/unclaimed-accounts.md`).
+   * Only a cookie session can be one.
+   */
+  unclaimed?: true;
 }
 
 /** Whether a session is the browser's cookie session: the one question of "am I the browser?". */

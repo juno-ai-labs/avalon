@@ -240,6 +240,11 @@ during this; a person slower than its lifetime opens the site again from
 Rally. None of this runs in the sandbox's WebKit, so it is checked in Safari on
 macOS and iOS before release.
 
+An unclaimed account ([unclaimed-accounts.md](unclaimed-accounts.md)) cannot
+open artifacts to anyone with the link. `set_artifact_audience` refuses
+`public` by name (`sign_in_required`) when the person asked for it, and caps an
+unasked default to the Organization, telling the agent to say so.
+
 WorkspaceDO migration 147 schedules initial propagation for existing Canvases
 and preserves public access for Canvases with existing registered publications.
 Only new Canvases default artifact access to editors (raised to the
@@ -276,7 +281,8 @@ drives `set_artifact_audience`: an editor who does not manage the Canvas is
 refused, a manager's default serves anonymous visitors without touching the
 editor audience, and a default after a Share save leaves the restriction in
 place while a call the person asked for changes it. The migration test proves
-existing Canvases count as chosen and new ones do not.
+existing Canvases count as chosen and new ones do not. An unclaimed account's
+default `public` lands as the Organization, and the tool's answer says to sign in.
 
 ## Changelog
 

@@ -39,6 +39,8 @@ import { StatusBar, useVerticalBarEdgeIOS } from 'expo-status-bar';
 import { IPAD } from './src/split-device';
 import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
+import { DEVICE_ALREADY_USED } from '@rally/contracts/mobile-device';
+import { deviceSignInRequest, markSignedInDevice, retireDeviceAccount } from './src/device-integrity';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
 import { frontTabPushed } from './src/tab-hold';
@@ -166,6 +168,10 @@ type Session = {
   directoryOwner: React.RefObject<string>;
   signIn: (web: CanvasWebViewHandle | null) => Promise<void>;
   signOut: () => void;
+  deviceSignIn: (web: CanvasWebViewHandle | null, forceProofs?: boolean) => Promise<void>;
+  deviceSignInEnded: (web: CanvasWebViewHandle | null, ok: boolean, code?: string) => void;
+  claimEnded: (ok: boolean, message?: string) => void;
+  offerSignIn: (message: string) => void;
   authEpoch: number;
   notifications: ReturnType<typeof useNotifications>;
   receiveCrashEvent: (event: MobileEvent) => void;
@@ -325,7 +331,13 @@ function AppContent({ children }: { children: ReactNode }) {
     directoryKeyRef.current = key;
     setDirectory(next);
     saveDirectory(next);
+    // A device that has held a signed-in account never makes a new unclaimed
+    // one. A secret it holds stays: until a claim or switch moves its work,
+    // that secret is the only way back to it.
+    if (next && !next.unclaimed) void markSignedInDevice().catch(() => undefined);
   }, []);
+  const unclaimed = useRef(false);
+  unclaimed.current = Boolean(directory?.unclaimed);
   const controls = useRef(new Map<string, CanvasWebViewHandle>());
   const homeSender = useRef<((command: MobileCommand) => void) | null>(null);
   const directoryOwner = useRef('Home');
@@ -392,7 +404,7 @@ function AppContent({ children }: { children: ReactNode }) {
     signingIn.current = true;
     receiveCrashEvent({ type: 'signed-out' });
     try {
-      const proof = await systemSignIn(APP_URL);
+      const proof = await systemSignIn(APP_URL, unclaimed.current);
       if (proof) web?.send({ type: 'sign-in-complete', proof });
     } catch { Alert.alert('Sign-in couldn’t finish', 'Please try again.'); }
     finally { signingIn.current = false; setAuthEpoch((value) => value + 1); }
@@ -401,6 +413,37 @@ function AppContent({ children }: { children: ReactNode }) {
     setChatReturn(null); updateDirectory(null);
     controls.current.get('Home')?.reload();
   }, []);
+  // Signed out, Home asks for an unclaimed account before offering sign-in
+  // (`docs/unclaimed-accounts.md`): the Keychain secret restores one, or a
+  // new secret with Apple's proofs makes one.
+  const deviceSigningIn = useRef(false);
+  const deviceSignIn = useCallback(async (web: CanvasWebViewHandle | null, forceProofs = false) => {
+    if (!web || deviceSigningIn.current) return;
+    deviceSigningIn.current = true;
+    try {
+      const request = await deviceSignInRequest(forceProofs);
+      web.send(request ? { type: 'device-sign-in', request } : { type: 'device-sign-in-unavailable' });
+    } catch { web.send({ type: 'device-sign-in-unavailable' }); }
+    finally { deviceSigningIn.current = false; }
+  }, []);
+  const deviceProofsAsked = useRef(false);
+  const deviceSignInEnded = useCallback((web: CanvasWebViewHandle | null, ok: boolean, code?: string) => {
+    if (ok) { deviceProofsAsked.current = false; return; }
+    // The secret went alone; the server wants Apple's proofs, once.
+    if (code === 'device_attestation_required' && !deviceProofsAsked.current) { deviceProofsAsked.current = true; void deviceSignIn(web, true); return; }
+    deviceProofsAsked.current = false;
+    if (code === DEVICE_ALREADY_USED) void retireDeviceAccount().catch(() => undefined);
+  }, [deviceSignIn]);
+  const claimEnded = useCallback((ok: boolean, message?: string) => {
+    if (ok) { void retireDeviceAccount().catch(() => undefined); return; }
+    Alert.alert('Sign-in couldn’t finish', message ?? 'Please try again.');
+  }, []);
+  const offerSignIn = useCallback((message: string) => {
+    Alert.alert('Sign in to continue', message, [
+      { text: 'Not now', style: 'cancel' },
+      { text: 'Sign in', onPress: () => { void signIn(controls.current.get('Home') ?? null); } },
+    ]);
+  }, [signIn]);
   // Settings sits over the tabs; what it opens happens in Home, so it returns
   // there first. A Settings page is Home's page, like the create flow.
   const showHome = useCallback(() => {
@@ -429,8 +472,8 @@ function AppContent({ children }: { children: ReactNode }) {
       return { ...sites, [access.canvasId]: { scope: shownScope, resourceId: access.resourceId, version: access.version, canonicalUrl: access.canonicalUrl } };
     });
   }, [shownScope]);
-  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, chatClosing, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, tabPins, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand, present }),
-    [chatReturn, prepared, directory, savedDirectory, tabPins, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
+  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, chatClosing, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, deviceSignIn, deviceSignInEnded, claimEnded, offerSignIn, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, tabPins, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand, present }),
+    [chatReturn, prepared, directory, savedDirectory, tabPins, updateDirectory, signIn, signOut, deviceSignIn, deviceSignInEnded, claimEnded, offerSignIn, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
   // Only under the floating header does the status bar sit over the artifact;
   // elsewhere it sits over a native bar and keeps the app's own style.
   const artifactHeader = useArtifactHeader();
@@ -448,9 +491,10 @@ function AppContent({ children }: { children: ReactNode }) {
 /** The Settings route: the native list over the tabs. */
 export function SettingsRoute() {
   const navigation = useNavigation<NavigationProp<ParamListBase>>();
-  const { directory, notifications, openSettingsSection, accountCommand } = useSession();
+  const { directory, notifications, openSettingsSection, accountCommand, signIn, controls } = useSession();
   return <SettingsScreen directory={directory} notifications={notifications} openSection={openSettingsSection}
     switchOrganization={() => accountCommand('switch-workspace')} signOut={() => accountCommand('sign-out')}
+    signIn={() => { navigation.goBack(); void signIn(controls.current.get('Home') ?? null); }}
     openDiagnostics={() => navigation.navigate('diagnostics')} />;
 }
 
@@ -857,7 +901,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
   focused: boolean; headerHeight: number; canvasId?: string; artifactId?: string; onContentReady?: () => void; onHeaderHidden?: (hidden: boolean) => void;
 }) {
   const floatingHeader = useContext(FloatingHeaderContext);
-  const { directory, updateDirectory, controls, homeSender, signIn, signOut, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, chatClosing, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, present } = useSession();
+  const { directory, updateDirectory, controls, homeSender, signIn, signOut, deviceSignIn, deviceSignInEnded, claimEnded, offerSignIn, notifications, notificationOpened, receiveCrashEvent, prepared, setChatReturn, chatClosing, directoryOwner, homeStale, reportHomeBuild, shownDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, present } = useSession();
   const homeStage = useContext(HomeStageContext);
   const { colors } = useTheme();
   const canvasId = assignedCanvasId ?? route.name;
@@ -969,9 +1013,12 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
     }
     if (event.type === 'signed-out') {
       setArtifacts({}); setSnapshot(null); setSidebar(false);
-      if (home) updateDirectory(null); else signOut();
+      if (home) { updateDirectory(null); void deviceSignIn(web.current); } else signOut();
     }
-  }, [directoryOwner, home, url, reportHomeBuild, tabs, present, canvasId, signIn, signOut, updateDirectory, notifications.receive, notificationOpened, receiveCrashEvent, prepared.receive, onContentReady]);
+    if (home && event.type === 'device-sign-in-result') deviceSignInEnded(web.current, event.ok, event.code);
+    if (home && event.type === 'claim-result') claimEnded(event.ok, event.message);
+    if (event.type === 'sign-in-required') offerSignIn(event.message);
+  }, [directoryOwner, home, url, reportHomeBuild, tabs, present, canvasId, signIn, signOut, deviceSignIn, deviceSignInEnded, claimEnded, offerSignIn, updateDirectory, notifications.receive, notificationOpened, receiveCrashEvent, prepared.receive, onContentReady]);
   useEffect(() => {
     const registry = controls.current;
     const handle = web.current;
@@ -1090,8 +1137,8 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
-    send, openSettings: () => header.navigate('settings'),
-  } : null, [directory, snapshot, home, canvasId, send, header]);
+    send, openSettings: () => header.navigate('settings'), signIn: () => { void signIn(controls.current.get('Home') ?? null); },
+  } : null, [directory, snapshot, home, canvasId, send, header, signIn, controls]);
   useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
@@ -1207,7 +1254,7 @@ export function PinnedCanvasRoute(props: TabScreenProps & { canvasId?: string })
 /** A hosted pin uses Home's existing API/socket session and opens its actual URL.
  * Other artifact types retain the shared browser renderer. */
 function PreparedSiteScreen({ canvas, navigation, header }: TabScreenProps & { canvas: PreparedCanvas }) {
-  const { directory, controls, receiveCrashEvent, directoryOwner, present } = useSession();
+  const { directory, controls, receiveCrashEvent, directoryOwner, present, signIn } = useSession();
   const { colors } = useTheme();
   const { openChat } = useChatNavigation(navigation, header, canvas.canvasId);
   const focused = useIsFocused();
@@ -1251,8 +1298,8 @@ function PreparedSiteScreen({ canvas, navigation, header }: TabScreenProps & { c
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
-    send, openSettings: () => header.navigate('settings'),
-  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send, header]);
+    send, openSettings: () => header.navigate('settings'), signIn: () => { void signIn(controls.current.get('Home') ?? null); },
+  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send, header, signIn, controls]);
   useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;

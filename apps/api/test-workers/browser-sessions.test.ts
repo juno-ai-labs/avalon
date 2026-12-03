@@ -12,7 +12,7 @@ it("converges concurrent browser activation in real D1 without changing another 
   const userId = asUserId(crypto.randomUUID()), rootId = crypto.randomUUID();
   const first = crypto.randomUUID(), second = crypto.randomUUID(), at = new Date().toISOString();
   await env.DB.batch([
-    env.DB.prepare("CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,name TEXT,avatar_url TEXT,timezone TEXT,created_at TEXT,analytics_person_id TEXT)"),
+    env.DB.prepare("CREATE TABLE users(id TEXT PRIMARY KEY,email TEXT,name TEXT,avatar_url TEXT,timezone TEXT,created_at TEXT,analytics_person_id TEXT,unclaimed_at TEXT)"),
     env.DB.prepare("CREATE TABLE workspaces(id TEXT PRIMARY KEY,name TEXT,slug TEXT,region TEXT,timezone TEXT,created_at TEXT,abandoned_at TEXT,analytics_workspace_id TEXT)"),
     env.DB.prepare(`CREATE TABLE workspace_members(workspace_id TEXT,user_id TEXT,status TEXT,role TEXT,access_class TEXT,
       incarnation TEXT,revision INTEGER DEFAULT 1,joined_at TEXT,last_seen_at TEXT,PRIMARY KEY(workspace_id,user_id))`),

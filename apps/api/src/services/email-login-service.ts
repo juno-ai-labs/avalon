@@ -9,7 +9,8 @@ import { ApiError } from "../lib/api-error";
 import { browserOrigin, browserReturnUrl } from "../lib/browser-origin";
 import { decryptString, encryptString, hmacSha256, randomToken, timingSafeEqualText } from "../lib/crypto";
 import { uuidV7 } from "../lib/uuid-v7";
-import { resolveVerifiedEmailIdentity } from "./login-identity-service";
+import { isNewIdentity, resolveVerifiedEmailIdentity } from "./login-identity-service";
+import { holdSignIn, type HeldTicket } from "./held-sign-in-service";
 import { prefetchOrganizationNameSuggestion } from "./organization-name-suggestion";
 import { sendEmail } from "./email";
 
@@ -26,7 +27,7 @@ interface ChallengeRow {
   id:string; email:string; magic_hash:string; otp_hash:string; expires_at:number;
   max_failed_attempts:number|null; failed_attempts:number; redeemed_at:number|null;
   redemption_id:string|null; user_id:string|null; session_id:string|null;
-  session_secret_encrypted:string|null;
+  session_secret_encrypted:string|null; claim_attempt_id:string|null; claim_code_challenge:string|null;
 }
 const refused = () => new ApiError(401,"email_login_invalid","This sign-in link or code is invalid or expired");
 
@@ -69,6 +70,7 @@ export async function openEmailLoginSecret(env: Env, id: string, value: string):
   return JSON.parse(await decryptString(sealed.ciphertext,sealed.iv,env.OAUTH_STATE_ENCRYPTION_KEY,`email-login:${id}`));
 }
 
+/** `request.claim` holds a first-time address for the app's attempt (`docs/unclaimed-accounts.md`). */
 export async function startEmailLogin(env: Env, input: z.infer<typeof EmailLoginStartSchema>, clientPlatform: SignupPlatform = 'browser') {
   const request = EmailLoginStartSchema.parse(input);
   const policy = configuredEmailLoginPolicy(env);
@@ -92,9 +94,10 @@ export async function startEmailLogin(env: Env, input: z.infer<typeof EmailLogin
   // The encrypted email is the durable delivery intent. Retrying issuance with
   // the same challenge ID preserves its credentials and provider request body.
   await env.DB.prepare(`INSERT INTO email_login_challenges
-    (id,email,magic_hash,otp_hash,expires_at,max_failed_attempts,delivery_payload_encrypted,created_at,telemetry_flow_id,telemetry_client_platform)
-    VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
-    .bind(request.challengeId,request.email,magicHash,otpHash,expiresAt,policy.maxFailedAttempts,encrypted,now,flowId,clientPlatform).run();
+    (id,email,magic_hash,otp_hash,expires_at,max_failed_attempts,delivery_payload_encrypted,created_at,telemetry_flow_id,telemetry_client_platform,claim_attempt_id,claim_code_challenge)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
+    .bind(request.challengeId,request.email,magicHash,otpHash,expiresAt,policy.maxFailedAttempts,encrypted,now,flowId,clientPlatform,
+      request.claim?.attemptId ?? null,request.claim?.codeChallenge ?? null).run();
   const row = await env.DB.prepare("SELECT email,expires_at,telemetry_flow_id,telemetry_client_platform FROM email_login_challenges WHERE id=?")
     .bind(request.challengeId).first<{ email:string;expires_at:number;telemetry_flow_id:string|null;telemetry_client_platform:SignupPlatform }>();
   if (!row || row.email !== request.email) throw new ApiError(409,"email_login_request_conflict","Start a new sign-in request");
@@ -104,8 +107,14 @@ export async function startEmailLogin(env: Env, input: z.infer<typeof EmailLogin
   return EmailLoginStartedSchema.parse({ challengeId:request.challengeId,expiresAt:row.expires_at });
 }
 
-/** No GET calls this function. Both proof types consume the same challenge. */
-export async function redeemEmailLogin(env: Env, input: z.infer<typeof EmailLoginRedeemSchema>, clientPlatform: SignupPlatform) {
+/**
+ * No GET calls this function. Both proof types consume the same challenge.
+ * A challenge the app started from an unclaimed account, for an address new
+ * to Rally, answers `held` instead: a ticket for `POST /browser/mobile/claim`,
+ * with no account made (`docs/unclaimed-accounts.md`).
+ */
+export async function redeemEmailLogin(env: Env, input: z.infer<typeof EmailLoginRedeemSchema>, clientPlatform: SignupPlatform):
+  Promise<{ challengeId:string; redemptionId:string; held?:HeldTicket }> {
   configuredEmailLoginPolicy(env);
   const request = EmailLoginRedeemSchema.parse(input);
   const row = await env.DB.prepare("SELECT * FROM email_login_challenges WHERE id=?").bind(request.challengeId).first<ChallengeRow>();
@@ -122,11 +131,23 @@ export async function redeemEmailLogin(env: Env, input: z.infer<typeof EmailLogi
       .bind(row.id,Date.now()).run();
     throw refused();
   }
+  const attempt = row.claim_attempt_id && row.claim_code_challenge ? { attemptId:row.claim_attempt_id,codeChallenge:row.claim_code_challenge } : null;
   if (row.redeemed_at !== null) {
     if (row.redemption_id !== request.redemptionId) throw refused();
     return { challengeId:row.id,redemptionId:request.redemptionId };
   }
   if (row.expires_at <= Date.now() || (row.max_failed_attempts !== null && row.failed_attempts >= row.max_failed_attempts)) throw refused();
+  if (attempt && await isNewIdentity(env.DB,"email",row.email,row.email)) {
+    // Spent by expiring it: a redeemed row must name a user and session,
+    // and a held sign-in has neither. The purge then deletes it.
+    const won = await env.DB.prepare(`UPDATE email_login_challenges SET expires_at=0
+      WHERE id=? AND redeemed_at IS NULL AND expires_at>?
+        AND (max_failed_attempts IS NULL OR failed_attempts<max_failed_attempts)
+      RETURNING id`).bind(row.id,Date.now()).first();
+    if (!won) throw refused();
+    const held = await holdSignIn(env,attempt,"email",{ subject:row.email,email:row.email,name:row.email,avatarUrl:null });
+    return { challengeId:row.id,redemptionId:request.redemptionId,held };
+  }
   const { id: userId, created } = await resolveVerifiedEmailIdentity(env.DB,row.email, flow);
   if (created) prefetchOrganizationNameSuggestion(env.DB,row.email);
   observeSignup(env, flow, 'signup_verification_completed', request.method, { userId, clientPlatform });

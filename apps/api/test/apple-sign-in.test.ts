@@ -42,9 +42,10 @@ async function desktop(path: string, body: unknown) {
   return createApp().request(`${apiOrigin}/auth/${path}`,{ method:"POST",headers:{ "content-type":"application/json" },
     body:JSON.stringify(body) },await bindings());
 }
-async function browserStart(returnPath?: string) {
+async function browserStart(returnPath?: string, claim?: { attemptId: string; codeChallenge: string }) {
   const response = await createApp().request(`${apiOrigin}/browser/apple/start`,{ method:"POST",
-    headers:{ origin,"content-type":"application/json" },body:JSON.stringify(returnPath === undefined ? {} : { returnPath }) },await bindings());
+    headers:{ origin,"content-type":"application/json" },body:JSON.stringify({ ...(returnPath === undefined ? {} : { returnPath }),
+      ...(claim ? { claim } : {}) }) },await bindings());
   expect(response.status).toBe(200);
   const { url } = await response.json() as { url: string };
   const setCookie = response.headers.get("set-cookie")!;
@@ -141,6 +142,22 @@ it("signs a browser in from Apple's cross-site POST and returns to the requested
   const session = callback.headers.getSetCookie().find((cookie) => cookie.startsWith("__Host-rally-browser-global="))!;
   const described = await createApp().request(`${apiOrigin}/browser/session`,{ headers:{ origin,cookie:session.split(";")[0]! } },await bindings());
   expect(BrowserSessionSchema.parse(await described.json())).toMatchObject({ user:{ email:"browser@example.test",name:"browser" } });
+});
+
+it("holds a first-time Apple sign-in the app started to claim, making no account and signing no one in",async () => {
+  const claim = { attemptId:"h".repeat(43),codeChallenge:"c".repeat(43) };
+  const { authorize,binding } = await browserStart("/app/mobile/sign-in/x/y", claim);
+  await appleIssuing(() => ({ sub:"apple-subject-held",email:"held@example.test",email_verified:true }),authorize);
+
+  const callback = await applePost(`${apiOrigin}/browser/apple/callback`,{ code:"apple-code",state:authorize.searchParams.get("state")! },binding);
+  expect(callback.status).toBe(303);
+  const returned = new URL(callback.headers.get("location")!);
+  expect(`${returned.origin}${returned.pathname}`).toBe(`${origin}/app/mobile/sign-in/x/y`);
+  expect(Object.fromEntries(new URLSearchParams(returned.hash.slice(1)))).toEqual({ ticket:expect.any(String),region:"global",attemptId:claim.attemptId });
+  expect(callback.headers.getSetCookie().some((cookie) => cookie.startsWith("__Host-rally-browser-global="))).toBe(false);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n:0 });
+  expect(db.prepare("SELECT provider, subject, email FROM held_sign_ins").all())
+    .toEqual([{ provider:"apple",subject:"apple-subject-held",email:"held@example.test" }]);
 });
 
 it("refuses a browser callback this browser did not start, without consuming the state",async () => {

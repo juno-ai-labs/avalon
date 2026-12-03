@@ -16,6 +16,8 @@ import { edgePullOpens } from './edge-swipe';
 type IconName = React.ComponentProps<typeof Ionicons>['name'];
 interface Props {
   openSettings?: () => void;
+  /** Shown below Home while the account is unclaimed (`docs/unclaimed-accounts.md`). */
+  signIn?: () => void;
   visible: boolean;
   snapshot: MobileSnapshot;
   close: () => void;
@@ -36,7 +38,7 @@ const ROW_HEIGHT = 52;
 const AUTO_SCROLL_ROWS_PER_SECOND = 8;
 const OPEN_MS = 280;
 const CLOSE_MS = 220;
-export function Sidebar({ visible, snapshot, close, send, openSettings, pull, ref, docked }: Props) {
+export function Sidebar({ visible, snapshot, close, send, openSettings, signIn, pull, ref, docked }: Props) {
   const { colors } = useTheme();
   // The docked column takes its insets from the split view's column. The
   // drawer is a Modal over the whole window, so it reads the window's own
@@ -244,6 +246,10 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
             <Pressable style={styles.destination} accessibilityRole="button" accessibilityLabel="Home" onPress={() => action({ type: 'home' }, true)}><Ionicons name="home-outline" size={21} color={colors.text} /><Text style={[styles.title, { color: colors.text }]}>Home</Text></Pressable>
             {editing && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.control}><Ionicons name="lock-closed-outline" size={14} color={colors.muted} /></View>}
           </View>
+          {snapshot.unclaimed && signIn && <View style={styles.row}>
+            <Pressable style={styles.destination} accessibilityRole="button" accessibilityLabel="Sign in" accessibilityHint="Keeps your Canvases with your account"
+              onPress={() => { setEditing(false); close(); signIn(); }}><Ionicons name="log-in-outline" size={21} color={colors.accent} /><Text style={[styles.title, { color: colors.accent }]}>Sign in</Text></Pressable>
+          </View>}
           <View onLayout={({ nativeEvent: { layout } }) => { pinBounds.current = { ...pinBounds.current, y: layout.y, height: layout.height }; }}>
             <View style={styles.section}><Text style={[styles.label, { color: colors.muted }]}>PINNED</Text><Pressable accessibilityRole="button" accessibilityLabel={editing ? 'Done editing tabs' : 'Edit tabs'} onPress={() => setEditing(!editing)} style={styles.edit}><Text style={{ color: colors.accent }}>{editing ? 'Done' : 'Edit'}</Text></Pressable></View>
             <View onLayout={({ nativeEvent: { layout } }) => { pinBounds.current.rowsY = layout.y; }} style={{ minHeight: ROW_HEIGHT }}>
@@ -288,7 +294,6 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
           <View style={[styles.avatar, { backgroundColor: colors.tonal }]}><Text style={{ color: colors.text }}>{snapshot.userName.slice(0, 1).toUpperCase()}</Text></View>
           <Pressable accessibilityRole="button" accessibilityLabel="Switch organization" onPress={() => action({ type: 'switch-workspace' }, true)} style={{ flex: 1, minHeight: 48, justifyContent: 'center' }}><Text numberOfLines={1} style={{ color: colors.text, fontWeight: '600' }}>{snapshot.userName}</Text><Text numberOfLines={1} style={{ color: colors.muted, fontSize: 11, marginTop: 3 }}>{snapshot.workspaceName} · Switch</Text></Pressable>
           {openSettings && iconButton('settings-outline', 'Settings', () => { close(); openSettings(); })}
-          {iconButton('log-out-outline', 'Sign out', () => action({ type: 'sign-out' }, true))}
         </View>
       </Animated.View>;
   // Drag positions are in window coordinates; the ghost is placed in the

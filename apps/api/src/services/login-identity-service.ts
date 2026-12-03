@@ -2,6 +2,7 @@ import type { SignupFlow } from '../telemetry/signup';
 import { newId, nowIso } from "@rally/db";
 import { z } from "zod";
 import { ApiError } from "../lib/api-error";
+import type { RevokedSessionRow } from "./access-revocation";
 
 const EmailSchema = z.string().trim().email().transform((email) => email.toLowerCase());
 
@@ -36,6 +37,74 @@ async function refuseAddressHeldByAnotherAccount(db: D1Database, email: string, 
     .bind(email, subject, email, subject).first<{ held: number }>();
   if (holder) {
     throw new ApiError(409, "google_email_in_use", "This Google account's email address belongs to another Rally account");
+  }
+}
+
+/**
+ * Whether Rally knows nothing of this identity: no account has its sign-in,
+ * its address, or (for Google) its subject. Such a sign-in, started from an
+ * unclaimed account, is held for `POST /browser/mobile/claim` rather than made
+ * into an account (`docs/unclaimed-accounts.md`).
+ */
+export async function isNewIdentity(db: D1Database, provider: string, subject: string, email: string): Promise<boolean> {
+  const address = EmailSchema.parse(email);
+  const known = await db.prepare(`SELECT 1 AS known FROM user_login_identities WHERE provider = ?1 AND subject = ?2
+      UNION ALL SELECT 1 FROM users WHERE email = ?3 OR (?1 = 'google' AND google_subject = ?2)
+      UNION ALL SELECT 1 FROM user_verified_emails WHERE email = ?3
+      LIMIT 1`).bind(provider, subject, address).first<{ known: number }>();
+  return !known;
+}
+
+/**
+ * Writes a held identity onto the unclaimed account whose cookie, ticket and
+ * verifier `POST /browser/mobile/claim` just checked together: its address,
+ * name and sign-in, clearing `unclaimed_at` and the device sign-in. Nothing is
+ * created, so nothing is ever deleted.
+ *
+ * An identity Rally already knows, or an address another account holds,
+ * breaks a unique constraint (the identity, `google_subject`, `users.email` or
+ * the verified address), which rolls the batch back; that and an account
+ * claimed meanwhile answer false. The caller then resolves the sign-in as it
+ * always does, and the app switches to that person.
+ */
+/**
+ * Writes a held identity onto an unclaimed account, answering the sessions it
+ * ended, or null when nothing was attached. Every session the account held was
+ * proved only by its Keychain secret, so they end in the same batch: the claim
+ * cannot commit while one of them still works (`docs/unclaimed-accounts.md`).
+ */
+export async function attachToUnclaimedAccount(db: D1Database, claimUserId: string, provider: string, subject: string,
+  held: { email: string; name: string; avatarUrl: string | null }): Promise<{ revoked: RevokedSessionRow[] } | null> {
+  const at = nowIso();
+  const input = { ...held, email: EmailSchema.parse(held.email), googleSubject: provider === "google" ? subject : null };
+  // Statement one applied exactly when the account now has this address and
+  // this batch's timestamp; the rest follow only then.
+  const claimed = "users.id = ?1 AND users.unclaimed_at IS NULL AND users.email = ?2 AND users.updated_at = ?6";
+  try {
+    const [, linked, , , ended] = await db.batch([
+      db.prepare(`UPDATE users SET email = ?2, name = COALESCE(json_extract(presentation_json, '$.displayName'), ?3),
+          avatar_url = ?4, google_subject = ?5, unclaimed_at = NULL, updated_at = ?6
+        WHERE id = ?1 AND unclaimed_at IS NOT NULL AND unclaimed_moving_to IS NULL`)
+        .bind(claimUserId, input.email, input.name, input.avatarUrl, input.googleSubject, at),
+      db.prepare(`INSERT INTO user_login_identities (provider, subject, user_id, verified_at)
+        SELECT ?7, ?8, id, ?6 FROM users WHERE ${claimed}`)
+        .bind(claimUserId, input.email, null, null, null, at, provider, subject),
+      db.prepare(`INSERT INTO user_verified_emails (email, user_id, verified_at)
+        SELECT email, id, ?6 FROM users WHERE ${claimed}`)
+        .bind(claimUserId, input.email, null, null, null, at),
+      db.prepare(`DELETE FROM user_login_identities WHERE provider = 'device' AND user_id = ?1
+        AND EXISTS (SELECT 1 FROM users WHERE ${claimed})`)
+        .bind(claimUserId, input.email, null, null, null, at),
+      db.prepare(`UPDATE sessions SET revoked_at = ?6 WHERE user_id = ?1 AND revoked_at IS NULL
+        AND EXISTS (SELECT 1 FROM users WHERE ${claimed})
+        RETURNING id, user_id, workspace_id`)
+        .bind(claimUserId, input.email, null, null, null, at),
+    ]);
+    if (Number(linked?.meta.changes ?? 0) !== 1) return null;
+    return { revoked: (ended?.results ?? []) as RevokedSessionRow[] };
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) return null;
+    throw error;
   }
 }
 

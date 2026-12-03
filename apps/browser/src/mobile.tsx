@@ -197,7 +197,11 @@ function MobileContent(): React.JSX.Element {
       // Native sends this on resume and on reconnection. A socket that slept
       // can still read OPEN with its connection gone, so replace it outright.
       case 'refresh': socket.replace(); void queryClient.invalidateQueries({ queryKey: ['canvas'] }); break;
-      case 'connect-google': startGoogleConnect.current?.(); break;
+      case 'connect-google':
+        // Connecting another service needs a real identity (docs/unclaimed-accounts.md).
+        if (session && 'unclaimed' in session && session.unclaimed) postMobileEvent({ type: 'sign-in-required', message: 'Sign in to connect your Google account. Your Canvases stay with you.' });
+        else startGoogleConnect.current?.();
+        break;
       case 'sign-out':
         // Session revocation also disables every device bound only to that session.
         void signOut(); break;
@@ -293,14 +297,15 @@ function MobileContent(): React.JSX.Element {
       title: settingsSection ? MOBILE_SETTINGS_TITLES[settingsSection] : marketplace ? 'Marketplace' : creating ? 'New canvas' : canvasId ? descriptor?.title ?? rows.find((row) => row.id === canvasId)?.title ?? 'Canvas' : 'Your canvases',
       artifactId: descriptor?.artifactId ?? null, artifactPicker: descriptor?.artifactPicker ?? false,
       ...(descriptor?.artifacts ? { artifacts: descriptor.artifacts } : {}),
-      settingsSections, googleConnect,
+      settingsSections, googleConnect, unclaimed: Boolean(session && 'unclaimed' in session && session.unclaimed),
     } });
   }, [session, rows, summaries, sharedElsewhere, pinnedIds, directory, directoryError, pinBusy, pinNotice, canvasId, tabId, creating, marketplace, conversation, descriptors, settingsSection, settingsSections, googleConnect]);
   return <main className="mobile-canvas-app">
     {/* Commands reach Home, so only Home makes the offer; a pinned tab shows Home's. */}
     {!params.has('tab') && <GoogleConnectOffer>{(offer) => <ReportGoogleConnect offer={offer} report={setGoogleConnect} start={startGoogleConnect} />}</GoogleConnectOffer>}
     {Reflect.get(window, 'ReactNativeWebView') && preparePins && pinnedIds.slice(0, VISIBLE_PIN_COUNT).map((id) => <PrepareCanvas key={id} id={id} />)}
-    <section hidden={Boolean(canvasId || creating || settingsSection)} className="mobile-page"><Dashboard rows={rows} elsewhere={elsewhere} openElsewhere={(item) => { const region = ConfiguredRegionSchema.safeParse(item.organization.region); if (region.success) openElsewhere({ region: region.data, workspaceId: item.organization.id, canvasId: item.canvas.id }); }} loading={directory === undefined} failed={directoryError} retry={socket.retry} hasMore={false} more={() => undefined} open={(id) => { if (Reflect.get(window, 'ReactNativeWebView')) postMobileEvent({ type: 'open-canvas', id }); else open(id); }} create={() => create()} openMarketplace={session?.workspace?.accessClass === 'guest' ? undefined : () => create(true)} userId={session?.user.id} /></section>
+    <section hidden={Boolean(canvasId || creating || settingsSection)} className="mobile-page"><Dashboard rows={rows} elsewhere={elsewhere} openElsewhere={(item) => { const region = ConfiguredRegionSchema.safeParse(item.organization.region); if (region.success) openElsewhere({ region: region.data, workspaceId: item.organization.id, canvasId: item.canvas.id }); }} loading={directory === undefined} failed={directoryError} retry={socket.retry} hasMore={false} more={() => undefined} open={(id) => { if (Reflect.get(window, 'ReactNativeWebView')) postMobileEvent({ type: 'open-canvas', id }); else open(id); }} create={() => create()} openMarketplace={session?.workspace?.accessClass === 'guest' ? undefined : () => create(true)} userId={session?.user.id}
+      signIn={session && 'unclaimed' in session && session.unclaimed ? () => postMobileEvent({ type: 'sign-in' }) : undefined} /></section>
     {visited.map((id) => <section key={id} hidden={id !== canvasId || conversation || creating} className="mobile-page mobile-artifact"><Canvas id={id} active={id === canvasId && !conversation} describe={describe} /></section>)}
     {(conversation ? canvasId : lastConversation) && <section hidden={!conversation} className="mobile-page mobile-conversation"><AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><MobileConversation key={conversation ? canvasId : lastConversation} id={(conversation ? canvasId : lastConversation)!} active={conversation} describe={describe} /></Suspense></AppErrorBoundary></section>}
     {settingsSection && <section key={location.key} className="mobile-page mobile-settings"><AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><MobileSettings /></Suspense></AppErrorBoundary></section>}
@@ -344,12 +349,14 @@ function openElsewhere(target: { region: Parameters<typeof canvasCanonicalUrl>[1
 }
 
 /** The browser preview's dashboard; a native shell draws its own from the snapshot. */
-function Dashboard({ rows, elsewhere, openElsewhere: openOther, loading, failed, retry, hasMore, more, open, create, openMarketplace, userId }: {
+function Dashboard({ rows, elsewhere, openElsewhere: openOther, loading, failed, retry, hasMore, more, open, create, openMarketplace, userId, signIn }: {
   rows: CanvasSidebarRow[];
   elsewhere: OtherOrganizationCanvas[];
   openElsewhere: (item: OtherOrganizationCanvas) => void;
   loading: boolean; failed: boolean; retry: () => void; hasMore: boolean; more: () => void;
   open: (id: string) => void; create: () => void; openMarketplace: (() => void) | undefined; userId: string | undefined;
+  /** Only while unclaimed: someone who already uses Rally signs in from here. */
+  signIn: (() => void) | undefined;
 }) {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<CanvasFilter>('all');
@@ -375,7 +382,7 @@ function Dashboard({ rows, elsewhere, openElsewhere: openOther, loading, failed,
           {organization && <span aria-hidden="true" className="mobile-card-organization organization-badge-initial">{organization.name.slice(0, 1).toLocaleUpperCase()}</span>}
           <div className="mobile-card-art" aria-hidden="true"><Icon size={index === 0 ? 50 : 32} strokeWidth={1.5} /></div><h3>{row.title || 'Untitled canvas'}</h3><p>{from ?? 'Open canvas'} <ArrowUpRight size={14} aria-hidden="true" /></p></button>;
       })}</div>
-      {!filtered.length && <div className="mobile-empty"><Sparkles size={32} /><h2>{narrowed ? 'No canvases found' : 'Make room for an idea.'}</h2><p>{narrowed ? 'Try another name or filter.' : 'Create a plan, a little tool, or something just for you.'}</p>{!narrowed && <button className="mobile-primary" onClick={create}><Plus size={18} /> Create a canvas</button>}</div>}
+      {!filtered.length && <div className="mobile-empty"><Sparkles size={32} /><h2>{narrowed ? 'No canvases found' : 'Make room for an idea.'}</h2><p>{narrowed ? 'Try another name or filter.' : 'Create a plan, a little tool, or something just for you.'}</p>{!narrowed && <button className="mobile-primary" onClick={create}><Plus size={18} /> Create a canvas</button>}{!narrowed && signIn && <button className="mobile-link" onClick={signIn} type="button">Already use Rally? Sign in</button>}</div>}
       {hasMore && <button className="mobile-load" onClick={more}>Load more canvases</button>}
     </>}
   </div>;

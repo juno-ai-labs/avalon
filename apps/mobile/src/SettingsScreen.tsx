@@ -2,7 +2,7 @@ import { Alert, Linking, ScrollView, StyleSheet, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-screens/experimental';
 import * as Application from 'expo-application';
 import * as Updates from 'expo-updates';
-import { ArrowLeftRight, Bell, BellRing, Brain, CreditCard, Download, LogOut, MonitorCog, Plug, ShieldCheck, Stethoscope, UserRound, Users, UsersRound, type LucideIcon } from 'lucide-react-native';
+import { ArrowLeftRight, Bell, BellRing, Brain, CreditCard, Download, LogIn, LogOut, MonitorCog, Plug, ShieldCheck, Stethoscope, UserRound, Users, UsersRound, type LucideIcon } from 'lucide-react-native';
 import { SettingsGroup, SettingsRow } from './SettingsList';
 import { useRuntimeStatus } from './diagnostics';
 import { downloadUpdate } from './background';
@@ -26,9 +26,11 @@ const ORGANIZATION_PAGES: readonly Page[] = [
   { section: 'connections', icon: Plug },
 ];
 
-export function SettingsScreen({ directory, notifications, openSection, switchOrganization, signOut, openDiagnostics }: {
+export function SettingsScreen({ directory, notifications, openSection, switchOrganization, signOut, signIn, openDiagnostics }: {
   /** Home's last snapshot; null while signed out. */
-  directory: Pick<MobileSnapshot, 'userName' | 'workspaceName' | 'settingsSections'> | null;
+  directory: Pick<MobileSnapshot, 'userName' | 'workspaceName' | 'settingsSections' | 'unclaimed'> | null;
+  /** Claims an unclaimed account with a Google, Apple or email sign-in (`docs/unclaimed-accounts.md`). */
+  signIn: () => void;
   notifications: NotificationsControl;
   openSection: (section: MobileSettingsSection) => void;
   switchOrganization: () => void;
@@ -47,6 +49,9 @@ export function SettingsScreen({ directory, notifications, openSection, switchOr
   // The content, not the scroll view, takes the side insets (Expo's iPhone Duo
   // guide): beside the split view's sidebar and iPhone Duo's rail.
   return <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: colors.background }}><SafeAreaView edges={{ left: true, right: true }}><View style={styles.content}>
+    {directory?.unclaimed && <SettingsGroup footer="Sign in to share, connect accounts and open your Canvases on other devices. Until you do, your Canvases are only on this device.">
+      <SettingsRow label="Sign in" icon={LogIn} onPress={signIn} />
+    </SettingsGroup>}
     {directory && <SettingsGroup>
       <View style={styles.identity}>
         <View style={[styles.avatar, { backgroundColor: colors.background }]}><Text style={[styles.initial, { color: colors.text }]}>{directory.userName.slice(0, 1).toUpperCase()}</Text></View>
@@ -77,7 +82,7 @@ export function SettingsScreen({ directory, notifications, openSection, switchOr
     <SettingsGroup title="Support">
       <SettingsRow label="Diagnostics" icon={Stethoscope} navigates onPress={openDiagnostics} />
     </SettingsGroup>
-    {directory && <SettingsGroup>
+    {directory && !directory.unclaimed && <SettingsGroup>
       <SettingsRow label="Sign out" icon={LogOut} destructive onPress={() => Alert.alert('Sign out of Rally?', undefined, [{ text: 'Cancel', style: 'cancel' }, { text: 'Sign out', style: 'destructive', onPress: signOut }])} />
     </SettingsGroup>}
     {version && <Text style={[styles.version, { color: colors.muted }]}>Rally {version}</Text>}

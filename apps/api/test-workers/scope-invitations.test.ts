@@ -103,7 +103,7 @@ async function prepareBrowserSignIn(): Promise<Env> {
       expires_at INTEGER NOT NULL,max_failed_attempts INTEGER,failed_attempts INTEGER NOT NULL DEFAULT 0,
       delivery_payload_encrypted TEXT NOT NULL,delivery_sent_at INTEGER,created_at INTEGER NOT NULL,
       redeemed_at INTEGER,redemption_id TEXT,user_id TEXT,session_id TEXT UNIQUE,session_secret_encrypted TEXT,
-      telemetry_flow_id TEXT,telemetry_client_platform TEXT,signup_created INTEGER DEFAULT 0)`),
+      telemetry_flow_id TEXT,telemetry_client_platform TEXT,signup_created INTEGER DEFAULT 0,claim_attempt_id TEXT,claim_code_challenge TEXT)`),
     env.DB.prepare("CREATE TABLE browser_sessions(session_id TEXT PRIMARY KEY,credential_hash TEXT UNIQUE)"),
     env.DB.prepare("CREATE TABLE browser_workspace_sessions(browser_session_id TEXT,workspace_id TEXT,session_id TEXT UNIQUE,PRIMARY KEY(browser_session_id,workspace_id))"),
   ]);
@@ -147,7 +147,7 @@ beforeEach(async () => {
       revision INTEGER NOT NULL DEFAULT 1, joined_at TEXT, last_seen_at TEXT, PRIMARY KEY(workspace_id,user_id))`),
     env.DB.prepare("INSERT INTO workspace_members(workspace_id,user_id,access_class,role,status) VALUES (?,?,'member','member','active')")
       .bind(WORKSPACE_ID, CREATOR),
-    env.DB.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, analytics_person_id TEXT, name TEXT, email TEXT)"),
+    env.DB.prepare("CREATE TABLE users (id TEXT PRIMARY KEY, analytics_person_id TEXT, name TEXT, email TEXT, unclaimed_at TEXT)"),
     env.DB.prepare("INSERT INTO users (id, name) VALUES (?, 'Casey Creator'), (?, NULL)").bind(CREATOR, GUEST),
     ...SCOPE_SHARE_TABLES.map((sql) => env.DB.prepare(sql)),
     env.DB.prepare("INSERT INTO user_verified_emails (email, user_id) VALUES (?, ?)").bind(GUEST_EMAIL, GUEST),

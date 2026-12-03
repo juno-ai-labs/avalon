@@ -4,7 +4,7 @@ import * as Updates from 'expo-updates';
 import { File, Paths } from 'expo-file-system';
 import { Platform, Share } from 'react-native';
 
-const failureCodes = ['crash_reporting_failed', 'shell_render_failed', 'webview_load_failed', 'webview_process_terminated', 'artifact_load_failed', 'artifact_process_terminated', 'artifact_access_failed', 'artifact_download_failed', 'update_check_failed', 'background_registration_failed', 'notification_registration_failed'] as const;
+const failureCodes = ['crash_reporting_failed', 'shell_render_failed', 'webview_load_failed', 'webview_process_terminated', 'artifact_load_failed', 'artifact_process_terminated', 'artifact_access_failed', 'artifact_download_failed', 'update_check_failed', 'background_registration_failed', 'notification_registration_failed', 'device_integrity_failed'] as const;
 export type FailureCode = typeof failureCodes[number];
 const timingMetrics = ['launch_to_dashboard', 'pin_tap_to_artifact', 'artifact_recovery'] as const;
 /** Latency the person feels, against the 500 ms target. `launch_to_dashboard`

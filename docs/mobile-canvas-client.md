@@ -41,6 +41,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/CanvasWebView.web.tsx` | Development-only iframe preview of the native shell. |
 | `apps/mobile/src/background.ts`, `runtime.ts` | Top-level background update task and registration; downloads never interrupt an open canvas. |
 | `apps/mobile/src/notifications.ts`, `notification-target.ts` | Platform permission/token lifecycle and canonical notification routing. |
+| `apps/mobile/src/device-integrity.ts`, `modules/rally-device-integrity/` | The device sign-in secret (Keychain, this device only) and what Apple can prove for it: App Attest over `mobileDeviceClientData`, a DeviceCheck token and the StoreKit app transaction. A failed proof is left out and recorded as `device_integrity_failed`. |
 | `apps/mobile/src/GoogleConnectRow.tsx`, `google-marks.ts` | The sidebar's Google row (`googleConnect`, `connect-google`), its rolling mark and name, and Google's inlined mono marks. |
 | `apps/mobile/src/SettingsScreen.tsx`, `SettingsList.tsx` | Native Settings: an inset grouped list of the shared Settings pages Home can show, this device's notifications and updates, Diagnostics and sign-out. |
 | `apps/mobile/src/diagnostics.ts`, `DiagnosticsScreen.tsx`, `RecoveryBoundary.tsx` | Local content-free diagnostics, user-requested sharing and recovery. |
@@ -60,7 +61,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 
 ## How it works
 
-The app opens the browser host with `?mobile=1`. The browser keeps its cookie authentication and organization selection. A native host opens the system authentication browser through `expo-web-browser`: ASWebAuthenticationSession on iOS and a browser Custom Tab on Android. Apple, Google, email and password sign-in use the existing browser entry. The app then exchanges a PKCE-bound, single-use ticket inside its WebView to establish an independent HttpOnly cookie session. On a returning launch, the browser restores the last organization only when its saved user matches the authenticated user and that organization is still in the authorized directory. It replaces the history URL and selects the organization inside the current document, retaining the restored session instead of downloading and booting the page again. An explicit organization choice uses the same in-place path; `chooseWorkspace` still forces the picker. The account row in the sidebar opens the organization picker; explicit sign-out clears the preference. After sign-in, `shell.tsx` selects the mobile presentation of the canonical Canvas routes instead of the desktop shell. The session providers and API client remain shared.
+The app opens the browser host with `?mobile=1`. The browser keeps its cookie authentication and organization selection. A native host opens the system authentication browser through `expo-web-browser`: ASWebAuthenticationSession on iOS and a browser Custom Tab on Android. Apple, Google, email and password sign-in use the existing browser entry. The app then exchanges a PKCE-bound, single-use ticket inside its WebView to establish an independent HttpOnly cookie session. On a returning launch, the browser restores the last organization only when its saved user matches the authenticated user and that organization is still in the authorized directory. It replaces the history URL and selects the organization inside the current document, retaining the restored session instead of downloading and booting the page again. An explicit organization choice uses the same in-place path; `chooseWorkspace` still forces the picker. The account row in the sidebar opens the organization picker; explicit sign-out, in Settings rather than the sidebar, clears the preference. After sign-in, `shell.tsx` selects the mobile presentation of the canonical Canvas routes instead of the desktop shell. The session providers and API client remain shared.
 
 Home uses `#/canvases`; opening a canvas uses `#/canvases/:id`, just like desktop. The conversation view adds `?view=chat` to that same canvas URL; canonical `?artifact=` links select the named artifact, and validated `?turn=&sequence=` links reveal the named message through the embedded conversation’s explicit scroll request. Canonical path rewrites preserve the mobile and preview host parameters. Creation is local form state on the dashboard, then navigates to the created canvas. There are no separate mobile dashboard, artifact, conversation, or creation paths.
 
@@ -210,6 +211,15 @@ WebView, which posts `/browser/mobile/exchange`; its response sets the ordinary
 HttpOnly cookie and returns credential-free identity metadata. Artifact WebViews
 never receive this proof. The exchange joins the existing per-region Web Locks queue for cookie writers, so a late renewal cannot overwrite the new session. A transient session read failure offers retry without announcing sign-out or discarding native tabs. Sanitized response-schema errors retain rejected field names. The system browser's existing cookie is neither copied
 nor revoked when the app signs out.
+
+Before any of this, a shell with the `device-sign-in` capability answers a
+signed-out page with `device-sign-in`, carrying the Keychain secret and, for a
+new one, Apple's proofs. The page posts it to `/browser/mobile/device` and enters
+the account's own Organization with no sign-in. Signing in from
+such an unclaimed session opens the system browser with `#claim=1`, so a
+first-time identity is held rather than made into an account; the
+`sign-in-complete` then goes to `/browser/mobile/claim`, which attaches it. [`unclaimed-accounts.md`](unclaimed-accounts.md)
+owns that flow.
 
 Deploy the API handoff routes and browser bundle together before distributing
 the updated native shell. The native build needs `expo-web-browser`; an OTA or
@@ -540,7 +550,7 @@ platform's bundle first to catch resolution errors before device testing.
 - Home cannot be removed or reordered. Pin ordering preserves every server pin, including desktop overflow; `movePin` tests cover preservation and invalid moves. The fixed Home control is verified visually, with no automated guard.
 - A failed resource request cannot imply no artifact. Error recovery precedes fallback routing; `mobile-session.test.ts` checks the routing decision, and browser acceptance exercises the stale-cache and recovery paths.
 - Native makes exactly one data request of its own (`artifact-access.ts`): fresh access to a pinned artifact, on the browser transport's endpoint and the same HttpOnly session cookie the WebViews hold, with the app's `Origin`. It reads no token and stores nothing but the canonical URL. Any failure records its reason code in diagnostics and falls back to asking Home. Its only other request, `web-build.ts`'s `GET /` of the public app shell to read the deployed build, reads no account data. Adding another native data request is a decision, not a convenience.
-- Credentials remain in browser cookies. The bridge transmits display metadata, commands, short-lived artifact open URLs, http(s) links the page opens outside (`open-external`), APNs registration tokens, account-bound regional crash envelopes and the single-use sign-in redemption proof, never a password, access/refresh token or session cookie. Runtime schemas define this boundary.
+- Credentials remain in browser cookies. The bridge transmits display metadata, commands, short-lived artifact open URLs, http(s) links the page opens outside (`open-external`), APNs registration tokens, account-bound regional crash envelopes and the single-use sign-in redemption proof, never a password, access/refresh token or session cookie. The one exception is the unclaimed account's Keychain secret, a long-lived bearer credential that `device-sign-in` hands to the first-party page for `/browser/mobile/device` ([`unclaimed-accounts.md`](unclaimed-accounts.md#security-and-trust-model)); script on the app origin could read it. Runtime schemas define this boundary.
 - The split view is mounted only in a regular-width window, and a collapse switches to the compact layout, so nothing relies on the system back button reaching the sidebar and the stage only follows focus. State that must survive a size-class change lives in the stage, above the routes the change remounts.
 
 ## Boundary
@@ -702,6 +712,29 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-03 — Open without signing in, and claim the account later
+
+**What changed:** The shell declares the `device-sign-in` capability. A
+signed-out Home is answered with the Keychain secret (`device-sign-in`) or
+`device-sign-in-unavailable`, and the page reports `device-sign-in-result`,
+`claim-result` and `sign-in-required` back. A sign-in started from an
+unclaimed account opens the system browser with `#claim=1`. Sign out moved from
+the sidebar footer to Settings, where an unclaimed account sees Sign in
+instead. The Swift module `rally-device-integrity` and the App Attest
+entitlement are new. The design is
+[`unclaimed-accounts.md`](unclaimed-accounts.md).
+
+**Why:** Product wants a person to open the app and type straight away.
+
+**Considered and rejected:** Native calling `/browser/mobile/device` itself and
+writing the cookie into the WebView: the cookie store the page reads is the
+WebView's, and the page already owns every other sign-in, so the secret goes
+over the bridge as the one long-lived credential it carries.
+
+**Consequences:** The bridge's credential rule above has that one exception,
+so a change that lets other script run on the app origin must account for it.
+The entitlement needs `eas credentials:configure-build` before a device build.
 
 ### 2026-12-03 — The tab bar is the root, each tab with its own stack
 

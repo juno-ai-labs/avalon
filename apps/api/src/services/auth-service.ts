@@ -13,7 +13,8 @@ import { codeShaped } from "@rally/contracts/zod-diagnostics";
 import { publishSessionRevocations, type RevokedSessionRow } from "./access-revocation";
 import { logWarn } from "../observability/logger";
 import { openString, randomToken, sealString, sha256, timingSafeEqualText } from "../lib/crypto";
-import { persistVerifiedGoogleIdentity, persistVerifiedProviderIdentity, type VerifiedLoginIdentity } from "./login-identity-service";
+import { holdSignIn, LOGIN_TICKET_TTL_MS, type HeldAttempt, type HeldTicket } from "./held-sign-in-service";
+import { isNewIdentity, persistVerifiedGoogleIdentity, persistVerifiedProviderIdentity, type VerifiedLoginIdentity } from "./login-identity-service";
 import { appleAuthorizeUrl, appleCredentials, exchangeAppleIdentity, type AppleCredentials } from "./apple-identity";
 import { prefetchOrganizationNameSuggestion } from "./organization-name-suggestion";
 import { supportOrganizationId, supportSessionLiveSql } from "./support-access";
@@ -21,6 +22,9 @@ import { supportOrganizationId, supportSessionLiveSql } from "./support-access";
 const encoder = new TextEncoder();
 const googleKeys = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
 const ACCESS_TTL_SECONDS = 15 * 60;
+/** How long a sign-in that was started may take to finish. */
+const IDENTITY_STATE_TTL_MS = 10 * 60_000;
+
 /**
  * How long a session may go without renewal, and how long it may live at all.
  *
@@ -109,6 +113,8 @@ interface OAuthStateRow {
   return_uri: string;
   expires_at: string;
   consumed_at: string | null;
+  claim_attempt_id: string | null;
+  claim_code_challenge: string | null;
 }
 
 interface IdentityRow {
@@ -272,9 +278,10 @@ export class AuthService {
    * caller binds the returned state to the browser with a cookie of its own.
    */
   async beginBrowserIdentity(input: { returnPath?: string | undefined; signupFlowId?: string | undefined },
-    provider: LoginProvider): Promise<{ url: string; state: string }> {
+    provider: LoginProvider, claim: HeldAttempt | null = null): Promise<{ url: string; state: string }> {
     return this.startIdentity({
       provider,
+      claim,
       signupFlowId: input.signupFlowId,
       purpose: "browser_identity",
       desktopAttemptId: null,
@@ -284,10 +291,24 @@ export class AuthService {
     });
   }
 
+  /**
+   * A sign-in the app started from an unclaimed account, with an identity new
+   * to Rally, ends with `held`: a ticket for `POST /browser/mobile/claim`, and
+   * no account and no session.
+   */
   async consumeBrowserIdentityCallback(code: string, state: string, provider: LoginProvider,
-    extras: IdentityCallbackExtras = {}): Promise<{ session: Session; returnUrl: string }> {
+    extras: IdentityCallbackExtras = {}): Promise<{ session: Session; returnUrl: string } | { held: HeldTicket; returnUrl: string }> {
     const credentials = this.requireProvider(provider);
     const row = await this.claimOAuthState(state, "browser_identity", provider);
+    if (row.claim_attempt_id && row.claim_code_challenge) {
+      const verified = await this.verifyProviderIdentity(row, credentials, code, browserCallbackUrl(this.env, provider), extras);
+      if (await isNewIdentity(this.env.DB, provider, verified.subject, verified.email)) {
+        const held = await holdSignIn(this.env, { attemptId: row.claim_attempt_id, codeChallenge: row.claim_code_challenge }, provider, verified);
+        return { held, returnUrl: row.return_uri };
+      }
+      const identity = await this.upsertIdentity(provider, verified, { flowId: row.telemetry_flow_id, clientPlatform: 'browser' });
+      return { session: await this.createSession(identity), returnUrl: row.return_uri };
+    }
     const identity = await this.verifySignupIdentity(row, credentials, code, browserCallbackUrl(this.env, provider), extras);
     const session = await this.createSession(identity);
     observeAuthenticationCompleted(this.env, { flowId: row.telemetry_flow_id, clientPlatform: 'browser' }, provider, identity.user_id, identity.signup_created === true);
@@ -342,6 +363,8 @@ export class AuthService {
   private async startIdentity(input: {
     provider: LoginProvider;
     signupFlowId?: string | undefined;
+    /** The app attempt a first-time identity is held for (`docs/unclaimed-accounts.md`). */
+    claim?: HeldAttempt | null;
     purpose: "identity" | "browser_identity";
     desktopAttemptId: string | null;
     desktopCodeChallenge: string | null;
@@ -356,8 +379,8 @@ export class AuthService {
       `INSERT INTO oauth_states
        (id, region, provider, purpose, code_verifier_encrypted, workspace_id,
         workspace_name, invitation_id, desktop_attempt_id, desktop_code_challenge,
-        return_uri, expires_at, telemetry_flow_id)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`,
+        return_uri, expires_at, telemetry_flow_id, claim_attempt_id, claim_code_challenge)
+       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`,
     )
       .bind(
         state,
@@ -368,8 +391,10 @@ export class AuthService {
         input.desktopAttemptId,
         input.desktopCodeChallenge,
         input.returnUri,
-        new Date(Date.now() + 10 * 60_000).toISOString(),
+        new Date(Date.now() + IDENTITY_STATE_TTL_MS).toISOString(),
         flowId,
+        input.claim?.attemptId ?? null,
+        input.claim?.codeChallenge ?? null,
       )
       .run();
     observeSignup(this.env, { flowId, clientPlatform: input.purpose === 'browser_identity' ? 'browser' : 'desktop' }, 'signup_started', input.provider);
@@ -396,11 +421,7 @@ export class AuthService {
     const provider = configured.provider;
     observeSignup(this.env, flow, 'signup_verification_requested', provider);
     try {
-      const secret = await openString(row.code_verifier_encrypted, this.env.OAUTH_STATE_ENCRYPTION_KEY);
-      const verified = configured.provider === "apple"
-        ? await exchangeAppleIdentity({ credentials: configured.credentials, code, redirectUri,
-          expectedNonce: await sha256(secret), user: extras.appleUser })
-        : await this.exchangeGoogleIdentity(configured.credentials, code, secret, redirectUri);
+      const verified = await this.verifyProviderIdentity(row, configured, code, redirectUri, extras);
       const identity = await this.upsertIdentity(provider, verified, flow);
       observeSignup(this.env, flow, 'signup_verification_completed', provider, { userId: identity.user_id });
       return identity;
@@ -408,6 +429,16 @@ export class AuthService {
       observeSignup(this.env, flow, 'signup_failed', provider, { result: 'failed' });
       throw error;
     }
+  }
+
+  /** What the provider proved, from its callback's code; writes nothing. */
+  private async verifyProviderIdentity(row: OAuthStateRow, configured: ProviderCredentials, code: string, redirectUri: string,
+    extras: IdentityCallbackExtras): Promise<VerifiedLoginIdentity> {
+    const secret = await openString(row.code_verifier_encrypted, this.env.OAUTH_STATE_ENCRYPTION_KEY);
+    return configured.provider === "apple"
+      ? exchangeAppleIdentity({ credentials: configured.credentials, code, redirectUri,
+        expectedNonce: await sha256(secret), user: extras.appleUser })
+      : this.exchangeGoogleIdentity(configured.credentials, code, secret, redirectUri);
   }
 
   private async exchangeGoogleIdentity(
@@ -578,7 +609,7 @@ export class AuthService {
        RETURNING id`,
     ).bind(newId(), await sha256(ticket), input.userId, identityBootstrapWorkspaceId(),
       this.env.AVALON_REGION, input.attemptId, input.codeChallenge,
-      new Date(Date.now() + 2 * 60_000).toISOString(), nowIso(),
+      new Date(Date.now() + LOGIN_TICKET_TTL_MS).toISOString(), nowIso(),
       input.telemetryFlowId ?? null, input.signupCreated ? 1 : 0, input.provider ?? null, input.audience).first<{ id: string }>();
     if (!inserted) throw new ApiError(409, "attempt_already_used", "Start a new sign-in attempt");
     return { ticket, region: this.env.AVALON_REGION, attemptId: input.attemptId };
@@ -602,6 +633,25 @@ export class AuthService {
     codeVerifier: string;
     timezone?: string | undefined;
   }, audience: "desktop" | "browser" = "desktop"): Promise<Session> {
+    const claimed = await this.redeemLoginTicket(input, audience);
+    const identity = await this.loadIdentity(claimed.userId, claimed.workspaceId);
+    const session = await this.createSession(identity);
+    if (claimed.method) observeAuthenticationCompleted(this.env, { flowId: claimed.telemetryFlowId, clientPlatform: 'desktop' }, claimed.method, claimed.userId, claimed.signupCreated);
+    return session;
+  }
+
+  /**
+   * Consumes a login ticket and answers whom it proved, without a session.
+   * Claiming an unclaimed account (`docs/unclaimed-accounts.md`) needs the
+   * person, not a second session for them.
+   */
+  async redeemLoginTicket(input: {
+    ticket: string;
+    region: Region;
+    attemptId: string;
+    codeVerifier: string;
+    timezone?: string | undefined;
+  }, audience: "desktop" | "browser"): Promise<{ userId: string; workspaceId: string | null; method: LoginProvider | null; telemetryFlowId: string | null; signupCreated: boolean }> {
     if (input.region !== this.env.AVALON_REGION) {
       throw new ApiError(409, "region_mismatch", "The login ticket belongs to another region");
     }
@@ -639,10 +689,8 @@ export class AuthService {
         .bind(input.timezone, nowIso(), claimed.user_id)
         .run();
     }
-    const identity = await this.loadIdentity(claimed.user_id, claimed.workspace_id);
-    const session = await this.createSession(identity);
-    if (method) observeAuthenticationCompleted(this.env, { flowId: claimed.telemetry_flow_id, clientPlatform: 'desktop' }, method, claimed.user_id, claimed.signup_created === 1);
-    return session;
+    return { userId: claimed.user_id, workspaceId: claimed.workspace_id, method,
+      telemetryFlowId: claimed.telemetry_flow_id, signupCreated: claimed.signup_created === 1 };
   }
 
   /**
@@ -708,7 +756,7 @@ export class AuthService {
    * session revoked without a message here stays connected until the window
    * closes.
    */
-  async logout(input: { refreshToken?: string; sessionId?: string }): Promise<void> {
+  async logout(input: { refreshToken?: string; sessionId?: string; userId?: string }): Promise<void> {
     // A verified bearer session is authoritative. A stale or attacker-supplied
     // refresh token must never prevent that authenticated session from being
     // revoked; when both are present, revoke both identifiers idempotently.
@@ -727,6 +775,18 @@ export class AuthService {
         .bind(nowIso(), input.sessionId)
         .first<RevokedSessionRow>();
       if (row) revoked.push(row);
+    }
+    // Every session the person holds, identity and workspace alike: the
+    // authority they were issued under has changed (an unclaimed account
+    // claimed or moved, `docs/unclaimed-accounts.md`).
+    if (input.userId) {
+      const result = await this.env.DB.prepare(
+        `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL
+         RETURNING id, user_id, workspace_id`,
+      )
+        .bind(nowIso(), input.userId)
+        .all<RevokedSessionRow>();
+      revoked.push(...(result.results ?? []));
     }
     if (input.refreshToken) {
       const at = nowIso();
@@ -988,7 +1048,28 @@ export class AuthService {
 
   /** A password proof remains valid only while its credential generation exists. */
   async createPasswordIdentitySession(userId: string, credentialId: string): Promise<Session> {
-    return this.createSession(await this.loadIdentity(userId, null), undefined, undefined, credentialId);
+    return this.createSession(await this.loadIdentity(userId, null), undefined, undefined, {
+      exists: `SELECT 1 FROM user_password_credentials c
+             JOIN users u ON u.id = c.user_id
+             JOIN user_verified_emails v ON v.user_id = u.id AND v.email = u.email COLLATE NOCASE
+             WHERE c.user_id = ? AND c.credential_id = ?`,
+      binds: [userId, credentialId],
+      refusal: () => new ApiError(401, "password_login_invalid", "The email or password is incorrect."),
+    });
+  }
+
+  /**
+   * A Keychain secret's session exists only while the secret still signs in to
+   * an unclaimed account: a claim committing first leaves no session to
+   * outlive it (`docs/unclaimed-accounts.md`).
+   */
+  async createDeviceIdentitySession(userId: string, subject: string): Promise<Session> {
+    return this.createSession(await this.loadIdentity(userId, null), undefined, undefined, {
+      exists: `SELECT 1 FROM user_login_identities i JOIN users u ON u.id = i.user_id
+             WHERE i.provider = 'device' AND i.subject = ? AND i.user_id = ? AND u.unclaimed_at IS NOT NULL`,
+      binds: [subject, userId],
+      refusal: () => new ApiError(401, "device_sign_in_ended", "This account now signs in with Apple, Google or email."),
+    });
   }
 
   /** Only a successfully consumed mailbox challenge can resume this session. */
@@ -1008,21 +1089,19 @@ export class AuthService {
   }
 
   private async createSession(identity: IdentityRow, prepared?: { sessionId:string;refreshToken:string;createdAt:string },
-    grant?: { mcpClientId: string }, passwordCredentialId?: string): Promise<Session> {
+    grant?: { mcpClientId: string },
+    proof?: { exists: string; binds: readonly unknown[]; refusal: () => ApiError }): Promise<Session> {
     const sessionId = prepared?.sessionId ?? newId();
     const refreshToken = prepared?.refreshToken ?? randomToken(48);
     const at = prepared?.createdAt ?? nowIso();
     const insert = this.env.DB.prepare(
-      passwordCredentialId
+      // A session proved by a credential is written only while that credential
+      // still holds, in the same statement, so it cannot outlive a change to it.
+      proof
         ? `INSERT INTO sessions
            (id, user_id, workspace_id, region, refresh_token_hash, expires_at, created_at)
            SELECT ?, ?, ?, ?, ?, ?, ?
-           WHERE EXISTS (
-             SELECT 1 FROM user_password_credentials c
-             JOIN users u ON u.id = c.user_id
-             JOIN user_verified_emails v ON v.user_id = u.id AND v.email = u.email COLLATE NOCASE
-             WHERE c.user_id = ? AND c.credential_id = ?
-           ) ON CONFLICT(id) DO NOTHING RETURNING id`
+           WHERE EXISTS (${proof.exists}) ON CONFLICT(id) DO NOTHING RETURNING id`
         : `INSERT INTO sessions
            (id, user_id, workspace_id, region, refresh_token_hash, expires_at, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
@@ -1035,10 +1114,10 @@ export class AuthService {
         await sha256(refreshToken),
         new Date(Date.parse(at) + SESSION_RENEWAL_WINDOW_SECONDS * 1_000).toISOString(),
         at,
-        ...(passwordCredentialId ? [identity.user_id, passwordCredentialId] : []),
+        ...(proof?.binds ?? []),
       );
-    if (passwordCredentialId) {
-      if (!await insert.first()) throw new ApiError(401, "password_login_invalid", "The email or password is incorrect.");
+    if (proof) {
+      if (!await insert.first()) throw proof.refusal();
     } else if (grant) {
       await this.env.DB.batch([insert, this.env.DB.prepare(
         "INSERT INTO mcp_oauth_grants(session_id,client_id,created_at) VALUES (?,?,?)",

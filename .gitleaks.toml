@@ -46,6 +46,13 @@ regexes = [
   # The lifecycle race test needs valid Svix key encoding, not a real credential.
   # Keep this literal-only; a whsec_ shape exception would hide real keys.
   '''^whsec_cHJvdmlkZXItaXNzdWVkLXNlY3JldA==$''',
+  # Synthetic Keychain secrets in apps/mobile/src/device-integrity.test.ts: the
+  # base64url of bytes 0..31, and of the bytes 255 - 4i that the test's fixed
+  # random source yields. A real device secret is random per install and never
+  # leaves the Keychain. Pinned literally, so a secret-shaped exception cannot
+  # hide one.
+  '''^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8$''',
+  '''^__v38-_r5-Pf29fTz8vHw7-7t7Ovq6ejn5uXk4-Lh4M$''',
   # A scoped invitation link fixture that no longer exists in the tree. It was a
   # plausible-looking `inv_` token — 43 random-looking characters, entropy 5.35 —
   # which is what a minted one looks like and therefore what the generic rule
