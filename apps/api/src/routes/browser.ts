@@ -10,6 +10,7 @@ import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
 import { UnclaimedAccountService, unclaimedAccountMoving } from "../services/unclaimed-account-service";
 import { redeemHeldSignIn } from "../services/held-sign-in-service";
 import { attachToUnclaimedAccount } from "../services/login-identity-service";
+import { publishSessionRevocations } from "../services/access-revocation";
 import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -153,15 +154,16 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     const identity = new AuthService(c.env);
     const held = await redeemHeldSignIn(c.env, c.req.valid('json'));
     if (held) {
-      if (!await attachToUnclaimedAccount(c.env.DB, auth.userId, held.provider, held.subject, held)) {
+      const attached = await attachToUnclaimedAccount(c.env.DB, auth.userId, held.provider, held.subject, held);
+      if (!attached) {
         // Either the identity found an account first, or a switch already chose where this one's work goes.
         if (await new UnclaimedAccountService(c.env, () => undefined).moving(auth.userId)) throw unclaimedAccountMoving();
         throw new ApiError(409, "sign_in_already_used", "That sign-in is already used by a Rally account. Sign in again to switch to it.");
       }
-      // Sessions from before the claim were proved only by the secret, so none
-      // of them, including a copy of this cookie, may act as the person now.
-      // The new one joins Canvases already shared to the address, as any sign-in does.
-      await identity.logout({ userId: auth.userId });
+      // The claim ended every session from before it, a copy of this cookie
+      // included, in its own batch; their open sockets are told now. The new
+      // session joins Canvases already shared to the address, as any sign-in does.
+      await publishSessionRevocations(c.env, attached.revoked, "session_revoked");
       const cookie = await sessions.register(await identity.createIdentitySession(auth.userId));
       writeCookie(c, cookie.credential, cookie.expiresAt);
       logInfo(c.env, "unclaimed_account_claimed", { userId: auth.userId });

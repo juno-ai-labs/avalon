@@ -132,10 +132,11 @@ one batch: address, name, avatar and (for Google) `google_subject`, clearing
 the `device` identity. An identity that another account took meanwhile breaks
 a unique constraint and rolls the batch back: 409 `sign_in_already_used`, and
 signing in again switches to that account. Any other ticket is a handoff
-ticket, and the app switches to that person (below). Then every session the
-account held ends (`AuthService.logout({ userId })`, workspace sessions
-included), since each was proved only by the Keychain secret, and this browser
-gets a new identity session and cookie; the page reloads under it. Registering
+ticket, and the app switches to that person (below). The same batch ends every
+session the account held, workspace sessions included, since each was proved
+only by the Keychain secret; their open sockets are told after it commits. This
+browser then gets a new identity session and cookie, and the page reloads
+under it. Registering
 that session joins Canvases already shared to the address
 (`claimScopeInvitations`), as any sign-in does.
 
@@ -414,8 +415,9 @@ the agent, its sandbox and Sidekicks, as any account can. Apple's proofs bound
 account creation per device and Apple Account; they do not stop a farm of real
 devices, and are not meant to. A claim or switch ends every session the secret
 proved, so a copied cookie never gains the identity that claims the account.
-The few milliseconds between the claim's batch and that revocation are not
-closed.
+A claim in place ends them in the batch that lifts `unclaimed_at`, so the
+account is never claimed while one still works; a switch leaves `unclaimed_at`
+set, so a retry still reaches its revocation.
 
 ## Operations
 
@@ -483,7 +485,9 @@ no tooling, where adding an owner, handing work over and removing a member are
 writes that already exist and keep their guards. Ordering a race on the move
 by compensation (undoing an admit when a later step lost): a crash between the
 steps would leave nothing to compensate from, where a destination fixed first
-leaves only the right person able to finish. Keeping the presenting cookie
+leaves only the right person able to finish. Revoking the sessions in a
+second write after the claim: a failure between the two left them live for
+good, since a retry is refused as already claimed. Keeping the presenting cookie
 across a claim: every other session from the secret, and any copy of that
 cookie, then became the claimed person for up to 90 days; a fresh cookie costs
 one page reload. Marking claimed authority per session instead of ending them
@@ -503,7 +507,9 @@ becomes a separate account. Nothing may attach an identity to an unclaimed
 account anywhere but `/mobile/claim`. Parallel first
 launches from one device are accepted as unbounded for now. A move must fix
 `unclaimed_moving_to` before admitting anyone. A claim must end every session
-of the account before issuing the new one. Nothing an unclaimed session can
+of the account in the batch that lifts `unclaimed_at`: done after it, a failure
+between the two would leave them live, and a retry stops at
+`account_already_claimed`. Nothing an unclaimed session can
 mint may stand in for a real sign-in at `/mobile/claim`. Native must not delete a secret
 except after a claim, a switch or a refusal. Signup and sign-in telemetry do not
 see unclaimed accounts or claims; a funnel that needs them must add events here. The Swift module compiles in an EAS Simulator

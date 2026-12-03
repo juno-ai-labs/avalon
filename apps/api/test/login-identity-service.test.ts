@@ -248,7 +248,7 @@ describe("verified login identities", () => {
       unclaimedAccount(db);
       const binding = sqliteD1(db);
       expect(await isNewIdentity(binding, "google", google.subject, google.email)).toBe(true);
-      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).toBe(true);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).not.toBeNull();
       expect(db.prepare("SELECT id, email, name, google_subject, unclaimed_at FROM users").all())
         .toEqual([{ id: "unclaimed", email: "person@example.com", name: "Person", google_subject: "google-subject", unclaimed_at: null }]);
       expect(identities(db)).toEqual([{ provider: "google", subject: "google-subject", user_id: "unclaimed" }]);
@@ -261,7 +261,7 @@ describe("verified login identities", () => {
       const db = database();
       unclaimedAccount(db);
       const apple = { subject: "apple-subject", email: "relay@privaterelay.appleid.com", name: "Apple Person", avatarUrl: null };
-      expect(await attachToUnclaimedAccount(sqliteD1(db), "unclaimed", "apple", apple.subject, apple)).toBe(true);
+      expect(await attachToUnclaimedAccount(sqliteD1(db), "unclaimed", "apple", apple.subject, apple)).not.toBeNull();
       expect(identities(db)).toEqual([{ provider: "apple", subject: "apple-subject", user_id: "unclaimed" }]);
       expect(await persistVerifiedProviderIdentity(sqliteD1(db), "apple", apple)).toEqual({ id: "unclaimed", created: false });
     });
@@ -272,9 +272,9 @@ describe("verified login identities", () => {
       await persistVerifiedGoogleIdentity(binding, google);
       unclaimedAccount(db);
       expect(await isNewIdentity(binding, "email", "person@example.com", "person@example.com")).toBe(false);
-      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).toBe(false);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).toBeNull();
       expect(await attachToUnclaimedAccount(binding, "unclaimed", "email", "person@example.com",
-        { email: "person@example.com", name: "person@example.com", avatarUrl: null })).toBe(false);
+        { email: "person@example.com", name: "person@example.com", avatarUrl: null })).toBeNull();
       expect(db.prepare("SELECT email, unclaimed_at IS NOT NULL AS unclaimed FROM users WHERE id = 'unclaimed'").get())
         .toEqual({ email: "unclaimed@rallywithai.internal", unclaimed: 1 });
       expect(db.prepare("SELECT provider FROM user_login_identities WHERE user_id = 'unclaimed'").all()).toEqual([{ provider: "device" }]);
@@ -284,10 +284,10 @@ describe("verified login identities", () => {
       const db = database();
       const binding = sqliteD1(db);
       unclaimedAccount(db);
-      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).toBe(true);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).not.toBeNull();
       // A second claim that raced the first: the account is no longer unclaimed.
       const apple = { subject: "apple-subject", email: "other@example.com", name: "Other", avatarUrl: null };
-      expect(await attachToUnclaimedAccount(binding, "unclaimed", "apple", apple.subject, apple)).toBe(false);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "apple", apple.subject, apple)).toBeNull();
       expect(db.prepare("SELECT email, google_subject FROM users WHERE id = 'unclaimed'").get())
         .toEqual({ email: "person@example.com", google_subject: "google-subject" });
       expect(identities(db)).toEqual([{ provider: "google", subject: "google-subject", user_id: "unclaimed" }]);
@@ -295,7 +295,7 @@ describe("verified login identities", () => {
       const moving = database();
       unclaimedAccount(moving);
       moving.prepare("UPDATE users SET unclaimed_moving_to = 'someone' WHERE id = 'unclaimed'").run();
-      expect(await attachToUnclaimedAccount(sqliteD1(moving), "unclaimed", "apple", apple.subject, apple)).toBe(false);
+      expect(await attachToUnclaimedAccount(sqliteD1(moving), "unclaimed", "apple", apple.subject, apple)).toBeNull();
       expect(moving.prepare("SELECT email FROM users WHERE id = 'unclaimed'").get()).toEqual({ email: "unclaimed@rallywithai.internal" });
     });
   });

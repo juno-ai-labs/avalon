@@ -2,6 +2,7 @@ import type { SignupFlow } from '../telemetry/signup';
 import { newId, nowIso } from "@rally/db";
 import { z } from "zod";
 import { ApiError } from "../lib/api-error";
+import type { RevokedSessionRow } from "./access-revocation";
 
 const EmailSchema = z.string().trim().email().transform((email) => email.toLowerCase());
 
@@ -66,15 +67,21 @@ export async function isNewIdentity(db: D1Database, provider: string, subject: s
  * claimed meanwhile answer false. The caller then resolves the sign-in as it
  * always does, and the app switches to that person.
  */
+/**
+ * Writes a held identity onto an unclaimed account, answering the sessions it
+ * ended, or null when nothing was attached. Every session the account held was
+ * proved only by its Keychain secret, so they end in the same batch: the claim
+ * cannot commit while one of them still works (`docs/unclaimed-accounts.md`).
+ */
 export async function attachToUnclaimedAccount(db: D1Database, claimUserId: string, provider: string, subject: string,
-  held: { email: string; name: string; avatarUrl: string | null }): Promise<boolean> {
+  held: { email: string; name: string; avatarUrl: string | null }): Promise<{ revoked: RevokedSessionRow[] } | null> {
   const at = nowIso();
   const input = { ...held, email: EmailSchema.parse(held.email), googleSubject: provider === "google" ? subject : null };
   // Statement one applied exactly when the account now has this address and
   // this batch's timestamp; the rest follow only then.
   const claimed = "users.id = ?1 AND users.unclaimed_at IS NULL AND users.email = ?2 AND users.updated_at = ?6";
   try {
-    const [, linked] = await db.batch([
+    const [, linked, , , ended] = await db.batch([
       db.prepare(`UPDATE users SET email = ?2, name = COALESCE(json_extract(presentation_json, '$.displayName'), ?3),
           avatar_url = ?4, google_subject = ?5, unclaimed_at = NULL, updated_at = ?6
         WHERE id = ?1 AND unclaimed_at IS NOT NULL AND unclaimed_moving_to IS NULL`)
@@ -88,10 +95,15 @@ export async function attachToUnclaimedAccount(db: D1Database, claimUserId: stri
       db.prepare(`DELETE FROM user_login_identities WHERE provider = 'device' AND user_id = ?1
         AND EXISTS (SELECT 1 FROM users WHERE ${claimed})`)
         .bind(claimUserId, input.email, null, null, null, at),
+      db.prepare(`UPDATE sessions SET revoked_at = ?6 WHERE user_id = ?1 AND revoked_at IS NULL
+        AND EXISTS (SELECT 1 FROM users WHERE ${claimed})
+        RETURNING id, user_id, workspace_id`)
+        .bind(claimUserId, input.email, null, null, null, at),
     ]);
-    return Number(linked?.meta.changes ?? 0) === 1;
+    if (Number(linked?.meta.changes ?? 0) !== 1) return null;
+    return { revoked: (ended?.results ?? []) as RevokedSessionRow[] };
   } catch (error) {
-    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) return false;
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) return null;
     throw error;
   }
 }
