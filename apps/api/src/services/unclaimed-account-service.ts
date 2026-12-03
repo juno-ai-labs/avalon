@@ -145,7 +145,7 @@ export class UnclaimedAccountService {
       }
     }
     const auth = new AuthService(this.env);
-    const session = await auth.createIdentitySession(userId);
+    const session = await auth.createDeviceIdentitySession(userId, subject);
     const workspaceId = await this.ensureOrganization(session, userId, requestLocation);
     if (created) logInfo(this.env, "unclaimed_account_created", { userId, workspaceId });
     return { session, workspaceId, created };

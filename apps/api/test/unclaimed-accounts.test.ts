@@ -4,6 +4,7 @@ import { createApp } from "../src/app";
 import { sha256 } from "../src/lib/crypto";
 import { AuthService } from "../src/services/auth-service";
 import { UnclaimedAccountService } from "../src/services/unclaimed-account-service";
+import { attachToUnclaimedAccount } from "../src/services/login-identity-service";
 import { openEmailLoginSecret } from "../src/services/email-login-service";
 import { sendEmail } from "../src/services/email";
 import { createTestEnv } from "./helpers/cloudflare-test";
@@ -429,6 +430,24 @@ it("spends a held sign-in only with its verifier, on an account still unclaimed,
   expect(again.status).toBe(409);
   expect(await again.json()).toMatchObject({ error: { code: "account_already_claimed" } });
   expect(db.prepare("SELECT consumed_at FROM held_sign_ins WHERE email='second@example.test'").get()).toEqual({ consumed_at: null });
+});
+
+it("makes no session from the secret once a claim has committed, even one that lands mid-restore", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("n") });
+  const unclaimed = await device.json() as { user: { id: string } };
+  // The person claims the account after the restore found it, before its session is written.
+  const original = AuthService.prototype.createDeviceIdentitySession;
+  const spy = vi.spyOn(AuthService.prototype, "createDeviceIdentitySession").mockImplementationOnce(async function (this: AuthService, userId, subject) {
+    expect(await attachToUnclaimedAccount(sqliteD1(db), userId, "email", "claimer@example.test",
+      { email: "claimer@example.test", name: "Claimer", avatarUrl: null })).not.toBeNull();
+    return original.call(this, userId, subject);
+  });
+  try {
+    const late = await request("mobile/device", undefined, { secret: secret("n") });
+    expect(late.status).toBe(401);
+    expect(await late.json()).toMatchObject({ error: { code: "device_sign_in_ended" } });
+  } finally { spy.mockRestore(); }
+  expect(db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND revoked_at IS NULL").get(unclaimed.user.id)).toEqual({ n: 0 });
 });
 
 it("never moves an unclaimed account to itself, so a real sign-in can still claim it", async () => {

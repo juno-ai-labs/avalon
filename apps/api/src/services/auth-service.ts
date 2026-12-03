@@ -1048,7 +1048,28 @@ export class AuthService {
 
   /** A password proof remains valid only while its credential generation exists. */
   async createPasswordIdentitySession(userId: string, credentialId: string): Promise<Session> {
-    return this.createSession(await this.loadIdentity(userId, null), undefined, undefined, credentialId);
+    return this.createSession(await this.loadIdentity(userId, null), undefined, undefined, {
+      exists: `SELECT 1 FROM user_password_credentials c
+             JOIN users u ON u.id = c.user_id
+             JOIN user_verified_emails v ON v.user_id = u.id AND v.email = u.email COLLATE NOCASE
+             WHERE c.user_id = ? AND c.credential_id = ?`,
+      binds: [userId, credentialId],
+      refusal: () => new ApiError(401, "password_login_invalid", "The email or password is incorrect."),
+    });
+  }
+
+  /**
+   * A Keychain secret's session exists only while the secret still signs in to
+   * an unclaimed account: a claim committing first leaves no session to
+   * outlive it (`docs/unclaimed-accounts.md`).
+   */
+  async createDeviceIdentitySession(userId: string, subject: string): Promise<Session> {
+    return this.createSession(await this.loadIdentity(userId, null), undefined, undefined, {
+      exists: `SELECT 1 FROM user_login_identities i JOIN users u ON u.id = i.user_id
+             WHERE i.provider = 'device' AND i.subject = ? AND i.user_id = ? AND u.unclaimed_at IS NOT NULL`,
+      binds: [subject, userId],
+      refusal: () => new ApiError(401, "device_sign_in_ended", "This account now signs in with Apple, Google or email."),
+    });
   }
 
   /** Only a successfully consumed mailbox challenge can resume this session. */
@@ -1068,21 +1089,19 @@ export class AuthService {
   }
 
   private async createSession(identity: IdentityRow, prepared?: { sessionId:string;refreshToken:string;createdAt:string },
-    grant?: { mcpClientId: string }, passwordCredentialId?: string): Promise<Session> {
+    grant?: { mcpClientId: string },
+    proof?: { exists: string; binds: readonly unknown[]; refusal: () => ApiError }): Promise<Session> {
     const sessionId = prepared?.sessionId ?? newId();
     const refreshToken = prepared?.refreshToken ?? randomToken(48);
     const at = prepared?.createdAt ?? nowIso();
     const insert = this.env.DB.prepare(
-      passwordCredentialId
+      // A session proved by a credential is written only while that credential
+      // still holds, in the same statement, so it cannot outlive a change to it.
+      proof
         ? `INSERT INTO sessions
            (id, user_id, workspace_id, region, refresh_token_hash, expires_at, created_at)
            SELECT ?, ?, ?, ?, ?, ?, ?
-           WHERE EXISTS (
-             SELECT 1 FROM user_password_credentials c
-             JOIN users u ON u.id = c.user_id
-             JOIN user_verified_emails v ON v.user_id = u.id AND v.email = u.email COLLATE NOCASE
-             WHERE c.user_id = ? AND c.credential_id = ?
-           ) ON CONFLICT(id) DO NOTHING RETURNING id`
+           WHERE EXISTS (${proof.exists}) ON CONFLICT(id) DO NOTHING RETURNING id`
         : `INSERT INTO sessions
            (id, user_id, workspace_id, region, refresh_token_hash, expires_at, created_at)
            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`,
@@ -1095,10 +1114,10 @@ export class AuthService {
         await sha256(refreshToken),
         new Date(Date.parse(at) + SESSION_RENEWAL_WINDOW_SECONDS * 1_000).toISOString(),
         at,
-        ...(passwordCredentialId ? [identity.user_id, passwordCredentialId] : []),
+        ...(proof?.binds ?? []),
       );
-    if (passwordCredentialId) {
-      if (!await insert.first()) throw new ApiError(401, "password_login_invalid", "The email or password is incorrect.");
+    if (proof) {
+      if (!await insert.first()) throw proof.refusal();
     } else if (grant) {
       await this.env.DB.batch([insert, this.env.DB.prepare(
         "INSERT INTO mcp_oauth_grants(session_id,client_id,created_at) VALUES (?,?,?)",

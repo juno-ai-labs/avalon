@@ -217,6 +217,14 @@ work has moved out.
   Guards: "moves an unclaimed Organization to one person only" and "attaches a
   second identity to nothing once the account is claimed or its work is
   moving".
+- **A restore writes its session only while the secret still signs in to an
+  unclaimed account**, in the same statement (`createDeviceIdentitySession`,
+  the precondition password sign-in already uses). A claim that commits between
+  the restore's lookup and its insert leaves no session; the restore answers
+  401 `device_sign_in_ended` and the app shows sign-in. With the claim's own
+  revocation, neither order leaves a secret-proved session on a claimed
+  account. Guard: "makes no session from the secret once a claim has
+  committed".
 - **An unclaimed account never claims or moves to itself.** Its cookie cannot
   get a handoff ticket (`/mobile/handoff` reads the session with
   `readClaimed`), `/mobile/claim` refuses a ticket for the account itself, and
@@ -507,7 +515,8 @@ becomes a separate account. Nothing may attach an identity to an unclaimed
 account anywhere but `/mobile/claim`. Parallel first
 launches from one device are accepted as unbounded for now. A move must fix
 `unclaimed_moving_to` before admitting anyone. A claim must end every session
-of the account in the batch that lifts `unclaimed_at`: done after it, a failure
+of the account in the batch that lifts `unclaimed_at`, and a restore may write
+a session only while the secret still signs in: done after it, a failure
 between the two would leave them live, and a retry stops at
 `account_already_claimed`. Nothing an unclaimed session can
 mint may stand in for a real sign-in at `/mobile/claim`. Native must not delete a secret
