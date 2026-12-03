@@ -80,8 +80,7 @@ export function ConnectingCard({ detail, error, name, onRetry, state, subject }:
         {state === 'failed' && <ErrorNotice><p>{sentence}</p>{error && <p>{error}</p>}</ErrorNotice>}
         {detail && <small>{detail}</small>}
       </span>
-      {state === 'failed' && onRetry && <Button onClick={onRetry}>Retry</Button>}
-      {state === 'interrupted' && onRetry && <Button className="button-primary connecting-card-action" onClick={onRetry}>Retry</Button>}
+      {(state === 'failed' || state === 'interrupted') && onRetry && <Button className="button-primary connecting-card-action" onClick={onRetry}>Retry</Button>}
     </div>
   );
 }

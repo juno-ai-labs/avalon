@@ -53,7 +53,9 @@ describe('ConnectingCard', () => {
     expect(screen.getByRole('alertdialog')).toHaveTextContent('Rally could not connect to Hiring.');
     expect(screen.getByText('The live connection timed out after 3 attempts.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'OK' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    const retry = screen.getByRole('button', { name: 'Retry' });
+    expect(retry).toHaveClass('button-primary', 'connecting-card-action');
+    fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 

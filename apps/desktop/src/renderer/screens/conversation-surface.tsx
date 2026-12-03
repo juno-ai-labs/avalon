@@ -2641,7 +2641,7 @@ function ConversationSurfaceContent({
               minutes and the Chat looked idle the whole time. */}
           {(feedFromLocalCache || (opening && connectionEnabled) || interrupted) && (
             <ConnectingCard
-              detail={interrupted
+              detail={interrupted && !socketConnection.openingError
                 ? 'Messages you send now go out once Rally reconnects'
                 : 'Sending is available once Rally connects'}
               error={socketConnection.openingError}
