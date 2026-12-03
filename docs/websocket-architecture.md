@@ -673,11 +673,13 @@ move the workspace synchronization socket or dictation transport into Node.
 - **A live feed cannot get its room back:** the conversation's object failing
   (its storage, say) answers every ticket 500, and the retries above never
   succeed. Once a reconnect attempt after a drop has failed, the feed hook
-  reports `interrupted`; the Chat shows the connecting card's `interrupted`
+  reports `interrupted` while it keeps retrying; the Chat shows the connecting card's `interrupted`
   state ("Can’t reach <name>. Retrying…", **Retry**) and marks each send
   still awaiting the room's acceptance **Not sent yet**. Both clear when a
   socket opens or the acceptance arrives. A drop that reconnects on its first
-  attempt shows neither.
+  attempt shows neither. A cold open's failures are the opening deadline's,
+  not this state's, and going offline reads as offline: the hook waits for the
+  network rather than retrying.
 - **IPC input is malformed or the target is outside the allowlist:** main
   rejects the open before creating a network client; the adapter emits the same
   failed-open sequence the hook already handles.
@@ -842,7 +844,8 @@ platform resources.
 ### 2026-12-03 — A live conversation that loses its room says so
 
 **What changed:** `useWorkstreamSocket` reports `interrupted` once a reconnect
-attempt after a drop has failed, and clears it when a socket opens, on
+attempt after a drop has failed, only for a feed that has been live and only
+while it is reconnecting, and clears it when a socket opens, on
 **Retry**, and on revocation. The conversation surface shows the connecting
 card in a new `interrupted` state while it is set, and provides
 `ConversationConnectionContext`, from which `MessageBlock` marks a send still

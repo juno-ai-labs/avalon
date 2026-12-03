@@ -3124,19 +3124,17 @@ export function MessageBlock({
   const sending = message.deliveryState === 'sending';
   const pending = message.deliveryState === 'steer_pending'
     || message.deliveryState === 'queue_pending';
-  // A send that cannot reach the room is held and replayed when the room
-  // answers again. Without saying so it looked delivered: on 2026-12-02 a
-  // message sat for ten minutes as the same faint bubble as a send in flight.
-  // The server's acceptance, not a clock, ends it — it clears `deliveryState`.
+  // A send held while the room is unreachable, replayed when it answers. The
+  // server's acceptance, not a clock, ends it: it clears `deliveryState`.
   const held = sending && interrupted;
   // Every queued message says the same thing, whatever will deliver it: Rally
   // has not read it yet.
   const pendingLabel = pending ? 'Unseen' : held ? 'Not sent yet' : null;
   const article = (
     <article
-      aria-label={held ? `Not sent yet: message from ${humanAuthorName}` : sending ? 'Sending message' : pending && pendingLabel
+      aria-label={pendingLabel
         ? `${pendingLabel}: message from ${humanAuthorName}`
-        : human ? `Message from ${humanAuthorName}`
+        : sending ? 'Sending message' : human ? `Message from ${humanAuthorName}`
           : automation ? `Result from ${automationAuthor}` : undefined}
       aria-busy={message.streaming || sending || undefined}
       className={clsx(

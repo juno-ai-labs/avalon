@@ -2636,9 +2636,7 @@ function ConversationSurfaceContent({
         ref={transcriptRef}
       >
         <ConnectingCardSlot>
-          {/* A live conversation that loses its room says so too. Before this it
-              showed nothing: on 2026-12-02 a Canvas's room failed for eleven
-              minutes and the Chat looked idle the whole time. */}
+          {/* A live conversation that cannot get its room back says so too. */}
           {(feedFromLocalCache || (opening && connectionEnabled) || interrupted) && (
             <ConnectingCard
               detail={interrupted && !socketConnection.openingError

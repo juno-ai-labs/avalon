@@ -462,6 +462,8 @@ describe('useWorkstreamSocket', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1_500));
     expect(getSocketTicket).toHaveBeenCalledTimes(3);
     expect(FakeWebSocket.instances).toHaveLength(3);
+    // A feed that never opened is still opening, not interrupted.
+    expect(result.current.interrupted).toBe(false);
 
     await act(async () => vi.advanceTimersByTimeAsync(39_999));
     expect(result.current.openingError).toBeUndefined();
@@ -470,6 +472,7 @@ describe('useWorkstreamSocket', () => {
     expect(result.current.state).toBe('unavailable');
     expect(result.current.openingError).toBe('The live connection timed out after 3 attempts.');
     expect(result.current.sendReady).toBe(false);
+    expect(result.current.interrupted).toBe(false);
     await pendingCommand;
     await expect(result.current.stopHarness()).rejects.toMatchObject({
       code: 'workstream_socket_open_timeout',
@@ -811,7 +814,18 @@ describe('useWorkstreamSocket', () => {
     expect(getSocketTicket).toHaveBeenCalledTimes(3);
     expect(FakeWebSocket.instances).toHaveLength(2);
     expect(result.current.interrupted).toBe(true);
-    act(() => FakeWebSocket.instances[1]!.open());
+    // Offline is its own state: the hook waits for the network, not retrying.
+    let online = true;
+    vi.spyOn(window.navigator, 'onLine', 'get').mockImplementation(() => online);
+    online = false;
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    expect(result.current.state).toBe('unavailable');
+    expect(result.current.interrupted).toBe(false);
+    online = true;
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await flushPromises();
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    act(() => FakeWebSocket.instances[2]!.open());
     expect(result.current.state).toBe('connected');
     expect(result.current.interrupted).toBe(false);
   });
