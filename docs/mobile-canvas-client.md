@@ -12,7 +12,8 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/app/` | Expo Router routes: the root layout (split view or plain routes), the native tabs with Home and four pin slots, and one shared tab directory (`(tabs)/(home,pin-1,…)/`) giving each tab its own stack: the canvas, then Settings, Diagnostics and the conversation sheet. |
 | `apps/mobile/src/NativeTabIcon.tsx` | Rasterizes saved Lucide glyphs after native layout; Android uses content-addressed PNG files in Expo FileSystem’s cache. |
 | `apps/mobile/src/prepared-canvases.ts` | Keeps account-scoped pin descriptors and prepared session URLs; matches fresh access replies from Home. |
-| `apps/mobile/src/tab-hold.ts` | Whether a tab has a screen pushed, while which the tab bar holds its pins so a remote pin change does not remount the tabs and drop it. |
+| `apps/mobile/src/tab-hold.ts` | Reads the navigation state: whether the front tab has a screen pushed (the tab bar holds its pins meanwhile, so a pin change does not remount the tabs and drop it), and which tab stacks have one. |
+| `apps/mobile/src/tab-reset.ts` | Returns every tab to its canvas, before Home is shown or a sidebar destination opens. |
 | `apps/mobile/src/pin-routes.ts` | Assigns Android’s four native pin destinations while preserving each canvas’s identity across reordering. |
 | `apps/mobile/src/use-app-resume.ts`, `app-resume.ts` | Refresh after a real background return, without treating transient iOS inactivity as another launch. |
 | `apps/mobile/src/theme.ts` | Native adapter over the same source color tokens as Electron. |
@@ -129,7 +130,18 @@ tabs are the root, and each tab holds its own native stack (`TabStack`): the
 canvas first, with Settings, Diagnostics and the older-host conversation sheet
 pushed over it. The five tab stacks come from one shared directory,
 `(tabs)/(home,pin-1,pin-2,pin-3,pin-4)/`, so the tab routes are the groups
-`(home)` and `(pin-1)`…`(pin-4)`. The tabs are
+`(home)` and `(pin-1)`…`(pin-4)`. Each of those screens exists once per tab,
+so nothing navigates to one by URL: a screen pushes on its own stack screen's
+navigation (`header` in `TabScreenProps`) and switches tabs with the tab's,
+which `TabStack` lends it. Settings shows with the tab bar, so it can be left
+open in a tab behind. Showing Home (a notification, a Settings link) and a
+destination chosen in the docked sidebar return every tab to its canvas
+first (`returnTabsToCanvas`), or what opens would land behind that Settings.
+Changing which tabs show remounts every tab and drops what each pushed, so
+while the front tab has a screen pushed the tab bar keeps the pins it had and
+takes the live ones when the person is back on the canvas (`frontTabPushed`);
+the sidebar shows the live list throughout. A screen left open in a tab
+behind does not hold the tab bar: a pin change drops it. The tabs are
 Expo Router's `NativeTabs`, react-native-screens' native tab bar. They set no
 `preferredPlacement`: setting one turns on the tab bar's own sidebar, which
 iPad then offers beside the split view's column, while iOS moves the bar into
@@ -693,49 +705,27 @@ are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 ### 2026-12-03 — The tab bar is the root, each tab with its own stack
 
 **What changed:** The native stack around the tabs is gone. The tabs are the
-root of the routes, and each tab holds its own stack (`TabStack`), from one
-shared directory, `(tabs)/(home,pin-1,…)/`: the canvas first, with Settings,
-Diagnostics and the older-host conversation sheet pushed over it. Tab routes
-are now `(home)` and `(pin-1)`…`(pin-4)`. Screens set their header, and push
-Settings and the conversation, on their own stack screen's navigation
-(`header` in `TabScreenProps`); they switch tabs with the tab's navigation,
-which `TabStack` lends them. Leaving Settings for Home, or opening a
-notification, returns every tab to its canvas and selects Home
-(`showHomeTab`): a Settings left open in a tab behind would otherwise cover
-what opens there next. Settings now shows with the tab bar.
-While any tab has a screen pushed, the tab bar keeps the pins it had and takes
-the live ones once the person is back on a canvas (`screenPushedInTab` in
-`src/tab-hold.ts`); the sidebar shows the live list throughout.
+root of the routes and each tab holds its own stack (`TabStack`), with
+Settings, Diagnostics and the older-host conversation sheet pushed inside it.
+The tab bar holds its pins while the front tab has a screen pushed.
 
 **Why:** On a closed iPhone Duo in landscape with five tabs, the header's
-sidebar and chat buttons sat on top of the tab bar in the side rail. A stack
-around the tabs, even with its bar hidden, hands the tab bar controller a bar
-container with the vertical bar turned off, so a tab's header items never
-share the rail with the tab bar: iOS pins them to the top and the tab bar to
-the bottom, and nothing gives way. With the tab bar at the root, iOS fits them
-together and folds the buttons into its own "…" menu when the rail runs short.
-react-native-screens issue #5353 traced the same container through UIKit; the
-Duo simulator confirmed both halves. A stack inside each tab with the outer
-stack kept was tried first and changed nothing on screen. Rejected: clearing
-UIKit's private trait (a library patch and an App Review risk); iOS 27.3's
-`barContainerBehavior` (newer SDK than the build's Xcode 27.1); floating the
-buttons, or turning the rail off, on a short rail (both work around iOS).
+buttons sat on the tab bar in the side rail. A stack around the tabs, even
+with its bar hidden, hands the tab bar controller a bar container with the
+vertical bar turned off, so header items never share the rail with the tab
+bar (react-native-screens issue #5353; confirmed on the Duo simulator, where
+a stack per tab with the outer stack kept changed nothing). With the tab bar
+at the root, iOS fits them together and folds buttons into its "…" menu.
+Rejected: clearing UIKit's private trait (library patch, App Review risk);
+iOS 27.3's `barContainerBehavior` (newer SDK than Xcode 27.1); floating the
+buttons or turning the rail off (both work around iOS). This reverses #1589's
+stack above the tabs, which avoided a crash when the SwiftUI tab bar of the
+time moved nested navigation controllers; `NativeTabs` remounts its tabs
+instead.
 
-**Consequences:** This reverses #1589's stack above the tabs, which avoided a
-crash when the SwiftUI tab bar of the time moved nested navigation
-controllers; `NativeTabs` remounts its tabs instead, and unpinning the pin in
-front was checked on the Duo. Nothing may navigate by URL to Settings,
-Diagnostics or the conversation: each exists once per tab, so `/settings`
-names five screens. A change to which tabs show remounts every tab and
-drops what each pushed, and pins change from other devices at any moment,
-which is why the tab bar holds its pins while a screen is pushed; anything new
-that changes the tab set must respect that hold. A screen in a tab calls `useTabScreenProps()` inside its
-`TabStack` and sets header options on `header`, never on
-`navigation.getParent()`. Two faults seen on the simulator predate this and
-are unchanged: on an open Duo in portrait the tab bar's leading end sits under
-the docked sidebar, and after a visit in landscape the floating buttons can
-overlap a site's own header, since the header height kept from landscape has
-no status bar.
+**Respect:** Nothing navigates by URL to a screen pushed in a tab: each exists
+once per tab. Anything that changes the tab set respects the hold, and
+anything that shows a tab returns the tabs to their canvases first.
 
 ### 2026-12-02 — Save a site's file on iOS through the share sheet
 
@@ -1159,9 +1149,8 @@ canvas routes preserve visited documents while pins move, and only the focused
 page publishes directory updates. Native safe areas and measured header insets
 follow window changes; zero-height keyboard events do not hide navigation.
 
-The native stack sat above the tabs so dynamic iOS pins did not reparent nested
-navigation controllers. That held for the SwiftUI tab bar of the time; since
-2026-12-03 the tabs are the root (see the changelog). Android retains four native pin destinations and hides
+The tabs are the root, and a pin change remounts them rather than moving a
+tab's navigation controller. Android retains four native pin destinations and hides
 empty ones through the navigator API, preserving the active document when other
 pins change. Its dynamic insertion fix is an unchanged merged upstream backport
 pending release. File-based native icons and React Navigation's documented

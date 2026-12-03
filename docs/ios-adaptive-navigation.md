@@ -298,6 +298,11 @@ against:
   leaving Split View or Slide Over, or resizing a Stage Manager window across
   the boundary. Home and stage-hosted pins survive; a pin the browser renders
   reloads, and Settings loses its scroll position. Not yet checked on screen.
+- **On an open Duo in portrait, the tab bar's leading end sits under the
+  docked sidebar.** Seen on the simulator.
+- **After a visit in landscape, the floating buttons can overlap a site's own
+  header** on iPhone: the header height kept from landscape has no status bar
+  (`isIPhone && isLandscape` gives a top inset of 0).
 
 ## Testing
 

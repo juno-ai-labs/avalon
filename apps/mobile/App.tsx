@@ -29,7 +29,7 @@ import { useNetworkState } from 'expo-network';
 import { type ComponentRef, type ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, BackHandler, Linking, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type KeyboardEvent, type ImageSourcePropType } from 'react-native';
 // Expo Router carries its own React Navigation; hooks must read its contexts.
-import { DefaultTheme, DarkTheme, ThemeProvider, useHeaderHeight, useIsFocused, useNavigation, useNavigationState, useRoute, CommonActions, StackActions, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from 'expo-router/react-navigation';
+import { DefaultTheme, DarkTheme, ThemeProvider, useHeaderHeight, useIsFocused, useNavigation, useNavigationState, useRoute, CommonActions, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from 'expo-router/react-navigation';
 import { Stack, useNavigationContainerRef, usePathname } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,7 +41,8 @@ import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
-import { pushedTabStacks, screenPushedInTab } from './src/tab-hold';
+import { frontTabPushed } from './src/tab-hold';
+import { returnTabsToCanvas } from './src/tab-reset';
 import { allocatePinSlots, pinSlotOrder } from './src/pin-routes';
 import { Sidebar } from './src/Sidebar';
 import { SidebarDockProvider, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
@@ -82,11 +83,8 @@ const TabRouteContext = createContext<TabRoute | null>(null);
 /**
  * Every tab's layout (`app/(main)/(tabs)/(home,pin-1,…)/_layout.tsx`): the
  * tab's own stack, its canvas first, with Settings, Diagnostics and the
- * conversation sheet pushed over it. The tab bar is the root and each tab
- * holds its own navigation controller, as UIKit expects. Only then does
- * iPhone Duo's rail fit the header's buttons and the tab bar together; with a
- * stack around the tabs, UIKit turned that off and, closed in landscape, the
- * header's buttons sat on the tab bar.
+ * conversation sheet pushed over it. Why stacks sit inside the tabs, never
+ * around them: rule 1 of `docs/ios-adaptive-navigation.md`.
  */
 export function TabStack() {
   const navigation = useNavigation<TabScreenProps['navigation']>();
@@ -109,21 +107,19 @@ export function TabRoot() {
   return tab?.route.name === HOME_ROUTE ? <HomeRoute /> : <PinSlotRoute />;
 }
 /** Whether a tab has a screen pushed over its canvas, from the navigation container's state. */
-function useScreenPushedInTab(): boolean {
+function useFrontTabPushed(): boolean {
   const root = useNavigationContainerRef();
   const [pushed, setPushed] = useState(false);
   useEffect(() => {
-    const read = () => setPushed(screenPushedInTab(root.isReady() ? root.getRootState() : undefined));
+    const read = () => setPushed(frontTabPushed(root.isReady() ? root.getRootState() : undefined));
     read();
     return root.addListener('state', read);
   }, [root]);
   return pushed;
 }
-/** Shows Home at its canvas. Each tab keeps its own stack, so Settings left
- * open in a tab behind would cover what opens there next: every tab returns
- * to its canvas, not just the front one. */
+/** Shows Home at its canvas, with every tab back at its own. */
 function showHomeTab(root: ReturnType<typeof useNavigationContainerRef>) {
-  for (const target of pushedTabStacks(root.getRootState())) root.dispatch({ ...StackActions.popToTop(), target });
+  returnTabsToCanvas(root);
   root.dispatch(CommonActions.navigate(HOME_ROUTE));
 }
 /** The tab's navigation and route, and its stack screen's for the header, for the screen components below. */
@@ -458,7 +454,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
   // sheet). A pin can change from another device at any moment, so while a
   // screen is pushed the tabs keep their pins, and take the new ones once the
   // person is back on a canvas. The sidebar shows the live list throughout.
-  const pushed = useScreenPushedInTab();
+  const pushed = useFrontTabPushed();
   const [held, setHeld] = useState({ scope, pins: livePins });
   const holding = pushed && held.scope === scope;
   const pins = holding ? held.pins : livePins;
@@ -1018,7 +1014,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
     if (!home || !focused || chatReturn || view !== 'settings') return;
     const back = BackHandler.addEventListener('hardwareBackPress', () => { sendHome({ type: 'home' }); header.navigate('settings'); return true; });
     return () => back.remove();
-  }, [home, focused, chatReturn, view, sendHome]);
+  }, [home, focused, chatReturn, view, sendHome, header]);
   const signedIn = Boolean(directory);
   // Home's dashboard is native: shown from the saved directory before the page
   // answers, and whenever the page is on its own dashboard. The page stays
@@ -1078,7 +1074,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
     send, openSettings: () => header.navigate('settings'),
-  } : null, [directory, snapshot, home, canvasId, send]);
+  } : null, [directory, snapshot, home, canvasId, send, header]);
   useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
@@ -1238,7 +1234,7 @@ function PreparedSiteScreen({ canvas, navigation, header }: TabScreenProps & { c
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
     send, openSettings: () => header.navigate('settings'),
-  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send]);
+  } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send, header]);
   useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
     if (!focused) return;
