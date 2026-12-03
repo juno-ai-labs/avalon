@@ -5,6 +5,7 @@ import { CANVAS_FILTERS, ELSEWHERE_CANVAS_FACTS, matchesCanvasFilter, type Canva
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { canvasGlyph } from './CanvasIcon';
 import { mixOklab } from './color-mix';
+import { playHaptic } from './haptics';
 import type { CanvasSummary, SharedElsewhereSummary } from './protocol';
 import { useTheme } from './theme';
 
@@ -50,6 +51,8 @@ export function Dashboard({ canvases, sharedElsewhere = [], loading, failed, top
   }, [canvases, sharedElsewhere, query, shownFilter]);
   const narrowed = query !== '' || shownFilter !== 'all';
   const choose = (canvas: DashboardCanvas): void => {
+    // Felt at the tap: the page may take a moment to show the artifact.
+    playHaptic('light');
     if (canvas.organization) openElsewhere({ ...canvas, organization: canvas.organization });
     else open(canvas.id);
   };
