@@ -45,6 +45,7 @@ import { allocatePinSlots, pinSlotOrder } from './src/pin-routes';
 import { Sidebar } from './src/Sidebar';
 import { SidebarDockProvider, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
 import { mobileContentReady, mobileUrl, trustedArtifact, VISIBLE_PIN_COUNT, type CanvasSummary, type NativeArtifact, type MobileCommand, type MobileEvent, type MobileSettingsSection, type MobileSnapshot, type PreparedArtifact, type PreparedCanvas, type SharedElsewhereSummary } from './src/protocol';
+import { playHaptic } from './src/haptics';
 import { useTheme } from './src/theme';
 
 const APP_URL = process.env.EXPO_PUBLIC_RALLY_APP_URL || 'https://app.rallywith.ai';
@@ -533,7 +534,11 @@ export function CanvasTabs() {
     // moves the tab bar into iPhone Duo's side rail.
     indicatorColor={colors.selected}
     backgroundColor={Platform.OS === 'android' ? colors.surface : undefined}
-    screenListeners={({ route }) => ({ tabPress: () => { if (route.name === HOME_ROUTE) controls.current.get('Home')?.send({ type: 'home' }); } })}>
+    screenListeners={({ route, navigation }) => ({ tabPress: () => {
+      if (route.name === HOME_ROUTE) controls.current.get('Home')?.send({ type: 'home' });
+      // Switching to a pinned canvas is felt; a tap on the tab already in front opens nothing.
+      else if (!navigation.isFocused()) playHaptic('light');
+    } })}>
     <NativeTabs.Trigger name={HOME_ROUTE} accessibilityLabel="Home">
       {images.Home ? <NativeTabs.Trigger.Icon src={images.Home} renderingMode="original" /> : <NativeTabs.Trigger.Icon sf="house" />}
       <NativeTabs.Trigger.Label hidden>Home</NativeTabs.Trigger.Label>

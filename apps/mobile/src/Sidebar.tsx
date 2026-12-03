@@ -5,6 +5,7 @@ import { AccessibilityInfo, Animated, Easing, Modal, Pressable, ScrollView, Styl
 import { Ionicons } from '@expo/vector-icons';
 import { initialWindowMetrics, SafeAreaInsetsContext, SafeAreaProvider, useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context';
 import { useVerticalBarEdgeIOS } from 'expo-status-bar';
+import { playHaptic } from './haptics';
 import { movePin, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from './protocol';
 import { useTheme } from './theme';
 import { SidebarDragRow } from './SidebarDragRow';
@@ -217,6 +218,11 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
     if (dismiss) { setEditing(false); close(); }
     send(command);
   }
+  /** Opening a canvas is felt at the tap, as on Home's cards and the tab bar. */
+  function openCanvas(id: string, pinned: boolean) {
+    playHaptic('light');
+    action({ type: 'open', id, pinned }, true);
+  }
   function pin(id: string) {
     if (snapshot.pins.length >= VISIBLE_PIN_COUNT) { setNotice('Unpin a canvas to make room for another tab.'); return; }
     action({ type: 'pin', id, pinned: true });
@@ -245,7 +251,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
               {snapshot.pins.map((id, index) => <SidebarDragRow key={id} title={titleFor(id)} disabled={snapshot.pinBusy} handle={editing && !snapshot.pinBusy}
                 order={{ index, count: snapshot.pins.length }}
                 style={[styles.row, { opacity: drag?.id === id ? 0.35 : 1, backgroundColor: (snapshot.tabId === id || snapshot.canvasId === id) ? colors.selected : 'transparent' }]}
-                destinationStyle={styles.destination} onOpen={() => action({ type: 'open', id, pinned: true }, true)}
+                destinationStyle={styles.destination} onOpen={() => openCanvas(id, true)}
                 onStart={(x, y) => startDrag(id, x, y)} onMove={move} onEnd={finishDrag} onCancel={() => updateDrag(null)}
                 onEarlier={index > 0 ? () => { action({ type: 'reorder', ids: movePin(snapshot.pins, index, index - 1) }); AccessibilityInfo.announceForAccessibility(`Moved to tab ${index + 1}`); } : undefined}
                 onLater={index < snapshot.pins.length - 1 ? () => { action({ type: 'reorder', ids: movePin(snapshot.pins, index, index + 1) }); AccessibilityInfo.announceForAccessibility(`Moved to tab ${index + 3}`); } : undefined}
@@ -264,7 +270,7 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, pull, re
             <View style={styles.section}><Text style={[styles.label, { color: colors.muted }]}>CANVASES</Text>{editing && <Text style={[styles.count, { color: colors.muted }]}>{snapshot.pins.length} pinned</Text>}</View>
             {unpinned.map((canvas) => <SidebarDragRow key={canvas.id} title={canvas.title} disabled={snapshot.pinBusy} handle={false}
               style={[styles.row, { opacity: drag?.id === canvas.id ? 0.35 : 1 }, snapshot.canvasId === canvas.id && { backgroundColor: colors.selected }]}
-              destinationStyle={styles.destination} onOpen={() => action({ type: 'open', id: canvas.id, pinned: false }, true)}
+              destinationStyle={styles.destination} onOpen={() => openCanvas(canvas.id, false)}
               onStart={(x, y) => startDrag(canvas.id, x, y)} onMove={move} onEnd={finishDrag} onCancel={() => updateDrag(null)}
               controls={editing ? iconButton('add', `Pin ${canvas.title}`, () => pin(canvas.id), snapshot.pinBusy) : null}>
               <CanvasIcon canvas={canvas} size={21} /><Text numberOfLines={1} style={[styles.title, { color: colors.text }]}>{canvas.title}</Text>
