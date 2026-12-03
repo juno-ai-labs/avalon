@@ -778,7 +778,7 @@ describe('useWorkstreamSocket', () => {
     // The conversation object's storage failing: the ticket route answers 500.
     const getSocketTicket = vi.fn(() => {
       requestCount += 1;
-      if (requestCount === 2) {
+      if (requestCount === 2 || requestCount === 3) {
         return Promise.reject(new ApiError('An unexpected error occurred', 500, 'internal_error'));
       }
       return Promise.resolve(ticket);
@@ -809,9 +809,17 @@ describe('useWorkstreamSocket', () => {
     expect(result.current.state).toBe('reconnecting');
     expect(result.current.interrupted).toBe(true);
 
-    // The next attempt gets a ticket; the notice stays until a socket opens.
-    await act(async () => vi.advanceTimersByTimeAsync(1_500));
+    // Retry dials at once from attempt zero; it fails too, and the notice
+    // stays up throughout rather than vanishing for a cycle.
+    act(() => result.current.retryOpening());
+    expect(result.current.interrupted).toBe(true);
+    await flushPromises();
     expect(getSocketTicket).toHaveBeenCalledTimes(3);
+    expect(result.current.interrupted).toBe(true);
+
+    // The next attempt gets a ticket; the notice stays until a socket opens.
+    await act(async () => vi.advanceTimersByTimeAsync(750));
+    expect(getSocketTicket).toHaveBeenCalledTimes(4);
     expect(FakeWebSocket.instances).toHaveLength(2);
     expect(result.current.interrupted).toBe(true);
     // Offline is its own state: the hook waits for the network, not retrying.
@@ -4282,7 +4290,7 @@ describe('useWorkstreamSocket', () => {
       ticket: 'socket-ticket', protocols: socketTicketProtocols('socket-ticket'),
     }));
     const api = socketApiWith({ getSocketTicket });
-    renderHook(() => useWorkstreamSocket(api, workstreamId, true), { wrapper: createWrapper() });
+    const { result } = renderHook(() => useWorkstreamSocket(api, workstreamId, true), { wrapper: createWrapper() });
 
     await flushPromises();
     act(() => {
@@ -4302,6 +4310,8 @@ describe('useWorkstreamSocket', () => {
       FakeWebSocket.instances[1]?.open();
       FakeWebSocket.instances[1]?.close();
     });
+    // Backoff stays deep, but each drop reconnected on its first try: no notice.
+    expect(result.current.interrupted).toBe(false);
     await act(async () => { await vi.advanceTimersByTimeAsync(1_499); });
     expect(FakeWebSocket.instances).toHaveLength(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });

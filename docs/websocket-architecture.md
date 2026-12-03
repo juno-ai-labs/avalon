@@ -845,8 +845,10 @@ platform resources.
 
 **What changed:** `useWorkstreamSocket` reports `interrupted` once a reconnect
 attempt after a drop has failed, only for a feed that has been live and only
-while it is reconnecting, and clears it when a socket opens, on
-**Retry**, and on revocation. The conversation surface shows the connecting
+while it is dialling again, and clears it when a socket opens and on
+revocation. It counts reconnects since the last open rather than reading
+backoff depth, which resets only after a stable connection, so a flapping
+socket does not raise it; a **Retry** that fails keeps it up. The conversation surface shows the connecting
 card in a new `interrupted` state while it is set, and provides
 `ConversationConnectionContext`, from which `MessageBlock` marks a send still
 in `deliveryState: 'sending'` **Not sent yet**. `platformErrorCode` names the
