@@ -41,6 +41,7 @@ import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
+import { screenPushedInTab } from './src/tab-hold';
 import { allocatePinSlots, pinSlotOrder } from './src/pin-routes';
 import { Sidebar } from './src/Sidebar';
 import { SidebarDockProvider, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
@@ -107,6 +108,17 @@ export function TabRoot() {
   const tab = useContext(TabRouteContext);
   return tab?.route.name === HOME_ROUTE ? <HomeRoute /> : <PinSlotRoute />;
 }
+/** Whether a tab has a screen pushed over its canvas, from the navigation container's state. */
+function useScreenPushedInTab(): boolean {
+  const root = useNavigationContainerRef();
+  const [pushed, setPushed] = useState(false);
+  useEffect(() => {
+    const read = () => setPushed(screenPushedInTab(root.isReady() ? root.getRootState() : undefined));
+    read();
+    return root.addListener('state', read);
+  }, [root]);
+  return pushed;
+}
 /** Leaves whatever the front tab has pushed (Settings, Diagnostics) and shows Home. */
 function showHomeTab(root: { navigate: (name: string) => void }) {
   if (router.canDismiss()) router.dismissAll();
@@ -161,6 +173,8 @@ type Session = {
 };
 const SessionContext = createContext<Session | null>(null);
 const CanvasRoutesContext = createContext<Record<string, string | null>>({});
+/** The pins the tab bar shows, in order: the live ones, or those held while a screen is pushed. */
+const TabPinsContext = createContext<string[]>([]);
 /** Each tab's rasterized icon, by canvas id ('Home' for Home). */
 const TabImagesContext = createContext<Record<string, ImageSourcePropType>>({});
 /** What Home's tab route lends Home's staged screen: its navigation, route and focus. */
@@ -436,7 +450,17 @@ function CanvasStage({ children }: { children: ReactNode }) {
   const { shownDirectory: directory, prepared, chatReturn, setChatReturn, chatClosing, artifactTone, controls, present: presentRef } = useSession();
   const dock = useSidebarDock();
   const scope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
-  const pins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
+  const livePins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
+  // A change to the pins changes which tabs show, and that remounts every tab,
+  // dropping whatever each has pushed (Settings, Diagnostics, the conversation
+  // sheet). A pin can change from another device at any moment, so while a
+  // screen is pushed the tabs keep their pins, and take the new ones once the
+  // person is back on a canvas. The sidebar shows the live list throughout.
+  const pushed = useScreenPushedInTab();
+  const [held, setHeld] = useState({ scope, pins: livePins });
+  const holding = pushed && held.scope === scope;
+  const pins = holding ? held.pins : livePins;
+  if (!holding && (held.scope !== scope || held.pins.join(';') !== livePins.join(';'))) setHeld({ scope, pins: livePins });
   const [images, setImages] = useState<Record<string, ImageSourcePropType>>({});
   const saveImage = useCallback((id: string, image: ImageSourcePropType) => setImages((current) => ({ ...current, [id]: image })), []);
   const [allocation, setAllocation] = useState<{ scope: string; slots: (string | null)[] }>({ scope: '', slots: [] });
@@ -541,7 +565,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const floatingFrame = floating ? stageFrames[floating.owner] ?? { x: 0, y: 0, width: windowWidth, height: windowHeight } : undefined;
   return <FloatingHeaderContext value={floatingHeader}><SidebarEdgeContext value={sidebarEdge}><PinStageContext value={stage}><HomeStageContext value={homeStage}>
-    <CanvasRoutesContext value={routeCanvases}><TabImagesContext value={images}>
+    <CanvasRoutesContext value={routeCanvases}><TabPinsContext value={pins}><TabImagesContext value={images}>
       <EdgePull x={pullX} target={edge?.target ?? null} enabled={Platform.OS === 'ios' && !dock.docked} style={styles.fill}>
         {children}
         <View ref={layer} collapsable={false} pointerEvents="box-none" style={StyleSheet.absoluteFill}
@@ -557,7 +581,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
       </EdgePull>
       {Object.values(prepared.canvases).map((canvas) => <PrepareArtifactSession key={`${scope}:${canvas.canvasId}:${canvas.resourceId}`} canvas={canvas} scope={scope} />)}
       {tabs.map((id) => <TabIconAsset key={id} id={id} canvas={directory?.canvases.find((canvas) => canvas.id === id)} save={saveImage} />)}
-    </TabImagesContext></CanvasRoutesContext>
+    </TabImagesContext></TabPinsContext></CanvasRoutesContext>
   </HomeStageContext></PinStageContext></SidebarEdgeContext></FloatingHeaderContext>;
 }
 
@@ -567,6 +591,7 @@ export function CanvasTabs() {
   // Tabs draw from the saved directory until Home answers, so pins show at launch.
   const { shownDirectory: directory, controls, chatReturn } = useSession();
   const routeCanvases = useContext(CanvasRoutesContext);
+  const tabPins = useContext(TabPinsContext);
   const images = useContext(TabImagesContext);
   const { colors } = useTheme();
   return <NativeTabs hidden={!directory || Boolean(chatReturn)}
@@ -586,7 +611,7 @@ export function CanvasTabs() {
     </NativeTabs.Trigger>
     {/* Slots keep their canvases (so a pin change moves no screen), but the
         bar shows them in the directory's pin order, then the empty slots. */}
-    {pinSlotOrder(PIN_ROUTES, routeCanvases, directory?.pins ?? []).map((name) => {
+    {pinSlotOrder(PIN_ROUTES, routeCanvases, tabPins).map((name) => {
       const id = routeCanvases[name];
       const title = id ? directory?.canvases.find((canvas) => canvas.id === id)?.title || 'Canvas' : 'Canvas';
       const image = id ? images[id] : undefined;
