@@ -26,7 +26,7 @@ interface ChallengeRow {
   id:string; email:string; magic_hash:string; otp_hash:string; expires_at:number;
   max_failed_attempts:number|null; failed_attempts:number; redeemed_at:number|null;
   redemption_id:string|null; user_id:string|null; session_id:string|null;
-  session_secret_encrypted:string|null;
+  session_secret_encrypted:string|null; claim_user_id:string|null;
 }
 const refused = () => new ApiError(401,"email_login_invalid","This sign-in link or code is invalid or expired");
 
@@ -69,7 +69,9 @@ export async function openEmailLoginSecret(env: Env, id: string, value: string):
   return JSON.parse(await decryptString(sealed.ciphertext,sealed.iv,env.OAUTH_STATE_ENCRYPTION_KEY,`email-login:${id}`));
 }
 
-export async function startEmailLogin(env: Env, input: z.infer<typeof EmailLoginStartSchema>, clientPlatform: SignupPlatform = 'browser') {
+/** `claimUserId` names the unclaimed account a first-time address becomes (`docs/unclaimed-accounts.md`). */
+export async function startEmailLogin(env: Env, input: z.infer<typeof EmailLoginStartSchema>, clientPlatform: SignupPlatform = 'browser',
+  claimUserId: string | null = null) {
   const request = EmailLoginStartSchema.parse(input);
   const policy = configuredEmailLoginPolicy(env);
   const flowId = request.signupFlowId ?? uuidV7();
@@ -92,9 +94,9 @@ export async function startEmailLogin(env: Env, input: z.infer<typeof EmailLogin
   // The encrypted email is the durable delivery intent. Retrying issuance with
   // the same challenge ID preserves its credentials and provider request body.
   await env.DB.prepare(`INSERT INTO email_login_challenges
-    (id,email,magic_hash,otp_hash,expires_at,max_failed_attempts,delivery_payload_encrypted,created_at,telemetry_flow_id,telemetry_client_platform)
-    VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
-    .bind(request.challengeId,request.email,magicHash,otpHash,expiresAt,policy.maxFailedAttempts,encrypted,now,flowId,clientPlatform).run();
+    (id,email,magic_hash,otp_hash,expires_at,max_failed_attempts,delivery_payload_encrypted,created_at,telemetry_flow_id,telemetry_client_platform,claim_user_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING`)
+    .bind(request.challengeId,request.email,magicHash,otpHash,expiresAt,policy.maxFailedAttempts,encrypted,now,flowId,clientPlatform,claimUserId).run();
   const row = await env.DB.prepare("SELECT email,expires_at,telemetry_flow_id,telemetry_client_platform FROM email_login_challenges WHERE id=?")
     .bind(request.challengeId).first<{ email:string;expires_at:number;telemetry_flow_id:string|null;telemetry_client_platform:SignupPlatform }>();
   if (!row || row.email !== request.email) throw new ApiError(409,"email_login_request_conflict","Start a new sign-in request");
@@ -127,7 +129,7 @@ export async function redeemEmailLogin(env: Env, input: z.infer<typeof EmailLogi
     return { challengeId:row.id,redemptionId:request.redemptionId };
   }
   if (row.expires_at <= Date.now() || (row.max_failed_attempts !== null && row.failed_attempts >= row.max_failed_attempts)) throw refused();
-  const { id: userId, created } = await resolveVerifiedEmailIdentity(env.DB,row.email, flow);
+  const { id: userId, created } = await resolveVerifiedEmailIdentity(env.DB,row.email, flow, row.claim_user_id);
   if (created) prefetchOrganizationNameSuggestion(env.DB,row.email);
   observeSignup(env, flow, 'signup_verification_completed', request.method, { userId, clientPlatform });
   const sessionId = uuidV7();

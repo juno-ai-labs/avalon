@@ -20,16 +20,17 @@ browser never make one.
 | Path | Responsibility |
 | --- | --- |
 | `packages/contracts/src/mobile-device.ts` | `MobileDeviceSignInSchema`, `mobileDeviceClientData` (the one definition of what App Attest signs), `UNCLAIMED_EMAIL_DOMAIN`, `isUnclaimedEmail`, the refusal codes. |
-| `apps/api/src/services/unclaimed-account-service.ts` | The deployment policy, admitting a new device, creating and restoring an account, `ensureOrganization`, and `claim`. |
+| `apps/api/src/services/unclaimed-account-service.ts` | The deployment policy, admitting a new device, creating and restoring an account, `ensureOrganization`, the claim token (`mintClaimToken`, `readClaimToken`), `moveOrganization` and `retire`. |
+| `apps/api/src/services/login-identity-service.ts` | `attachToUnclaimedAccount`: a first-time Google, Apple or email identity becomes the unclaimed account its sign-in names. |
 | `apps/api/src/services/apple-device-attestation.ts` | Verifies App Attest attestations, queries and sets DeviceCheck bits, verifies StoreKit `AppTransaction` JWS. Apple's root certificates are embedded; no dependency. |
-| `apps/api/src/routes/browser.ts` | `POST /browser/mobile/device` (sign in with the secret) and `POST /browser/mobile/claim` (claim with a sign-in ticket). The `/api/:workspaceId/*` adapter refuses claim-required routes. |
+| `apps/api/src/routes/browser.ts` | `POST /browser/mobile/device` (sign in with the secret), `POST /browser/mobile/claim-token`, the claim token on `/google/start`, `/apple/start` and `/email/start`, and `POST /browser/mobile/claim` (finish with a sign-in ticket). The `/api/:workspaceId/*` adapter refuses claim-required routes. |
 | `apps/api/src/services/browser-session-service.ts` | `CLAIM_REQUIRED_ROUTES` and `requiresClaimedAccount` (the single list of gated routes), `readClaimed`, `unclaimedRefusal`, and `unclaimed: true` in the described session. |
 | `apps/api/src/durable-objects/workspace-do.ts`, `services/canvas-service.ts` | `canvasSetArtifactAudience` (the agent's tool) and `CanvasService.setAudience` (the app) refuse "anyone with the link" for an unclaimed account. |
 | `apps/api/src/services/email.ts` | Never sends mail to a placeholder address. |
 | `apps/mobile/src/device-integrity.ts`, `modules/rally-device-integrity/` | The Keychain secret, Apple's proofs, `deviceSignInRequest`, and `retireDeviceAccount`. |
 | `apps/mobile/App.tsx`, `src/protocol.ts`, `src/SettingsScreen.tsx`, `src/Sidebar.tsx` | The `device-sign-in` command, retry and retire handling, the sign-in prompt, and the "Sign in" rows in Settings and in the sidebar below Home. |
-| `apps/browser/src/entry.tsx`, `mobile.tsx`, `mobile-bridge.ts` | The page side: boot screen while waiting, `/mobile/device`, `/mobile/claim`, and `offerSignInFor`, which turns any `sign_in_required` refusal (from `browserRequest` or a mutation) into `sign-in-required` for native. |
-| `packages/db/migrations/0138_unclaimed_accounts.sql` | `users.unclaimed_at` and `unclaimed_device_claims`. |
+| `apps/browser/src/entry.tsx`, `mobile.tsx`, `mobile-sign-in.tsx`, `mobile-bridge.ts` | The page side: boot screen while waiting, `/mobile/device`, the `claim-sign-in` answer, the claim token on the system-browser sign-in, `/mobile/claim`, and `offerSignInFor`, which turns any `sign_in_required` refusal (from `browserRequest` or a mutation) into `sign-in-required` for native. |
+| `packages/db/migrations/0138_unclaimed_accounts.sql` | `users.unclaimed_at`, `unclaimed_device_claims` and `email_login_challenges.claim_user_id`. |
 
 ## How it works
 
@@ -90,26 +91,34 @@ without any Apple call at all.
 
 When the person asks for a gated action, the server answers 403
 `sign_in_required` ("Sign in to do this. Your Canvases stay with you."). The
-page posts `sign-in-required` to native, which offers **Sign in**. The ordinary
-system-browser sign-in runs (Apple, Google, email). Its `sign-in-complete`
-proof, on a page whose session is unclaimed, goes to `POST /browser/mobile/claim`
-instead of `/mobile/exchange`.
+page posts `sign-in-required` to native, which offers **Sign in**.
 
-`claim` redeems the ticket (which may have just created a new, empty account
-for that identity), then runs one guarded batch: delete the `device` identity,
-move the sign-in's identities, verified addresses and password onto the
-unclaimed account, delete the sign-in's own account, and finally copy its
-email, name, avatar and `google_subject` across and clear `unclaimed_at`. Each
-statement carries the same guard, which proves the sign-in is new to Rally
-rather than assuming it: the unclaimed account is still unclaimed; the
-signed-in account is claimed, not banned, and was made after the unclaimed
-one; and it has no `workspace_members` row, no `workspace_relationship_deliveries`
-row (every membership change ever made leaves one), and no
-`platform_workspace_bindings` row in any region. A person removed from every Organization, or whose
-Organizations live in another region, fails it and takes the switch below,
-which deletes nothing. The route checks the cookie's account is unclaimed
-before spending the ticket. The cookie is kept, so the page simply refreshes
-its session.
+Before opening the system browser, native sends Home `claim-sign-in`. An
+unclaimed page asks `POST /browser/mobile/claim-token` and answers `sign-in`
+with the token; any other page answers `sign-in` without one. The token is the
+account's id and an expiry, signed with `SESSION_SIGNING_KEY`, and lasts as
+long as a started sign-in may (`IDENTITY_STATE_TTL_MS`). Native puts it in the
+fragment of the sign-in URL, which no server or log sees; the sign-in page
+reads it, drops it from the address, and sends it with `/google/start`,
+`/apple/start` or `/email/start`. The start route checks the signature and
+stores the account on the started sign-in: `oauth_states.user_id`, which an
+identity state otherwise leaves empty, or `email_login_challenges.claim_user_id`.
+
+When that sign-in finishes, `attachToUnclaimedAccount` runs before the usual
+identity write. One batch writes the address, name, avatar and (for Google)
+`google_subject` onto the unclaimed account, clears `unclaimed_at`, adds the
+login identity and verified address, and deletes the `device` identity. An
+identity Rally already knows, or an address another account holds, breaks a
+unique constraint and rolls the batch back; so does nothing at all when the
+account was claimed meanwhile. Either way the usual write then resolves the
+sign-in as it always has. No user is created for a first-time identity, so
+none is ever deleted.
+
+The sign-in's ticket then reaches `POST /browser/mobile/claim`. When it names
+the cookie's own account, the claim already happened and the page refreshes
+its session. When it names someone else and the cookie's account is still
+unclaimed, the app switches to them (below). Otherwise the route answers 409
+`account_already_claimed`, with the ticket spent.
 
 On success native calls `retireDeviceAccount()`: the secret is deleted and the
 retired flag set, so this device never makes another unclaimed account. Native
@@ -119,9 +128,8 @@ a real account returns to sign-in rather than making a new unclaimed one.
 
 ### Switching to an account that already uses Rally
 
-If the signed-in person is not new to Rally, the guard stops every
-statement and `claim` answers `existing`. The person has just proved who they
-are, so the route signs this browser in as them instead: a new identity
+If the sign-in already uses Rally, it stays that person's account. They have
+just proved who they are, so the route signs this browser in as them instead: a new identity
 session and cookie, the unclaimed session ended, and the `device` identity
 deleted (`retire`), so the Keychain secret no longer restores anything. The
 answer carries `organization` when one moved, and the page starts again there
@@ -154,9 +162,11 @@ for history; its pins, read state and personal memory do not move.
 
 ## Invariants
 
-- **An account already in use is never merged into.** If the signed-in person
-  belongs to any Organization, `claim` changes nothing and the browser switches
-  to them; only the unclaimed Organization moves, as a membership change.
+- **No account is merged into another or deleted.** A claim writes onto the
+  unclaimed account an identity no account holds. A sign-in Rally already
+  knows keeps its own account, though it carries a claim token, and the
+  browser switches to it; only the unclaimed Organization moves, as a
+  membership change.
   Guard: "switches to a sign-in that already uses Rally, taking the
   Organization and its work with them" in `apps/api/test/unclaimed-accounts.test.ts`.
 - **An empty unclaimed Organization does not move.** Guard: "leaves an empty
@@ -166,13 +176,16 @@ for history; its pins, read state and personal memory do not move.
   its Keychain sign-in, so the work stays reachable, and signing in again
   retries the move; each of its steps is safe to repeat. Guard: "keeps the
   unclaimed account and its work when the move fails".
-- **The ticket is spent only on an account that can still be claimed.** The
-  route checks the cookie's account is unclaimed before redeeming. Guard:
-  "keeps the sign-in when the account was already claimed".
-- **The final `UPDATE` in `claim` runs last.** It requires the signed-in row to
-  be gone, and the guard on the earlier statements stops holding the moment it
-  runs. Reordering the batch would let a half-applied claim through. Guard: the
-  same test, plus "claims the account in place".
+- **A claim token attaches only an identity new to Rally, and only to an
+  account still unclaimed.** The attach relies on the unique constraints on
+  the login identity, `google_subject`, `users.email` and the verified address,
+  and on `unclaimed_at IS NOT NULL`; a token is not single-use by itself.
+  Guards: "leaves an identity Rally already knows with its own account" in
+  `login-identity-service.test.ts`, and "refuses a claim token once the account
+  is claimed, and one that was altered".
+- **The claim token stays out of URLs a server sees.** It rides the fragment
+  and the start request's body; whoever holds it can attach their own
+  first-time sign-in to the account until it expires.
 - **Every identity-bound route is in `CLAIM_REQUIRED_ROUTES`**, or refuses by
   itself (`readClaimed` for `/workspace/create` and `/oauth/approve`; the
   Durable Object and `CanvasService.setAudience` for a public artifact
@@ -250,10 +263,15 @@ unclaimed account. A claim or switch records the sign-in's
   transaction, when sent, still limits the Apple Account to one. Accepted
   for now: a burst needs a modified client, and closing it would mean
   requiring the App Store transaction, which Xcode installs lack.
-- **Two claims racing on one account**: the loser finds the account claimed
-  after its batch and answers `account_already_claimed`, and
-  `moveOrganization` acts only while the account is unclaimed, so a lost race
-  never moves the winner's Organization.
+- **Two claims racing on one account**: the second attach finds the account
+  claimed and creates a new account as usual; `/mobile/claim` then answers
+  `account_already_claimed`, and `moveOrganization` acts only while the
+  account is unclaimed, so a lost race never moves the winner's Organization.
+- **A sign-in started from an app build older than the claim token** carries
+  no token: a first-time identity becomes a new account, and the switch moves
+  the Organization to it.
+- **A claim does not count as a signup.** It answers `created: false`, so
+  signup telemetry and the Organization name suggestion skip it.
 - **Body limit**: `deviceProofBodyLimit` is 32 KiB, sized above an App Attest
   object (about 5 KiB base64) plus a JWS. The number is the team's to set.
 - **Swift not compiled in CI**: the native module builds only in an EAS or Xcode
@@ -267,11 +285,14 @@ unclaimed account. A claim or switch records the sign-in's
 - `apps/api/test/unclaimed-accounts.test.ts` (Node, migrated sqlite, a real
   `WorkspaceDO` per Organization): create and restore, policy off, `unattested`
   outside development, attested repeat signals with Apple mocked, claim in
-  place, the switch with the Organization's move (a private Canvas, a personal
+  place by email, a spent and an altered claim token, the switch with the Organization's move (a private Canvas, a personal
   Sidekick, an existing account with no verified address), an empty
   Organization left behind, gated routes, skipped mail.
   `creatingWorkspaceObjectBinding`'s second argument names the object methods
   the route reaches.
+- `apps/api/test/login-identity-service.test.ts`: Google and Apple attach, and
+  an identity Rally already knows left alone. `apple-sign-in.test.ts`: the
+  token carried through Apple's browser start and callback.
 - `apps/api/test/apple-device-attestation.test.ts`: the verifiers against real
   attestation and JWS shapes, with a generated root standing in for Apple's.
 - `apps/api/test-workers/canvas-artifact-access.test.ts` (workerd): the public
@@ -328,7 +349,8 @@ Logs: `unclaimed_account_created`, `unclaimed_account_claimed`,
 
 **What changed:** The Expo client makes an unclaimed account with its own
 Organization on first launch, restores it from a Keychain secret, and claims it
-in place when the person signs in. A sign-in that already uses Rally switches
+in place when the person signs in: the sign-in carries a claim token, and an
+identity new to Rally becomes the unclaimed account. A sign-in that already uses Rally switches
 the app to that account and moves the unclaimed Organization to them when it
 holds anything; a failed move leaves the unclaimed account as it was. Identity-bound actions refuse it with `sign_in_required`. New
 accounts are bounded per device and Apple Account by App Attest, DeviceCheck
@@ -343,7 +365,12 @@ Organization of their own and few permissions, so an anonymous person would hit
 walls for ordinary use, and claiming would mean moving their work. Owning an
 Organization from the start means claiming only changes the `users` row.
 Merging into an existing account on claim: it moves Organizations and
-memberships between people, a far larger change. Refusing a sign-in that
+memberships between people, a far larger change. Claiming by merge, where the
+sign-in first made its own account and the claim moved its identities across
+and deleted it: deciding that the new account was safe to delete needed a
+guard reading memberships, relationship deliveries and bindings in every
+region, and a wrong answer deleted a real account. The token decides before
+any account exists, and works the same for any future sign-in provider. Refusing a sign-in that
 already uses Rally was the first version, and it was a dead end: anyone who
 already had an account and installed the app could never reach it there, since
 an unclaimed account has no Sign out. Moving the Organization by rewriting user
@@ -356,8 +383,9 @@ DeviceCheck bits do not.
 
 **Consequences:** Any new route that sends mail, shares or invites must be
 added to `CLAIM_REQUIRED_ROUTES` or refuse on its own; connection writes are
-covered as a family. A claim deletes the sign-in's row only when the guard
-proves it new; widening that test risks deleting a real account. Parallel first
+covered as a family. A new sign-in route must carry the claim token from its start to its
+identity write, or a first-time sign-in from the app becomes a separate
+account. Parallel first
 launches from one device are accepted as unbounded for now. Signup telemetry does not see unclaimed accounts; a funnel
 that needs them must add events here. The Swift module compiles in an EAS Simulator
 build, but its Apple calls need a device run before the policy is turned on. Production stays

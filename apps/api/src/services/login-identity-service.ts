@@ -39,9 +39,54 @@ async function refuseAddressHeldByAnotherAccount(db: D1Database, email: string, 
   }
 }
 
+/**
+ * A sign-in started from an unclaimed account (`docs/unclaimed-accounts.md`)
+ * names that account. When the identity is new to Rally, it becomes that
+ * account's: its address, name and sign-in are written onto the unclaimed
+ * user, which stops being unclaimed and loses its device sign-in. Nothing is
+ * created, so nothing is ever deleted.
+ *
+ * An identity Rally already knows, or an address another account holds,
+ * breaks a unique constraint (the identity, `google_subject`, `users.email` or
+ * the verified address), which rolls the batch back; that and an account
+ * claimed meanwhile answer false. The caller then resolves the sign-in as it
+ * always does, and the app switches to that person.
+ */
+async function attachToUnclaimedAccount(db: D1Database, claimUserId: string, provider: string, subject: string,
+  input: { email: string; name: string; avatarUrl: string | null; googleSubject: string | null }): Promise<boolean> {
+  const at = nowIso();
+  // Statement one applied exactly when the account now has this address and
+  // this batch's timestamp; the rest follow only then.
+  const claimed = "users.id = ?1 AND users.unclaimed_at IS NULL AND users.email = ?2 AND users.updated_at = ?6";
+  try {
+    const [, linked] = await db.batch([
+      db.prepare(`UPDATE users SET email = ?2, name = COALESCE(json_extract(presentation_json, '$.displayName'), ?3),
+          avatar_url = ?4, google_subject = ?5, unclaimed_at = NULL, updated_at = ?6
+        WHERE id = ?1 AND unclaimed_at IS NOT NULL`)
+        .bind(claimUserId, input.email, input.name, input.avatarUrl, input.googleSubject, at),
+      db.prepare(`INSERT INTO user_login_identities (provider, subject, user_id, verified_at)
+        SELECT ?7, ?8, id, ?6 FROM users WHERE ${claimed}`)
+        .bind(claimUserId, input.email, null, null, null, at, provider, subject),
+      db.prepare(`INSERT INTO user_verified_emails (email, user_id, verified_at)
+        SELECT email, id, ?6 FROM users WHERE ${claimed}`)
+        .bind(claimUserId, input.email, null, null, null, at),
+      db.prepare(`DELETE FROM user_login_identities WHERE provider = 'device' AND user_id = ?1
+        AND EXISTS (SELECT 1 FROM users WHERE ${claimed})`)
+        .bind(claimUserId, input.email, null, null, null, at),
+    ]);
+    return Number(linked?.meta.changes ?? 0) === 1;
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("UNIQUE constraint failed")) return false;
+    throw error;
+  }
+}
+
 /** Call only after the provider or single-use mailbox challenge has been verified. */
-export async function persistVerifiedGoogleIdentity(db: D1Database, input: VerifiedLoginIdentity, signup?: SignupFlow): Promise<{ id: string; created: boolean }> {
+export async function persistVerifiedGoogleIdentity(db: D1Database, input: VerifiedLoginIdentity, signup?: SignupFlow,
+  claimUserId?: string | null): Promise<{ id: string; created: boolean }> {
   const email = EmailSchema.parse(input.email);
+  if (claimUserId && await attachToUnclaimedAccount(db, claimUserId, "google", input.subject,
+    { email, name: input.name, avatarUrl: input.avatarUrl, googleSubject: input.subject })) return { id: claimUserId, created: false };
   const candidateId = newId();
   const at = nowIso();
   try {
@@ -115,8 +160,10 @@ const OWNED_ACCOUNT = `id = (SELECT user_id FROM user_login_identities WHERE pro
  * address another account holds refuses the sign-in as `<provider>_email_in_use`.
  */
 export async function persistVerifiedProviderIdentity(db: D1Database, provider: string, input: VerifiedLoginIdentity,
-  signup?: SignupFlow): Promise<{ id: string; created: boolean }> {
+  signup?: SignupFlow, claimUserId?: string | null): Promise<{ id: string; created: boolean }> {
   const email = EmailSchema.parse(input.email);
+  if (claimUserId && await attachToUnclaimedAccount(db, claimUserId, provider, input.subject,
+    { email, name: input.name, avatarUrl: input.avatarUrl, googleSubject: null })) return { id: claimUserId, created: false };
   const candidateId = newId();
   const at = nowIso();
   await db.batch([
@@ -173,8 +220,11 @@ export async function persistVerifiedProviderIdentity(db: D1Database, provider: 
  * never an account-linking operation. Concurrent first logins converge through
  * the unique email and provider-subject constraints in one D1 batch.
  */
-export async function resolveVerifiedEmailIdentity(db: D1Database, verifiedEmail: string, signup?: SignupFlow): Promise<{ id: string; created: boolean }> {
+export async function resolveVerifiedEmailIdentity(db: D1Database, verifiedEmail: string, signup?: SignupFlow,
+  claimUserId?: string | null): Promise<{ id: string; created: boolean }> {
   const email = EmailSchema.parse(verifiedEmail);
+  if (claimUserId && await attachToUnclaimedAccount(db, claimUserId, "email", email,
+    { email, name: email, avatarUrl: null, googleSubject: null })) return { id: claimUserId, created: false };
   const id = newId();
   const at = nowIso();
   await db.batch([

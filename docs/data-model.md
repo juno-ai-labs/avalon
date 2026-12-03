@@ -327,7 +327,9 @@ ahead of the history it indexes. `revision_cause` stays null — this is none of
   is the SHA-256 of a Keychain secret. `unclaimed_device_claims` records the App
   Attest key and App Store transaction id each such account was made with, keyed
   `(signal, value)` with no foreign key, so neither can make a second account
-  even after the first is claimed or deleted. See
+  even after the first is claimed or deleted. A sign-in started to claim such
+  an account names it in `oauth_states.user_id` (otherwise empty for identity
+  states) or `email_login_challenges.claim_user_id`. See
   [unclaimed-accounts.md](unclaimed-accounts.md).
 
 - `sessions`, `oauth_states`, and `desktop_login_tickets` support revocable

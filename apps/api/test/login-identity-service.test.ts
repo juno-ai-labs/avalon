@@ -233,4 +233,48 @@ describe("verified login identities", () => {
     expect(db.prepare("SELECT user_id FROM user_verified_emails WHERE email = ?").get("mixed@example.com"))
       .toEqual({ user_id: "u" });
   });
+
+  describe("a sign-in that claims an unclaimed account", () => {
+    function unclaimedAccount(db: DatabaseSync) {
+      const at = new Date().toISOString();
+      db.prepare(`INSERT INTO users (id, email, name, created_at, updated_at, platform_user_id, unclaimed_at)
+        VALUES ('unclaimed', 'unclaimed@rallywithai.internal', 'Rally user', ?, ?, 'unclaimed', ?)`).run(at, at, at);
+      db.prepare("INSERT INTO user_login_identities (provider, subject, user_id, verified_at) VALUES ('device', 'secret', 'unclaimed', ?)").run(at);
+    }
+    const identities = (db: DatabaseSync) => db.prepare("SELECT provider, subject, user_id FROM user_login_identities ORDER BY provider").all();
+
+    it("makes a first Google sign-in that account, creating no user", async () => {
+      const db = database();
+      unclaimedAccount(db);
+      expect(await persistVerifiedGoogleIdentity(sqliteD1(db), google, undefined, "unclaimed")).toEqual({ id: "unclaimed", created: false });
+      expect(db.prepare("SELECT id, email, name, google_subject, unclaimed_at FROM users").all())
+        .toEqual([{ id: "unclaimed", email: "person@example.com", name: "Person", google_subject: "google-subject", unclaimed_at: null }]);
+      expect(identities(db)).toEqual([{ provider: "google", subject: "google-subject", user_id: "unclaimed" }]);
+      expect(db.prepare("SELECT email, user_id FROM user_verified_emails").all()).toEqual([{ email: "person@example.com", user_id: "unclaimed" }]);
+      // Signing in again later is that account, as any returning sign-in is.
+      expect(await persistVerifiedGoogleIdentity(sqliteD1(db), google)).toEqual({ id: "unclaimed", created: false });
+    });
+
+    it("makes a first Apple sign-in that account", async () => {
+      const db = database();
+      unclaimedAccount(db);
+      const apple = { subject: "apple-subject", email: "relay@privaterelay.appleid.com", name: "Apple Person", avatarUrl: null };
+      expect(await persistVerifiedProviderIdentity(sqliteD1(db), "apple", apple, undefined, "unclaimed")).toEqual({ id: "unclaimed", created: false });
+      expect(identities(db)).toEqual([{ provider: "apple", subject: "apple-subject", user_id: "unclaimed" }]);
+      expect(await persistVerifiedProviderIdentity(sqliteD1(db), "apple", apple)).toEqual({ id: "unclaimed", created: false });
+    });
+
+    it("leaves an identity Rally already knows with its own account, and the unclaimed one as it was", async () => {
+      const db = database();
+      const binding = sqliteD1(db);
+      const existing = await persistVerifiedGoogleIdentity(binding, google);
+      unclaimedAccount(db);
+      expect(await persistVerifiedGoogleIdentity(binding, google, undefined, "unclaimed")).toEqual({ id: existing.id, created: false });
+      // A different Google account with an address Rally already holds does not take it either.
+      expect((await resolveVerifiedEmailIdentity(binding, google.email, undefined, "unclaimed")).id).toBe(existing.id);
+      expect(db.prepare("SELECT email, unclaimed_at IS NOT NULL AS unclaimed FROM users WHERE id = 'unclaimed'").get())
+        .toEqual({ email: "unclaimed@rallywithai.internal", unclaimed: 1 });
+      expect(db.prepare("SELECT provider FROM user_login_identities WHERE user_id = 'unclaimed'").all()).toEqual([{ provider: "device" }]);
+    });
+  });
 });

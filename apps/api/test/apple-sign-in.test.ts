@@ -6,6 +6,7 @@ import { createApp } from "../src/app";
 import { sha256 } from "../src/lib/crypto";
 import { BrowserSessionSchema } from "../src/services/browser-session-service";
 import { persistVerifiedGoogleIdentity } from "../src/services/login-identity-service";
+import { mintClaimToken } from "../src/services/unclaimed-account-service";
 import { createTestEnv } from "./helpers/cloudflare-test";
 import { migratedObservabilityFixture, sqliteD1 } from "./helpers/sqlite-d1";
 
@@ -42,9 +43,10 @@ async function desktop(path: string, body: unknown) {
   return createApp().request(`${apiOrigin}/auth/${path}`,{ method:"POST",headers:{ "content-type":"application/json" },
     body:JSON.stringify(body) },await bindings());
 }
-async function browserStart(returnPath?: string) {
+async function browserStart(returnPath?: string, claimToken?: string) {
   const response = await createApp().request(`${apiOrigin}/browser/apple/start`,{ method:"POST",
-    headers:{ origin,"content-type":"application/json" },body:JSON.stringify(returnPath === undefined ? {} : { returnPath }) },await bindings());
+    headers:{ origin,"content-type":"application/json" },body:JSON.stringify({ ...(returnPath === undefined ? {} : { returnPath }),
+      ...(claimToken ? { claimToken } : {}) }) },await bindings());
   expect(response.status).toBe(200);
   const { url } = await response.json() as { url: string };
   const setCookie = response.headers.get("set-cookie")!;
@@ -141,6 +143,19 @@ it("signs a browser in from Apple's cross-site POST and returns to the requested
   const session = callback.headers.getSetCookie().find((cookie) => cookie.startsWith("__Host-rally-browser-global="))!;
   const described = await createApp().request(`${apiOrigin}/browser/session`,{ headers:{ origin,cookie:session.split(";")[0]! } },await bindings());
   expect(BrowserSessionSchema.parse(await described.json())).toMatchObject({ user:{ email:"browser@example.test",name:"browser" } });
+});
+
+it("makes a first Apple sign-in started from an unclaimed account that account",async () => {
+  const at = new Date().toISOString();
+  db.prepare(`INSERT INTO users (id, email, name, created_at, updated_at, platform_user_id, unclaimed_at)
+    VALUES ('unclaimed', 'unclaimed@rallywithai.internal', 'Rally user', ?, ?, 'unclaimed', ?)`).run(at, at, at);
+  const { authorize,binding } = await browserStart(undefined, await mintClaimToken(await bindings(), "unclaimed"));
+  await appleIssuing(() => ({ sub:"apple-subject-claim",email:"claim@example.test",email_verified:true }),authorize);
+
+  const callback = await applePost(`${apiOrigin}/browser/apple/callback`,{ code:"apple-code",state:authorize.searchParams.get("state")! },binding);
+  expect(callback.status).toBe(303);
+  expect(db.prepare("SELECT id, email, unclaimed_at FROM users").all()).toEqual([{ id:"unclaimed",email:"claim@example.test",unclaimed_at:null }]);
+  expect(db.prepare("SELECT provider, user_id FROM user_login_identities").all()).toEqual([{ provider:"apple",user_id:"unclaimed" }]);
 });
 
 it("refuses a browser callback this browser did not start, without consuming the state",async () => {

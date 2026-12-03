@@ -13,6 +13,12 @@ export function MobileSignIn() {
     const parts = location.pathname.slice(MOBILE_SIGN_IN_PATH.length + 1).split('/');
     return parts.length === 2 ? MobileAuthStartSchema.safeParse({ attemptId: parts[0], codeChallenge: parts[1] }) : null;
   });
+  // Read once, then dropped from the address so it is not kept in history.
+  const [claimToken] = useState(() => {
+    const token = new URLSearchParams(location.hash.slice(1)).get('claim') ?? undefined;
+    if (token) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    return token;
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!binding?.success) return <main className="onboarding-shell signin-shell"><section className="signin-card"><h1>Open Rally to sign in</h1><p>This sign-in link is incomplete. Close this window and try again from the app.</p></section></main>;
@@ -27,7 +33,7 @@ export function MobileSignIn() {
     } catch { setError('Sign-in couldn’t finish. Please try again.'); }
     finally { setBusy(false); }
   }
-  return <BrowserEntry renderAuthenticated={(session, signOut) => <main className="onboarding-shell signin-shell entry">
+  return <BrowserEntry claimToken={claimToken} renderAuthenticated={(session, signOut) => <main className="onboarding-shell signin-shell entry">
     <section className="signin-card entry-card" aria-busy={busy}>
       <RallyMark className="signin-mark" />
       <h1>Continue to Rally</h1>

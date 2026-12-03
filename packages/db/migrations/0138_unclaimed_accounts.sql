@@ -19,6 +19,7 @@ CREATE TABLE unclaimed_device_claims (
   PRIMARY KEY (signal, value)
 ) STRICT;
 
--- A claim deletes the signed-in account only if it was never a member, which
--- it reads from this table by user (docs/unclaimed-accounts.md#claiming).
-CREATE INDEX workspace_relationship_deliveries_user ON workspace_relationship_deliveries(user_id);
+-- The unclaimed account an email sign-in started from it attaches to, when
+-- the address is new to Rally. A Google or Apple sign-in carries it in
+-- oauth_states.user_id, which identity states otherwise leave empty.
+ALTER TABLE email_login_challenges ADD COLUMN claim_user_id TEXT;

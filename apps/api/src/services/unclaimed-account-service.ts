@@ -9,9 +9,9 @@ import { newId, nowIso } from "@rally/db";
 import type { Session } from "@rally/contracts";
 import type { Env, IdentityAuthContext } from "../env";
 import { ApiError } from "../lib/api-error";
-import { base64UrlToBytes, sha256 } from "../lib/crypto";
+import { base64UrlToBytes, hmacSha256, sha256, timingSafeEqualText } from "../lib/crypto";
 import { logInfo, logWarn, diagnosticErrorCode } from "../observability/logger";
-import { AuthService, verifyAccessToken } from "./auth-service";
+import { AuthService, IDENTITY_STATE_TTL_MS, verifyAccessToken } from "./auth-service";
 import { PlatformOnboardingService } from "./platform-onboarding-service";
 import { WorkspaceService } from "./workspace-service";
 import { asUserId, asWorkspaceId } from "@rally/contracts";
@@ -30,6 +30,34 @@ const UNCLAIMED_ORGANIZATION_NAME = "Personal";
 export const DEVICE_LOGIN_PROVIDER = "device";
 
 type Policy = "off" | "attested" | "unattested";
+
+/**
+ * Names an unclaimed account to the system-browser sign-in the app opens to
+ * claim it. That browser has no session for the account, so the token is the
+ * proof: signed with the session key, naming the account and an expiry, and
+ * read once when the sign-in starts. It lives as long as a started sign-in
+ * may. Claiming ends the account's unclaimed state, so a second use attaches
+ * nothing.
+ */
+const claimMac = (env: Pick<Env, "SESSION_SIGNING_KEY">, userId: string, expiresAt: number) =>
+  hmacSha256(env.SESSION_SIGNING_KEY, JSON.stringify(["unclaimed-claim", userId, expiresAt]));
+
+export async function mintClaimToken(env: Pick<Env, "SESSION_SIGNING_KEY">, userId: string): Promise<string> {
+  const expiresAt = Date.now() + IDENTITY_STATE_TTL_MS;
+  return `${userId}.${expiresAt}.${await claimMac(env, userId, expiresAt)}`;
+}
+
+/** The unclaimed account a claim token names, or 401 `claim_token_invalid`. */
+export async function readClaimToken(env: Pick<Env, "SESSION_SIGNING_KEY">, token: string): Promise<string> {
+  const [userId, expires, mac, ...rest] = token.split(".");
+  const expiresAt = Number(expires);
+  if (!userId || !mac || rest.length > 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()
+    || !timingSafeEqualText(mac, await claimMac(env, userId, expiresAt))) {
+    throw new ApiError(401, "claim_token_invalid", "Open sign-in from the app again");
+  }
+  return userId;
+}
+
 
 /**
  * `MOBILE_UNCLAIMED_ACCOUNTS`. Unset is `off`, so a deployment creates nothing
@@ -203,66 +231,6 @@ export class UnclaimedAccountService {
     await new AuthService(this.env).logout({ sessionId: (await verifyAccessToken(this.env, workspaceSession.accessToken)).sessionId });
     if (!workspaceSession.workspace) throw new ApiError(500, "unclaimed_organization_missing", "Rally could not start here");
     return workspaceSession.workspace.id;
-  }
-
-  /**
-   * Claims the unclaimed account `auth` names with the person a sign-in ticket
-   * proved. That person must be new to Rally: an account made after this one,
-   * never in an Organization in any region, and not banned. Their sign-in
-   * methods, address and password move onto this account, and their empty
-   * account is deleted. Anyone else answers `existing`, which deletes nothing,
-   * and this account stays as it was for `moveOrganization`.
-   */
-  async claim(auth: IdentityAuthContext, signedInUserId: string): Promise<"claimed" | "existing"> {
-    const unclaimedId = auth.userId;
-    if (signedInUserId === unclaimedId) return "claimed";
-    const current = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
-      .bind(unclaimedId).first<{ unclaimed_at: string | null }>();
-    if (current?.unclaimed_at == null) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
-    const signedIn = await this.env.DB.prepare(
-      "SELECT email, name, avatar_url, google_subject, unclaimed_at FROM users WHERE id = ?",
-    ).bind(signedInUserId).first<{ email: string; name: string; avatar_url: string | null; google_subject: string | null; unclaimed_at: string | null }>();
-    if (!signedIn || signedIn.unclaimed_at !== null) throw new ApiError(401, "invalid_login_ticket", "Sign in again to continue");
-    // "New to Rally" is proved, not assumed: a person removed from every
-    // Organization, or whose Organizations live in another region, has no
-    // membership here but has history that deleting their row would lose.
-    // Every membership change ever made leaves a relationship delivery, so
-    // none at all means this account was never a member here.
-    const guard = `EXISTS (SELECT 1 FROM users claimed, users signed WHERE claimed.id = ?1 AND claimed.unclaimed_at IS NOT NULL
-        AND signed.id = ?2 AND signed.unclaimed_at IS NULL AND signed.shadow_banned_at IS NULL
-        AND signed.created_at >= claimed.created_at)
-      AND NOT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = ?2)
-      AND NOT EXISTS (SELECT 1 FROM workspace_relationship_deliveries WHERE user_id = ?2)
-      AND NOT EXISTS (SELECT 1 FROM platform_workspace_bindings binding, users signed
-        WHERE signed.id = ?2 AND binding.platform_user_id = signed.platform_user_id)`;
-    const at = nowIso();
-    const results = await this.env.DB.batch([
-      this.env.DB.prepare(`DELETE FROM user_login_identities WHERE user_id = ?1 AND provider = '${DEVICE_LOGIN_PROVIDER}' AND ${guard}`)
-        .bind(unclaimedId, signedInUserId),
-      this.env.DB.prepare(`UPDATE user_login_identities SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
-        .bind(unclaimedId, signedInUserId),
-      this.env.DB.prepare(`UPDATE user_verified_emails SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
-        .bind(unclaimedId, signedInUserId),
-      this.env.DB.prepare(`UPDATE user_password_credentials SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
-        .bind(unclaimedId, signedInUserId),
-      this.env.DB.prepare(`DELETE FROM users WHERE id = ?2 AND ${guard}`).bind(unclaimedId, signedInUserId),
-      // Last, and only once the new account is gone: the guard above stops
-      // holding the moment this runs.
-      this.env.DB.prepare(
-        `UPDATE users SET email = ?3, name = ?4, avatar_url = ?5, google_subject = ?6, unclaimed_at = NULL, updated_at = ?7
-         WHERE id = ?1 AND unclaimed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?2) RETURNING id`,
-      ).bind(unclaimedId, signedInUserId, signedIn.email, signedIn.name, signedIn.avatar_url, signedIn.google_subject, at),
-    ]);
-    if ((results.at(-1)?.results ?? []).length === 1) {
-      logInfo(this.env, "unclaimed_account_claimed", { userId: unclaimedId });
-      return "claimed";
-    }
-    // A second claim that lost a race to the first must not go on to move the
-    // now-claimed account's Organization away from its new owner.
-    const after = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
-      .bind(unclaimedId).first<{ unclaimed_at: string | null }>();
-    if (after?.unclaimed_at == null) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
-    return "existing";
   }
 
   /**

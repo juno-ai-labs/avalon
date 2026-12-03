@@ -7,7 +7,7 @@ import { McpOAuthError, McpOAuthService } from "../services/mcp-oauth-service";
 import { observeSignup, observeSignupProgress } from '../telemetry/signup';
 import { authBodyLimit, deviceProofBodyLimit } from "../middleware/auth-body-limit";
 import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
-import { UnclaimedAccountService } from "../services/unclaimed-account-service";
+import { UnclaimedAccountService, mintClaimToken, readClaimToken } from "../services/unclaimed-account-service";
 import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -19,7 +19,7 @@ import { RALLY_HEADERS, rallyHeaderAliases } from "@rally/contracts/http-headers
 import type { Env, HonoAppEnv } from "../env";
 import { ApiError } from "../lib/api-error";
 import { browserOrigin } from "../lib/browser-origin";
-import { diagnosticErrorCode, logEvent, logWarn } from "../observability/logger";
+import { diagnosticErrorCode, logEvent, logInfo, logWarn } from "../observability/logger";
 import { codeShaped } from "@rally/contracts/zod-diagnostics";
 import { zValidator } from "../middleware/validation";
 import { AppleCallbackFormSchema } from "../services/apple-identity";
@@ -32,7 +32,7 @@ import { resolveSiteForViewer } from "../services/artifact-site-resolution";
 import { IDENTITY_REGION, configuredRegions, type Region } from "@rally/contracts/regions";
 import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema, MobileClaimSessionSchema, MobileDeviceSessionSchema, requiresClaimedAccount, unclaimedRefusal } from "../services/browser-session-service";
 import { BrowserGoogleStartSchema, BrowserGoogleStartedSchema, BrowserInvitationAcceptSchema, BrowserInvitationDeclineSchema, BrowserInvitationsSchema, BrowserSiteResolutionSchema, BrowserSiteResolveSchema, BrowserWorkspaceActivateSchema, BrowserWorkspaceAttentionSchema,
-  BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
+  BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, MobileClaimTokenSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
 import { decideSourceRequestByLink } from "../services/sidekick-source-decision-link";
 import { startEmailLogin, deliverEmailLogin, redeemEmailLogin, EmailLoginStartSchema,
   EmailLoginRedeemSchema, EmailLoginStartedSchema } from "../services/email-login-service";
@@ -136,24 +136,33 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
    * finished. The ticket is redeemed for the person it proved, with no session
    * of their own; the cookie this browser already holds becomes theirs.
    */
+  // The app's sign-in from an unclaimed account carries this into the system
+  // browser, so a first-time identity becomes this account rather than a new one.
+  routes.post('/mobile/claim-token', authBodyLimit, async (c) => {
+    const resolved = await new BrowserSessionService(c.env).resolve(credential(c));
+    if (!resolved.unclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
+    return c.json(MobileClaimTokenSchema.parse({ claimToken: await mintClaimToken(c.env, resolved.userId) }));
+  });
   routes.post('/mobile/claim', authBodyLimit, zValidator('json', MobileAuthExchangeSchema), async (c) => {
     const sessions = new BrowserSessionService(c.env);
     const current = credential(c);
-    // Before the ticket is spent: a claim that cannot happen keeps the sign-in.
     const { unclaimed: isUnclaimed, ...resolved } = await sessions.resolve(current);
-    if (!isUnclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
     const auth = await authenticateSession(c.env, resolved);
     const identity = new AuthService(c.env);
     const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
-    const unclaimed = new UnclaimedAccountService(c.env, () => undefined);
-    if (await unclaimed.claim(auth, redeemed.userId) === "claimed") {
+    // The sign-in was new to Rally and became this account as it finished
+    // (`attachToUnclaimedAccount`): the cookie already holds the person.
+    if (redeemed.userId === auth.userId) {
+      logInfo(c.env, "unclaimed_account_claimed", { userId: auth.userId });
       identity.observeRedeemed(redeemed, auth.userId);
       return c.json(MobileClaimSessionSchema.parse(await sessions.describe(auth)));
     }
+    if (!isUnclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
     // The sign-in already uses Rally: this browser becomes theirs, and what
     // the unclaimed account made goes with them. A move that fails ends here,
     // before anything is retired, so the unclaimed account and its work stay
     // reachable and signing in again retries the move.
+    const unclaimed = new UnclaimedAccountService(c.env, () => undefined);
     const moved = await unclaimed.moveOrganization(auth.userId, redeemed.userId).catch((error: unknown) => {
       const code = diagnosticErrorCode(error, "unclaimed_organization_move_failed");
       logWarn(c.env, "unclaimed_organization_move_failed", { code });
@@ -177,13 +186,16 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     return c.body(null, 204);
   });
   routes.post("/email/start",authBodyLimit,zValidator("json",EmailLoginStartSchema),async (c) => {
-    const started = await startEmailLogin(c.env,c.req.valid("json"));
+    const { claimToken,...input } = c.req.valid("json");
+    const started = await startEmailLogin(c.env,input,"browser",claimToken ? await readClaimToken(c.env,claimToken) : null);
     await deliverEmailLogin(c.env,started.challengeId);
     return c.json(EmailLoginStartedSchema.parse(started),202);
   });
   for (const provider of ["google","apple"] as const satisfies readonly LoginProvider[]) {
     routes.post(`/${provider}/start`,authBodyLimit,zValidator("json",BrowserGoogleStartSchema),async (c) => {
-      const { url,state } = await new AuthService(c.env).beginBrowserIdentity(c.req.valid("json"),provider);
+      const { claimToken,...input } = c.req.valid("json");
+      const { url,state } = await new AuthService(c.env).beginBrowserIdentity(input,provider,
+        claimToken ? await readClaimToken(c.env,claimToken) : null);
       const binding = stateCookie(c.env,provider,state);
       setCookie(c,binding.name,state,binding.attributes);
       return c.json(BrowserGoogleStartedSchema.parse({ url }));

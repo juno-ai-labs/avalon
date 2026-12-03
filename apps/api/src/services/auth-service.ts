@@ -21,6 +21,8 @@ import { supportOrganizationId, supportSessionLiveSql } from "./support-access";
 const encoder = new TextEncoder();
 const googleKeys = createRemoteJWKSet(new URL("https://www.googleapis.com/oauth2/v3/certs"));
 const ACCESS_TTL_SECONDS = 15 * 60;
+/** How long a sign-in that was started may take to finish. */
+export const IDENTITY_STATE_TTL_MS = 10 * 60_000;
 /**
  * How long a session may go without renewal, and how long it may live at all.
  *
@@ -272,9 +274,10 @@ export class AuthService {
    * caller binds the returned state to the browser with a cookie of its own.
    */
   async beginBrowserIdentity(input: { returnPath?: string | undefined; signupFlowId?: string | undefined },
-    provider: LoginProvider): Promise<{ url: string; state: string }> {
+    provider: LoginProvider, claimUserId: string | null = null): Promise<{ url: string; state: string }> {
     return this.startIdentity({
       provider,
+      claimUserId,
       signupFlowId: input.signupFlowId,
       purpose: "browser_identity",
       desktopAttemptId: null,
@@ -342,6 +345,8 @@ export class AuthService {
   private async startIdentity(input: {
     provider: LoginProvider;
     signupFlowId?: string | undefined;
+    /** The unclaimed account a first-time identity becomes (`docs/unclaimed-accounts.md`). */
+    claimUserId?: string | null;
     purpose: "identity" | "browser_identity";
     desktopAttemptId: string | null;
     desktopCodeChallenge: string | null;
@@ -354,10 +359,10 @@ export class AuthService {
     const secret = randomToken(64);
     await this.env.DB.prepare(
       `INSERT INTO oauth_states
-       (id, region, provider, purpose, code_verifier_encrypted, workspace_id,
+       (id, region, provider, purpose, code_verifier_encrypted, user_id, workspace_id,
         workspace_name, invitation_id, desktop_attempt_id, desktop_code_challenge,
         return_uri, expires_at, telemetry_flow_id)
-       VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`,
     )
       .bind(
         state,
@@ -365,10 +370,13 @@ export class AuthService {
         input.provider,
         input.purpose,
         await sealString(secret, this.env.OAUTH_STATE_ENCRYPTION_KEY),
+        // An identity state has no user of its own; this names the unclaimed
+        // account a claiming sign-in attaches to.
+        input.claimUserId ?? null,
         input.desktopAttemptId,
         input.desktopCodeChallenge,
         input.returnUri,
-        new Date(Date.now() + 10 * 60_000).toISOString(),
+        new Date(Date.now() + IDENTITY_STATE_TTL_MS).toISOString(),
         flowId,
       )
       .run();
@@ -401,7 +409,7 @@ export class AuthService {
         ? await exchangeAppleIdentity({ credentials: configured.credentials, code, redirectUri,
           expectedNonce: await sha256(secret), user: extras.appleUser })
         : await this.exchangeGoogleIdentity(configured.credentials, code, secret, redirectUri);
-      const identity = await this.upsertIdentity(provider, verified, flow);
+      const identity = await this.upsertIdentity(provider, verified, flow, row.user_id);
       observeSignup(this.env, flow, 'signup_verification_completed', provider, { userId: identity.user_id });
       return identity;
     } catch (error) {
@@ -798,11 +806,12 @@ export class AuthService {
     return row;
   }
 
-  private async upsertIdentity(provider: LoginProvider, input: VerifiedLoginIdentity, signup?: SignupFlow): Promise<IdentityRow> {
+  private async upsertIdentity(provider: LoginProvider, input: VerifiedLoginIdentity, signup?: SignupFlow,
+    claimUserId?: string | null): Promise<IdentityRow> {
     const at = nowIso();
     const user = provider === "google"
-      ? await persistVerifiedGoogleIdentity(this.env.DB, input, signup)
-      : await persistVerifiedProviderIdentity(this.env.DB, provider, input, signup);
+      ? await persistVerifiedGoogleIdentity(this.env.DB, input, signup, claimUserId)
+      : await persistVerifiedProviderIdentity(this.env.DB, provider, input, signup, claimUserId);
     const platformLink = await this.env.DB.prepare(
       `UPDATE users SET platform_user_id = ?, updated_at = ?
        WHERE id = ? AND (platform_user_id IS NULL OR platform_user_id = ?)`,

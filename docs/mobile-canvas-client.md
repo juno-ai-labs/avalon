@@ -197,9 +197,10 @@ nor revoked when the app signs out.
 Before any of this, a shell with the `device-sign-in` capability answers a
 signed-out page with `device-sign-in`, carrying the Keychain secret and, for a
 new one, Apple's proofs. The page posts it to `/browser/mobile/device` and enters
-the account's own Organization with no sign-in. A later `sign-in-complete` on
-such an unclaimed session goes to `/browser/mobile/claim`, which turns the same
-account into the signed-in person. [`unclaimed-accounts.md`](unclaimed-accounts.md)
+the account's own Organization with no sign-in. Signing in from
+such an unclaimed session first asks the page for a claim token (`claim-sign-in`,
+answered by `sign-in`), so a first-time identity becomes the same account; the
+`sign-in-complete` then goes to `/browser/mobile/claim`. [`unclaimed-accounts.md`](unclaimed-accounts.md)
 owns that flow.
 
 Deploy the API handoff routes and browser bundle together before distributing

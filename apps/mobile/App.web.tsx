@@ -41,17 +41,17 @@ function CanvasApp() {
   const send = useCallback((command: MobileCommand) => root.current?.send(command), []);
   const closeConversation = useCallback(() => { setConversation(null); send({ type: 'refresh' }); }, [send]);
   const signingIn = useRef(false);
-  const signIn = useCallback(async () => {
+  const signIn = useCallback(async (claimToken?: string) => {
     if (signingIn.current) return;
     signingIn.current = true;
     try {
-      const proof = await systemSignIn(APP_URL);
+      const proof = await systemSignIn(APP_URL, claimToken);
       if (proof) send({ type: 'sign-in-complete', proof });
     } catch { Alert.alert('Sign-in couldn’t finish', 'Please try again.'); }
     finally { signingIn.current = false; setKeyboardVisible(false); }
   }, [send]);
   const receive = useCallback((event: MobileEvent) => {
-    if (event.type === 'sign-in') { void signIn(); return; }
+    if (event.type === 'sign-in') { void signIn(event.claimToken); return; }
     setReady(true);
     setFailed(false);
     if (event.type === 'open-canvas') send({ type: 'open', id: event.id, pinned: snapshotRef.current?.tabId === event.id });

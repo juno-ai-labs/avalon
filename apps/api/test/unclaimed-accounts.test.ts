@@ -39,12 +39,13 @@ function request(path: string, cookie?: string, body?: unknown) {
 }
 const cookieOf = (response: Response) => response.headers.get("set-cookie")!.split(";")[0]!;
 const secret = (fill: string) => fill.repeat(43);
+const claimToken = async (cookie: string) => (await (await request("mobile/claim-token", cookie, {})).json() as { claimToken: string }).claimToken;
 const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
 /** A person signing in with email in the system browser, then handing that sign-in to the app. */
-async function systemBrowserTicket(email: string) {
+async function systemBrowserTicket(email: string, claimToken?: string) {
   const challengeId = crypto.randomUUID();
-  expect((await request("email/start", undefined, { challengeId, email })).status).toBe(202);
+  expect((await request("email/start", undefined, { challengeId, email, ...(claimToken ? { claimToken } : {}) })).status).toBe(202);
   const row = db.prepare("SELECT delivery_payload_encrypted FROM email_login_challenges WHERE id=?").get(challengeId)!;
   const delivery = await openEmailLoginSecret(bindings(), challengeId, String(row.delivery_payload_encrypted)) as { text: string };
   const otp = /code is (\d+)\./u.exec(delivery.text)![1]!;
@@ -150,27 +151,24 @@ it("sends a person who already had an unclaimed account on this device or Apple 
   expect(count("workspaces")).toBe(1);
 });
 
-it("claims the account in place with a sign-in new to Rally", async () => {
+it("claims the account in place with a sign-in new to Rally, creating and deleting no account", async () => {
   const device = await request("mobile/device", undefined, { secret: secret("g") });
   const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
   const cookie = cookieOf(device);
-  const person = await systemBrowserTicket("new.person@example.test");
-  const now = new Date().toISOString();
-  db.prepare("INSERT INTO user_password_credentials(user_id,credential_id,password_hash,created_at,updated_at) VALUES (?,?,'hash',?,?)")
-    .run(person.userId, crypto.randomUUID(), now, now);
+  const person = await systemBrowserTicket("new.person@example.test", await claimToken(cookie));
+  // The system browser's sign-in is already this account.
+  expect(person.userId).toBe(unclaimed.user.id);
 
   const claimed = await request("mobile/claim", cookie, person.proof);
   expect(claimed.status).toBe(200);
   const session = await claimed.json() as Record<string, unknown>;
   expect(session).toMatchObject({ user: { id: unclaimed.user.id, email: "new.person@example.test" } });
   expect(session).not.toHaveProperty("unclaimed");
-  // The sign-in's own empty account is gone; its methods and address are this account's.
-  expect(db.prepare("SELECT id FROM users").all()).toEqual([{ id: unclaimed.user.id }]);
+  expect(db.prepare("SELECT id, unclaimed_at FROM users").all()).toEqual([{ id: unclaimed.user.id, unclaimed_at: null }]);
   expect(db.prepare("SELECT provider, user_id FROM user_login_identities").all())
     .toEqual([{ provider: "email", user_id: unclaimed.user.id }]);
   expect(db.prepare("SELECT email, user_id FROM user_verified_emails").all())
     .toEqual([{ email: "new.person@example.test", user_id: unclaimed.user.id }]);
-  expect(db.prepare("SELECT user_id FROM user_password_credentials").all()).toEqual([{ user_id: unclaimed.user.id }]);
   // The Organization and the cookie are the same ones.
   expect(db.prepare("SELECT role FROM workspace_members WHERE user_id=? AND workspace_id=?")
     .get(unclaimed.user.id, unclaimed.organization.workspaceId)).toEqual({ role: "owner" });
@@ -207,7 +205,10 @@ it("switches to a sign-in that already uses Rally, taking the Organization and i
     update: { visibility: "creator", userIds: [] } });
   const sidekickId = crypto.randomUUID();
   await organization.sidekickCreate({ workspaceId, automationId: sidekickId, authorUserId: unclaimed.user.id, scope: "personal", authorityGeneration: 1 });
-  const person = await existingPerson("existing@example.test");
+  const existing = await existingPerson("existing@example.test");
+  // A sign-in Rally already knows stays that person's, though it carries the claim.
+  const person = await systemBrowserTicket("existing@example.test", await claimToken(cookieOf(device)));
+  expect(person.userId).toBe(existing.userId);
   // Added by their id, not their address: one their account never verified does not stop the move.
   db.prepare("DELETE FROM user_verified_emails WHERE user_id=?").run(person.userId);
 
@@ -225,37 +226,6 @@ it("switches to a sign-in that already uses Rally, taking the Organization and i
     .toContain(privateCanvas);
   expect(await organization.sidekickReadExecutionDelegation({ workspaceId, automationId: sidekickId }))
     .toMatchObject({ delegates: expect.arrayContaining([expect.objectContaining({ userId: person.userId })]) });
-});
-
-it("switches, deleting nothing, for a sign-in that used Rally before but holds no Organization", async () => {
-  // Signed up before this device's account, then left every Organization.
-  const person = await systemBrowserTicket("former@example.test");
-  const device = await request("mobile/device", undefined, { secret: secret("m") });
-  const unclaimed = await device.json() as { user: { id: string } };
-
-  const switched = await request("mobile/claim", cookieOf(device), person.proof);
-  expect(switched.status).toBe(200);
-  expect(await switched.json()).toMatchObject({ user: { id: person.userId } });
-  expect(db.prepare("SELECT id FROM users ORDER BY id").all())
-    .toEqual([{ id: person.userId }, { id: unclaimed.user.id }].sort((a, b) => a.id.localeCompare(b.id)));
-});
-
-it("switches, deleting nothing, for a newer sign-in that was once a member and was removed", async () => {
-  const device = await request("mobile/device", undefined, { secret: secret("n") });
-  const unclaimed = await device.json() as { user: { id: string } };
-  const person = await systemBrowserTicket("removed@example.test");
-  const now = new Date().toISOString();
-  const workspaceId = crypto.randomUUID();
-  db.prepare(`INSERT INTO workspaces(id,name,slug,region,created_by_user_id,created_at,updated_at)
-    VALUES (?,'Theirs',?,'global',?,?,?)`).run(workspaceId, workspaceId, unclaimed.user.id, now, now);
-  db.prepare("INSERT INTO workspace_members(workspace_id,user_id,access_class,role,status,joined_at) VALUES (?,?,'member','member','active',?)")
-    .run(workspaceId, person.userId, now);
-  db.prepare("DELETE FROM workspace_members WHERE workspace_id=? AND user_id=?").run(workspaceId, person.userId);
-
-  const switched = await request("mobile/claim", cookieOf(device), person.proof);
-  expect(switched.status).toBe(200);
-  expect(await switched.json()).toMatchObject({ user: { id: person.userId } });
-  expect(db.prepare("SELECT COUNT(*) AS n FROM users WHERE id IN (?,?)").get(person.userId, unclaimed.user.id)).toEqual({ n: 2 });
 });
 
 it("leaves an empty Organization behind when switching to a sign-in that already uses Rally", async () => {
@@ -298,18 +268,29 @@ it("keeps the unclaimed account and its work when the move fails, so signing in 
   expect(memberships(workspaceId)).toEqual([{ user_id: person.userId, role: "owner" }]);
 });
 
-it("keeps the sign-in when the account was already claimed", async () => {
+it("refuses a claim token once the account is claimed, and one that was altered", async () => {
   const device = await request("mobile/device", undefined, { secret: secret("l") });
   const cookie = cookieOf(device);
-  const first = await systemBrowserTicket("first@example.test");
+  const token = await claimToken(cookie);
+  const first = await systemBrowserTicket("first@example.test", token);
   expect((await request("mobile/claim", cookie, first.proof)).status).toBe(200);
+  const minted = await request("mobile/claim-token", cookie, {});
+  expect(minted.status).toBe(409);
+  expect(await minted.json()).toMatchObject({ error: { code: "account_already_claimed" } });
 
-  const late = await systemBrowserTicket("second@example.test");
+  // A second sign-in with the spent token attaches nothing: it is a new account, and this one is not given away.
+  const late = await systemBrowserTicket("second@example.test", token);
+  expect(late.userId).not.toBe(first.userId);
   const refused = await request("mobile/claim", cookie, late.proof);
   expect(refused.status).toBe(409);
   expect(await refused.json()).toMatchObject({ error: { code: "account_already_claimed" } });
-  // The ticket was not spent: it still signs in where it was meant to.
-  expect((await request("mobile/exchange", undefined, late.proof)).status).toBe(200);
+  expect(db.prepare("SELECT email FROM users WHERE id=?").get(first.userId)).toEqual({ email: "first@example.test" });
+
+  const [userId, expiresAt, mac] = token.split(".");
+  const altered = await request("email/start", undefined, { challengeId: crypto.randomUUID(), email: "third@example.test",
+    claimToken: `${userId}.${Number(expiresAt) + 60_000}.${mac}` });
+  expect(altered.status).toBe(401);
+  expect(await altered.json()).toMatchObject({ error: { code: "claim_token_invalid" } });
 });
 
 it("refuses sharing, adding people, connecting and another Organization until the account is claimed", async () => {
