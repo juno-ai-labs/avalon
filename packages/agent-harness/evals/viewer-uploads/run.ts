@@ -83,10 +83,12 @@ const WRITE_FILE = {
 
 /** Paths under one shared directory (`board/index.js`) are read as the site's own. */
 function siteFiles(written: Files): Files {
-  const paths = Object.keys(written);
+  // `./index.js` and `/index.js` name the same file as `index.js`.
+  const entries = Object.entries(written).map(([path, content]) => [path.replace(/^(?:\.\/|\/)+/u, ''), content] as const);
+  const paths = entries.map(([path]) => path);
   const prefix = paths.length > 0 && paths.every((path) => path.includes('/')) ? paths[0]!.split('/')[0] + '/' : '';
   const shared = prefix && paths.every((path) => path.startsWith(prefix)) ? prefix : '';
-  return Object.fromEntries(Object.entries(written).map(([path, content]) => [path.replace(/^\.?\//u, '').slice(shared.length), content]));
+  return Object.fromEntries(entries.map(([path, content]) => [path.slice(shared.length), content]));
 }
 
 const argument = (name: string) => { const index = process.argv.indexOf(name); return index === -1 ? undefined : process.argv[index + 1]; };

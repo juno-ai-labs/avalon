@@ -37,7 +37,10 @@ let resourceId = crypto.randomUUID();
 let sidekickId = crypto.randomUUID();
 const actor = { userId: author, actorRole: "member" as const, participantOfOwningWorkstream: false };
 const NOW = "2026-12-02T12:00:00.000Z";
-const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+/** A whole 1x1 PNG, so the model is handed it as an image rather than a manifest line. */
+const PNG = new Uint8Array([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xfc, 0xcf, 0xc0, 0x50, 0x0f, 0x00, 0x04, 0x85, 0x01, 0x80, 0x84, 0xa9, 0x8c, 0x21, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
 
 const SITE = `
 import { DurableObject } from "cloudflare:workers";
@@ -192,14 +195,15 @@ describe("a viewer's upload sent to a Sidekick", () => {
 
     await runSidekickAlarms(env, workspaceId);
     await expect.poll(() => provider.calls.length, { timeout: waitBudget() }).toBeGreaterThan(0);
-    // The opening is one user turn whose parts are its text and the
-    // attachment manifest a sent file gets, not text alone.
+    // The opening is one user turn whose parts are its text, the attachment
+    // manifest that names the file, and the image itself.
     const opening = memberInputs(provider.calls[0]!).find((message) => Array.isArray(message.content)
       && JSON.stringify(message.content).includes("the save button is gone"));
     expect(opening).toBeDefined();
-    const parts = opening!.content as { type: string; text?: string }[];
-    expect(parts.length).toBeGreaterThan(1);
-    expect(parts.slice(1).some((part) => part.type === "text" && part.text?.includes("shot.png"))).toBe(true);
+    const parts = opening!.content as { type: string; text?: string; image_url?: { url: string } }[];
+    expect(parts.map((part) => part.type)).toEqual(["text", "text", "image_url"]);
+    expect(parts[1]!.text).toContain("\"fileName\":\"shot.png\"");
+    expect(parts[2]!.image_url!.url).toMatch(/^data:image\/png;base64,/u);
 
     // The run's own conversation links the file, which is what lists it and
     // what read_resource authorizes against.

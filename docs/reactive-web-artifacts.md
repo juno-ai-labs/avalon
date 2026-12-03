@@ -290,10 +290,14 @@ ledger and the facet are reachable there and none is from the serving Worker:
 
 1. No `uploads: true` in the live manifest answers 404
    `artifact_uploads_not_enabled`. A `Content-Length` over
-   `MAX_ATTACHMENT_BYTES` answers 413 before the body is read; the whole body
-   is measured, so a file within a few kilobytes of the limit can answer 413
-   for its multipart framing.
-2. The type is checked with `verifyAttachmentMimeType`, the bytes are staged
+   `MAX_ATTACHMENT_BYTES` answers 413 before the body is read, and a body
+   with no length (chunked) is read through `readBoundedRequestBytes`, which
+   stops at the limit, before it is parsed. The whole body is measured, so a
+   file within a few kilobytes of the limit can answer 413 for its multipart
+   framing.
+2. The type is checked with `sniffMediaContainerMime` (MP4, M4A, WebM, which
+   the shared check leaves generic for chat) and then
+   `verifyAttachmentMimeType`, the bytes are staged
    with `putStagedResourceObject`, and `WorkspaceDO.createArtifactUpload`
    commits a `draft` `resources` row: `provider = 'avalon_upload'`,
    `resource_type = 'artifact_upload'`, no uploader, `metadata.artifactId`.
@@ -301,8 +305,8 @@ ledger and the facet are reachable there and none is from the serving Worker:
 3. The facet host's `rallyUpload` calls the site's `onUpload(file, { fields,
    request })` once, with a body-less copy of the request. The supervisor
    parses the return with `ArtifactUploadDecisionSchema`.
-4. On `keep: true` the row becomes `attached` (`keepArtifactUpload`) and the
-   host's `uploaded_files` index gets the entry; 201 answers
+4. On `keep: true` the host's `uploaded_files` index gets the entry and then
+   the row becomes `attached` (`keepArtifactUpload`); 201 answers
    `{ file, reply }`. A decline answers the hook's 401 or 403 with
    `artifact_upload_declined`; a throw answers 500
    `artifact_upload_hook_failed` and records the reason in the error ring for
@@ -326,8 +330,10 @@ ranges), with its own type and `inline` only for an exact allowlist (PNG, JPEG,
 GIF, WebP, PDF, MP3, M4A, MP4, WebM, plain text). Every other type, SVG and
 every `+xml` included, is sent as `application/octet-stream` and `attachment`,
 so no browser renders it and no HTML rewriting downstream mistakes it for a
-page. Every upload but a PDF also carries the CSP `sandbox` directive, which
-`allowBrowserFraming` keeps; a PDF does not, because Chromium's viewer refuses
+page. Every upload but a PDF also carries the CSP `sandbox` directive, set by
+`uploadedFileHeaders` and kept by `withSecurityHeaders` when it applies the
+artifact policy, so a site's own `FILES.get` answer has it too, and by
+`allowBrowserFraming`; a PDF does not, because Chromium's viewer refuses
 a sandboxed document. An unserved, deleted or unknown id answers 404. This
 route is the one place Rally serves site content around the site's handler,
 by the handler's own decision at upload time.
@@ -337,11 +343,18 @@ A stateful site's code reaches its own uploads through `this.env.FILES`:
 `Range` handling; `delete(id)` removes it. The binding is
 `ArtifactFilesLoopback`, an API Worker entrypoint scoped by props to one
 artifact, and both calls read that artifact's host index, so another artifact's
-id is not found. Delete removes the index entry first, so the URL and `get`
-lose the file at once, then deletes the Workspace row and bytes unless a
-conversation links them (`held`), in which case they stay as long as that
-conversation does. `purge` clears the index and attempts; the Workspace rows
-remain, since a run may hold them.
+id is not found. Delete removes the Workspace row and bytes first, unless a
+conversation links them (`held`, in which case they stay as long as that
+conversation does), and the index entry after, so a failed call leaves the file
+listed and the delete can be retried. `purge` deletes each upload the same way
+before clearing the index and attempts.
+
+The index and the Workspace row live in different objects, so no write covers
+both. Each path orders its two writes so a crash between them leaves something
+a person can see: a kept upload writes its index entry before it commits the
+Workspace draft (an entry whose draft the reaper later takes is listed and
+answers 503 until deleted), and a delete goes the other way. A Workspace row no
+index names would be a file no list shows and no path removes.
 
 ### Serving
 

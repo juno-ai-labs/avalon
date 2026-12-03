@@ -1,6 +1,6 @@
 import { zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
-import { verifyAttachmentMimeType } from "../src/services/attachment-mime-verification";
+import { sniffMediaContainerMime, verifyAttachmentMimeType } from "../src/services/attachment-mime-verification";
 
 const encode = (value: string) => new TextEncoder().encode(value);
 
@@ -51,5 +51,23 @@ describe("attachment MIME verification", () => {
       .toBe("application/json");
     expect(verifyAttachmentMimeType(new Uint8Array([0xc3, 0x28]), "payload.json", "application/json"))
       .toBe("application/octet-stream");
+  });
+});
+
+describe("media containers a site's upload is shown as", () => {
+  const box = (brand: string) => new Uint8Array([0, 0, 0, 0x20, ...encode("ftyp"), ...encode(brand), 0, 0, 2, 0]);
+
+  it("names MP4 video, M4A audio and WebM by their headers", () => {
+    expect(sniffMediaContainerMime(box("isom"))).toBe("video/mp4");
+    expect(sniffMediaContainerMime(box("M4A "))).toBe("audio/mp4");
+    expect(sniffMediaContainerMime(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x84, ...encode("webm")])))
+      .toBe("video/webm");
+  });
+
+  it("leaves HEIF, Matroska that is not WebM, and anything else to the shared check", () => {
+    expect(sniffMediaContainerMime(box("heic"))).toBeNull();
+    expect(sniffMediaContainerMime(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x82, 0x88, ...encode("matroska")])))
+      .toBeNull();
+    expect(sniffMediaContainerMime(encode("hello"))).toBeNull();
   });
 });

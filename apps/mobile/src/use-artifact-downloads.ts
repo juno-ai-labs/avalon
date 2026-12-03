@@ -1,6 +1,6 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { randomUUID } from 'expo-crypto';
-import { useCallback, useEffect, useRef, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { Alert, Share } from 'react-native';
 import type { WebView } from 'react-native-webview';
 import { recordFailure } from './diagnostics';
@@ -8,18 +8,20 @@ import { artifactDownloadUrl, downloadFileName, startArtifactDownloadScript, typ
 
 type Pending = { file: File | null; written: Promise<void> };
 
-const downloads = () => new Directory(Paths.cache, 'rally-downloads');
 
 /**
  * The shell's half of saving a site's file on iOS (see `artifact-download.ts`):
  * start a page fetch for each download the WebView hands over, write the
- * chunks to the cache, and open the share sheet. The cache folder is emptied
- * when the view goes, so a saved file lives only as long as the share sheet
- * needs it.
+ * chunks to the cache, and open the share sheet. Each view writes to its own
+ * cache folder and removes only that one when it goes, so a saved file lives
+ * only as long as the share sheet needs it and closing one view never takes a
+ * file another view is still sharing.
  */
 export function useArtifactDownloads(web: RefObject<WebView<unknown> | null>, canonicalUrl: string) {
   const pending = useRef(new Map<string, Pending>());
-  useEffect(() => () => { try { if (downloads().exists) downloads().delete(); } catch { /* Best effort. */ } }, []);
+  const [folderName] = useState(randomUUID);
+  const downloads = useCallback(() => new Directory(Paths.cache, 'rally-downloads', folderName), [folderName]);
+  useEffect(() => () => { try { if (downloads().exists) downloads().delete(); } catch { /* Best effort. */ } }, [downloads]);
 
   const onFileDownload = useCallback((downloadUrl: string) => {
     const url = artifactDownloadUrl(downloadUrl, canonicalUrl);
@@ -52,7 +54,7 @@ export function useArtifactDownloads(web: RefObject<WebView<unknown> | null>, ca
         if (entry.file) await Share.share({ url: entry.file.uri });
       }
     }).catch((error: unknown) => fail(error instanceof Error ? error.name : 'write_failed'));
-  }, []);
+  }, [downloads]);
 
   return { onFileDownload, onDownloadMessage };
 }

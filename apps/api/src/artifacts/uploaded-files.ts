@@ -44,6 +44,12 @@ const INLINE_TYPES = new Set([
  * How a stored upload is sent: its own type and `inline` when it is on the
  * allowlist; otherwise `application/octet-stream` as an attachment, so no
  * browser renders it and no HTML rewriting downstream mistakes it for a page.
+ *
+ * Every upload but a PDF also asks for a CSP `sandbox`, so it can never run
+ * as a page of the site's origin even if a browser renders it; the serving
+ * Worker keeps it when it applies the artifact policy, on both serving paths.
+ * Not on a PDF: Chromium's viewer refuses a sandboxed document, and a PDF is
+ * on the inline list because people expect to read it in place.
  */
 export function uploadedFileHeaders(type: string, name: string): Record<string, string> {
   const essence = type.split(";")[0]!.trim().toLowerCase();
@@ -51,6 +57,7 @@ export function uploadedFileHeaders(type: string, name: string): Record<string, 
   return {
     "content-type": inline ? type : "application/octet-stream",
     "content-disposition": contentDisposition(inline ? "inline" : "attachment", name),
+    ...(essence === "application/pdf" ? {} : { "content-security-policy": "sandbox" }),
   };
 }
 

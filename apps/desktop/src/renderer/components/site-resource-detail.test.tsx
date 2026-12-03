@@ -821,7 +821,7 @@ describe('the data a stateful site collected', () => {
 
   it('lists the site’s uploads with what happened to each, and deletes one', async () => {
     const list = vi.fn(async () => [
-      { id: 'f1', name: 'receipt.pdf', type: 'application/pdf', size: 2_400_000, served: false, url: null,
+      { id: 'f1', name: 'receipt.pdf', type: 'application/pdf', size: 2_400_000, served: false, url: 'https://x/__rally/files/f1/receipt.pdf',
         createdAt: Date.UTC(2026, 11, 1), sentTo: [{ automationId: 'a1', runId: 'r1' }, { automationId: 'a1', runId: 'r2' }] },
       { id: 'f2', name: '<b>avatar</b>.png', type: 'image/png', size: 900, served: true, url: 'https://x/__rally/files/f2/avatar.png',
         createdAt: Date.UTC(2026, 11, 2), sentTo: [] },
@@ -845,7 +845,7 @@ describe('the data a stateful site collected', () => {
   });
 
   it('keeps an upload it could not delete and says so', async () => {
-    const list = vi.fn(async () => [{ id: 'f1', name: 'a.txt', type: 'text/plain', size: 3, served: false, url: null, createdAt: 0, sentTo: [] }]);
+    const list = vi.fn(async () => [{ id: 'f1', name: 'a.txt', type: 'text/plain', size: 3, served: false, url: 'https://x/__rally/files/f1/a.txt', createdAt: 0, sentTo: [] }]);
     const remove = vi.fn(async () => { throw new Error('artifact_file_not_found'); });
     const { props } = setup({ uploadedFiles: { list, remove } });
     await waitFor(() => expect(props.surface.present).toHaveBeenCalled());

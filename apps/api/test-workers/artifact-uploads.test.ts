@@ -2,7 +2,7 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, reset, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { artifactAssetKey, asArtifactId, asUserId, asWorkspaceId, asWorkstreamId, type ArtifactManifest } from "@rally/contracts";
+import { artifactAssetKey, DEFAULT_MAX_ATTACHMENT_BYTES, asArtifactId, asUserId, asWorkspaceId, asWorkstreamId, type ArtifactManifest } from "@rally/contracts";
 
 import { artifactHostDOName, workspaceDOName } from "../src/durable-objects/names";
 import { createCanvas } from "../src/services/canvas-service";
@@ -177,6 +177,11 @@ describe("a site's viewer uploads", () => {
     const own = await host().fetchThroughFacet(new Request(`https://app.test/own/${body.file.id}`));
     expect(own.status).toBe(200);
     expect(new Uint8Array(await own.arrayBuffer())).toEqual(PNG);
+    // Served through the site's own handler, the file keeps the sandbox the
+    // Rally route gives it, so a site cannot serve an upload as a live page.
+    const viaSite = await serve(new Request(`${origin()}/own/${body.file.id}`));
+    expect(viaSite.status).toBe(200);
+    expect(viaSite.headers.get("content-security-policy")).toMatch(/; sandbox$/u);
   });
 
   it("downloads a type that could run as a page instead of showing it", async () => {
@@ -217,6 +222,30 @@ describe("a site's viewer uploads", () => {
     expect(again.status).toBe(201);
     expect(await again.json()).toEqual(first);
     expect(await siteRows()).toHaveLength(1);
+  });
+
+  it("refuses a streamed body past the limit without a declared length, and keeps nothing", async () => {
+    await publishSite({ uploads: true });
+    // A chunked body names no length, so only reading it can find the limit.
+    const chunk = new Uint8Array(1_000_000);
+    let sent = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent > DEFAULT_MAX_ATTACHMENT_BYTES) return controller.close();
+        sent += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+    });
+    const response = await serve(new Request(`${origin()}/__rally/files`, {
+      method: "POST", body,
+      headers: {
+        "content-type": "multipart/form-data; boundary=x", origin: origin(),
+        "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty",
+      },
+    }));
+    expect(response.status).toBe(413);
+    expect(await response.json()).toEqual({ error: "artifact_file_too_large" });
+    expect(await uploadedResourceCount()).toBe(0);
   });
 
   it("refuses an upload to a site without the hook, and one posted from another origin", async () => {

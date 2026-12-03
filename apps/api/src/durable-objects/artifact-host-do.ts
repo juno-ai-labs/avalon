@@ -57,7 +57,9 @@ import {
 } from "../lib/durable-object-namespace";
 import { contentDisposition } from "../lib/content-disposition";
 import { truncateUtf16Safe } from "../lib/text";
-import { verifyAttachmentMimeType } from "../services/attachment-mime-verification";
+import { sniffMediaContainerMime, verifyAttachmentMimeType } from "../services/attachment-mime-verification";
+import { ApiError } from "../lib/api-error";
+import { readBoundedRequestBytes } from "../lib/bounded-request-body";
 import { putStagedResourceObject, releaseStagedResourceObject } from "../services/resource-object-cleanup";
 import { withWorkspaceRuntimeDatabase } from "../services/workspace-runtime-database";
 import type { UploadedFileEntry } from "../artifacts/uploaded-files";
@@ -1104,15 +1106,24 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       return uploadAnswer(404, { error: "artifact_uploads_not_enabled" });
     }
     const maxBytes = numericEnv(this.env, "MAX_ATTACHMENT_BYTES", DEFAULT_MAX_ATTACHMENT_BYTES);
-    // The whole body is measured before it is read, so a file within a few
-    // kilobytes of the limit can answer 413 here for its multipart framing.
-    const declared = Number(request.headers.get("content-length"));
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      return uploadAnswer(413, { error: "artifact_file_too_large" });
+    // The whole body is measured, declared or streamed, before it is parsed,
+    // so a file within a few kilobytes of the limit can answer 413 for its
+    // multipart framing, and a chunked body without a length never buffers
+    // past the limit.
+    let body: Uint8Array<ArrayBuffer>;
+    try {
+      body = await readBoundedRequestBytes(request, maxBytes);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 413) {
+        return uploadAnswer(413, { error: "artifact_file_too_large" });
+      }
+      throw error;
     }
     let form: FormData;
     try {
-      form = await request.formData();
+      form = await new Response(body, {
+        headers: { "content-type": request.headers.get("content-type") ?? "" },
+      }).formData();
     } catch {
       return uploadAnswer(422, { error: "artifact_file_missing" });
     }
@@ -1167,7 +1178,7 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     const contentSha256 = await sha256Hex(bytes);
     const name = truncateUtf16Safe(file.name || "file", 300);
     const declaredType = truncateUtf16Safe(file.type || "application/octet-stream", 160);
-    const type = verifyAttachmentMimeType(bytes, name, declaredType);
+    const type = sniffMediaContainerMime(bytes) ?? verifyAttachmentMimeType(bytes, name, declaredType);
     const key = `${this.env.AVALON_REGION}/${workspaceId}/resources/${id}/${contentSha256}/${uuidV7()}`;
     const database = withWorkspaceRuntimeDatabase(this.env, workspaceId).DB;
     const at = new Date().toISOString();
@@ -1242,13 +1253,25 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       await discard();
       return uploadAnswer(decision.status ?? 403, { error: "artifact_upload_declined", ...reply });
     }
-    const kept = await workspace.keepArtifactUpload({ workspaceId, resourceId: id, artifactId });
-    if (kept.outcome !== "kept") throw new Error("artifact_upload_draft_missing");
+    // The index entry is written before the Workspace row is kept, never
+    // after: the two live in different objects, and a crash between them
+    // should leave what someone can see and fix. An entry whose draft the
+    // reaper later takes is listed and answers 503 until deleted; a kept row
+    // with no entry would be a file no list shows and no path removes.
     this.state.storage.sql.exec(
       `INSERT INTO uploaded_files(id, storage_key, type, name, size, served, upload_id, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       id, key, type, name, file.size, decision.served ? 1 : 0, uploadId, Date.now(),
     );
+    const kept = await workspace.keepArtifactUpload({ workspaceId, resourceId: id, artifactId })
+      .catch((error: unknown) => {
+        this.state.storage.sql.exec("DELETE FROM uploaded_files WHERE id = ?", id);
+        throw error;
+      });
+    if (kept.outcome !== "kept") {
+      this.state.storage.sql.exec("DELETE FROM uploaded_files WHERE id = ?", id);
+      throw new Error("artifact_upload_draft_missing");
+    }
     return uploadAnswer(201, { file: siteFile, ...reply });
   }
 
@@ -1269,22 +1292,22 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
   }
 
   /**
-   * Take a file off this site. The index entry goes first, so its URL and
-   * `FILES.get` lose it at once; the Workspace row and bytes go too unless a
-   * conversation holds them. `false` when this artifact has no such file.
+   * Take a file off this site. The Workspace row and bytes go first, unless a
+   * conversation holds them, and the index entry after: if that call fails
+   * the entry stays, so the file is still listed and the delete can be tried
+   * again, rather than its row outliving every path that could remove it.
+   * `false` when this artifact has no such file.
    */
   async deleteUploadedFile(id: string): Promise<boolean> {
     await this.initialized;
-    const removed = this.state.storage.sql
-      .exec<{ id: string }>("DELETE FROM uploaded_files WHERE id = ? RETURNING id", String(id))
-      .toArray()[0];
-    if (!removed) return false;
+    if (!this.uploadedFileRow(id)) return false;
     const state = this.stateRow();
     if (state) {
       await (await this.workspace(state.workspace_id)).deleteArtifactUpload({
-        workspaceId: state.workspace_id, resourceId: removed.id, artifactId: state.artifact_id,
+        workspaceId: state.workspace_id, resourceId: String(id), artifactId: state.artifact_id,
       });
     }
+    this.state.storage.sql.exec("DELETE FROM uploaded_files WHERE id = ?", String(id));
     return true;
   }
 
@@ -1527,14 +1550,17 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     // `facets.delete` permanently removes the facet's database. It rides the
     // same lifecycle that deletes the resource, so an artifact's data does not
     // outlive the artifact.
+    // Each upload's Workspace row goes before the index that names it, as
+    // `deleteUploadedFile` does, so a failure leaves a purge to retry rather
+    // than rows nothing lists. A run that was sent one keeps it.
+    for (const { id } of this.state.storage.sql.exec<{ id: string }>("SELECT id FROM uploaded_files").toArray()) {
+      await this.deleteUploadedFile(id);
+    }
     this.ctx.facets.delete(FACET_NAME);
     this.facetVersion = null;
     this.state.storage.sql.exec(`DELETE FROM viewer_sessions`);
     this.state.storage.sql.exec(`DELETE FROM error_log`);
     this.state.storage.sql.exec(`DELETE FROM artifact_state`);
-    // The index only: the uploads are Workspace resources, and a run that was
-    // sent one keeps it.
-    this.state.storage.sql.exec(`DELETE FROM uploaded_files`);
     this.state.storage.sql.exec(`DELETE FROM upload_attempts`);
   }
 

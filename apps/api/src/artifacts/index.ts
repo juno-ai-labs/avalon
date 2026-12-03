@@ -145,7 +145,15 @@ function withSecurityHeaders(
   options: ArtifactSecurityHeaderOptions = {},
 ): Response {
   const headers = new Headers(response.headers);
+  // A bare `sandbox` on the incoming response survives the artifact policy
+  // replacing it: an upload carries one from `uploadedFileHeaders`, whether
+  // Rally's route or a site's own `FILES.get` answers it. It only narrows
+  // what the response may do, so a site setting one itself is harmless.
+  const sandboxed = /(?:^|;)\s*sandbox\s*(?:;|$)/iu.test(response.headers.get("content-security-policy") ?? "");
   for (const [name, value] of Object.entries(artifactSecurityHeaders())) headers.set(name, value);
+  if (sandboxed) {
+    headers.set("content-security-policy", `${headers.get("content-security-policy")}${SANDBOX_DIRECTIVE}`);
+  }
   if (options.referrerPolicy === "same-origin") {
     headers.set("referrer-policy", options.referrerPolicy);
   }
@@ -419,23 +427,13 @@ async function serveUploads(
   const served = await storedObjectResponse(env.PAYLOADS, entry.storageKey, request,
     uploadedFileHeaders(entry.type, entry.name));
   if (!served) return html(neutralPage(), 503);
-  return sandboxUpload(withSecurityHeaders(served, { revalidate: revalidatable(request) }), entry.type);
+  return withSecurityHeaders(served, { revalidate: revalidatable(request) });
 }
 
 /**
- * The `sandbox` directive on a stored upload, so it can never run as a page of
- * this origin even if a browser renders it. Not on a PDF: Chromium's viewer
- * refuses to show a sandboxed document, and a PDF is on the inline list
- * because people expect to read it in place.
+ * Appended to the artifact policy on a response that asked for a sandbox (an
+ * upload); `allowBrowserFraming` keeps it.
  */
-function sandboxUpload(response: Response, type: string): Response {
-  if (type.split(";")[0]!.trim().toLowerCase() === "application/pdf") return response;
-  const headers = new Headers(response.headers);
-  headers.set("content-security-policy", `${headers.get("content-security-policy")}${SANDBOX_DIRECTIVE}`);
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
-}
-
-/** Appended to the artifact policy on an upload; `allowBrowserFraming` keeps it. */
 const SANDBOX_DIRECTIVE = "; sandbox";
 
 /** The viewer-session cookie, with a `Max-Age` that ends when the session does. */
