@@ -9,7 +9,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | Path | Responsibility |
 | --- | --- |
 | `apps/mobile/App.tsx` | The session shell (`AppShell`), the canvas stage above the routes (`CanvasStage`: Home's screen, the hosted pins and the floating header), and the screen components the routes render: canvas tabs and their headers, retained per-tab browser content, the conversation sheet, session scope and foreground refresh. |
-| `apps/mobile/app/` | Expo Router routes: the root layout (split view or plain routes), the stack, the native tabs with Home and four pin slots, Settings, Diagnostics and the conversation sheet. |
+| `apps/mobile/app/` | Expo Router routes: the root layout (split view or plain routes), the stack, the native tabs with Home and four pin slots (each a stack of its own), Settings, Diagnostics and the conversation sheet. |
 | `apps/mobile/src/NativeTabIcon.tsx` | Rasterizes saved Lucide glyphs after native layout; Android uses content-addressed PNG files in Expo FileSystem’s cache. |
 | `apps/mobile/src/prepared-canvases.ts` | Keeps account-scoped pin descriptors and prepared session URLs; matches fresh access replies from Home. |
 | `apps/mobile/src/pin-routes.ts` | Assigns Android’s four native pin destinations while preserving each canvas’s identity across reordering. |
@@ -124,7 +124,10 @@ Navigation uses Expo Router (`apps/mobile/app/`), following Expo's iPhone Duo
 guide. The root layout is Expo Router's `SplitView` in a regular-width window
 on iPad or iPhone Duo, and plain routes elsewhere (see below). Inside it a native stack holds the canvas
 tabs, Settings, Diagnostics and the older-host conversation sheet. The tabs are
-Expo Router's `NativeTabs`, react-native-screens' native tab bar. They set no
+Expo Router's `NativeTabs`, react-native-screens' native tab bar. Each tab
+(`(home)`, `pin-1`…`pin-4`) holds its own one-screen stack (`TabStack`), whose
+header is that tab's, so the header sits inside the tab bar controller as UIKit
+expects; the outer stack draws no header over the tabs. They set no
 `preferredPlacement`: setting one turns on the tab bar's own sidebar, which
 iPad then offers beside the split view's column, while iOS moves the bar into
 iPhone Duo's side rail without it. Native tabs are declared,
@@ -138,7 +141,7 @@ bottom again in a narrow one). A custom bottom bar on iPad was considered and
 rejected: it would rebuild the native bar's accessibility, pointer and keyboard
 behaviour for a placement iPadOS does not use. Expo Router carries its own React Navigation, so
 the screens import hooks from `expo-router/react-navigation`. The focused
-canvas updates the stack's header; `app/+native-intent.tsx` sends a launch URL
+canvas updates its tab's header; `app/+native-intent.tsx` sends a launch URL
 to Home and ignores later ones, since sign-in and notifications do not route by
 URL. No library is patched.
 
@@ -684,6 +687,34 @@ are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
 
+### 2026-12-03 — Each tab holds its own stack
+
+**What changed:** The tabs no longer sit inside a stack whose header serves
+them all. Each tab (`(home)`, `pin-1`…`pin-4`) is a directory whose layout is
+`TabStack`, a stack of one screen whose header is that tab's. Screens set
+their header on that screen's navigation (`header` in `TabScreenProps`)
+instead of the outer stack's, and keep navigating between tabs with the tab's
+own navigation, which `TabStack` lends them. Home's tab route is now `(home)`.
+
+**Why:** On a closed iPhone Duo in landscape, the sidebar and chat buttons
+overlapped the tab bar in the side rail. The buttons belonged to a navigation
+bar outside the tab bar controller, so iOS laid out the two apart: the buttons
+at the top of the rail, the tab bar in its middle. On the short rail of the
+closed display they met. UIKit expects a tab bar controller at the root with a
+navigation controller in each tab, and lays out a tab's bar and the tab bar
+together in the rail. Rejected: floating Rally's own buttons over the artifact
+on a short rail, which works around iOS rather than letting it place the
+buttons, and turning the rail off there, which costs height in landscape.
+
+**Consequences:** This reverses the #1589 choice to keep the stack above the
+tabs. That choice avoided a crash when the SwiftUI tab bar of the time
+reparented nested navigation controllers as pins changed; `NativeTabs` declares
+fixed slots and remounts every tab when the visible set changes, so a tab's
+stack is rebuilt, not moved. Settings, Diagnostics and the conversation sheet
+stay in the outer stack and cover the tab bar. A screen in a tab must call
+`useTabScreenProps()` inside its `TabStack`, and set header options on
+`header`, never on `navigation.getParent()`.
+
 ### 2026-12-02 — Choose the split view by size class
 
 **What changed:** The split view is chosen by the window's horizontal size
@@ -1083,8 +1114,9 @@ canvas routes preserve visited documents while pins move, and only the focused
 page publishes directory updates. Native safe areas and measured header insets
 follow window changes; zero-height keyboard events do not hide navigation.
 
-The native stack sits above the tabs so dynamic iOS pins do not reparent nested
-navigation controllers. Android retains four native pin destinations and hides
+The native stack sat above the tabs so dynamic iOS pins did not reparent nested
+navigation controllers. That held for the SwiftUI tab bar of the time; since
+2026-12-03 each tab holds its own stack (see the changelog). Android retains four native pin destinations and hides
 empty ones through the navigator API, preserving the active document when other
 pins change. Its dynamic insertion fix is an unchanged merged upstream backport
 pending release. File-based native icons and React Navigation's documented
