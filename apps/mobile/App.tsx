@@ -535,9 +535,7 @@ export function CanvasTabs() {
     indicatorColor={colors.selected}
     backgroundColor={Platform.OS === 'android' ? colors.surface : undefined}
     screenListeners={({ route, navigation }) => ({ tabPress: () => {
-      // Home is felt more firmly than a canvas, and on every press: a press
-      // while in front still returns Home to its dashboard. A pinned tab
-      // already in front opens nothing, so it plays nothing.
+      // Home plays on every press (it still resets to the dashboard); a pinned tab in front does nothing.
       if (route.name === HOME_ROUTE) { playHaptic('medium'); controls.current.get('Home')?.send({ type: 'home' }); }
       else if (!navigation.isFocused()) playHaptic('light');
     } })}>
