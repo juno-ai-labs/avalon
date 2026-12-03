@@ -1000,10 +1000,7 @@ export class WorkspaceService {
    * route offers only `admin` and `member`; the engineering tool passes owner.
    */
   async addMember(email: string, role: MemberRole): Promise<AddWorkspaceMemberResponse> {
-    this.requireAdmin();
-    if (role === "owner" && this.auth.role !== "owner") {
-      throw new ApiError(403, "workspace_owner_required", "Only an owner can make somebody an owner or change an owner's role");
-    }
+    this.requireAdminFor(role);
     const normalizedEmail = email.trim().toLowerCase();
     // Nobody owns a placeholder address, so adding one would make an account
     // nobody can sign in to (docs/unclaimed-accounts.md).
@@ -1040,6 +1037,38 @@ export class WorkspaceService {
       person = await memberByAddress(this.env.DB, this.auth.workspaceId, normalizedEmail);
     }
     if (person.kind !== "account") throw new ApiError(409, "member_account_unavailable", "Could not make an account for that address");
+    return this.admit({ id: person.id, email: normalizedEmail }, role, workspace, true);
+  }
+
+  /**
+   * Makes a known account a member, as `addMember` does once it has found them
+   * by address, for a caller that already holds their id: moving an unclaimed
+   * Organization to the person who signed in
+   * (`docs/unclaimed-accounts.md#moving-the-organization`). That person moved
+   * their own work here, so `notify: false` sends no "you were added" email.
+   */
+  async admitAccount(userId: string, role: MemberRole, { notify }: { notify: boolean }): Promise<AddWorkspaceMemberResponse> {
+    this.requireAdminFor(role);
+    const row = await this.env.DB.prepare(
+      `SELECT w.name, w.region, inviter.name AS inviter_name, person.email
+         FROM workspaces w, users inviter, users person WHERE w.id = ? AND inviter.id = ? AND person.id = ?`,
+    ).bind(this.auth.workspaceId, this.auth.userId, userId).first<{ name: string; region: Region; inviter_name: string; email: string }>();
+    if (!row) throw new ApiError(404, "workspace_not_found", "This Organization no longer exists");
+    return this.admit({ id: userId, email: row.email }, role, row, notify);
+  }
+
+  private requireAdminFor(role: MemberRole): void {
+    this.requireAdmin();
+    if (role === "owner" && this.auth.role !== "owner") {
+      throw new ApiError(403, "workspace_owner_required", "Only an owner can make somebody an owner or change an owner's role");
+    }
+  }
+
+  private async admit(
+    person: { id: string; email: string }, role: MemberRole,
+    workspace: { name: string; region: Region; inviter_name: string }, notify: boolean,
+  ): Promise<AddWorkspaceMemberResponse> {
+    const normalizedEmail = person.email;
     const at = nowIso();
     const [added] = await this.env.DB.batch([
       this.env.DB.prepare(
@@ -1088,8 +1117,8 @@ export class WorkspaceService {
     const openUrl = this.env.BROWSER_APP_ORIGIN
       ? new URL(`/app/workspaces/${workspace.region}/${this.auth.workspaceId}`, this.env.BROWSER_APP_ORIGIN).toString()
       : this.env.PUBLIC_WEB_BASE_URL;
-    let emailDelivery: AddWorkspaceMemberResponse["emailDelivery"];
-    try {
+    let emailDelivery: AddWorkspaceMemberResponse["emailDelivery"] = "skipped";
+    if (notify) try {
       emailDelivery = await sendWorkspaceMemberAddedEmail(this.env, {
         workspaceId: this.auth.workspaceId, userId, addedAt: at, recipientEmail: normalizedEmail, workspaceName: workspace.name,
         inviterName: workspace.inviter_name, role, region: workspace.region, openUrl,

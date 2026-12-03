@@ -234,13 +234,25 @@ export function testWorkspaceObjectBinding(
  * is not known until the create mints it: a real `WorkspaceDO` is built for
  * each id an `initializeWorkspace` names. Close the returned databases.
  */
-export function creatingWorkspaceObjectBinding(regionalDatabase: DatabaseSync): {
+export function creatingWorkspaceObjectBinding(
+  regionalDatabase: DatabaseSync,
+  /** Methods to forward to the object an input's `workspaceId` names, besides `initializeWorkspace`. */
+  methods: readonly (keyof WorkspaceDO)[] = [],
+): {
   binding: Env["WORKSPACE_DOS"];
   databases: DatabaseSync[];
+  /** The object made for each Organization, to arrange or read its state directly. */
+  instances: ReadonlyMap<string, WorkspaceDO>;
 } {
   const databases: DatabaseSync[] = [];
   const instances = new Map<string, WorkspaceDO>();
+  const forwarded = Object.fromEntries(methods.map((name) => [name, (input: { workspaceId: string }, ...rest: unknown[]) => {
+    const instance = instances.get(input.workspaceId);
+    if (!instance) throw new Error(`workspace_object_missing:${input.workspaceId}`);
+    return (instance[name] as (...called: unknown[]) => unknown).apply(instance, [input, ...rest]);
+  }]));
   const stub = {
+    ...forwarded,
     initializeWorkspace: async (workspaceId: string, placementAffinity: Parameters<WorkspaceDO["initializeWorkspace"]>[1]) => {
       const instance = instances.get(workspaceId)
         ?? createTestWorkspaceDO({ workspaceId, regionalDatabase, register: (database) => databases.push(database) }).instance;
@@ -253,5 +265,5 @@ export function creatingWorkspaceObjectBinding(regionalDatabase: DatabaseSync): 
     get: () => stub,
     jurisdiction: (): Env["WORKSPACE_DOS"] => binding,
   });
-  return { binding, databases };
+  return { binding, databases, instances };
 }

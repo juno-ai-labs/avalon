@@ -60,7 +60,7 @@ async function systemBrowserTicket(email: string) {
 
 beforeEach(() => {
   db = migratedSqliteDatabase();
-  objects = creatingWorkspaceObjectBinding(db);
+  objects = creatingWorkspaceObjectBinding(db, ["memberWork", "handOffMemberWork"]);
   policy = { MOBILE_UNCLAIMED_ACCOUNTS: "unattested" };
   for (const mock of Object.values(apple)) mock.mockReset();
 });
@@ -176,24 +176,64 @@ it("claims the account in place with a sign-in new to Rally", async () => {
   expect(await restore.json()).not.toMatchObject({ user: { id: unclaimed.user.id } });
 });
 
-it("refuses to claim with a sign-in that already uses Rally, and changes nothing", async () => {
-  const device = await request("mobile/device", undefined, { secret: secret("h") });
-  const unclaimed = await device.json() as { user: { id: string } };
-  const person = await systemBrowserTicket("existing@example.test");
+/** A person who already uses Rally, with an Organization of their own. */
+async function existingPerson(email: string) {
+  const person = await systemBrowserTicket(email);
   const now = new Date().toISOString();
   const workspaceId = crypto.randomUUID();
   db.prepare(`INSERT INTO workspaces(id,name,slug,region,created_by_user_id,created_at,updated_at)
     VALUES (?,'Existing',?,'global',?,?,?)`).run(workspaceId, workspaceId, person.userId, now, now);
   db.prepare("INSERT INTO workspace_members(workspace_id,user_id,access_class,role,status,joined_at) VALUES (?,?,'member','owner','active',?)")
     .run(workspaceId, person.userId, now);
+  return person;
+}
+const memberships = (workspaceId: string) => db.prepare(
+  "SELECT user_id, role FROM workspace_members WHERE workspace_id=? AND status='active' ORDER BY user_id").all(workspaceId);
 
-  const refused = await request("mobile/claim", cookieOf(device), person.proof);
-  expect(refused.status).toBe(409);
-  expect(await refused.json()).toMatchObject({ error: { code: "account_already_exists" } });
-  expect(db.prepare("SELECT unclaimed_at IS NOT NULL AS unclaimed, email FROM users WHERE id=?").get(unclaimed.user.id))
-    .toEqual({ unclaimed: 1, email: `${unclaimed.user.id}@rallywithai.internal` });
-  expect(db.prepare("SELECT provider, user_id FROM user_login_identities ORDER BY provider").all()).toEqual([
-    { provider: "device", user_id: unclaimed.user.id }, { provider: "email", user_id: person.userId }]);
+it("switches to a sign-in that already uses Rally, taking the Organization and its work with them", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("h") });
+  const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
+  const workspaceId = unclaimed.organization.workspaceId;
+  const organization = objects.instances.get(workspaceId)!;
+  // A Canvas only its maker opens, an Organization-wide one, and a personal Sidekick.
+  await organization.canvasCreate({ workspaceId, canvasId: crypto.randomUUID(), title: "Private plan",
+    createdByUserId: unclaimed.user.id, authorityGeneration: 1 });
+  const privateCanvas = (await organization.canvasListFor({ workspaceId, userId: unclaimed.user.id, accessClass: "member" }))[0]!.id;
+  await organization.canvasSetAudience({ workspaceId, canvasId: privateCanvas, actor: { userId: unclaimed.user.id, actorRole: "owner" },
+    update: { visibility: "creator", userIds: [] } });
+  const sidekickId = crypto.randomUUID();
+  await organization.sidekickCreate({ workspaceId, automationId: sidekickId, authorUserId: unclaimed.user.id, scope: "personal", authorityGeneration: 1 });
+  const person = await existingPerson("existing@example.test");
+  // Added by their id, not their address: one their account never verified does not stop the move.
+  db.prepare("DELETE FROM user_verified_emails WHERE user_id=?").run(person.userId);
+
+  const switched = await request("mobile/claim", cookieOf(device), person.proof);
+  expect(switched.status).toBe(200);
+  expect(await switched.json()).toMatchObject({ user: { id: person.userId, email: "existing@example.test" },
+    organization: { region: "global", workspaceId } });
+  // The new cookie is theirs; the unclaimed one is ended, and so is the Keychain secret's sign-in.
+  expect(await (await request("session", cookieOf(switched))).json()).toMatchObject({ user: { id: person.userId } });
+  expect(await (await request("session", cookieOf(device))).json()).toMatchObject({ error: { code: expect.any(String) } });
+  expect(db.prepare("SELECT COUNT(*) AS n FROM user_login_identities WHERE user_id=?").get(unclaimed.user.id)).toEqual({ n: 0 });
+  // The Organization is theirs alone, the private Canvas is on their list, and the Sidekick runs as them.
+  expect(memberships(workspaceId)).toEqual([{ user_id: person.userId, role: "owner" }]);
+  expect((await organization.canvasListFor({ workspaceId, userId: person.userId, accessClass: "member" })).map((row) => row.id))
+    .toContain(privateCanvas);
+  expect(await organization.sidekickReadExecutionDelegation({ workspaceId, automationId: sidekickId }))
+    .toMatchObject({ delegates: expect.arrayContaining([expect.objectContaining({ userId: person.userId })]) });
+});
+
+it("leaves an empty Organization behind when switching to a sign-in that already uses Rally", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("j") });
+  const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
+  const person = await existingPerson("returning@example.test");
+
+  const switched = await request("mobile/claim", cookieOf(device), person.proof);
+  expect(switched.status).toBe(200);
+  const body = await switched.json() as Record<string, unknown>;
+  expect(body).toMatchObject({ user: { id: person.userId } });
+  expect(body).not.toHaveProperty("organization");
+  expect(memberships(unclaimed.organization.workspaceId)).toEqual([{ user_id: unclaimed.user.id, role: "owner" }]);
 });
 
 it("refuses sharing, adding people, connecting and another Organization until the account is claimed", async () => {

@@ -22,6 +22,15 @@ export const MobileDeviceSessionSchema = deferredZodSchema(() => BrowserSessionS
   organization: z.object({ region: ConfiguredRegionSchema, workspaceId: WorkspaceIdSchema }),
 }));
 export type MobileDeviceSession = z.infer<typeof MobileDeviceSessionSchema>;
+/**
+ * A claim's answer: the session, now the signed-in person's. When that person
+ * already used Rally, the browser is switched to them, and `organization` names
+ * the unclaimed account's Organization once it has moved to them; it is absent
+ * when there was nothing in it to move (`docs/unclaimed-accounts.md`).
+ */
+export const MobileClaimSessionSchema = deferredZodSchema(() => BrowserSessionSchema.extend({
+  organization: z.object({ region: ConfiguredRegionSchema, workspaceId: WorkspaceIdSchema }).optional(),
+}));
 export const BrowserWorkspacesSchema = deferredZodSchema(() => z.object({ workspaces: z.array(WorkspaceSchema) }));
 /** Attention for each listed membership; guests and failed reads are absent. */
 export const BrowserWorkspaceAttentionSchema = deferredZodSchema(() => z.object({

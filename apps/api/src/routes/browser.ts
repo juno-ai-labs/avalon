@@ -17,7 +17,7 @@ import { RALLY_HEADERS, rallyHeaderAliases } from "@rally/contracts/http-headers
 import type { Env, HonoAppEnv } from "../env";
 import { ApiError } from "../lib/api-error";
 import { browserOrigin } from "../lib/browser-origin";
-import { logEvent } from "../observability/logger";
+import { diagnosticErrorCode, logEvent, logWarn } from "../observability/logger";
 import { codeShaped } from "@rally/contracts/zod-diagnostics";
 import { zValidator } from "../middleware/validation";
 import { AppleCallbackFormSchema } from "../services/apple-identity";
@@ -28,7 +28,7 @@ import { PlatformOnboardingService } from "../services/platform-onboarding-servi
 import { membershipAttention } from "../services/workspace-attention-service";
 import { resolveSiteForViewer } from "../services/artifact-site-resolution";
 import { IDENTITY_REGION, configuredRegions, type Region } from "@rally/contracts/regions";
-import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema, MobileDeviceSessionSchema, requiresClaimedAccount, unclaimedRefusal } from "../services/browser-session-service";
+import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema, MobileClaimSessionSchema, MobileDeviceSessionSchema, requiresClaimedAccount, unclaimedRefusal } from "../services/browser-session-service";
 import { BrowserGoogleStartSchema, BrowserGoogleStartedSchema, BrowserInvitationAcceptSchema, BrowserInvitationDeclineSchema, BrowserInvitationsSchema, BrowserSiteResolutionSchema, BrowserSiteResolveSchema, BrowserWorkspaceActivateSchema, BrowserWorkspaceAttentionSchema,
   BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
 import { decideSourceRequestByLink } from "../services/sidekick-source-decision-link";
@@ -136,10 +136,26 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
    */
   routes.post('/mobile/claim', authBodyLimit, zValidator('json', MobileAuthExchangeSchema), async (c) => {
     const sessions = new BrowserSessionService(c.env);
-    const auth = await sessions.read(credential(c));
-    const redeemed = await new AuthService(c.env).redeemLoginTicket(c.req.valid('json'), 'browser');
-    await new UnclaimedAccountService(c.env, () => undefined).claim(auth, redeemed.userId);
-    return c.json(BrowserSessionSchema.parse(await sessions.describe(auth)));
+    const current = credential(c);
+    const auth = await sessions.read(current);
+    const identity = new AuthService(c.env);
+    const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
+    const unclaimed = new UnclaimedAccountService(c.env, () => undefined);
+    if (await unclaimed.claim(auth, redeemed.userId) === "claimed") {
+      return c.json(MobileClaimSessionSchema.parse(await sessions.describe(auth)));
+    }
+    // The sign-in already uses Rally: this browser becomes theirs, and what
+    // the unclaimed account made goes with them. A move that fails is logged
+    // by name and does not keep them out of their own account.
+    const moved = await unclaimed.moveOrganization(auth.userId, redeemed.userId).catch((error: unknown) => {
+      logWarn(c.env, "unclaimed_organization_move_failed", { code: diagnosticErrorCode(error, "unclaimed_organization_move_failed") });
+      return null;
+    });
+    const cookie = await sessions.register(await identity.createIdentitySession(redeemed.userId));
+    writeCookie(c, cookie.credential, cookie.expiresAt);
+    await Promise.all([sessions.logout(current), unclaimed.retire(auth.userId)]);
+    return c.json(MobileClaimSessionSchema.parse({ ...cookie.session,
+      ...(moved ? { organization: { region: c.env.AVALON_REGION, workspaceId: moved } } : {}) }));
   });
   routes.post('/password', authBodyLimit, zValidator('json', PasswordLoginRequestSchema), async (c) => {
     const session = await passwordLogin(c.env, c.req.valid('json'));

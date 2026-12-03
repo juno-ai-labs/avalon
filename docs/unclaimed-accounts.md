@@ -107,14 +107,54 @@ kept, so the page simply refreshes its session.
 On success native calls `retireDeviceAccount()`: the secret is deleted and the
 retired flag set, so this device never makes another unclaimed account.
 
+### Switching to an account that already uses Rally
+
+If the signed-in person belongs to any Organization, the guard stops every
+statement and `claim` answers `existing`. The person has just proved who they
+are, so the route signs this browser in as them instead: a new identity
+session and cookie, the unclaimed session ended, and the `device` identity
+deleted (`retire`), so the Keychain secret no longer restores anything. The
+answer carries `organization` when one moved, and the page starts again there
+with a full navigation, as switching Organizations does; with none, it starts
+at the root, which restores the person's last Organization.
+
+### Moving the Organization
+
+`moveOrganization` runs first, while the unclaimed account is still a member.
+An Organization with no Canvas and no Sidekick stays behind, so a reinstall
+does not add an empty "Personal" to the person's list each time. Otherwise:
+
+1. `WorkspaceService.admitAccount` adds the person as an owner by their user id,
+   with no "you were added" email. It is the same write `addMember` makes once
+   it has found someone by address; by id, an address the account never
+   verified cannot stop it.
+2. `WorkspaceDO.handOffMemberWork`, acting as the unclaimed account, shares
+   each Canvas it made that only named people open with the person, and makes
+   each Sidekick it wrote Organization-wide; acting as the person, it then
+   claims each Sidekick's run-as. Organization-wide Canvases need nothing,
+   since every member sees them. A Sidekick goes Organization-wide because that
+   is the only audience that lets an owner manage it, which claiming run-as
+   needs; in a Personal Organization with one member that changes who sees it
+   for nobody.
+3. `removeMember`, acting as the person, removes the unclaimed account.
+
+Nothing rewrites a user id: each step is the product's own write with its own
+guards. The unclaimed account stays the author and creator of what it made,
+for history; its pins, read state and personal memory do not move.
+
 ## Invariants
 
-- **An identity already in use is never merged.** If the signed-in person
-  belongs to any Organization, the guard stops every statement, and `claim`
-  answers 409 `account_already_exists`; the unclaimed account stays as it was.
-  Merging two real accounts' Organizations is a different feature. Guard:
-  "refuses to claim with a sign-in that already uses Rally, and changes nothing"
-  in `apps/api/test/unclaimed-accounts.test.ts`.
+- **An account already in use is never merged into.** If the signed-in person
+  belongs to any Organization, `claim` changes nothing and the browser switches
+  to them; only the unclaimed Organization moves, as a membership change.
+  Guard: "switches to a sign-in that already uses Rally, taking the
+  Organization and its work with them" in `apps/api/test/unclaimed-accounts.test.ts`.
+- **An empty unclaimed Organization does not move.** Guard: "leaves an empty
+  Organization behind when switching".
+- **The switch never waits on the move.** A move that fails is logged as
+  `unclaimed_organization_move_failed` with its code, and the person still
+  lands in their own account. Verified by reading the route; no automated
+  guard.
 - **The final `UPDATE` in `claim` runs last.** It requires the signed-in row to
   be gone, and the guard on the earlier statements stops holding the moment it
   runs. Reordering the batch would let a half-applied claim through. Guard: the
@@ -168,6 +208,14 @@ unclaimed account (the claim does not emit a signup either).
   `app_attest_nonce_mismatch`, `device_check_token_rejected` and the rest in
   `apple-device-attestation.ts`. Apple unreachable is 502
   `device_check_request_failed`. The page falls back to sign-in.
+- **A step of the move refused**: the rest go on, and the log reads
+  `unclaimed_organization_hand_off_refused` with each step and code. A Canvas
+  left unshared still opens for the person, an owner; a Sidekick left running
+  as the unclaimed account stops at its next run, as one whose requester left.
+- **The Organization object learns of the removal late**: membership reaches it
+  through the delivery queue, so for a short while it may still list the
+  unclaimed account as a Sidekick delegate. The run-as check before each run
+  reads it again.
 - **Repeat device or Apple Account**: 409 `sign_in_required`. Native retires
   the device and offers sign-in.
 - **Setting `bit0` fails after create**: the account exists; the log reads
@@ -183,10 +231,14 @@ unclaimed account (the claim does not emit a signup either).
 
 ## Testing
 
-- `apps/api/test/unclaimed-accounts.test.ts` (Node, migrated sqlite): create and
-  restore, policy off, `unattested` outside development, attested repeat signals
-  with Apple mocked, claim in place, refusal of an existing account, gated
-  routes, skipped mail.
+- `apps/api/test/unclaimed-accounts.test.ts` (Node, migrated sqlite, a real
+  `WorkspaceDO` per Organization): create and restore, policy off, `unattested`
+  outside development, attested repeat signals with Apple mocked, claim in
+  place, the switch with the Organization's move (a private Canvas, a personal
+  Sidekick, an existing account with no verified address), an empty
+  Organization left behind, gated routes, skipped mail.
+  `creatingWorkspaceObjectBinding`'s second argument names the object methods
+  the route reaches.
 - `apps/api/test/apple-device-attestation.test.ts`: the verifiers against real
   attestation and JWS shapes, with a generated root standing in for Apple's.
 - `apps/api/test-workers/canvas-artifact-access.test.ts` (workerd): the public
@@ -199,7 +251,9 @@ unclaimed account (the claim does not emit a signup either).
   last value.
 - Verified visually against a local stack with `MOBILE_UNCLAIMED_ACCOUNTS=unattested`:
   the boot screen while waiting, the Canvases list of the new Organization
-  after `device-sign-in`, restore by the same secret, and the 403 on an invite.
+  after `device-sign-in`, restore by the same secret, the 403 on an invite, and
+  a switch to the local development account landing in the moved Organization
+  with its Canvas.
 
 ## Regional impact
 
@@ -231,7 +285,9 @@ Configuration on Global:
   key from App Store Connect (secret).
 
 Logs: `unclaimed_account_created`, `unclaimed_account_claimed`,
-`unclaimed_account_refused` (with the signal), `unclaimed_device_check_mark_failed`.
+`unclaimed_account_refused` (with the signal), `unclaimed_device_check_mark_failed`,
+`unclaimed_organization_moved`, `unclaimed_organization_hand_off_refused`,
+`unclaimed_organization_move_failed`.
 
 ## Changelog
 
@@ -239,9 +295,11 @@ Logs: `unclaimed_account_created`, `unclaimed_account_claimed`,
 
 **What changed:** The Expo client makes an unclaimed account with its own
 Organization on first launch, restores it from a Keychain secret, and claims it
-in place when the person signs in. Identity-bound actions refuse it with
-`sign_in_required`. New accounts are bounded per device and Apple Account by
-App Attest, DeviceCheck and the App Store transaction.
+in place when the person signs in. A sign-in that already uses Rally switches
+the app to that account and moves the unclaimed Organization to them when it
+holds anything. Identity-bound actions refuse it with `sign_in_required`. New
+accounts are bounded per device and Apple Account by App Attest, DeviceCheck
+and the App Store transaction.
 
 **Why:** Product wants a person to open the app and type straight away. Every
 sign-in screen before the first message loses people, and on a phone the
@@ -252,8 +310,13 @@ Organization of their own and few permissions, so an anonymous person would hit
 walls for ordinary use, and claiming would mean moving their work. Owning an
 Organization from the start means claiming only changes the `users` row.
 Merging into an existing account on claim: it moves Organizations and
-memberships between people, a far larger change; refusing is reversible and
-loud. A special quota for unclaimed accounts: normal plans and trials already
+memberships between people, a far larger change. Refusing a sign-in that
+already uses Rally was the first version, and it was a dead end: anyone who
+already had an account and installed the app could never reach it there, since
+an unclaimed account has no Sign out. Moving the Organization by rewriting user
+ids: over a hundred columns across D1 and the Organization's own storage, with
+no tooling, where adding an owner, handing work over and removing a member are
+writes that already exist and keep their guards. A special quota for unclaimed accounts: normal plans and trials already
 bound use. A vendor identifier (`identifierForVendor`) as the device key: it
 resets when the last app from the vendor is deleted, which a Keychain item and
 DeviceCheck bits do not.

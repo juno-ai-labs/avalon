@@ -13,6 +13,10 @@ import { base64UrlToBytes, sha256 } from "../lib/crypto";
 import { logInfo, logWarn, diagnosticErrorCode } from "../observability/logger";
 import { AuthService, verifyAccessToken } from "./auth-service";
 import { PlatformOnboardingService } from "./platform-onboarding-service";
+import { WorkspaceService } from "./workspace-service";
+import { asUserId, asWorkspaceId } from "@rally/contracts";
+import { workspaceDOName } from "../durable-objects/names";
+import { durableObjectStubForWorkspace } from "../lib/durable-object-namespace";
 import {
   queryDeviceCheckBits, setDeviceCheckBits, verifyAppAttestation, verifyAppTransaction,
   type DeviceCheckConfig,
@@ -201,12 +205,12 @@ export class UnclaimedAccountService {
    * Claims the unclaimed account `auth` names with the person a sign-in ticket
    * proved. That person must be new to Rally, with no Organization: their
    * sign-in methods and address move onto this account, and their empty
-   * account is deleted. Someone who already uses Rally is refused, and this
-   * account stays as it was.
+   * account is deleted. Someone who already uses Rally answers `existing`, and
+   * this account stays as it was for `moveOrganization`.
    */
-  async claim(auth: IdentityAuthContext, signedInUserId: string): Promise<void> {
+  async claim(auth: IdentityAuthContext, signedInUserId: string): Promise<"claimed" | "existing"> {
     const unclaimedId = auth.userId;
-    if (signedInUserId === unclaimedId) return;
+    if (signedInUserId === unclaimedId) return "claimed";
     const current = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
       .bind(unclaimedId).first<{ unclaimed_at: string | null }>();
     if (current?.unclaimed_at == null) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
@@ -235,9 +239,46 @@ export class UnclaimedAccountService {
     ]);
     if ((results.at(-1)?.results ?? []).length === 1) {
       logInfo(this.env, "unclaimed_account_claimed", { userId: unclaimedId });
-      return;
+      return "claimed";
     }
-    throw new ApiError(409, "account_already_exists",
-      "That account already uses Rally. Sign in with another, or sign out here to use it.");
+    return "existing";
+  }
+
+  /**
+   * After a sign-in that already uses Rally: moves the unclaimed account's
+   * Organization to that person when it holds a Canvas or a Sidekick, and
+   * answers it; an empty one stays behind, answering null, so a reinstall does
+   * not add an empty "Personal" to their list each time. The person is added
+   * as an owner with no email, the unclaimed account's work is handed to them
+   * (`WorkspaceDO.handOffMemberWork`), and the unclaimed account is removed.
+   * Each is the product's own write; nothing rewrites a user id.
+   */
+  async moveOrganization(unclaimedUserId: string, toUserId: string): Promise<string | null> {
+    const owned = await this.env.DB.prepare(
+      `SELECT workspace_id FROM workspace_members WHERE user_id = ? AND status = 'active' AND role = 'owner'
+       ORDER BY joined_at LIMIT 1`,
+    ).bind(unclaimedUserId).first<{ workspace_id: string }>();
+    if (!owned) return null;
+    const workspaceId = asWorkspaceId(owned.workspace_id);
+    const object = await durableObjectStubForWorkspace(this.env, this.env.WORKSPACE_DOS, workspaceId,
+      workspaceDOName(this.env.AVALON_REGION, workspaceId));
+    const work = await object.memberWork({ workspaceId, userId: unclaimedUserId });
+    if (work.canvases + work.sidekicks === 0) return null;
+    const as = (userId: string) => ({ sessionId: `unclaimed-move:${workspaceId}`, workspaceId, userId: asUserId(userId),
+      region: this.env.AVALON_REGION, role: "owner" as const });
+    await new WorkspaceService(this.env, as(unclaimedUserId)).admitAccount(toUserId, "owner", { notify: false });
+    const handed = await object.handOffMemberWork({ workspaceId, fromUserId: unclaimedUserId, toUserId });
+    // A refused step leaves that Canvas unshared or that Sidekick running as
+    // the unclaimed account until it stops; the person still owns and opens it.
+    if (handed.refused.length > 0) logWarn(this.env, "unclaimed_organization_hand_off_refused", { workspaceId, refused: handed.refused.join(",") });
+    await new WorkspaceService(this.env, as(toUserId)).removeMember(unclaimedUserId);
+    logInfo(this.env, "unclaimed_organization_moved", { workspaceId, canvases: handed.canvases, sidekicks: handed.sidekicks });
+    return workspaceId;
+  }
+
+  /** Ends the Keychain secret's sign-in once the device has gone to another account. */
+  async retire(unclaimedUserId: string): Promise<void> {
+    await this.env.DB.prepare("DELETE FROM user_login_identities WHERE user_id = ? AND provider = ?")
+      .bind(unclaimedUserId, DEVICE_LOGIN_PROVIDER).run();
   }
 }

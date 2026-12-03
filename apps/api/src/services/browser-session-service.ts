@@ -8,7 +8,7 @@ import { claimScopeInvitations } from "./scope-invitation-claims";
 import { SupportAccessService } from "./support-access";
 
 import { BrowserSessionSchema, type BrowserSession } from "@rally/contracts/browser-session";
-export { BrowserSessionSchema, BrowserWorkspacesSchema, MobileDeviceSessionSchema } from "@rally/contracts/browser-session";
+export { BrowserSessionSchema, BrowserWorkspacesSchema, MobileClaimSessionSchema, MobileDeviceSessionSchema } from "@rally/contracts/browser-session";
 
 /**
  * What an unclaimed account is told when it reaches something that needs a

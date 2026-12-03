@@ -14,7 +14,7 @@ import { ActivityCountBadge, Button, ConnectorMark, ErrorNotice, RallyMark, acti
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
 import { z } from "zod";
 import { configuredRegions, ConfiguredRegionSchema, IDENTITY_REGION } from "@rally/contracts/regions";
-import { BrowserGoogleStartedSchema, BrowserSessionSchema, MobileDeviceSessionSchema, BrowserWorkspaceAttentionSchema, BrowserWorkspacesSchema, EmailLoginStartedSchema, EmailLoginRedeemSchema, type BrowserSession } from "@rally/contracts/browser-session";
+import { BrowserGoogleStartedSchema, BrowserSessionSchema, MobileClaimSessionSchema, MobileDeviceSessionSchema, BrowserWorkspaceAttentionSchema, BrowserWorkspacesSchema, EmailLoginStartedSchema, EmailLoginRedeemSchema, type BrowserSession } from "@rally/contracts/browser-session";
 import { browserRequest, BrowserApiError, BrowserResponseError } from "./transport";
 import { scheduleSessionDeadline } from "./session-timer";
 import { acceptInvitation as acceptInvitationRequest, createOrganization as createOrganizationRequest, declineInvitation as declineInvitationRequest, listInvitations, type PendingInvitation } from "./organization-actions";
@@ -446,8 +446,18 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated }: { ren
       mobileExchangePending.current = true;
       // An unclaimed account keeps its cookie and becomes the person who signed in.
       if (session?.unclaimed) {
-        void browserRequest(proof.region, '/mobile/claim', BrowserSessionSchema, proof)
-          .then(() => { postMobileEvent({ type: 'claim-result', ok: true }); refreshSession.current?.(false); })
+        const unclaimedUserId = session.user.id;
+        void browserRequest(proof.region, '/mobile/claim', MobileClaimSessionSchema, proof)
+          .then(({ organization, user }) => {
+            postMobileEvent({ type: 'claim-result', ok: true });
+            if (user.id === unclaimedUserId) { refreshSession.current?.(false); return; }
+            // The sign-in already used Rally, so the cookie is now that person's:
+            // start the page again as them, in the Organization that moved to them
+            // or, with none, wherever they were last, as switching Organizations does.
+            window.location.assign(organization
+              ? `/app/workspaces/${encodeURIComponent(organization.region)}/${encodeURIComponent(organization.workspaceId)}?mobile=1`
+              : '/?mobile=1');
+          })
           .catch((cause: unknown) => postMobileEvent({ type: 'claim-result', ok: false,
             message: cause instanceof BrowserApiError || cause instanceof BrowserResponseError ? cause.message : 'Please try again.' }))
           .finally(() => { mobileExchangePending.current = false; });

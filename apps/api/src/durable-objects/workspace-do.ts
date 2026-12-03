@@ -734,6 +734,10 @@ function workspaceMutationTarget(sql: string): string | null {
     .exec(sql)?.[1]?.toLowerCase() ?? null;
 }
 
+const MemberWorkRequestSchema = z.strictObject({ workspaceId: WorkspaceIdSchema, userId: UserIdSchema });
+const MemberHandOffRequestSchema = z.strictObject({ workspaceId: WorkspaceIdSchema, fromUserId: UserIdSchema, toUserId: UserIdSchema })
+  .refine((input) => input.fromUserId !== input.toUserId, { path: ["toUserId"], message: "must be someone else" });
+
 const SocketIdentitySchema = z.object({
   workspaceId: WorkspaceIdSchema,
   userId: UserIdSchema,
@@ -3016,6 +3020,75 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
 
   async sidekickClaimExecutionPrincipal(input: Parameters<HostedSidekick["claimExecutionPrincipal"]>[0]) {
     return this.sidekickCall(input.automationId, input.workspaceId, (sidekick) => sidekick.claimExecutionPrincipal(input));
+  }
+
+  /** How many Canvases one person made here and Sidekicks they wrote, not archived: what `handOffMemberWork` would move. */
+  async memberWork(rawInput: { workspaceId: string; userId: string }): Promise<{ canvases: number; sidekicks: number }> {
+    await this.initialized;
+    const input = parseRpcInput(MemberWorkRequestSchema, rawInput, "member_work");
+    this.assertWorkspace(input.workspaceId);
+    const sql = this.state.storage.sql;
+    return {
+      canvases: sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM canvas_directory
+        WHERE workspace_id = ? AND created_by_user_id = ? AND archived_at IS NULL`, input.workspaceId, input.userId).one().n,
+      sidekicks: sql.exec<{ n: number }>(`SELECT COUNT(*) AS n FROM automation_directory
+        WHERE workspace_id = ? AND author_user_id = ? AND lifecycle <> 'deleted'`, input.workspaceId, input.userId).one().n,
+    };
+  }
+
+  /**
+   * Hands one owner's work to another member before the first is removed
+   * (`docs/unclaimed-accounts.md#moving-the-organization`). Each Canvas they made
+   * that only named people open is shared with the successor; an
+   * Organization-wide one needs nothing, since every member sees it. Each
+   * Sidekick they wrote becomes the Organization's, which lets the successor,
+   * an owner, take it over, and then runs as the successor.
+   *
+   * Every step is the object's own write with its own guards, made as the
+   * departing owner while still a member, then as the successor. A step that
+   * is refused is reported by its code and the rest go on: the successor is an
+   * owner, so a Canvas left unshared still opens for them.
+   */
+  async handOffMemberWork(rawInput: { workspaceId: string; fromUserId: string; toUserId: string }): Promise<{
+    canvases: number; sidekicks: number; refused: string[];
+  }> {
+    await this.initialized;
+    const input = parseRpcInput(MemberHandOffRequestSchema, rawInput, "member_hand_off");
+    this.assertWorkspace(input.workspaceId);
+    const sql = this.state.storage.sql;
+    const from = { userId: input.fromUserId, actorRole: "owner" as const };
+    const sidekickActor = (userId: typeof input.toUserId) => ({ userId, actorRole: "owner" as const, participantOfOwningWorkstream: false });
+    const refused: string[] = [];
+    const attempt = async (step: string, write: () => Promise<unknown>) => {
+      try { await write(); return true; } catch (error: unknown) {
+        refused.push(`${step}:${diagnosticErrorCode(error, `${step}_failed`)}`);
+        return false;
+      }
+    };
+    let canvases = 0;
+    const privateCanvases = sql.exec<{ canvas_id: string }>(
+      `SELECT canvas_id FROM canvas_directory WHERE workspace_id = ? AND created_by_user_id = ?
+          AND archived_at IS NULL AND visibility <> 'workspace' ORDER BY canvas_id`, input.workspaceId, input.fromUserId,
+    ).toArray();
+    for (const { canvas_id: canvasId } of privateCanvases) {
+      const named = sql.exec<{ user_id: string }>(
+        `SELECT user_id FROM canvas_participants WHERE canvas_id = ? AND user_id <> ? ORDER BY user_id`, canvasId, input.fromUserId,
+      ).toArray().map((row) => row.user_id);
+      if (await attempt("canvas_share", () => this.canvasSetAudience({ workspaceId: input.workspaceId, canvasId, actor: from,
+        update: { visibility: "participants", userIds: [...new Set([...named, input.toUserId])] } }))) canvases += 1;
+    }
+    let sidekicks = 0;
+    const written = sql.exec<{ automation_id: string; scope: string }>(
+      `SELECT automation_id, scope FROM automation_directory WHERE workspace_id = ? AND author_user_id = ?
+          AND lifecycle <> 'deleted' ORDER BY automation_id`, input.workspaceId, input.fromUserId,
+    ).toArray();
+    for (const { automation_id: automationId, scope } of written) {
+      const shared = scope === "workspace" || await attempt("sidekick_share", () => this.sidekickSetAudience({
+        workspaceId: input.workspaceId, automationId, actor: sidekickActor(input.fromUserId), update: { audience: "workspace", userIds: [] } }));
+      if (shared && await attempt("sidekick_run_as", () => this.sidekickClaimExecutionPrincipal({
+        workspaceId: input.workspaceId, automationId, actor: sidekickActor(input.toUserId) }))) sidekicks += 1;
+    }
+    return { canvases, sidekicks, refused };
   }
 
   async sidekickPrepareMyDelegation(input: Parameters<HostedSidekick["prepareMyDelegation"]>[0]) {
