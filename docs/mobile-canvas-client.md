@@ -12,6 +12,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/app/` | Expo Router routes: the root layout (split view or plain routes), the native tabs with Home and four pin slots, and one shared tab directory (`(tabs)/(home,pin-1,…)/`) giving each tab its own stack: the canvas, then Settings, Diagnostics and the conversation sheet. |
 | `apps/mobile/src/NativeTabIcon.tsx` | Rasterizes saved Lucide glyphs after native layout; Android uses content-addressed PNG files in Expo FileSystem’s cache. |
 | `apps/mobile/src/prepared-canvases.ts` | Keeps account-scoped pin descriptors and prepared session URLs; matches fresh access replies from Home. |
+| `apps/mobile/src/tab-hold.ts` | Whether a tab has a screen pushed, while which the tab bar holds its pins so a remote pin change does not remount the tabs and drop it. |
 | `apps/mobile/src/pin-routes.ts` | Assigns Android’s four native pin destinations while preserving each canvas’s identity across reordering. |
 | `apps/mobile/src/use-app-resume.ts`, `app-resume.ts` | Refresh after a real background return, without treating transient iOS inactivity as another launch. |
 | `apps/mobile/src/theme.ts` | Native adapter over the same source color tokens as Electron. |
@@ -699,6 +700,9 @@ Settings and the conversation, on their own stack screen's navigation
 (`header` in `TabScreenProps`); they switch tabs with the tab's navigation,
 which `TabStack` lends them. Leaving Settings for Home pops the front tab's
 stack and selects Home (`showHomeTab`). Settings now shows with the tab bar.
+While any tab has a screen pushed, the tab bar keeps the pins it had and takes
+the live ones once the person is back on a canvas (`screenPushedInTab` in
+`src/tab-hold.ts`); the sidebar shows the live list throughout.
 
 **Why:** On a closed iPhone Duo in landscape with five tabs, the header's
 sidebar and chat buttons sat on top of the tab bar in the side rail. A stack
@@ -719,7 +723,10 @@ crash when the SwiftUI tab bar of the time moved nested navigation
 controllers; `NativeTabs` remounts its tabs instead, and unpinning the pin in
 front was checked on the Duo. Nothing may navigate by URL to Settings,
 Diagnostics or the conversation: each exists once per tab, so `/settings`
-names five screens. A screen in a tab calls `useTabScreenProps()` inside its
+names five screens. A change to which tabs show remounts every tab and
+drops what each pushed, and pins change from other devices at any moment,
+which is why the tab bar holds its pins while a screen is pushed; anything new
+that changes the tab set must respect that hold. A screen in a tab calls `useTabScreenProps()` inside its
 `TabStack` and sets header options on `header`, never on
 `navigation.getParent()`. Two faults seen on the simulator predate this and
 are unchanged: on an open Duo in portrait the tab bar's leading end sits under
