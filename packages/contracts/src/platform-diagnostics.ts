@@ -19,6 +19,9 @@ const PLATFORM_ERRORS: readonly (readonly [RegExp, string])[] = [
   [/D1 DB reset because its code was updated/u, "d1_code_updated"],
   [/D1 DB storage operation exceeded timeout/u, "d1_storage_timeout"],
   [/exceeded timeout which caused object to be reset/u, "durable_object_storage_timeout"],
+  // Storage failed underneath the object and the runtime reset it; every call
+  // to that object fails this way until storage recovers.
+  [/Internal error in Durable Object storage caused object to be reset/u, "durable_object_storage_reset"],
   [/this Durable Object instance is no longer active/u, "durable_object_inactive"],
   [/(?:^|: )Network connection lost/u, "network_connection_lost"],
   [/code had hung and would never generate a response/u, "worker_hung"],
