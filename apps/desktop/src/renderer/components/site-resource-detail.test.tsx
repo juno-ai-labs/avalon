@@ -1,5 +1,5 @@
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { TitlePill } from '@rally/ui/components/title-pill';
 import { Toast } from '@rally/ui/components/toast';
@@ -819,15 +819,15 @@ describe('the data a stateful site collected', () => {
       .toHaveBeenCalledWith('"name","answer"\r\n"Ada","yes"\r\n"Grace",""'));
   });
 
-  it('lists the site’s uploads with what happened to each, and deletes one', async () => {
-    const list = vi.fn(async () => [
+  it('lists the site’s uploads with what happened to each, and deletes one after asking', async () => {
+    const list = vi.fn(async () => ({ uploads: true, files: [
       { id: 'f1', name: 'receipt.pdf', type: 'application/pdf', size: 2_400_000, served: false, url: 'https://x/__rally/files/f1/receipt.pdf',
         createdAt: Date.UTC(2026, 11, 1), sentTo: [{ automationId: 'a1', runId: 'r1' }, { automationId: 'a1', runId: 'r2' }] },
       { id: 'f2', name: '<b>avatar</b>.png', type: 'image/png', size: 900, served: true, url: 'https://x/__rally/files/f2/avatar.png',
         createdAt: Date.UTC(2026, 11, 2), sentTo: [] },
-    ]);
+    ] }));
     const remove = vi.fn(async () => undefined);
-    const { props } = setup({ uploadedFiles: { list, remove } });
+    const { props } = setup({ editable: true, uploadedFiles: { list, remove } });
     await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
     fireEvent.click(storedDataToggle());
 
@@ -835,28 +835,50 @@ describe('the data a stateful site collected', () => {
     expect(list).toHaveBeenCalledWith(RESOURCE);
     const rows = await within(group).findAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
-      `receipt.pdfapplication/pdf · 2.3 MB · ${new Date(Date.UTC(2026, 11, 1)).toLocaleDateString()} · Not shown on site · Sent to 2 runsDelete`,
-      `<b>avatar</b>.pngimage/png · 900 B · ${new Date(Date.UTC(2026, 11, 2)).toLocaleDateString()} · Shown on siteDelete`,
+      `receipt.pdf2.4 MB · ${new Date(Date.UTC(2026, 11, 1)).toLocaleDateString()} · Site controls access · Sent to 2 runsDelete`,
+      `<b>avatar</b>.png900 B · ${new Date(Date.UTC(2026, 11, 2)).toLocaleDateString()} · Has its own linkDelete`,
     ]);
 
-    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Delete receipt.pdf' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete this file?' });
+    expect(remove).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(within(group).getAllByRole('listitem')).toHaveLength(1));
     expect(remove).toHaveBeenCalledWith(RESOURCE, 'f1');
   });
 
   it('keeps an upload it could not delete and says so', async () => {
-    const list = vi.fn(async () => [{ id: 'f1', name: 'a.txt', type: 'text/plain', size: 3, served: false, url: 'https://x/__rally/files/f1/a.txt', createdAt: 0, sentTo: [] }]);
+    const list = vi.fn(async () => ({ uploads: true, files: [{ id: 'f1', name: 'a.txt', type: 'text/plain', size: 3, served: false, url: 'https://x/__rally/files/f1/a.txt', createdAt: 0, sentTo: [] }] }));
     const remove = vi.fn(async () => { throw new Error('artifact_file_not_found'); });
-    const { props } = setup({ uploadedFiles: { list, remove } });
+    const { props } = setup({ editable: true, uploadedFiles: { list, remove } });
     await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
     fireEvent.click(storedDataToggle());
     const group = await screen.findByRole('group', { name: 'Uploaded files' });
-    fireEvent.click(await within(group).findByRole('button', { name: 'Delete' }));
+    fireEvent.click(await within(group).findByRole('button', { name: 'Delete a.txt' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete this file?' })).getByRole('button', { name: 'Delete' }));
 
     expect(await screen.findByText('Could not delete a.txt.')).toBeInTheDocument();
     // The notice is modal, so the list under it leaves the accessibility tree
     // while it shows; the row is still there.
     expect(within(group).getAllByRole('listitem', { hidden: true })).toHaveLength(1);
+  });
+
+  it('leaves the list out for a site that takes no uploads, and for someone who cannot edit', async () => {
+    const list = vi.fn(async () => ({ uploads: false, files: [] }));
+    const { props } = setup({ editable: true, uploadedFiles: { list, remove: vi.fn() } });
+    await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
+    fireEvent.click(storedDataToggle());
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Uploaded files' })).toBeNull());
+    cleanup();
+
+    const reader = vi.fn(async () => ({ uploads: true, files: [] }));
+    const viewer = setup({ editable: false, uploadedFiles: { list: reader, remove: vi.fn() } });
+    await waitFor(() => expect(viewer.props.surface.present).toHaveBeenCalled());
+    fireEvent.click(storedDataToggle());
+    await screen.findByText('rsvps');
+    expect(reader).not.toHaveBeenCalled();
+    expect(screen.queryByRole('group', { name: 'Uploaded files' })).toBeNull();
   });
 });
 

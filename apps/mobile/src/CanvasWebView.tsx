@@ -187,7 +187,7 @@ export function ArtifactView({ access, appUrl, background, topInset, bottomInset
   useEffect(() => { if (!loading || failed) recovery.settled(recoveryId); }, [loading, failed, recoveryId]);
   useEffect(() => () => recovery.forget(recoveryId), [recoveryId]);
   useEffect(() => { web.current?.injectJavaScript(artifactInsetScript(topInset, bottomInset)); }, [topInset, bottomInset]);
-  const { onFileDownload, onDownloadMessage } = useArtifactDownloads(web, access.canonicalUrl);
+  const { onFileDownload, onDownloadMessage } = useArtifactDownloads(web, access.canonicalUrl, shown);
   return <View style={{ flex: 1, backgroundColor: background }}>
     <WebView<unknown> key={restart.count} ref={web} source={{ uri }} style={styles.web}
       sharedCookiesEnabled thirdPartyCookiesEnabled={false} javaScriptCanOpenWindowsAutomatically={false} setSupportMultipleWindows

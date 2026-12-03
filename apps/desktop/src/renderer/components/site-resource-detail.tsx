@@ -1,7 +1,7 @@
 import { ErrorNotice } from './primitives';
 import { useArtifactAccessWindow } from '../lib/artifact-access-window';
 import { isComposingKeyEvent } from '@rally/ui/lib/ime';
-import { ARTIFACT_FRAME_SANDBOX, type ArtifactUploadedFile, AnnotationFrameMessageSchema, buildAnnotation, type AnnotationCommentPins, type AnnotationCommentAction, type AnnotationHostMessage, type AnnotationSelection, type ArtifactElementRect, type ArtifactPickerPin } from '@rally/contracts';
+import { ARTIFACT_FRAME_SANDBOX, type ArtifactUploadedFile, type ArtifactUploadedFileList, AnnotationFrameMessageSchema, buildAnnotation, type AnnotationCommentPins, type AnnotationCommentAction, type AnnotationHostMessage, type AnnotationSelection, type ArtifactElementRect, type ArtifactPickerPin } from '@rally/contracts';
 import { placeAnnotationEditor } from '../lib/annotation-anchor';
 import { AnnotationComment, useAnnotationDraft } from './artifact-annotations';
 import { IconAlertCircle, IconCheck, IconCopy, IconDatabase, IconExternalLink, IconPointerCollaboration, IconWindowMaximize } from '@tabler/icons-react';
@@ -13,7 +13,8 @@ import type { DetailHeaderAction } from './detail-header-actions';
 import { useCopy } from '../lib/use-copy';
 import { useDetailHeaderActions } from './detail-header-actions';
 import { CopyButton, CopyStatus, copyStateLabel } from './copy-button';
-import { Button, EmptyState, InsetSurface, SegmentedControl } from './primitives';
+import { Button, EmptyState, InsetSurface, Modal, SegmentedControl } from './primitives';
+import { formatAttachmentSize } from './attachments';
 import { observePanelPlacement, visibleRect } from './rail-surface';
 
 /**
@@ -67,7 +68,7 @@ export interface SiteResourceDetailProps {
    * off the site. Absent on a surface that has no API session for them.
    */
   uploadedFiles?: {
-    list: (resourceId: string) => Promise<ArtifactUploadedFile[]>;
+    list: (resourceId: string) => Promise<ArtifactUploadedFileList>;
     remove: (resourceId: string, fileId: string) => Promise<void>;
   } | undefined;
   /** The desktop bridge. Absent where nothing can composite a view. */
@@ -563,7 +564,7 @@ export function SiteResourceDetail({
       icon: <IconDatabase aria-hidden="true" size={16} stroke={1.9} />,
       menu: <section aria-label="Stored data" data-title-menu-autofocus="" tabIndex={-1}>
         <SiteDataPanel describeData={describeData} loadTable={loadTable} resourceId={resourceId} surface={surface} />
-        {uploadedFiles && <UploadedFilesList files={uploadedFiles} resourceId={resourceId} />}
+        {uploadedFiles && editable && <UploadedFilesList files={uploadedFiles} resourceId={resourceId} />}
       </section>,
       onSelect: () => undefined,
     }] : []),
@@ -782,62 +783,72 @@ function SiteDataPanel({
 /**
  * The site's Uploaded files list: what its viewers uploaded and it kept, for
  * whoever can edit the Canvas to see and take down. Deleting takes the file
- * off the site at once; a run it was sent to keeps its own copy, as a run
- * keeps any attachment. `docs/reactive-web-artifacts.md` owns the mechanism.
+ * off the site at once and cannot be undone, so it asks first; a run it was
+ * sent to keeps its own copy, as a run keeps any attachment. Left out for a
+ * site whose live version takes no uploads and holds none.
+ * `docs/reactive-web-artifacts.md` owns the mechanism.
  */
 function UploadedFilesList({ files, resourceId }: {
   files: NonNullable<SiteResourceDetailProps['uploadedFiles']>;
   resourceId: string;
 }): React.JSX.Element | null {
-  const [entries, setEntries] = React.useState<ArtifactUploadedFile[] | null>(null);
+  const [listing, setListing] = React.useState<ArtifactUploadedFileList | null>(null);
   const [failure, setFailure] = React.useState<{ title: string; message: string; occurrence: object } | null>(null);
-  const [removing, setRemoving] = React.useState<string | null>(null);
+  const [confirming, setConfirming] = React.useState<ArtifactUploadedFile | null>(null);
+  const [removing, setRemoving] = React.useState<ReadonlySet<string>>(() => new Set());
   React.useEffect(() => {
     let cancelled = false;
     void files.list(resourceId)
-      .then((list) => { if (!cancelled) setEntries(list); })
+      .then((list) => { if (!cancelled) setListing(list); })
       .catch(() => { if (!cancelled) setFailure({ title: 'Files unavailable', message: 'Could not read this site’s uploaded files.', occurrence: {} }); });
     return () => { cancelled = true; };
   }, [files, resourceId]);
   const remove = (file: ArtifactUploadedFile) => {
-    setRemoving(file.id);
+    setConfirming(null);
+    setRemoving((current) => new Set(current).add(file.id));
     void files.remove(resourceId, file.id)
-      .then(() => setEntries((current) => current?.filter((entry) => entry.id !== file.id) ?? null))
+      .then(() => setListing((current) => current && { ...current, files: current.files.filter((entry) => entry.id !== file.id) }))
       .catch(() => setFailure({ title: 'File not deleted', message: `Could not delete ${file.name}.`, occurrence: {} }))
-      .finally(() => setRemoving(null));
+      .finally(() => setRemoving((current) => { const next = new Set(current); next.delete(file.id); return next; }));
   };
+  if (listing && !listing.uploads && listing.files.length === 0) return null;
   return (
     <div aria-label="Uploaded files" className="site-uploaded-files" role="group">
       {failure && <ErrorNotice occurrence={failure.occurrence} title={failure.title}>{failure.message}</ErrorNotice>}
       <h3 className="site-uploaded-files-title">Uploaded files</h3>
-      {entries === null ? (!failure && <p className="site-detail-status">Reading…</p>)
-        : entries.length === 0 ? <p className="site-detail-status">No uploads yet.</p>
+      {listing === null ? (!failure && <p className="site-detail-status">Reading…</p>)
+        : listing.files.length === 0 ? <p className="site-detail-status">No uploads yet.</p>
         : (
           <ul className="site-uploaded-files-list">
-            {entries.map((file) => (
+            {listing.files.map((file) => (
               <li className="site-uploaded-file" key={file.id}>
                 {/* Rendered as text: a viewer chose this name. */}
                 <span className="site-uploaded-file-name" title={file.name}>{file.name}</span>
                 <span className="site-uploaded-file-facts">
-                  {[file.type, formatUploadSize(file.size), new Date(file.createdAt).toLocaleDateString(),
-                    file.served ? 'Shown on site' : 'Not shown on site',
+                  {[formatAttachmentSize(file.size), new Date(file.createdAt).toLocaleDateString(),
+                    file.served ? 'Has its own link' : 'Site controls access',
                     ...(file.sentTo.length > 0 ? [`Sent to ${file.sentTo.length === 1 ? '1 run' : `${file.sentTo.length} runs`}`] : []),
                   ].join(' · ')}
                 </span>
-                <Button className="site-uploaded-file-delete" disabled={removing === file.id} onClick={() => remove(file)}>Delete</Button>
+                <Button aria-label={`Delete ${file.name}`} className="site-uploaded-file-delete" disabled={removing.has(file.id)} onClick={() => setConfirming(file)}>Delete</Button>
               </li>
             ))}
           </ul>
         )}
+      <Modal
+        description={`${confirming?.name ?? 'This file'} will be taken off the site. Anything on the site that shows it will show nothing. Rally cannot bring it back.`}
+        footer={(
+          <>
+            <Button onClick={() => setConfirming(null)}>Cancel</Button>
+            <Button className="button-danger" onClick={() => { if (confirming) remove(confirming); }}>Delete</Button>
+          </>
+        )}
+        onOpenChange={(open) => { if (!open) setConfirming(null); }}
+        open={confirming !== null}
+        title="Delete this file?"
+      />
     </div>
   );
-}
-
-/** A file's size the way a person reads it. */
-export function formatUploadSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /**

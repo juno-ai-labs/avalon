@@ -179,7 +179,9 @@ export const ArtifactUploadedFileSchema = deferredZodSchema(() => z.strictObject
   sentTo: z.array(z.strictObject({ automationId: z.string().uuid(), runId: z.string().uuid() })),
 }));
 export type ArtifactUploadedFile = z.infer<typeof ArtifactUploadedFileSchema>;
-export const ArtifactUploadedFileListSchema = deferredZodSchema(() => z.strictObject({ files: z.array(ArtifactUploadedFileSchema) }));
+/** `uploads`: whether the site's live version defines `onUpload`. */
+export const ArtifactUploadedFileListSchema = deferredZodSchema(() => z.strictObject({ uploads: z.boolean(), files: z.array(ArtifactUploadedFileSchema) }));
+export type ArtifactUploadedFileList = z.infer<typeof ArtifactUploadedFileListSchema>;
 
 /**
  * Reduce a caller-supplied return target to a path on this site.

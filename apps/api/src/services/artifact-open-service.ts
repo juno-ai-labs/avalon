@@ -226,21 +226,21 @@ export class ArtifactOpenService {
    * with the runs each was sent to: the Uploaded files list, for the people
    * who can edit the Canvas, which is who reads the site's rows.
    */
-  async uploadedFiles(resourceId: string): Promise<ArtifactUploadedFile[]> {
+  async uploadedFiles(resourceId: string): Promise<{ uploads: boolean; files: ArtifactUploadedFile[] }> {
     const { row, host, workspaceId } = await this.resolveAuthorized(resourceId, true);
-    if (row.stateful !== 1) return [];
+    if (row.stateful !== 1) return { uploads: false, files: [] };
     const workspace = await durableObjectStubForWorkspace(this.regionalEnv, this.regionalEnv.WORKSPACE_DOS, workspaceId,
       workspaceDOName(this.regionalEnv.AVALON_REGION, workspaceId));
-    const [files, sends] = await Promise.all([
+    const [{ uploads, files }, sends] = await Promise.all([
       host.listUploadedFiles(),
       workspace.artifactUploadSends({ workspaceId, artifactId: row.artifact_id }),
     ]);
-    return files.map((file) => ({
+    return { uploads, files: files.map((file) => ({
       id: file.id, name: file.name, type: file.type, size: file.size, served: file.served,
       url: artifactFileUrl(file.id, file.name), createdAt: file.createdAt,
       sentTo: sends.filter((sent) => sent.resourceId === file.id)
         .map((sent) => ({ automationId: sent.automationId, runId: sent.runId })),
-    }));
+    })) };
   }
 
   /**

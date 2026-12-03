@@ -420,6 +420,12 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
    * retry, and nothing to expire.
    */
   private uploadsInFlight = new Set<string>();
+  /**
+   * The file ids whose `onUpload` hook is running, in memory only. The file
+   * has no index entry until the hook keeps it, so `FILES.get` on one of these
+   * answers 409 rather than a 404 that reads as "no such file".
+   */
+  private uploadsAwaitingDecision = new Set<string>();
   private cachedAccess: ArtifactAccessSnapshot | null = null;
   private accessReaders = new Map<
     string,
@@ -1217,10 +1223,16 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       const facet = await this.facetFor(state);
       // The hook gets the request as a handler would, without its body: the
       // bytes stay here. It decides from the file's name, type and size and
-      // the fields; `FILES.get` finds the file only once it is kept, since
-      // the index entry is written after this returns.
-      const raw = await facet.rallyUpload(siteFile, fields,
-        new Request(request.url, { method: "POST", headers: request.headers }), uploadId);
+      // the fields; `FILES.get` answers 409 for the file until it is kept,
+      // since the index entry is written after this returns.
+      this.uploadsAwaitingDecision.add(id);
+      let raw: unknown;
+      try {
+        raw = await facet.rallyUpload(siteFile, fields,
+          new Request(request.url, { method: "POST", headers: request.headers }), uploadId);
+      } finally {
+        this.uploadsAwaitingDecision.delete(id);
+      }
       const parsed = ArtifactUploadDecisionSchema.safeParse(raw);
       if (!parsed.success) {
         await discard();
@@ -1280,20 +1292,30 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     return answer;
   }
 
-  /** One file this artifact kept, served or not, for the site's `FILES.get`. */
-  async uploadedFile(id: string): Promise<UploadedFileEntry | null> {
+  /**
+   * One file this artifact kept, served or not, for the site's `FILES.get`;
+   * `"pending"` while its `onUpload` hook is still deciding.
+   */
+  async uploadedFile(id: string): Promise<UploadedFileEntry | "pending" | null> {
     await this.initialized;
-    return this.uploadedFileRow(id);
+    return this.uploadedFileRow(id) ?? (this.uploadsAwaitingDecision.has(id) ? "pending" : null);
   }
 
-  /** Every file this artifact kept, newest first, for the Stored data panel. */
-  async listUploadedFiles(): Promise<UploadedFileEntry[]> {
+  /**
+   * Every file this artifact kept, newest first, for the Stored data panel,
+   * and whether the live version takes uploads at all, so the panel can leave
+   * the list out for a site that never asked for files.
+   */
+  async listUploadedFiles(): Promise<{ uploads: boolean; files: UploadedFileEntry[] }> {
     await this.initialized;
-    return this.state.storage.sql
+    const state = this.stateRow();
+    const uploads = state ? ArtifactManifestSchema.parse(JSON.parse(state.manifest_json)).uploads === true : false;
+    const files = this.state.storage.sql
       .exec<UploadedFileRow>(`SELECT id, storage_key, type, name, size, served, created_at
          FROM uploaded_files ORDER BY created_at DESC, id`)
       .toArray()
       .map(uploadedFileEntry);
+    return { uploads, files };
   }
 
   /**

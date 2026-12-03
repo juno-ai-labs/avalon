@@ -167,9 +167,7 @@ resourceRoutes.get(
 );
 /** The files a site's viewers uploaded and the site kept: its Uploaded files list. */
 resourceRoutes.get("/:id/artifact/files", zValidator("param", idParam), async (c) =>
-  c.json(ArtifactUploadedFileListSchema.parse({
-    files: await artifactReader(c).uploadedFiles(c.req.valid("param").id),
-  })),
+  c.json(ArtifactUploadedFileListSchema.parse(await artifactReader(c).uploadedFiles(c.req.valid("param").id))),
 );
 /** Take one uploaded file off the site. */
 resourceRoutes.delete(

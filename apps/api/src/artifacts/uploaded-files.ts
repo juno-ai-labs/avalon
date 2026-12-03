@@ -96,6 +96,8 @@ export class ArtifactFilesLoopback extends WorkerEntrypoint<Env, ArtifactFilesLo
   async get(id: string, request: Request): Promise<Response> {
     const entry = await this.host().uploadedFile(String(id));
     if (!entry) return new Response("Not found", { status: 404 });
+    // Asked from inside `onUpload`, before the hook has kept the file.
+    if (entry === "pending") return new Response("Not kept yet: onUpload is still deciding", { status: 409 });
     const served = await storedObjectResponse(this.env.PAYLOADS, entry.storageKey, request,
       uploadedFileHeaders(entry.type, entry.name));
     return served ?? new Response("Temporarily unavailable", { status: 503 });

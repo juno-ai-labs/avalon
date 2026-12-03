@@ -904,7 +904,8 @@ them through Rally's upload endpoint. These rules are firm:
 6. **\`served: true\` shows the file to everyone who can open the site** at
    \`file.url\`. Leave it \`false\` for anything private, and serve it from your
    own route with \`this.env.FILES.get(id, request)\` after your own check.
-   \`this.env.FILES.delete(id)\` removes one.
+   \`this.env.FILES.delete(id)\` removes one. Inside \`onUpload\` the file is
+   not kept yet: \`FILES.get(file.id)\` there answers 409.
 7. **To hand files to a Sidekick, pass their ids**:
    \`this.env.SIDEKICKS.<name>.send({ operationId: uploadId ?? file.id, input, files: [file.id] })\`.
    The run opens with them attached, images included. Never put bytes or

@@ -265,9 +265,10 @@ export function keepWorkspaceArtifactUpload(
 }
 
 /**
- * Delete an artifact's upload unless a conversation links it. A held file
- * stays as long as that conversation does, as any attachment would; the
- * deletion triggers queue the bytes of one that goes.
+ * Delete an artifact's upload unless a run was sent it. A held file stays:
+ * nothing removes an `artifact_upload_sends` row but the file's own deletion,
+ * so it lasts until the Organization's data is purged. The deletion triggers
+ * queue the bytes of one that goes.
  */
 export function deleteWorkspaceArtifactUpload(
   storage: DurableObjectStorage,

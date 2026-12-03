@@ -271,13 +271,14 @@ describe("a viewer's upload sent to a Sidekick", () => {
   it("lists the site's kept files with the runs each was sent to, and takes one down", async () => {
     const sent = await upload({ note: "first" });
     const fileId = sent.body.file!.id;
-    const files = await reader(true).uploadedFiles(resourceId);
+    const { uploads, files } = await reader(true).uploadedFiles(resourceId);
+    expect(uploads).toBe(true);
     expect(files).toEqual([expect.objectContaining({
       id: fileId, name: "shot.png", type: "image/png", size: PNG.byteLength, served: true,
       url: `/__rally/files/${fileId}/shot.png`, sentTo: [{ automationId: sidekickId, runId: sent.body.reply!.runId }],
     })]);
     await reader(true).deleteUploadedFile(resourceId, fileId);
-    expect(await reader(true).uploadedFiles(resourceId)).toEqual([]);
+    expect(await reader(true).uploadedFiles(resourceId)).toEqual({ uploads: true, files: [] });
     const again = await reader(true).deleteUploadedFile(resourceId, fileId).catch((error: unknown) => error);
     expect(again).toBeInstanceOf(ApiError);
     expect((again as ApiError).code).toBe("artifact_file_not_found");

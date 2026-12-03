@@ -17,19 +17,22 @@ type Pending = { file: File | null; written: Promise<void> };
  * only as long as the share sheet needs it and closing one view never takes a
  * file another view is still sharing.
  */
-export function useArtifactDownloads(web: RefObject<WebView<unknown> | null>, canonicalUrl: string) {
+export function useArtifactDownloads(web: RefObject<WebView<unknown> | null>, canonicalUrl: string, shown: RefObject<boolean>) {
   const pending = useRef(new Map<string, Pending>());
   const [folderName] = useState(randomUUID);
   const downloads = useCallback(() => new Directory(Paths.cache, 'rally-downloads', folderName), [folderName]);
   useEffect(() => () => { try { if (downloads().exists) downloads().delete(); } catch { /* Best effort. */ } }, [downloads]);
 
   const onFileDownload = useCallback((downloadUrl: string) => {
+    // A hidden view (a pin behind another tab) never opens a share sheet over
+    // what the person is looking at: only a download they could have asked for.
+    if (!shown.current) return;
     const url = artifactDownloadUrl(downloadUrl, canonicalUrl);
     if (!url) return;
     const id = randomUUID();
     pending.current.set(id, { file: null, written: Promise.resolve() });
     web.current?.injectJavaScript(startArtifactDownloadScript(url, id));
-  }, [web, canonicalUrl]);
+  }, [web, canonicalUrl, shown]);
 
   const onDownloadMessage = useCallback((message: ArtifactDownloadMessage) => {
     const entry = pending.current.get(message.id);

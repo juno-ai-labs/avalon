@@ -36,6 +36,10 @@ export class SiteData extends DurableObject {
     if (fields.mode === "throw") throw new Error("hook exploded");
     if (fields.mode === "invalid") return { keep: "yes" };
     if (fields.mode === "bigint") return { keep: true, reply: { count: 1n } };
+    if (fields.mode === "peek") {
+      const early = await this.env.FILES.get(file.id, new Request("https://site.test/"));
+      return { keep: true, reply: { status: early.status, text: await early.text() } };
+    }
     this.ctx.storage.sql.exec("INSERT INTO uploads VALUES (?, ?, ?)", file.id, fields.note ?? "", file.url);
     return { keep: true, served: fields.mode !== "private", reply: { saved: file.id, ...(uploadId ? { uploadId } : {}) } };
   }
@@ -185,6 +189,15 @@ describe("a site's viewer uploads", () => {
     expect(viaSite.headers.get("content-security-policy")).toMatch(/; sandbox$/u);
   });
 
+  it("answers FILES.get from inside onUpload with 409, not 404, and the file once kept", async () => {
+    await publishSite({ uploads: true });
+    const response = await upload({ mode: "peek" });
+    expect(response.status).toBe(201);
+    const body = await response.json<{ file: { id: string }; reply: { status: number; text: string } }>();
+    expect(body.reply).toEqual({ status: 409, text: "Not kept yet: onUpload is still deciding" });
+    expect((await host().fetchThroughFacet(new Request(`https://app.test/own/${body.file.id}`))).status).toBe(200);
+  });
+
   it("downloads a type that could run as a page instead of showing it", async () => {
     await publishSite({ uploads: true });
     const svg = new File(['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'], "logo.svg", { type: "image/svg+xml" });
@@ -201,7 +214,7 @@ describe("a site's viewer uploads", () => {
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: "artifact_upload_declined", reply: { why: "sign in" } });
     expect(await uploadedResourceCount()).toBe(0);
-    expect(await host().listUploadedFiles()).toEqual([]);
+    expect(await host().listUploadedFiles()).toEqual({ uploads: true, files: [] });
   });
 
   it("answers a failed or malformed hook with a code and keeps nothing", async () => {
@@ -268,16 +281,31 @@ describe("a site's viewer uploads", () => {
     const off = await upload({});
     expect(off.status).toBe(404);
     expect(await off.json()).toEqual({ error: "artifact_uploads_not_enabled" });
+    // The editor's list says so, and leaves itself out.
+    expect(await host().listUploadedFiles()).toEqual({ uploads: false, files: [] });
     const crossOrigin = await upload({}, undefined, { origin: "https://elsewhere.example", "sec-fetch-site": "cross-site" });
     expect(crossOrigin.status).toBe(403);
   });
 
-  it("takes a deleted file off the site at once, and another site cannot reach it", async () => {
+  it("never reaches one site's file from another published site", async () => {
+    await publishSite({ uploads: true });
+    const first = artifactId;
+    const kept = await (await upload({})).json<{ file: { id: string; url: string } }>();
+    expect((await host().fetchThroughFacet(new Request(`https://app.test/own/${kept.file.id}`))).status).toBe(200);
+    artifactId = asArtifactId(crypto.randomUUID());
+    resourceId = crypto.randomUUID();
+    await publishSite({ uploads: true });
+    // The second site's own code asks for the first site's file by id.
+    expect((await host().fetchThroughFacet(new Request(`https://app.test/own/${kept.file.id}`))).status).toBe(404);
+    expect(await (await host().fetchThroughFacet(new Request(`https://app.test/drop/${kept.file.id}`))).json()).toEqual({ deleted: false });
+    expect((await serve(new Request(`${origin()}${kept.file.url}`))).status).toBe(404);
+    // The first site still has it.
+    expect((await serve(new Request(`${origin(first)}${kept.file.url}`))).status).toBe(200);
+  });
+
+  it("takes a deleted file off the site at once", async () => {
     await publishSite({ uploads: true });
     const body = await (await upload({})).json<{ file: { id: string; url: string } }>();
-    const otherArtifact = asArtifactId(crypto.randomUUID());
-    const otherFiles = await runInDurableObject(host(otherArtifact), async (instance) => instance.uploadedFile(body.file.id));
-    expect(otherFiles).toBeNull();
     const dropped = await host().fetchThroughFacet(new Request(`https://app.test/drop/${body.file.id}`));
     expect(await dropped.json()).toEqual({ deleted: true });
     expect((await serve(new Request(`${origin()}${body.file.url}`))).status).toBe(404);

@@ -306,8 +306,11 @@ ledger and the facet are reachable there and none is from the serving Worker:
    `resource_type = 'artifact_upload'`, no uploader, `metadata.artifactId`.
    It is linked to no Canvas, so no member reads it by id.
 3. The facet host's `rallyUpload` calls the site's `onUpload(file, { fields,
-   request })` once, with a body-less copy of the request. The supervisor
-   parses the return with `ArtifactUploadDecisionSchema`.
+   request, uploadId })` once, with a body-less copy of the request. The
+   supervisor parses the return with `ArtifactUploadDecisionSchema`. The file
+   has no index entry yet, so `FILES.get(file.id)` from inside the hook
+   answers 409, not a 404 that would read as "no such file"; the ids whose
+   hook is running are held in memory, as `uploadId`s in flight are below.
 4. On `keep: true` the host's `uploaded_files` index gets the entry and then
    the row becomes `attached` (`keepArtifactUpload`); 201 answers
    `{ file, reply }`, after checking the reply can be sent as JSON (500
@@ -1103,7 +1106,9 @@ Two traps:
   naming its site, and `metadata.removedFromSite` once an editor took it off a
   site while a run held it. `artifact_upload_sends` (migration 158) records each
   run a file was sent to; its trigger on `artifact_registry` deletes a deleted
-  site's unsent uploads.
+  site's unsent uploads. Nothing removes a send row but the file's own
+  deletion, so a file sent to a run stays until the Organization's data is
+  purged.
 - The `"data"` facet, for stateful artifacts: the model's schema, in a database
   that rides the supervisor's storage envelope. Facet classes are dynamic and
   never appear in Wrangler migrations; only `ArtifactHostDO` does.
@@ -1185,7 +1190,9 @@ gains `createArtifactUpload`, `keepArtifactUpload` and `deleteArtifactUpload`.
 `send({ files })` hands uploads, kept or draft, to a Sidekick run ([Automation lifecycle](automation-lifecycle.md)).
 Editors see every upload in the Stored data menu's Uploaded files list
 (`GET`/`DELETE /resources/:id/artifact/files`), with whether it is shown and
-which runs it was sent to, and can delete one. The browser frame sandbox,
+which runs it was sent to, and can delete one after confirming; the list is
+left out for a site whose live version takes no uploads and holds none. The
+browser frame sandbox,
 now `ARTIFACT_FRAME_SANDBOX` in `@rally/contracts`, gained `allow-downloads`
 and `allow-storage-access-by-user-activation`, and iOS saves a site's file
 through the share sheet ([Mobile canvas client](mobile-canvas-client.md)).
