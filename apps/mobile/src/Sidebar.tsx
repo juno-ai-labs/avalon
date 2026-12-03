@@ -220,7 +220,6 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, signIn, 
     if (dismiss) { setEditing(false); close(); }
     send(command);
   }
-  /** Opening a canvas is felt at the tap, as on Home's cards and the tab bar. */
   function openCanvas(id: string, pinned: boolean) {
     playHaptic('light');
     action({ type: 'open', id, pinned }, true);

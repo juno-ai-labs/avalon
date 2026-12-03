@@ -34,6 +34,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/recovery-order.ts` | Orders WebView recovery after a renderer crash: the visible screen first, hidden ones (Home included) once it has presented, shown or needed. |
 | `apps/mobile/src/prepared-requests.ts` | Holds fresh-access requests while Home reloads and re-sends ones its old page never answered. |
 | `apps/mobile/src/prepared-site-access.ts` | Reuses prepared cookies and clears consumed access while a retry requests its replacement. |
+| `apps/mobile/src/artifact-download.ts`, `use-artifact-downloads.ts` | iOS saves a site's file: the page fetches it with its own cookie and posts the bytes; the shell writes them to the cache and opens the share sheet. |
 | `apps/mobile/src/artifact-presentation.ts` | Applies the artifact inset at document readiness and signals presentation without waiting for images. |
 | `apps/mobile/src/CanvasWebView.web.tsx` | Development-only iframe preview of the native shell. |
 | `apps/mobile/src/background.ts`, `runtime.ts` | Top-level background update task and registration; downloads never interrupt an open canvas. |
@@ -119,7 +120,7 @@ Already loaded artifact views stay mounted and attached to preserve local scroll
 
 On hosts advertising `inlineChat`, the Chat button selects the existing Home browser and sends `open-chat`. The browser saves its prior route and displays the shared transcript/composer in place. Native tabs hide during this full-screen editor; Close and Android Back restore the previous tab and Home route through `close-chat`. A chat Home reached by itself (the create flow, a message notification, an empty canvas) is marked as open too, so it has the same Close and hidden tabs; its Close presents the canvas once it has an artifact, and returns to the dashboard otherwise. The most recent chat stays mounted when hidden, so its draft, scroll and conversation socket survive reopening. Opening another chat replaces that retained editor, and account/organization changes destroy the scoped browser tree. Hidden chat uses the shared visibility context so it does not acknowledge unseen messages. Closing Chat sends no refresh fan-out; publication pushes keep artifacts current. Older hosts keep the native sheet fallback. This avoids reparenting WKWebView between native screens or retaining popped native-stack routes, neither of which is a supported reuse mechanism. Native camera, photo-library, and microphone usage descriptions support its attachment and dictation controls; permission prompts occur when used. Creation uses the shared attachment lease and draft mechanisms. Creation first reserves the Canvas through `POST /canvases`, then sends its opening message and attachments through the existing HTTP conversation admission route. A create attempt retains its message receipt key, operation ID, and Canvas ID while the submitted content is unchanged, so either step can be retried safely. The form stays mounted through navigation while a request is pending; completion refreshes the directory without redirecting someone who already left the form. Edited retries keep the reserved Canvas ID and mint new message/operation receipts. The composer blocks submission while creation is pending and uses the same authorized member roster for mention confirmation and payload resolution.
 
-The application WebView sets `mediaCapturePermissionGrantType` to `grantIfSameHostElsePrompt`: Rally's own origin uses the microphone permission the app already holds, and a cross-origin frame is still asked. The create screen's composer receives the API client and opts into the touch capsule (`has-message-capsule`), as the conversation's does. Shared screens name a haptic with `haptic(kind)` (`apps/desktop/src/renderer/lib/haptics.ts`), which does nothing until a host installs a sink; the mobile host's sink posts a `haptic` event, and the shell plays it with `expo-haptics` (`src/haptics.ts`). An older shell drops the event. Dictation opening, a recording ending, a dictation failure, a send, and a Canvas created or failing are felt. The shell also plays a light tap itself, at the press, when a canvas opens from a Home card, a sidebar row, or a pinned tab in the tab bar (not a tap on the tab already in front); it does not wait for the page, which may take a moment to show the artifact.
+The application WebView sets `mediaCapturePermissionGrantType` to `grantIfSameHostElsePrompt`: Rally's own origin uses the microphone permission the app already holds, and a cross-origin frame is still asked. The create screen's composer receives the API client and opts into the touch capsule (`has-message-capsule`), as the conversation's does. Shared screens name a haptic with `haptic(kind)` (`apps/desktop/src/renderer/lib/haptics.ts`), which does nothing until a host installs a sink; the mobile host's sink posts a `haptic` event, and the shell plays it with `expo-haptics` (`src/haptics.ts`). An older shell drops the event. Dictation opening, a recording ending, a dictation failure, a send, and a Canvas created or failing are felt. The shell also plays a light tap itself, at the press, when a canvas opens from a Home card, a sidebar row, or a pinned tab in the tab bar (not a tap on the pinned tab already in front); it does not wait for the page, which may take a moment to show the artifact. The Home tab plays a medium tap, firmer than a canvas's, on every press, since a press while Home is in front still returns it to the dashboard.
 
 Navigation uses Expo Router (`apps/mobile/app/`), following Expo's iPhone Duo
 guide. The root layout is Expo Router's `SplitView` in a regular-width window
@@ -526,7 +527,7 @@ platform's bundle first to catch resolution errors before device testing.
 ## Invariants
 
 - Only the configured application origin and a per-WebView capability can update native navigation. `protocol.test.ts` exercises origin, document-path, nonce, and malformed-message rejection. Routing generated artifact messages through that application handler would give generated code account-level navigation capabilities.
-- Reactive artifact open and canonical URLs share one origin under the configured artifact domain. The validator's tests reject nested, deceptive, credential-bearing, and cross-origin URLs. Artifact WebViews accept only their presentation-ready marker, which can dismiss a loading cover and has no shell actions, account metadata or credentials. Never route it through the application bridge.
+- Reactive artifact open and canonical URLs share one origin under the configured artifact domain. The validator's tests reject nested, deceptive, credential-bearing, and cross-origin URLs. Artifact WebViews accept only their presentation-ready marker, which can dismiss a loading cover, and on iOS the download chunks the shell asked for itself (`artifact-download.ts`: an id the shell minted, a file name, base64 bytes), which it writes to its cache and shares. Neither has shell actions, account metadata or credentials. Never route them through the application bridge.
 - Home cannot be removed or reordered. Pin ordering preserves every server pin, including desktop overflow; `movePin` tests cover preservation and invalid moves. The fixed Home control is verified visually, with no automated guard.
 - A failed resource request cannot imply no artifact. Error recovery precedes fallback routing; `mobile-session.test.ts` checks the routing decision, and browser acceptance exercises the stale-cache and recovery paths.
 - Native makes exactly one data request of its own (`artifact-access.ts`): fresh access to a pinned artifact, on the browser transport's endpoint and the same HttpOnly session cookie the WebViews hold, with the app's `Origin`. It reads no token and stores nothing but the canonical URL. Any failure records its reason code in diagnostics and falls back to asking Home. Its only other request, `web-build.ts`'s `GET /` of the public app shell to read the deployed build, reads no account data. Adding another native data request is a decision, not a convenience.
@@ -692,6 +693,29 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-02 — Save a site's file on iOS through the share sheet
+
+**What changed:** The artifact WebView handles `onFileDownload` on iOS. The
+shell injects a call into the page, whose before-content script kept a copy of
+`fetch`; the page fetches the file with its HttpOnly viewer cookie and posts
+the bytes back in base64 chunks. The shell writes them to the cache with
+`expo-file-system` and opens React Native's `Share` sheet. Android keeps the
+WebView's own path to the system download manager.
+
+**Why:** Sites can now take uploads and offer files back, and the requester
+required downloads to work on mobile on day 1
+([file store PRD](PRDs/2026-12-02_artifact-file-store/prd.md)). WKWebView
+drops a response it cannot show, and native code cannot read the WebView's
+HttpOnly cookie to fetch the file itself. Both modules are already in the
+binary, so this ships over the air. Rejected: a native download module, which
+would need a store build first.
+
+**Respect:** The shell accepts chunks only for an id it made, and only starts
+a download on the artifact's own origin. The page function is not writable,
+but a site can still post its own chunks for a live id; that changes only what
+its own file looks like. Device checks for iOS and Android are listed in the
+PRD's acceptance criteria.
 
 ### 2026-12-02 — Choose the split view by size class
 

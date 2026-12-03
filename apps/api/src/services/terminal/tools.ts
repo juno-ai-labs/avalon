@@ -146,6 +146,12 @@ export interface TerminalPublishedSiteOutput {
   url: string;
   mode: "static" | "active";
   stateful: boolean;
+  /**
+   * The storage class defines `onUpload`, so the site takes viewer files at
+   * `/__rally/files`. False on a site meant to take uploads means the hook
+   * was not found: the page's uploads will answer 404.
+   */
+  uploads: boolean;
   version: number;
   mimeType: string;
   fileCount: number;

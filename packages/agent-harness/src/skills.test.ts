@@ -787,10 +787,11 @@ describe("built-in skills", () => {
     // Tier 3: read before a first site, not on every one. Keeping them out of
     // the body is what keeps the loaded skill affordable.
     const examples = BUILDING_LIVE_SITES_SKILL.resources ?? [];
-    expect(examples).toHaveLength(1);
-    expect(examples[0]?.path).toBe("reference/worked-examples.md");
+    expect(examples.map((example) => example.path)).toEqual(["reference/worked-examples.md", "reference/viewer-uploads.md"]);
     expect(examples[0]?.body).toContain("env.ASSETS.fetch");
+    expect(examples[1]?.body).toContain("FILES.get(row.file_id, request)");
     expect(BUILDING_LIVE_SITES_SKILL.body).not.toContain("beta-signups/signups.json");
+    expect(BUILDING_LIVE_SITES_SKILL.body).not.toContain("A photo board everyone sees");
     // The annotation projection sends the agent to this heading by name.
     expect(BUILDING_LIVE_SITES_SKILL.body).toContain("## Recreating a person's view");
   });

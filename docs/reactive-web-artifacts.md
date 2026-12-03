@@ -41,7 +41,10 @@ exists.
 | `apps/api/src/artifacts/sidekick-dispatch.ts`, `sidekick-forwarder.ts`, `sidekick-input.ts` | App-scoped Sidekick invocation: the facet loopback, the serving Worker's narrow API service bridge, and the common input parser. |
 | `apps/api/src/durable-objects/artifact-sidekick-bindings.ts` | Resolving accepted named bindings and checking the attached, open Canvas. |
 | `apps/api/src/artifacts/asset-shim.ts` | The two module sources that run inside the isolate: the wrapper that makes `fetch(string)` true, and the entry Rally puts in front of a stateless active site's own module. |
-| `apps/api/src/artifacts/pages.ts` | The neutral page, the plain error page, and the fragment-to-cookie bootstrap. |
+| `apps/api/src/artifacts/pages.ts` | The neutral page, the plain error page, the fragment-to-cookie bootstrap with its Safari storage access steps, and Safari's one-time access page. |
+| `apps/api/src/artifacts/uploaded-files.ts` | Viewer uploads as a site serves them: the headers every upload is sent with (the inline allowlist and the CSP `sandbox`), and `ArtifactFilesLoopback`, the `FILES` binding a stateful site's isolate holds. |
+| `apps/api/src/durable-objects/workspace-resources-storage.ts` | The upload's Workspace row: create as draft, keep, delete unless held, and which ids a `send({ files })` may name. |
+| `apps/desktop/src/renderer/lib/artifact-access-window.ts` | The app's half of Safari's storage access step: opening the fixed access page for its own frame, and reloading the frame from a fresh address after. |
 | `apps/api/src/services/workstream-artifact-data-tools.ts` | The data tools' contract, three reads and `write_artifact_data`: what a model sees, and which sites are unreachable. No `Env` — its wiring is next door. |
 | `apps/api/src/services/workstream-artifact-data-wiring.ts` | Resolving a reference through the standard visibility loader, reaching the supervisor through the one supported resolver, and the write gate: which runs are offered the write tool (`artifactDataWriteAccess`) and which sites each may write (`resolveWritableArtifact`). |
 | `apps/api/src/durable-objects/workspace-artifact-data-write.ts` | WorkspaceDO's one read for the write gate (`artifactDataWriteFacts`): the artifact a resource is, its Canvas, whether that Canvas is archived, and whether it is attached to the Sidekick named. |
@@ -269,6 +272,104 @@ ID does not grant public transcript access. Apps can keep operation status in
 their own data when their experience needs it; Sidekick run history and task
 outcomes retain their normal access rules.
 
+### Viewer uploads
+
+A stateful site takes a file from a viewer by defining an `onUpload` method on
+its `SiteData`. Publish derives the opt-in from the code, as it derives
+`stateful`: `declaresUploadHook` matches a method definition (`onUpload(` or
+`async onUpload(` at the start of a line), not a call or a comment, and the
+manifest records `uploads: true`. A stateless or static site cannot opt in,
+because it has nowhere to remember what it kept. See the
+[artifact file store PRD](PRDs/2026-12-02_artifact-file-store/prd.md).
+
+A page posts `fetch("/__rally/files", { method: "POST", body: formData })` with
+one `file` part, any text fields, and optionally an `uploadId` the page mints.
+The serving Worker admits it like any request, refuses a cross-origin `POST`
+with 403 (as `/__rally/redeem` does; elsewhere such a request reaches the
+handler anonymous), and hands the request, viewer headers set and cookie
+stripped, to `ArtifactHostDO.acceptUpload`. Everything after that runs in the
+supervisor, in the API Worker, because the Workspace row, the staged-object
+ledger and the facet are reachable there and none is from the serving Worker:
+
+1. No `uploads: true` in the live manifest answers 404
+   `artifact_uploads_not_enabled`. A `Content-Length` over
+   `MAX_ATTACHMENT_BYTES` answers 413 before the body is read, and a body
+   with no length (chunked) is read through `readBoundedRequestBytes`, which
+   stops at the limit, before it is parsed. The whole body is measured, so a
+   file within a few kilobytes of the limit can answer 413 for its multipart
+   framing.
+2. The type is checked with `sniffMediaContainerMime` (MP4, M4A, WebM, which
+   the shared check leaves generic for chat) and then
+   `verifyAttachmentMimeType`, the bytes are staged
+   with `putStagedResourceObject`, and `WorkspaceDO.createArtifactUpload`
+   commits a `draft` `resources` row: `provider = 'avalon_upload'`,
+   `resource_type = 'artifact_upload'`, no uploader, `metadata.artifactId`.
+   It is linked to no Canvas, so no member reads it by id.
+3. The facet host's `rallyUpload` calls the site's `onUpload(file, { fields,
+   request, uploadId })` once, with a body-less copy of the request. The
+   supervisor parses the return with `ArtifactUploadDecisionSchema`. The file
+   has no index entry yet, so `FILES.get(file.id)` from inside the hook
+   answers 409, not a 404 that would read as "no such file"; the ids whose
+   hook is running are held in memory, as `uploadId`s in flight are below.
+4. On `keep: true` the host's `uploaded_files` index gets the entry and then
+   the row becomes `attached` (`keepArtifactUpload`); 201 answers
+   `{ file, reply }`, after checking the reply can be sent as JSON (500
+   `artifact_upload_reply_invalid` otherwise, before anything is kept). A
+   decline answers the hook's 401 or 403 with
+   `artifact_upload_declined`; a throw answers 500
+   `artifact_upload_hook_failed` and records the reason in the error ring for
+   an identified uploader only; an invalid decision answers 500
+   `artifact_upload_decision_invalid:<field>`. Each of those deletes the row,
+   and the deletion triggers queue its bytes, unless the hook already sent
+   the file to a run, which then holds it. A crash before the decision
+   leaves a draft the 24-hour reaper removes.
+
+An `uploadId` makes a retry of a kept upload return its first 201 without
+calling the hook again: the answer is stored on the file's own
+`uploaded_files` row (`upload_id`, `answer_json`), so it lives exactly as long
+as the file and needs no pruning. A decline or a failure is not recorded, so a
+retry asks the hook again (a viewer who signs in after a 401 gets a fresh
+answer). The hook receives the `uploadId` too, and the skill teaches it as the
+`operationId` of any `send`, so a retry that does reach the hook again starts
+no second run. A retry while the first attempt runs answers 409
+`artifact_upload_in_progress`. In-flight attempts are held in memory, not in a
+row, so an eviction mid-upload leaves nothing that would refuse the retry.
+
+A file the hook kept with `served: true` answers at
+`/__rally/files/<id>/<name>` to anyone the site's audience admits. The lookup
+rides the admission call (`admitRequest({ uploadedFile })`), so serving an
+upload makes no second hop and no WorkspaceDO call. It is sent like other
+stored bytes (`storedObjectResponse`, `private, no-cache` revalidation,
+ranges), with its own type and `inline` only for an exact allowlist (PNG, JPEG,
+GIF, WebP, PDF, MP3, M4A, MP4, WebM, plain text). Every other type, SVG and
+every `+xml` included, is sent as `application/octet-stream` and `attachment`,
+so no browser renders it and no HTML rewriting downstream mistakes it for a
+page. Every upload but a PDF also carries the CSP `sandbox` directive, set by
+`uploadedFileHeaders` and kept by `withSecurityHeaders` when it applies the
+artifact policy, so a site's own `FILES.get` answer has it too, and by
+`allowBrowserFraming`; a PDF does not, because Chromium's viewer refuses
+a sandboxed document. An unserved, deleted or unknown id answers 404. This
+route is the one place Rally serves site content around the site's handler,
+by the handler's own decision at upload time.
+
+A stateful site's code reaches its own uploads through `this.env.FILES`:
+`get(id, request)` answers the file, served or not, with the same headers and
+`Range` handling; `delete(id)` removes it. The binding is
+`ArtifactFilesLoopback`, an API Worker entrypoint scoped by props to one
+artifact, and both calls read that artifact's host index, so another artifact's
+id is not found. Delete removes the Workspace row and bytes first, unless a
+conversation links them (`held`, in which case they stay as long as that
+conversation does), and the index entry after, so a failed call leaves the file
+listed and the delete can be retried. `purge` deletes each upload the same way
+before clearing the index and attempts.
+
+The index and the Workspace row live in different objects, so no write covers
+both. Each path orders its two writes so a crash between them leaves something
+a person can see: a kept upload writes its index entry before it commits the
+Workspace draft (an entry whose draft the reaper later takes is listed and
+answers 503 until deleted), and a delete goes the other way. A Workspace row no
+index names would be a file no list shows and no path removes.
+
 ### Serving
 
 The artifact serving Worker is a second entrypoint in `apps/api`, deployed as its
@@ -297,7 +398,8 @@ Fences apply in this order, all before any model-authored code runs:
    product D1 permission lookup while serving.
 
 Then `/__rally/*` paths are Rally's own (the access bootstrap, the redeem
-endpoint, prior-version mounts) and everything else is artifact content: assets
+endpoint, prior-version mounts, and a site's uploads under `/__rally/files`;
+see [Viewer uploads](#viewer-uploads)) and everything else is artifact content: assets
 resolved against the manifest for a static site, the loader for a stateless
 active one, or the facet for a stateful one.
 
@@ -338,7 +440,9 @@ viewer guard still covers the preview image, while a new version gets a
 different crawler cache key without adding a Rally route that could bypass
 model-authored access control. It also means every active handler must keep the
 taught `env.ASSETS.fetch(request)` fallback for the generated image to resolve;
-Rally deliberately does not route around a handler that owns access control.
+Rally deliberately does not route around a handler that owns access control,
+except for an upload the handler itself chose to serve (see
+[Viewer uploads](#viewer-uploads)).
 Error pages, redirects, JSON, historical versions, and manifests from before
 this field existed are not rewritten.
 
@@ -639,8 +743,13 @@ is the only place that can forward into it.
 - **The browser client is the one exception, and it frames.** A browser has no
   main process to composite a view, so its guest and member shells preview a
   reactive artifact in an `<iframe>` with
-  `sandbox="allow-scripts allow-same-origin allow-forms"`, a constant beside the
-  element in `site-resource-detail.tsx`.
+  `sandbox="allow-scripts allow-same-origin allow-forms allow-downloads
+  allow-storage-access-by-user-activation"`, `ARTIFACT_FRAME_SANDBOX` in
+  `@rally/contracts`, shared by the desktop renderer's frame and the browser's
+  mobile layout. Downloads let a site save a file; storage access lets Safari
+  give the frame its cookie ([Canvas artifact access](canvas-artifact-access.md#framed-sites-in-safari)).
+  There are no popup tokens: a popup that escaped the sandbox would keep
+  `opener` and could send the Rally tab anywhere.
   `allow-same-origin` keeps the artifact in *its own* origin on the artifact
   domain, never the app's, which its code redemption needs. The serving Worker's
   `allowBrowserFraming` gives a response carrying the default policy
@@ -650,10 +759,13 @@ is the only place that can forward into it.
   frame an artifact and nothing else may, including another artifact. A
   redemption from inside the frame (`Sec-Fetch-Dest: iframe`) sets the viewer
   cookie `SameSite=None; Partitioned`, kept for this artifact under that one
-  top-level site; a top-level navigation keeps `Lax`. A browser that refuses
-  the partitioned cookie, such as Safari, which blocks third-party cookies,
-  shows the representation admitted by the current Canvas policy, where the site's own code decides what an
-  anonymous request may do. The shell's
+  top-level site; a top-level navigation keeps `Lax`. Safari, which blocks
+  third-party cookies, refuses that cookie, so the bootstrap asks for storage
+  access before it spends the code
+  ([Canvas artifact access](canvas-artifact-access.md#framed-sites-in-safari)).
+  A browser that still refuses shows the representation admitted by the
+  current Canvas policy, where the site's own code decides what an anonymous
+  request may do. The shell's
   `frame-src` admits the whole artifact domain, so the serving Worker refuses
   a framed navigation that arrives `same-site`
   (`isFramedHopFromAnotherArtifact`): that is one artifact moving its frame to
@@ -789,6 +901,20 @@ is the only place that can forward into it.
 - **The Sidekick write gate reads `sidekick_conversation_attachments` only.**
   A second edge read beside it (`canvas_directory.writer_sidekick_id`) would
   let the two disagree about which Sidekick may write a Canvas's sites.
+- **An unserved upload is never reachable at a Rally URL.** Only `served: 1`
+  in the host index answers `/__rally/files/<id>/<name>`; an unserved one is
+  read only by the site's own code through `FILES.get`, after its own check.
+  Guard: `artifact-uploads` ("does not serve a kept file the site did not
+  choose to show").
+- **An upload id never crosses artifacts.** Every by-id path (the URL,
+  `FILES.get`, `FILES.delete`, `send({ files })`) reads this artifact's own
+  index or the row's `metadata.artifactId`, and a file an editor took off the
+  site cannot be sent again. Guard: `artifact-upload-handoff` ("refuses a file
+  another artifact owns", "keeps a sent file's row").
+- **The inline allowlist never admits a type that can run script.** SVG, HTML
+  and every `+xml` type are sent as `application/octet-stream` attachments,
+  and every upload but a PDF carries `sandbox`. Guard: `artifact-uploads`
+  ("downloads a type that could run as a page").
 - **A dynamic table name is matched against the live schema, never interpolated.**
   The names are the model's, so no code-owned allowlist can exist; the list is
   read from the facet's own `sqlite_master` at request time.
@@ -890,6 +1016,14 @@ keeping its own code (`daytona_file_stream_http_<status>`, say). Each logs
   version already stores as this artifact's blobs, at any path, count against
   neither, so a site can hold a feed's episodes and each republish moves only
   the new one. It is on in production. A data page returns at most 200 rows.
+  A viewer upload is at most `MAX_ATTACHMENT_BYTES` (25,000,000), one file per
+  request, measured while the body is read; there is no per-artifact cap on
+  how many a site keeps, by the team's decision.
+- **An upload whose hook or storage fails.** The page gets JSON with a code
+  (`artifact_upload_hook_failed`, `artifact_upload_reply_invalid`,
+  `artifact_upload_failed`) and nothing is kept; the serving Worker logs
+  `artifact_upload_failed` with the reason. A draft left by a crash is the
+  24-hour reaper's.
 
 Canvas archive records one durable `canvas_archive_artifact` alarm entry per
 registered site in WorkspaceDO. Delivery writes `archived_canvases` in the artifact
@@ -922,6 +1056,8 @@ from a real Canvas archive to its published site.
 | `pnpm --filter @rally/api exec vitest run test/site-social-preview.test.ts test/artifact-social-preview.test.ts` | Publish-time metadata extraction, authored local artwork, fallback PNG generation, absolute crawler metadata, escaping, and canonical URL cleanup. |
 | `pnpm --filter @rally/api exec vitest run test/terminal-site-publish.test.ts` | Kind resolution, the one-file refusal, the storage-class check, content types, the zip, and the asymmetric transition. |
 | `pnpm --filter @rally/api exec vitest run test/terminal-runtime.test.ts` | Directory publish end to end through the runtime, against a simulated sandbox shell. |
+| `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts test-workers/artifact-uploads.test.ts` | Viewer uploads on real workerd: keep, serve and sandbox, private files through `FILES`, a type that could run downloading, declines, hook failures and an unsendable reply, the `uploadId` retry and its decline, the streamed-body limit, refusals, and deletes. |
+| `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts test-workers/artifact-upload-handoff.test.ts` | An upload sent to a Sidekick: the run opening with the image attached, another artifact's id refused, a sent file kept through a takedown but no longer sendable, a deleted site's unsent uploads deleted, and the editor list and takedown. |
 | `pnpm --filter @rally/api exec vitest run test/artifact-open-service.test.ts` | Which authority answers which question at open time, that a refusal mints nothing, and that a missing artifact and an invisible one are indistinguishable. |
 | `pnpm --filter @rally/desktop exec vitest run src/renderer/components/site-resource-detail.test.tsx` | The detail: that the first access response drives the initial preview without a second mint, later surfaces get fresh single-use codes, it measures and hands over rather than embedding, its actions land in the host's header and each carries a tooltip, Copy link carries no code, the data toggle only exists for a site that keeps data and takes the composited view down with it, the pane never flashes its unavailable state, and dialogs, menus and overlapping tooltips hide the native view until they close (including tooltips positioned after mount). |
 | `pnpm --filter @rally/desktop exec vitest run src/main/artifact-viewers.test.ts` | What the desktop will load, the rectangle clamp (including CSS-pixel to window-point conversion at a non-1 zoom), the isolation contract, the activation gate (unattended navigation dropped, an activated link handed over and never followed in place, redirects and disallowed schemes refused either way, one press buying one departure and not a loop of them, a refused navigation leaving the press unspent, the press dropped when its document goes, a same-origin `_blank` shown in place, and the exact event set that does and does not arm it), the overlay collapse, and the teardown guards — each surface's lifecycle branch separately, since one guard covering both reads as covered while half of it is dead. |
@@ -961,8 +1097,18 @@ Two traps:
   `artifact_id`, `created_at`. It contains no workspace, user, session, or
   artifact content.
 - `ArtifactHostDO` (configured deployments, jurisdiction-pinned): `artifact_state` (one
-  row), `viewer_sessions` (digests only — the cookie value is never stored), and
-  `error_log` (a bounded ring).
+  row), `viewer_sessions` (digests only — the cookie value is never stored),
+  `error_log` (a bounded ring), and `uploaded_files` (migration 5): each kept
+  upload's id, object key, type, name, size, `served`, and the page's
+  `upload_id` with the 201 it was sent (`answer_json`).
+- A viewer upload is a WorkspaceDO `resources` row, `resource_type =
+  'artifact_upload'`, provider `avalon_upload`, no uploader, `metadata.artifactId`
+  naming its site, and `metadata.removedFromSite` once an editor took it off a
+  site while a run held it. `artifact_upload_sends` (migration 158) records each
+  run a file was sent to; its trigger on `artifact_registry` deletes a deleted
+  site's unsent uploads. Nothing removes a send row but the file's own
+  deletion, so a file sent to a run stays until the Organization's data is
+  purged.
 - The `"data"` facet, for stateful artifacts: the model's schema, in a database
   that rides the supervisor's storage envelope. Facet classes are dynamic and
   never appear in Wrangler migrations; only `ArtifactHostDO` does.
@@ -1031,6 +1177,52 @@ shows its saved quote and image. The script and trust boundaries are owned by
 [artifact annotations](artifact-annotations.md).
 
 ## Changelog
+
+### 2026-12-02 — A stateful site takes viewer uploads, sends them to Sidekicks, and lists them for takedown
+
+**What changed:** A `SiteData` that defines `onUpload` opts its site into
+`POST /__rally/files` (manifest `uploads: true`). The supervisor stores the file
+as an artifact-owned Workspace draft, calls the hook once in the facet, and
+keeps, indexes and optionally serves the file, or deletes it. Kept files answer
+at `/__rally/files/<id>/<name>` when served, and through `env.FILES` in the
+site's code. `ArtifactHostDO` migration 5 adds `uploaded_files`; WorkspaceDO
+gains `createArtifactUpload`, `keepArtifactUpload` and `deleteArtifactUpload`.
+`send({ files })` hands uploads, kept or draft, to a Sidekick run ([Automation lifecycle](automation-lifecycle.md)).
+Editors see every upload in the Stored data menu's Uploaded files list
+(`GET`/`DELETE /resources/:id/artifact/files`), with whether it is shown and
+which runs it was sent to, and can delete one after confirming; the list is
+left out for a site whose live version takes no uploads and holds none. The
+browser frame sandbox,
+now `ARTIFACT_FRAME_SANDBOX` in `@rally/contracts`, gained `allow-downloads`
+and `allow-storage-access-by-user-activation`, and iOS saves a site's file
+through the share sheet ([Mobile canvas client](mobile-canvas-client.md)).
+`publish_resource` reports `uploads`, and `building-live-sites` teaches the
+endpoint, with examples in its `reference/viewer-uploads.md`.
+
+**Why:** People ask for sites that take files, mostly to hand to a Sidekick,
+and site code had no way to keep one: `ASSETS` is read-only, SQLite caps a blob
+at 2 MB, and `connect-src 'self'` rules out a presigned upload. Rally taking the
+upload keeps bytes out of model code; the hook keeps the decision with the
+site. The upload runs in the supervisor rather than the serving Worker because
+the Workspace row, the staged-object ledger and the facet are all there. The
+row is a Workspace resource because most uploads go to a Sidekick run, which
+attaches resources; the host index is what keeps "no cross-DO call while
+serving" true for a shown file. Rejected: host-only storage (a copy at every
+send), every site accepting uploads, and presigned URLs. The PRD planned
+`sandbox` on every file response; a PDF goes without it because Chromium's
+viewer will not show a sandboxed document, and non-inline types are sent as
+`application/octet-stream` so the annotation and social-preview rewriting
+cannot treat an uploaded HTML file as a page.
+
+**What to respect:** The served flag, not the random id, protects an unserved
+file; never serve an index entry without checking it. Every by-id path reads
+the artifact's own index, and every WorkspaceDO call names the artifact, so an
+id never crosses artifacts. Do not widen the inline allowlist to a type that can
+run script (SVG, HTML, any `+xml`). A file sent to a run stays while the run
+holds it, even after an editor deletes it from the site: deleting removes the
+index entry, so the site loses it at once, but not the run's copy. The frame
+gets no popup tokens; see
+[Canvas artifact access](canvas-artifact-access.md#framed-sites-in-safari).
 
 ### 2026-12-02 — New hostname stubs are random alphanumeric characters
 

@@ -101,6 +101,89 @@ export const ARTIFACT_RESERVED_PREFIX = "/__rally";
 export const ARTIFACT_SIGN_IN_PATH = `${ARTIFACT_RESERVED_PREFIX}/sign-in`;
 
 /**
+ * Where a site's page posts a viewer's file, and under which kept files are
+ * served: `POST /__rally/files`, `GET /__rally/files/<id>/<name>`. Rally's,
+ * not the site's: the site decides through its `onUpload` hook.
+ */
+export const ARTIFACT_FILES_PATH = `${ARTIFACT_RESERVED_PREFIX}/files`;
+
+/** The `SiteData` method whose definition opts a site into uploads. */
+export const ARTIFACT_UPLOAD_HOOK_NAME = "onUpload";
+
+/** A kept file's URL on its site, root-absolute so it resolves on any page. */
+export function artifactFileUrl(id: string, name: string): string {
+  return `${ARTIFACT_FILES_PATH}/${id}/${encodeURIComponent(name)}`;
+}
+
+/** What a site's `onUpload` hook is handed for one file. */
+export type ArtifactSiteFile = {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+  url: string;
+};
+
+/**
+ * What a site's `onUpload` hook returns. `served` defaults to false: a file is
+ * shown by its URL only when the site says so. `status` lets a declining hook
+ * say the action needs a signed-in viewer (401) or is not theirs (403).
+ */
+export const ArtifactUploadDecisionSchema = deferredZodSchema(() => z.union([
+  z.strictObject({ keep: z.literal(true), served: z.boolean().optional(), reply: z.unknown().optional() }),
+  z.strictObject({ keep: z.literal(false), status: z.union([z.literal(401), z.literal(403)]).optional(), reply: z.unknown().optional() }),
+]));
+export type ArtifactUploadDecision = z.infer<typeof ArtifactUploadDecisionSchema>;
+
+/**
+ * Safari's one-time access window: `/__rally/access` on the artifact's own
+ * origin. A framed redeem page whose `requestStorageAccess` Safari refused asks
+ * the app around it, with a message of type `ARTIFACT_ACCESS_WINDOW_MESSAGE`,
+ * to open this page as a top-level window; tapping Done there is the top-level
+ * use Safari wants before it grants a frame its cookies. The app opens it at
+ * the origin of the frame address it set itself and reads nothing else from
+ * the message, so a site cannot choose where the window goes.
+ */
+export const ARTIFACT_ACCESS_PATH = `${ARTIFACT_RESERVED_PREFIX}/access`;
+export const ARTIFACT_ACCESS_WINDOW_MESSAGE = "rally-artifact-access-window";
+
+/**
+ * What a browser client's artifact frame may do, in every shell that frames
+ * one. It needs its own origin (`allow-same-origin`) for its viewer cookie and
+ * storage, scripts and forms; downloads, so a site's file saves; and storage
+ * access on a tap, so Safari can give the frame its cookie
+ * (`document.requestStorageAccess`). It gets no top navigation and no popups:
+ * a popup that escaped the sandbox would keep `opener` and could send the
+ * viewer's Rally tab anywhere, so Safari's one-time access window is opened by
+ * the app, never the frame. The artifact host is a different registrable
+ * domain and allows exactly the browser origin to frame it, so
+ * `allow-same-origin` means the artifact's origin, never the app's. Widening
+ * this is a security change: see `docs/reactive-web-artifacts.md`.
+ */
+export const ARTIFACT_FRAME_SANDBOX =
+  "allow-scripts allow-same-origin allow-forms allow-downloads allow-storage-access-by-user-activation";
+
+/**
+ * One file a site's viewers uploaded and the site kept, as the Uploaded files
+ * list shows it to whoever can edit the Canvas: whether the site serves it at
+ * its URL, and each Sidekick run it was sent to.
+ */
+export const ArtifactUploadedFileSchema = deferredZodSchema(() => z.strictObject({
+  id: z.string().uuid(),
+  name: z.string(),
+  type: z.string(),
+  size: z.number().int().nonnegative(),
+  served: z.boolean(),
+  url: z.string(),
+  createdAt: z.number().int().nonnegative(),
+  sentTo: z.array(z.strictObject({ automationId: z.string().uuid(), runId: z.string().uuid() })),
+}));
+export type ArtifactUploadedFile = z.infer<typeof ArtifactUploadedFileSchema>;
+/** `uploads`: whether the site's live version defines `onUpload`. */
+export const ArtifactUploadedFileListSchema = deferredZodSchema(() => z.strictObject({ uploads: z.boolean(), files: z.array(ArtifactUploadedFileSchema) }));
+export type ArtifactUploadedFileList = z.infer<typeof ArtifactUploadedFileListSchema>;
+
+/**
  * Reduce a caller-supplied return target to a path on this site.
  *
  * Anything that is not a plain same-origin path, or that points back into
@@ -255,6 +338,12 @@ export const ArtifactManifestSchema = deferredZodSchema(() => z.strictObject({
    * `manifestServerModuleKey`, never by building one.
    */
   assetStore: z.literal("blobs").optional(),
+  /**
+   * The site's `SiteData` defines `onUpload`, so `POST /__rally/files` is
+   * answered. Derived from the code at publish, like `stateful`; absent on a
+   * site that takes no uploads.
+   */
+  uploads: z.literal(true).optional(),
 }));
 export type ArtifactManifest = z.infer<typeof ArtifactManifestSchema>;
 

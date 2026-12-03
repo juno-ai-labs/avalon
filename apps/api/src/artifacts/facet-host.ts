@@ -63,7 +63,7 @@ export const DATA_PAGE_ROWS = 200;
 export const FACET_HOST_MODULE_SOURCE = `
 import { DurableObject } from "cloudflare:workers";
 import { SiteData } from "./index.js";
-import { wrapAssets, wrapSidekicks } from "./__rally_assets.js";
+import { wrapAssets, wrapFiles, wrapSidekicks } from "./__rally_assets.js";
 
 /**
  * The tables Rally will never report or export.
@@ -87,7 +87,24 @@ export class ${FACET_HOST_CLASS} extends DurableObject {
     // carries the asset reader and app-scoped Sidekick invocation capability. The loopback stub the
     // supervisor injected stays in this module's scope, which \`SiteData\`
     // holds no reference to.
-    this.site = new SiteData(ctx, { ASSETS: wrapAssets(env.RALLY_ASSETS), SIDEKICKS: wrapSidekicks(env.RALLY_SIDEKICKS) });
+    this.site = new SiteData(ctx, {
+      ASSETS: wrapAssets(env.RALLY_ASSETS),
+      SIDEKICKS: wrapSidekicks(env.RALLY_SIDEKICKS),
+      FILES: wrapFiles(env.RALLY_FILES),
+    });
+  }
+
+  /**
+   * The site's own upload hook, for one file Rally has already stored.
+   *
+   * Called only by the supervisor, after it admitted the upload. What comes
+   * back is the site's decision as written; the supervisor validates it, so
+   * nothing here interprets it. A site without the method throws, which the
+   * supervisor answers as a failed hook.
+   */
+  rallyUpload(file, fields, request, uploadId) {
+    if (typeof this.site.onUpload !== "function") throw new Error("SiteData has no onUpload method");
+    return this.site.onUpload(file, { fields, request, uploadId });
   }
 
   /** Every request for this artifact, served by the model's own handler. */

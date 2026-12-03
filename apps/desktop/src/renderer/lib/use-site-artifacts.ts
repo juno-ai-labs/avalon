@@ -1,7 +1,7 @@
 import { useAnnotationDraft } from '../components/artifact-annotations';
 import { useMemo } from 'react';
 
-import type { RallyApi } from './api';
+import { ApiError, type RallyApi } from './api';
 import { useShellCapabilities } from './collaboration-session';
 import { desktopBridge } from './platform';
 
@@ -15,8 +15,8 @@ import { desktopBridge } from './platform';
  * then renders a site as the ordinary resource card, which still lists,
  * versions, and removes it.
  */
-/** The three reads a site surface needs: access, its data shape, and a table. */
-export type SiteArtifactsApi = Pick<RallyApi, 'openArtifact' | 'describeArtifactData' | 'readArtifactTable'>;
+/** What a site surface needs: access, its data shape, a table, and its viewers' uploaded files. */
+export type SiteArtifactsApi = Pick<RallyApi, 'openArtifact' | 'describeArtifactData' | 'readArtifactTable' | 'listArtifactUploadedFiles' | 'deleteArtifactUploadedFile'>;
 
 export function useSiteArtifacts(api: SiteArtifactsApi | null) {
   const annotationDraft = useAnnotationDraft();
@@ -30,6 +30,16 @@ export function useSiteArtifacts(api: SiteArtifactsApi | null) {
       openArtifact: (resourceId: string) => api.openArtifact(resourceId),
       describeData: (resourceId: string) => api.describeArtifactData(resourceId),
       loadTable: (resourceId: string, table: string) => api.readArtifactTable(resourceId, table),
+      uploadedFiles: {
+        // The route answers 404 to someone who cannot edit the Canvas, and
+        // this surface has no edit-rights signal to ask first: for them there
+        // is simply no list.
+        list: (resourceId: string) => api.listArtifactUploadedFiles(resourceId).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return { uploads: false, files: [] };
+          throw error;
+        }),
+        remove: (resourceId: string, fileId: string) => api.deleteArtifactUploadedFile(resourceId, fileId),
+      },
       surface: {
         present: bridge.presentArtifactPreview,
         setBounds: bridge.setArtifactPreviewBounds,

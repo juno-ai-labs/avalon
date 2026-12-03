@@ -11,6 +11,8 @@ import type { SidekickRunProvisioning } from "../durable-objects/hosted-sidekick
 import { substreamLoopId, workspaceDOName } from "../durable-objects/names";
 import type { Env } from "../env";
 import { durableObjectStubForWorkspace } from "../lib/durable-object-namespace";
+import type { PendingInputAttachmentDescriptor } from "../durable-objects/workstream-transcript-storage";
+import { resourceLinkDescriptor } from "../durable-objects/resource-link-descriptor";
 import { uuidV7 } from "../lib/uuid-v7";
 import { createHarnessRunObjectPort } from "../runtime/harness-run-port";
 import { createMessageObjectPort } from "../runtime/message-port";
@@ -22,6 +24,32 @@ import { logInfo } from "../observability/logger";
 
 import { bootstrapConversationChildRuntime, provisionWorkstreamObject } from "./workstream-runtime-database";
 import { openingWithEventContent } from "@rally/prompts/api/sidekick-event-content";
+
+/**
+ * The files an app sent with its task (`send({ files })`), attached to the
+ * opening as a chat message's are, so the model sees them on the run's first
+ * turn and the conversation lists them. A file deleted since is left out;
+ * the opening's text still names it.
+ */
+async function openingAttachments(
+  describe: (resourceIds: string[]) => Promise<{ items: Record<string, unknown>[] }>,
+  structuredContent: Record<string, unknown>,
+): Promise<PendingInputAttachmentDescriptor[]> {
+  const files = structuredContent.kind === "artifact_invocation" && Array.isArray(structuredContent.files)
+    ? structuredContent.files as { id: string }[] : [];
+  if (files.length === 0) return [];
+  const { items } = await describe(files.map((file) => file.id));
+  const now = Date.now();
+  return files.flatMap(({ id }) => {
+    const row = items.find((item) => String(item.id) === id);
+    return row ? [{ resourceId: id, resourceJson: JSON.stringify(resourceLinkDescriptor(row)) }] : [];
+  }).map((attachment, position) => ({
+    ...attachment, position,
+    attachmentJson: JSON.stringify({ attachedAt: new Date(now).toISOString() }),
+    attachedByUserId: null, watchEnabled: false, relationshipType: "message_attachment",
+    attachedAt: now, updatedAt: now,
+  }));
+}
 
 /**
  * Open a hosted Sidekick's run conversation and start its loop.
@@ -102,6 +130,9 @@ export async function provisionSidekickRun(env: Env, message: SidekickRunProvisi
         structuredContentJson: JSON.stringify(definition.opening.structuredContent),
         producedByRunId: null,
         now: Date.now(),
+        attachments: await openingAttachments((resourceIds) => workspace.resourceDescriptors({
+          workspaceId, resourceIds, draftUploadedByUserId: null,
+        }), definition.opening.structuredContent),
       });
     triggerMessageId = appended.messageId;
   }

@@ -1,6 +1,7 @@
 import { renderHook } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from './api';
 import { type SiteArtifactsApi, useSiteArtifacts } from './use-site-artifacts';
 
 function bridge() {
@@ -36,6 +37,8 @@ describe('useSiteArtifacts', () => {
       openArtifact: vi.fn(async () => opened),
       describeArtifactData: vi.fn(),
       readArtifactTable: vi.fn(),
+      listArtifactUploadedFiles: vi.fn(),
+      deleteArtifactUploadedFile: vi.fn(),
     } satisfies SiteArtifactsApi;
 
     const { result } = renderHook(() => useSiteArtifacts(api));
@@ -51,6 +54,20 @@ describe('useSiteArtifacts', () => {
       stateful: false,
     });
     expect(api.openArtifact).toHaveBeenCalledWith('resource-1');
+  });
+
+  it('reads a refused uploads list as no list, and passes any other failure on', async () => {
+    vi.stubGlobal('rally', bridge());
+    const listArtifactUploadedFiles = vi.fn()
+      .mockRejectedValueOnce(new ApiError('That artifact does not exist here.', 404, 'artifact_not_found'))
+      .mockRejectedValueOnce(new ApiError('Unavailable', 503, 'unavailable'));
+    const api = {
+      openArtifact: vi.fn(), describeArtifactData: vi.fn(), readArtifactTable: vi.fn(),
+      listArtifactUploadedFiles, deleteArtifactUploadedFile: vi.fn(),
+    } satisfies SiteArtifactsApi;
+    const { result } = renderHook(() => useSiteArtifacts(api));
+    await expect(result.current?.uploadedFiles.list('resource-1')).resolves.toEqual({ uploads: false, files: [] });
+    await expect(result.current?.uploadedFiles.list('resource-1')).rejects.toMatchObject({ status: 503 });
   });
 
   it('offers nothing without an API session to mint access with', () => {

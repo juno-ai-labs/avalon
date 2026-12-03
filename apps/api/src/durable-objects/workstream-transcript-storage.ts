@@ -5274,7 +5274,8 @@ export class WorkstreamTranscriptStorage {
     }
   }
 
-  private insertPendingAttachments(
+  /** Link resources to a turn and to this conversation; an existing link is kept. */
+  insertPendingAttachments(
     turnId: string,
     attachments: readonly PendingInputAttachmentDescriptor[],
   ): void {

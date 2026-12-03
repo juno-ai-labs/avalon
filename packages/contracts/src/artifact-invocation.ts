@@ -9,6 +9,8 @@ export const ArtifactSidekickBindingNameSchema = deferredZodSchema(() => z.strin
 export const ArtifactSidekickInputSchema = z.strictObject({
   operationId: z.string().min(1),
   input: z.record(z.string(), z.unknown()),
+  files: z.array(IdSchema).optional()
+    .describe("Ids of files this app's viewers uploaded (SiteFile.id); the run opens with them attached."),
 });
 export type ArtifactSidekickInput = z.infer<typeof ArtifactSidekickInputSchema>;
 

@@ -93,6 +93,8 @@ import { conversationMessageOpening } from "@rally/prompts/api/conversation-mess
 import { durableObjectStubForWorkspace } from "../lib/durable-object-namespace";
 import { externalEventOpening, type EventAbout } from "@rally/prompts/api/external-event-opening";
 import { renderAppTaskOpening } from "@rally/prompts/api/app-task-opening";
+import { artifactUploadsForSend, recordArtifactUploadSends } from "./workspace-resources-storage";
+import { resourceLinkDescriptor } from "./resource-link-descriptor";
 import { nextRRuleOccurrence } from "../lib/recurrence";
 import { parseRpcInput } from "../lib/rpc-input";
 import { uuidV7 } from "../lib/uuid-v7";
@@ -1774,10 +1776,13 @@ export class HostedSidekick extends HostedConversation<HostedSidekickHost> {
       }
       const target = assertArtifactSidekickTarget(this.sql, this.sidekickId, request.artifactId);
       const { artifactId, artifactVersion, bindingName, operationId } = request;
+      const fileIds = [...new Set(request.files ?? [])];
+      const files = artifactUploadsForSend(this.sql, { workspaceId: request.workspaceId, artifactId, resourceIds: fileIds });
+      if (!files) throw new ApiError(404, "sidekick_invocation_file_not_found", "files must name uploads this app owns");
       const opening = {
-        textContent: renderAppTaskOpening({ artifactId, resourceId: target.resource_id, operationId, input: request.input }),
+        textContent: renderAppTaskOpening({ artifactId, resourceId: target.resource_id, operationId, input: request.input, files }),
         structuredContent: { kind: "artifact_invocation", artifactId, artifactVersion, bindingName, operationId,
-          resourceId: target.resource_id, input: request.input },
+          resourceId: target.resource_id, input: request.input, ...(files.length > 0 ? { files } : {}) },
       };
       // Provisioning appends both serialized fields through the transcript's
       // existing message contract. Refuse before committing an unstartable run.
@@ -1785,9 +1790,14 @@ export class HostedSidekick extends HostedConversation<HostedSidekickHost> {
         || JSON.stringify(opening.structuredContent).length > MESSAGE_MAX_CHARACTERS) {
         throw new ApiError(413, "sidekick_invocation_input_too_large", "invocation.input exceeds the transcript message limit");
       }
-      return this.admitOccurrence(row.accepted_definition_revision,
+      const admitted = this.admitOccurrence(row.accepted_definition_revision,
         `invocation:${artifactId}:${operationId}`,
         { kind: "invocation", artifactId, artifactVersion, bindingName, operationId }, opening, coordinator);
+      // A repeated operation id returns the first call's run, whose opening
+      // already names the files it was sent; this call's are not attached.
+      if (files.length > 0 && !admitted.reused) recordArtifactUploadSends(this.sql, { workspaceId: request.workspaceId, artifactId,
+        automationId: this.sidekickId, runId: admitted.runId, resourceIds: fileIds, now: Date.now() });
+      return admitted;
     });
   }
 
@@ -2576,6 +2586,27 @@ export class HostedSidekick extends HostedConversation<HostedSidekickHost> {
    * the conversation apply the row even over a newer version it holds. A
    * throw retries on the scheduler's backoff.
    */
+  /**
+   * The files an app sent with this run (`send({ files })`), for its row: the
+   * row shows them as a sent message shows its own. Read from the uploads
+   * the run holds, so a file deleted since is simply not there.
+   */
+  private runRowAttachments(runId: string): Pick<SidekickRunRowProjection, "attachments"> {
+    const rows = this.sql.exec<Record<string, SqlStorageValue>>(
+      `SELECT resource.id, resource.connection_id, resource.resource_type, resource.provider,
+              resource.provider_resource_id, resource.title, resource.mime_type, resource.content_ref,
+              resource.canonical_url, resource.metadata_json
+         FROM artifact_upload_sends sent JOIN resources resource ON resource.id = sent.resource_id
+        WHERE sent.run_id = ? AND sent.automation_id = ?
+        ORDER BY sent.rowid`, runId, this.sidekickId,
+    ).toArray();
+    return rows.length === 0 ? {} : {
+      attachments: rows.map((resource) => ({
+        resourceId: String(resource.id), resourceJson: JSON.stringify(resourceLinkDescriptor(resource)),
+      })),
+    };
+  }
+
   private async projectRunRow(runId: string, replay: boolean): Promise<void> {
     const row = first(this.sql.exec<{
       workspace_id: string; region: string | null; title: string; trigger_json: string; state: RunState;
@@ -2615,6 +2646,7 @@ export class HostedSidekick extends HostedConversation<HostedSidekickHost> {
       requesterUserId: row.requester_user_id,
       runNumber: row.run_number,
       replay,
+      ...this.runRowAttachments(runId),
     };
     const conversation = await durableObjectStubForWorkspace(this.env, this.env.SUBSTREAM_AGENTS, workspaceId,
       conversationObjectName(row.region ?? this.env.AVALON_REGION, workspaceId, this.sidekickId, asSubstreamId("0")));
