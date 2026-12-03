@@ -248,8 +248,8 @@ export function Sidebar({ visible, snapshot, close, send, openSettings, signIn, 
             {editing && <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants" style={styles.control}><Ionicons name="lock-closed-outline" size={14} color={colors.muted} /></View>}
           </View>
           {snapshot.unclaimed && signIn && <View style={styles.row}>
-            <Pressable style={styles.destination} accessibilityRole="button" accessibilityLabel="Sign in" accessibilityHint="Keeps everything you made here"
-              onPress={() => { setEditing(false); close(); signIn(); }}><Ionicons name="log-in-outline" size={21} color={colors.accent} /><Text style={[styles.title, { color: colors.accent }]}>Sign in</Text></Pressable>
+            <Pressable style={styles.destination} accessibilityRole="button" accessibilityLabel="Sign in to claim account" accessibilityHint="Keeps everything you made here"
+              onPress={() => { setEditing(false); close(); signIn(); }}><Ionicons name="log-in-outline" size={21} color={colors.accent} /><Text style={[styles.title, { color: colors.accent }]}>Sign in to claim account</Text></Pressable>
           </View>}
           <View onLayout={({ nativeEvent: { layout } }) => { pinBounds.current = { ...pinBounds.current, y: layout.y, height: layout.height }; }}>
             <View style={styles.section}><Text style={[styles.label, { color: colors.muted }]}>PINNED</Text><Pressable accessibilityRole="button" accessibilityLabel={editing ? 'Done editing tabs' : 'Edit tabs'} onPress={() => setEditing(!editing)} style={styles.edit}><Text style={{ color: colors.accent }}>{editing ? 'Done' : 'Edit'}</Text></Pressable></View>
