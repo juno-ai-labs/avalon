@@ -84,12 +84,6 @@ Navigation's `unstable_headerLeftItems` / `unstable_headerRightItems` with SF
 Symbols. A custom `headerLeft` / `headerRight` view is a custom view, and a
 custom view never goes into the rail.
 
-Nest a stack inside each tab, never the tabs inside a stack. UIKit expects
-the tab bar controller at the root with a navigation controller per tab, and
-lays out a tab's bar and the tab bar together in the rail. A header from a
-stack around the tabs is laid out apart from the tab bar: on a closed Duo in
-landscape its buttons sat on top of the tab bar.
-
 ### 2. Choose the top-level shape by what the app navigates
 
 Apple's order of preference on iPhone and iPad:
