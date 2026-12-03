@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { router } from 'expo-router';
+import { useNavigationContainerRef } from 'expo-router';
 import type { SplitViewProps } from 'expo-router/unstable-split-view';
 import { Sidebar } from './Sidebar';
 import type { MobileCommand, MobileSnapshot } from './protocol';
 import { useSplitView } from './split-device';
+import { returnTabsToCanvas } from './tab-reset';
 
 /** What the focused screen would show in its sidebar, and where its commands go. */
 export interface SidebarContent {
@@ -24,8 +25,8 @@ interface Dock {
   toggle: () => void;
   show: (owner: string, content: SidebarContent) => void;
   hide: (owner: string) => void;
-  /** Show what the sidebar chose: leave the screens stacked over the tabs
-   * (Settings, Diagnostics). */
+  /** Show what the sidebar chose: leave the screens pushed in every tab
+   * (Settings, Diagnostics), since the destination may be another tab. */
   leave: () => void;
   /** The props `app/_layout.tsx` gives the split view. */
   split: Pick<SplitViewProps, 'preferredDisplayMode' | 'onDisplayModeWillChange'>;
@@ -55,12 +56,13 @@ export function SidebarDockProvider({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [registration, setRegistration] = useState<{ owner: string; content: SidebarContent } | null>(null);
   const shown = docked && !collapsed;
+  const root = useNavigationContainerRef();
   const actions = useMemo(() => ({
     toggle: () => setCollapsed((value) => !value),
     show: (owner: string, next: SidebarContent) => setRegistration({ owner, content: next }),
     hide: (owner: string) => setRegistration((current) => current?.owner === owner ? null : current),
-    leave: () => { if (router.canDismiss()) router.dismissAll(); },
-  }), []);
+    leave: () => returnTabsToCanvas(root),
+  }), [root]);
   const split = useMemo<Dock['split']>(() => ({
     preferredDisplayMode: collapsed ? 'secondaryOnly' : 'oneBesideSecondary',
     // A system gesture can hide or show the sidebar too; follow it.
