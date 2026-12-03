@@ -1,5 +1,5 @@
 import { MobileCanvasApp } from './mobile';
-import { mobileScreenReady, isMobileHost } from './mobile-bridge';
+import { mobileScreenReady, isMobileHost, offerSignInFor } from './mobile-bridge';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
@@ -234,7 +234,14 @@ export default function BrowserShell(props: {
   onSignOut: () => void;
   onRevalidate: () => void;
 }): React.JSX.Element {
-  const [queryClient] = useState(() => createQueryClient());
+  const [queryClient] = useState(() => {
+    const client = createQueryClient();
+    // Gated actions are writes, so watching mutations finds every refusal.
+    client.getMutationCache().subscribe((event) => {
+      if (event.type === 'updated' && event.action.type === 'error') offerSignInFor(event.action.error);
+    });
+    return client;
+  });
   // The desktop's `App` installs this and the browser mounts below it, so the
   // tips and previews that ask it get the same answers here. See
   // `lib/window-activation.ts`.

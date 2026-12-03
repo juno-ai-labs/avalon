@@ -273,6 +273,14 @@ describe("verifyAppAttestation", () => {
     expect(await rejection(verifyAppAttestation({ ...input, object: packed })))
       .toEqual({ status: 401, code: "app_attest_format_unsupported", diagnosticCode: "fmt" });
   });
+
+  it("refuses an attestation that declares more items than it holds", async () => {
+    const input = await verifyInput(await attestation());
+    // An array header claiming 2^53 - 1 items, followed by nothing.
+    const object = base64(new Uint8Array([0x9b, 0x00, 0x1f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff]));
+    expect(await rejection(verifyAppAttestation({ ...input, object })))
+      .toMatchObject({ status: 401, diagnosticCode: "cbor_truncated" });
+  });
 });
 
 // ---------------------------------------------------------------------------

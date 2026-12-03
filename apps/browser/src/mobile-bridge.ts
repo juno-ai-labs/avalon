@@ -37,6 +37,16 @@ export function isMobileHost(): boolean {
   } catch { return embedded; }
 }
 
+/**
+ * An unclaimed account's refusal (`sign_in_required`, docs/unclaimed-accounts.md)
+ * becomes the shell's sign-in prompt, whichever request met it.
+ */
+export function offerSignInFor(error: unknown): void {
+  if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 'sign_in_required') return;
+  const message = 'message' in error && typeof error.message === 'string' ? error.message.slice(0, 500) : 'Sign in to do this.';
+  postMobileEvent({ type: 'sign-in-required', message });
+}
+
 export function postMobileEvent(event: MobileEvent): void {
   if (!isMobileHost()) return;
   if (event.type === 'screen-ready') screenReady = true;

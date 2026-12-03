@@ -260,6 +260,9 @@ function AppContent({ children }: { children: ReactNode }) {
     directoryKeyRef.current = key;
     setDirectory(next);
     saveDirectory(next);
+    // A device that has held a signed-in account never makes an unclaimed one:
+    // signing out, or a session expiring, returns to sign-in.
+    if (next && !next.unclaimed) void retireDeviceAccount().catch(() => undefined);
   }, []);
   const controls = useRef(new Map<string, CanvasWebViewHandle>());
   const homeSender = useRef<((command: MobileCommand) => void) | null>(null);

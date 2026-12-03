@@ -373,7 +373,13 @@ function decodeCbor(bytes: Uint8Array): CborValue {
       case 1: return -1 - argument;
       case 2: return take(argument);
       case 3: return new TextDecoder("utf-8", { fatal: true }).decode(take(argument));
-      case 4: return Array.from({ length: argument }, readItem);
+      case 4: {
+        // Grown as items parse, never sized from the declared length: each
+        // item takes at least one byte, so a short input ends the loop.
+        const items: CborValue[] = [];
+        for (let index = 0; index < argument; index += 1) items.push(readItem());
+        return items;
+      }
       case 5: {
         const map = new Map<CborValue, CborValue>();
         for (let index = 0; index < argument; index += 1) {

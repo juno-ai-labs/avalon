@@ -11,6 +11,7 @@ import { UnclaimedAccountService } from "../services/unclaimed-account-service";
 import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
+import { getPath } from "hono/utils/url";
 import { z } from "zod";
 import { IdSchema, MobileAuthStartSchema, MobileAuthExchangeSchema, MobileAuthTicketSchema, StartSupportSessionRequestSchema, SupportPeopleSchema, SupportWorkspacesSchema, WorkspaceIdSchema } from "@rally/contracts";
 import { SupportAccessService } from "../services/support-access";
@@ -477,7 +478,9 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     }
     if (c.req.header("upgrade")) throw new ApiError(400,"browser_socket_route_required","Use the socket ticket endpoint");
     const { unclaimed,...auth } = await new BrowserSessionService(c.env).resolve(credential(c),workspaceId);
-    if (unclaimed && requiresClaimedAccount(c.req.method,url.pathname)) throw unclaimedRefusal();
+    // Matched as the router will see it: Hono decodes percent escapes before
+    // routing, so `/workspace/%6Dembers` must count as `/workspace/members`.
+    if (unclaimed && requiresClaimedAccount(c.req.method,getPath(new Request(url)))) throw unclaimedRefusal();
     const headers = new Headers(c.req.raw.headers);
     headers.delete("cookie");
     for (const key of [RALLY_HEADERS.DEV_USER_ID,RALLY_HEADERS.DEV_WORKSPACE_ID]) {

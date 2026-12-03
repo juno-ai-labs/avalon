@@ -60,7 +60,7 @@ async function systemBrowserTicket(email: string) {
 
 beforeEach(() => {
   db = migratedSqliteDatabase();
-  objects = creatingWorkspaceObjectBinding(db, ["memberWork", "handOffMemberWork"]);
+  objects = creatingWorkspaceObjectBinding(db, ["memberWork", "handOffMemberWork", "canvasSetAudience"]);
   policy = { MOBILE_UNCLAIMED_ACCOUNTS: "unattested" };
   for (const mock of Object.values(apple)) mock.mockReset();
 });
@@ -155,6 +155,9 @@ it("claims the account in place with a sign-in new to Rally", async () => {
   const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
   const cookie = cookieOf(device);
   const person = await systemBrowserTicket("new.person@example.test");
+  const now = new Date().toISOString();
+  db.prepare("INSERT INTO user_password_credentials(user_id,credential_id,password_hash,created_at,updated_at) VALUES (?,?,'hash',?,?)")
+    .run(person.userId, crypto.randomUUID(), now, now);
 
   const claimed = await request("mobile/claim", cookie, person.proof);
   expect(claimed.status).toBe(200);
@@ -167,6 +170,7 @@ it("claims the account in place with a sign-in new to Rally", async () => {
     .toEqual([{ provider: "email", user_id: unclaimed.user.id }]);
   expect(db.prepare("SELECT email, user_id FROM user_verified_emails").all())
     .toEqual([{ email: "new.person@example.test", user_id: unclaimed.user.id }]);
+  expect(db.prepare("SELECT user_id FROM user_password_credentials").all()).toEqual([{ user_id: unclaimed.user.id }]);
   // The Organization and the cookie are the same ones.
   expect(db.prepare("SELECT role FROM workspace_members WHERE user_id=? AND workspace_id=?")
     .get(unclaimed.user.id, unclaimed.organization.workspaceId)).toEqual({ role: "owner" });
@@ -221,6 +225,19 @@ it("switches to a sign-in that already uses Rally, taking the Organization and i
     .toContain(privateCanvas);
   expect(await organization.sidekickReadExecutionDelegation({ workspaceId, automationId: sidekickId }))
     .toMatchObject({ delegates: expect.arrayContaining([expect.objectContaining({ userId: person.userId })]) });
+});
+
+it("switches, deleting nothing, for a sign-in that used Rally before but holds no Organization", async () => {
+  // Signed up before this device's account, then left every Organization.
+  const person = await systemBrowserTicket("former@example.test");
+  const device = await request("mobile/device", undefined, { secret: secret("m") });
+  const unclaimed = await device.json() as { user: { id: string } };
+
+  const switched = await request("mobile/claim", cookieOf(device), person.proof);
+  expect(switched.status).toBe(200);
+  expect(await switched.json()).toMatchObject({ user: { id: person.userId } });
+  expect(db.prepare("SELECT id FROM users ORDER BY id").all())
+    .toEqual([{ id: person.userId }, { id: unclaimed.user.id }].sort((a, b) => a.id.localeCompare(b.id)));
 });
 
 it("leaves an empty Organization behind when switching to a sign-in that already uses Rally", async () => {
@@ -282,7 +299,14 @@ it("refuses sharing, adding people, connecting and another Organization until th
   const { organization } = await device.json() as { organization: { workspaceId: string } };
   const cookie = cookieOf(device);
   expect((await request("workspace/select", cookie, { workspaceId: organization.workspaceId })).status).toBe(200);
+  const { user } = await (await request("session", cookie)).json() as { user: { id: string } };
+  const canvasId = crypto.randomUUID();
+  await objects.instances.get(organization.workspaceId)!.canvasCreate({ workspaceId: organization.workspaceId, canvasId,
+    title: "Plan", createdByUserId: user.id, authorityGeneration: 1 });
   const refusals = await Promise.all([
+    // As the router reads it, this is /workspace/members.
+    request(`api/${organization.workspaceId}/workspace/%6Dembers`, cookie, { email: "friend@example.test", role: "member" }),
+    request(`api/${organization.workspaceId}/canvases/${canvasId}/audience`, cookie, { visibility: "creator", artifactVisibility: "public" }),
     request(`api/${organization.workspaceId}/sharing`, cookie, {}),
     request(`api/${organization.workspaceId}/workspace/members`, cookie, { email: "friend@example.test", role: "member" }),
     request(`api/${organization.workspaceId}/connections/google/start`, cookie, {}),

@@ -73,7 +73,7 @@ export async function forgetDeviceSecret(): Promise<void> {
   await SecureStore.deleteItemAsync(SECRET_KEY, SECRET_OPTIONS);
 }
 
-/** Set once this device's unclaimed account was claimed or refused: it never makes another. */
+/** Set once this device signs in to a real account, or its unclaimed account was claimed or refused: it never makes another. */
 const RETIRED_KEY = 'rally-device-account-retired';
 
 /**
@@ -92,7 +92,7 @@ export async function deviceSignInRequest(forceProofs = false): Promise<MobileDe
   return { secret, ...(created || forceProofs ? await collectDeviceProofs(secret) : {}) };
 }
 
-/** After a claim or a refusal: drop the secret, and make no account on this device again. */
+/** After any real sign-in, a claim or a refusal: drop the secret, and make no account on this device again. */
 export async function retireDeviceAccount(): Promise<void> {
   await SecureStore.setItemAsync(RETIRED_KEY, '1', SECRET_OPTIONS);
   await forgetDeviceSecret();

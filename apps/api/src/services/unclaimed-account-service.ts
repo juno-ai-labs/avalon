@@ -207,10 +207,11 @@ export class UnclaimedAccountService {
 
   /**
    * Claims the unclaimed account `auth` names with the person a sign-in ticket
-   * proved. That person must be new to Rally, with no Organization: their
-   * sign-in methods and address move onto this account, and their empty
-   * account is deleted. Someone who already uses Rally answers `existing`, and
-   * this account stays as it was for `moveOrganization`.
+   * proved. That person must be new to Rally: an account made after this one,
+   * never in an Organization in any region, and not banned. Their sign-in
+   * methods, address and password move onto this account, and their empty
+   * account is deleted. Anyone else answers `existing`, which deletes nothing,
+   * and this account stays as it was for `moveOrganization`.
    */
   async claim(auth: IdentityAuthContext, signedInUserId: string): Promise<"claimed" | "existing"> {
     const unclaimedId = auth.userId;
@@ -222,9 +223,15 @@ export class UnclaimedAccountService {
       "SELECT email, name, avatar_url, google_subject, unclaimed_at FROM users WHERE id = ?",
     ).bind(signedInUserId).first<{ email: string; name: string; avatar_url: string | null; google_subject: string | null; unclaimed_at: string | null }>();
     if (!signedIn || signedIn.unclaimed_at !== null) throw new ApiError(401, "invalid_login_ticket", "Sign in again to continue");
-    const guard = `EXISTS (SELECT 1 FROM users WHERE id = ?1 AND unclaimed_at IS NOT NULL)
-      AND EXISTS (SELECT 1 FROM users WHERE id = ?2 AND unclaimed_at IS NULL)
-      AND NOT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = ?2)`;
+    // "New to Rally" is proved, not assumed: a person removed from every
+    // Organization, or whose Organizations live in another region, has no
+    // membership here but has history that deleting their row would lose.
+    const guard = `EXISTS (SELECT 1 FROM users claimed, users signed WHERE claimed.id = ?1 AND claimed.unclaimed_at IS NOT NULL
+        AND signed.id = ?2 AND signed.unclaimed_at IS NULL AND signed.shadow_banned_at IS NULL
+        AND signed.created_at >= claimed.created_at)
+      AND NOT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = ?2)
+      AND NOT EXISTS (SELECT 1 FROM platform_workspace_bindings binding, users signed
+        WHERE signed.id = ?2 AND binding.platform_user_id = signed.platform_user_id)`;
     const at = nowIso();
     const results = await this.env.DB.batch([
       this.env.DB.prepare(`DELETE FROM user_login_identities WHERE user_id = ?1 AND provider = '${DEVICE_LOGIN_PROVIDER}' AND ${guard}`)
@@ -232,6 +239,8 @@ export class UnclaimedAccountService {
       this.env.DB.prepare(`UPDATE user_login_identities SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
         .bind(unclaimedId, signedInUserId),
       this.env.DB.prepare(`UPDATE user_verified_emails SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
+        .bind(unclaimedId, signedInUserId),
+      this.env.DB.prepare(`UPDATE user_password_credentials SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
         .bind(unclaimedId, signedInUserId),
       this.env.DB.prepare(`DELETE FROM users WHERE id = ?2 AND ${guard}`).bind(unclaimedId, signedInUserId),
       // Last, and only once the new account is gone: the guard above stops
@@ -245,6 +254,11 @@ export class UnclaimedAccountService {
       logInfo(this.env, "unclaimed_account_claimed", { userId: unclaimedId });
       return "claimed";
     }
+    // A second claim that lost a race to the first must not go on to move the
+    // now-claimed account's Organization away from its new owner.
+    const after = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
+      .bind(unclaimedId).first<{ unclaimed_at: string | null }>();
+    if (after?.unclaimed_at == null) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
     return "existing";
   }
 
@@ -258,9 +272,11 @@ export class UnclaimedAccountService {
    * Each is the product's own write; nothing rewrites a user id.
    */
   async moveOrganization(unclaimedUserId: string, toUserId: string): Promise<string | null> {
+    // Only while the account is still unclaimed: a claim that won a race keeps its Organization.
     const owned = await this.env.DB.prepare(
-      `SELECT workspace_id FROM workspace_members WHERE user_id = ? AND status = 'active' AND role = 'owner'
-       ORDER BY joined_at LIMIT 1`,
+      `SELECT member.workspace_id FROM workspace_members member JOIN users account ON account.id = member.user_id
+       WHERE member.user_id = ? AND member.status = 'active' AND member.role = 'owner' AND account.unclaimed_at IS NOT NULL
+       ORDER BY member.joined_at LIMIT 1`,
     ).bind(unclaimedUserId).first<{ workspace_id: string }>();
     if (!owned) return null;
     const workspaceId = asWorkspaceId(owned.workspace_id);
