@@ -1210,7 +1210,9 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     try {
       const facet = await this.facetFor(state);
       // The hook gets the request as a handler would, without its body: the
-      // bytes stay here, and the site reads the file by id if it needs to.
+      // bytes stay here. It decides from the file's name, type and size and
+      // the fields; `FILES.get` finds the file only once it is kept, since
+      // the index entry is written after this returns.
       const raw = await facet.rallyUpload(siteFile, fields,
         new Request(request.url, { method: "POST", headers: request.headers }));
       const parsed = ArtifactUploadDecisionSchema.safeParse(raw);
