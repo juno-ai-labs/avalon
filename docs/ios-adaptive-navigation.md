@@ -84,6 +84,14 @@ Navigation's `unstable_headerLeftItems` / `unstable_headerRightItems` with SF
 Symbols. A custom `headerLeft` / `headerRight` view is a custom view, and a
 custom view never goes into the rail.
 
+Make the tab bar the root, with a stack inside each tab; never put the tabs
+inside a stack, even one whose bar is hidden. A stack around the tabs hands
+the tab bar controller a bar container with the vertical bar turned off, so a
+tab's header items never share the rail with the tab bar: iOS pins them to the
+top and the tab bar to the bottom, and on a closed Duo in landscape with five
+tabs the buttons sat on the tab bar. At the root, iOS fits both into the rail
+and moves header items into its "…" menu when it runs short.
+
 ### 2. Choose the top-level shape by what the app navigates
 
 Apple's order of preference on iPhone and iPad:
