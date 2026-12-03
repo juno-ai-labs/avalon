@@ -62,11 +62,12 @@ const JS_STARTED = performance.now();
 const REMEMBERED_SITES = loadRememberedSites();
 let dashboardTimed = false;
 const HOME_URL = SAVED_DIRECTORY ? mobileUrl(APP_URL, SAVED_DIRECTORY.workspacePath) : START_URL;
-/** Home's tab route (`app/(main)/(tabs)/(home)/`); its canvas id stays 'Home'. */
+/** Home's tab route: the `(home)` copy of the shared tab directory
+ * (`app/(main)/(tabs)/(home,pin-1,…)/`). Its canvas id stays 'Home'. */
 export const HOME_ROUTE = '(home)';
 /** The four pinned-canvas tab routes. Native tabs are declared, not created, so
  * pins fill fixed slots and keep their destination while others move. */
-export const PIN_ROUTES = ['pin-1', 'pin-2', 'pin-3', 'pin-4'] as const;
+export const PIN_ROUTES = ['(pin-1)', '(pin-2)', '(pin-3)', '(pin-4)'] as const;
 /** A tab screen's tab-level navigation and route, and the navigation of the
  * tab's own stack screen, whose options are the header. */
 export type TabScreenProps = {
@@ -78,11 +79,13 @@ type TabRoute = Pick<TabScreenProps, 'navigation' | 'route'> & { selected: boole
 /** What a tab's stack layout lends the screen inside it: the tab's own route and navigation. */
 const TabRouteContext = createContext<TabRoute | null>(null);
 /**
- * A tab's layout (`app/(main)/(tabs)/<tab>/_layout.tsx`): a stack of one
- * screen, whose header is that tab's. UIKit expects each tab to hold its own
- * navigation controller; with the header outside the tab bar controller,
- * iPhone Duo's rail laid out the two apart and, closed in landscape, the
- * header's buttons overlapped the tab bar.
+ * Every tab's layout (`app/(main)/(tabs)/(home,pin-1,…)/_layout.tsx`): the
+ * tab's own stack, its canvas first, with Settings, Diagnostics and the
+ * conversation sheet pushed over it. The tab bar is the root and each tab
+ * holds its own navigation controller, as UIKit expects. Only then does
+ * iPhone Duo's rail fit the header's buttons and the tab bar together; with a
+ * stack around the tabs, UIKit turned that off and, closed in landscape, the
+ * header's buttons sat on the tab bar.
  */
 export function TabStack() {
   const navigation = useNavigation<TabScreenProps['navigation']>();
@@ -91,10 +94,24 @@ export function TabStack() {
   const { colors } = useTheme();
   const value = useMemo(() => ({ navigation, route, selected }), [navigation, route, selected]);
   return <TabRouteContext value={value}>
-    <Stack screenOptions={{ headerTitle: '', headerTransparent: true, headerShadowVisible: false, headerTintColor: colors.text }} />
+    <Stack>
+      <Stack.Screen name="index" options={{ headerTitle: '', headerTransparent: true, headerShadowVisible: false, headerTintColor: colors.text }} />
+      <Stack.Screen name="settings" options={{ title: 'Settings', headerLargeTitle: true, headerLargeTitleShadowVisible: false, headerShadowVisible: false, headerTintColor: colors.text }} />
+      <Stack.Screen name="diagnostics" options={{ title: 'Diagnostics', headerShadowVisible: false, headerStyle: { backgroundColor: colors.background }, headerTintColor: colors.text, headerBackTitle: 'Settings' }} />
+      <Stack.Screen name="conversation" options={{ presentation: Platform.OS === 'ios' ? 'formSheet' : 'card', title: 'Conversation', sheetGrabberVisible: true }} />
+    </Stack>
   </TabRouteContext>;
 }
-const openSettingsScreen = () => router.navigate('/settings');
+/** A tab's first screen: Home's frame in Home's tab, the slot's canvas in a pin's. */
+export function TabRoot() {
+  const tab = useContext(TabRouteContext);
+  return tab?.route.name === HOME_ROUTE ? <HomeRoute /> : <PinSlotRoute />;
+}
+/** Leaves whatever the front tab has pushed (Settings, Diagnostics) and shows Home. */
+function showHomeTab(root: { navigate: (name: string) => void }) {
+  if (router.canDismiss()) router.dismissAll();
+  root.navigate(HOME_ROUTE);
+}
 /** The tab's navigation and route, and its stack screen's for the header, for the screen components below. */
 export function useTabScreenProps(): TabScreenProps {
   const tab = useContext(TabRouteContext);
@@ -321,7 +338,7 @@ function AppContent({ children }: { children: ReactNode }) {
   });
   useEffect(() => {
     if (!pendingNotification || !directory || !rootNavigation.isReady()) return;
-    router.dismissTo('/');
+    showHomeTab(rootNavigation as unknown as { navigate: (name: string) => void });
     // A canvas in this Organization opens as any tap on it does, in its pin's
     // tab when it has one. A message link (its chat) or another Organization
     // stays with Home's page.
@@ -355,7 +372,7 @@ function AppContent({ children }: { children: ReactNode }) {
   // there first. A Settings page is Home's page, like the create flow.
   const showHome = useCallback(() => {
     setChatReturn(null);
-    router.dismissTo('/');
+    showHomeTab(rootNavigation as unknown as { navigate: (name: string) => void });
   }, []);
   // Opening Settings hides Home, which is when a stale Home reloads, so these
   // go through Home's queue rather than into a page that may be loading.
@@ -397,10 +414,11 @@ function AppContent({ children }: { children: ReactNode }) {
 
 /** The Settings route: the native list over the tabs. */
 export function SettingsRoute() {
+  const navigation = useNavigation<NavigationProp<ParamListBase>>();
   const { directory, notifications, openSettingsSection, accountCommand } = useSession();
   return <SettingsScreen directory={directory} notifications={notifications} openSection={openSettingsSection}
     switchOrganization={() => accountCommand('switch-workspace')} signOut={() => accountCommand('sign-out')}
-    openDiagnostics={() => router.push('/diagnostics')} />;
+    openDiagnostics={() => navigation.navigate('diagnostics')} />;
 }
 
 /**
@@ -755,20 +773,20 @@ function HeaderButton({ kind, label, onPress }: { kind: 'menu' | 'chat' | 'creat
   return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ padding: 10, opacity: pressed ? 0.5 : 1 })}><Icon size={24} color={colors.text} /></Pressable>;
 }
 
-function useChatNavigation(navigation: TabScreenProps['navigation'], returnCanvas: string) {
+function useChatNavigation(navigation: TabScreenProps['navigation'], header: TabScreenProps['header'], returnCanvas: string) {
   const { controls, directory, chatReturn, setChatReturn, chatClosing } = useSession();
   const routeCanvases = useContext(CanvasRoutesContext);
   const openChat = useCallback((id: string, title: string) => {
     if (!directory) return;
     if (!directory.inlineChat) {
-      router.push({ pathname: '/conversation', params: { id, title, workspacePath: directory.workspacePath } });
+      header.navigate('conversation', { id, title, workspacePath: directory.workspacePath });
       return;
     }
     chatClosing.current = false;
     setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, canvas: returnCanvas });
     controls.current.get('Home')?.send({ type: 'open-chat', id });
     navigation.navigate(HOME_ROUTE);
-  }, [controls, chatClosing, directory, navigation, returnCanvas, setChatReturn]);
+  }, [controls, chatClosing, directory, navigation, header, returnCanvas, setChatReturn]);
   const closeChat = useCallback(() => {
     Keyboard.dismiss();
     const page = controls.current.get('Home');
@@ -805,7 +823,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
   const { colors } = useTheme();
   const canvasId = assignedCanvasId ?? route.name;
   const tabs = navigation;
-  const { openChat, closeChat, chatReturn } = useChatNavigation(navigation, assignedCanvasId ?? route.name);
+  const { openChat, closeChat, chatReturn } = useChatNavigation(navigation, header, assignedCanvasId ?? route.name);
   const home = canvasId === 'Home';
   useLayoutEffect(() => { if (focused) directoryOwner.current = canvasId; }, [focused, canvasId, directoryOwner]);
   const network = useNetworkState();
@@ -971,7 +989,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
   const viewTitle = snapshot?.title ?? '';
   useEffect(() => {
     if (!home || !focused || chatReturn || view !== 'settings') return;
-    const back = BackHandler.addEventListener('hardwareBackPress', () => { sendHome({ type: 'home' }); openSettingsScreen(); return true; });
+    const back = BackHandler.addEventListener('hardwareBackPress', () => { sendHome({ type: 'home' }); header.navigate('settings'); return true; });
     return () => back.remove();
   }, [home, focused, chatReturn, view, sendHome]);
   const signedIn = Boolean(directory);
@@ -1032,7 +1050,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, ...snapshot, ...{ canvases: directory.canvases, pins: directory.pins, pinBusy: directory.pinBusy, pinError: directory.pinError, googleConnect: directory.googleConnect }, tabId: home ? null : canvasId },
-    send, openSettings: () => openSettingsScreen(),
+    send, openSettings: () => header.navigate('settings'),
   } : null, [directory, snapshot, home, canvasId, send]);
   useDockedSidebarContent(canvasId, focused, sidebarContent);
   useEffect(() => {
@@ -1042,7 +1060,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
     const chat = chatCanvas ? () => openChat(chatCanvas, viewTitle) : undefined;
     // A Settings page Home shows closes back to the native Settings list.
     const settingsPage = home && view === 'settings';
-    const closeSettings = () => { sendHome({ type: 'home' }); openSettingsScreen(); };
+    const closeSettings = () => { sendHome({ type: 'home' }); header.navigate('settings'); };
     const close = home && chatReturn ? closeConversation : settingsPage ? closeSettings : undefined;
     const closeLabel = settingsPage && !chatReturn ? 'Back to settings' : 'Close conversation';
     // Docked, the button hides and shows the split view's sidebar column.
@@ -1151,7 +1169,7 @@ export function PinnedCanvasRoute(props: TabScreenProps & { canvasId?: string })
 function PreparedSiteScreen({ canvas, navigation, header }: TabScreenProps & { canvas: PreparedCanvas }) {
   const { directory, controls, receiveCrashEvent, directoryOwner, present } = useSession();
   const { colors } = useTheme();
-  const { openChat } = useChatNavigation(navigation, canvas.canvasId);
+  const { openChat } = useChatNavigation(navigation, header, canvas.canvasId);
   const focused = useIsFocused();
   useLayoutEffect(() => { if (focused) directoryOwner.current = 'Home'; }, [focused, directoryOwner]);
   const network = useNetworkState();
@@ -1192,7 +1210,7 @@ function PreparedSiteScreen({ canvas, navigation, header }: TabScreenProps & { c
   useEffect(() => { if (dock.docked) setSidebar(false); }, [dock.docked]);
   const sidebarContent = useMemo(() => directory ? {
     snapshot: { ...directory, canvasId: canvas.canvasId, tabId: canvas.canvasId, view: 'artifact' as const, artifactId: canvas.resourceId, title: canvas.title, artifactPicker: false },
-    send, openSettings: () => openSettingsScreen(),
+    send, openSettings: () => header.navigate('settings'),
   } : null, [directory, canvas.canvasId, canvas.resourceId, canvas.title, send]);
   useDockedSidebarContent(canvas.canvasId, focused, sidebarContent);
   useEffect(() => {
