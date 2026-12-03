@@ -227,7 +227,10 @@ unclaimed account (the claim does not emit a signup either).
 - **Body limit**: `deviceProofBodyLimit` is 32 KiB, sized above an App Attest
   object (about 5 KiB base64) plus a JWS. The number is the team's to set.
 - **Swift not compiled in CI**: the native module builds only in an EAS or Xcode
-  build. Its failures are recorded as `device_integrity_failed` with a code.
+  build. An EAS iOS Simulator build compiled it for arm64 and x86_64 with no
+  warnings, but Simulator cannot run App Attest, DeviceCheck or
+  AppTransaction, so the calls themselves are untested until a device build.
+  Their failures are recorded as `device_integrity_failed` with a code.
 
 ## Testing
 
@@ -324,6 +327,6 @@ DeviceCheck bits do not.
 **Consequences:** Any new route that sends mail, shares, invites or links an
 outside account must be added to `CLAIM_REQUIRED_ROUTES` or refuse on its own.
 Signup telemetry does not see unclaimed accounts or their claims; a funnel that
-needs them must add events here. The Swift module was written without a compile
-on Linux and needs an EAS build before the policy is turned on. Production stays
+needs them must add events here. The Swift module compiles in an EAS Simulator
+build, but its Apple calls need a device run before the policy is turned on. Production stays
 `off` until the Apple keys are set.
