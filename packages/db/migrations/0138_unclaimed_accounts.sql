@@ -18,3 +18,7 @@ CREATE TABLE unclaimed_device_claims (
   created_at TEXT NOT NULL,
   PRIMARY KEY (signal, value)
 ) STRICT;
+
+-- A claim deletes the signed-in account only if it was never a member, which
+-- it reads from this table by user (docs/unclaimed-accounts.md#claiming).
+CREATE INDEX workspace_relationship_deliveries_user ON workspace_relationship_deliveries(user_id);

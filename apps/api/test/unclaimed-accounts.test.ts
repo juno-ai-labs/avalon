@@ -240,6 +240,24 @@ it("switches, deleting nothing, for a sign-in that used Rally before but holds n
     .toEqual([{ id: person.userId }, { id: unclaimed.user.id }].sort((a, b) => a.id.localeCompare(b.id)));
 });
 
+it("switches, deleting nothing, for a newer sign-in that was once a member and was removed", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("n") });
+  const unclaimed = await device.json() as { user: { id: string } };
+  const person = await systemBrowserTicket("removed@example.test");
+  const now = new Date().toISOString();
+  const workspaceId = crypto.randomUUID();
+  db.prepare(`INSERT INTO workspaces(id,name,slug,region,created_by_user_id,created_at,updated_at)
+    VALUES (?,'Theirs',?,'global',?,?,?)`).run(workspaceId, workspaceId, unclaimed.user.id, now, now);
+  db.prepare("INSERT INTO workspace_members(workspace_id,user_id,access_class,role,status,joined_at) VALUES (?,?,'member','member','active',?)")
+    .run(workspaceId, person.userId, now);
+  db.prepare("DELETE FROM workspace_members WHERE workspace_id=? AND user_id=?").run(workspaceId, person.userId);
+
+  const switched = await request("mobile/claim", cookieOf(device), person.proof);
+  expect(switched.status).toBe(200);
+  expect(await switched.json()).toMatchObject({ user: { id: person.userId } });
+  expect(db.prepare("SELECT COUNT(*) AS n FROM users WHERE id IN (?,?)").get(person.userId, unclaimed.user.id)).toEqual({ n: 2 });
+});
+
 it("leaves an empty Organization behind when switching to a sign-in that already uses Rally", async () => {
   const device = await request("mobile/device", undefined, { secret: secret("j") });
   const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };

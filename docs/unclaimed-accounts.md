@@ -103,8 +103,9 @@ email, name, avatar and `google_subject` across and clear `unclaimed_at`. Each
 statement carries the same guard, which proves the sign-in is new to Rally
 rather than assuming it: the unclaimed account is still unclaimed; the
 signed-in account is claimed, not banned, and was made after the unclaimed
-one; and it has no `workspace_members` row and no `platform_workspace_bindings`
-row in any region. A person removed from every Organization, or whose
+one; and it has no `workspace_members` row, no `workspace_relationship_deliveries`
+row (every membership change ever made leaves one), and no
+`platform_workspace_bindings` row in any region. A person removed from every Organization, or whose
 Organizations live in another region, fails it and takes the switch below,
 which deletes nothing. The route checks the cookie's account is unclaimed
 before spending the ticket. The cookie is kept, so the page simply refreshes

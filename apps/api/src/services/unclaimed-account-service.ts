@@ -226,10 +226,13 @@ export class UnclaimedAccountService {
     // "New to Rally" is proved, not assumed: a person removed from every
     // Organization, or whose Organizations live in another region, has no
     // membership here but has history that deleting their row would lose.
+    // Every membership change ever made leaves a relationship delivery, so
+    // none at all means this account was never a member here.
     const guard = `EXISTS (SELECT 1 FROM users claimed, users signed WHERE claimed.id = ?1 AND claimed.unclaimed_at IS NOT NULL
         AND signed.id = ?2 AND signed.unclaimed_at IS NULL AND signed.shadow_banned_at IS NULL
         AND signed.created_at >= claimed.created_at)
       AND NOT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = ?2)
+      AND NOT EXISTS (SELECT 1 FROM workspace_relationship_deliveries WHERE user_id = ?2)
       AND NOT EXISTS (SELECT 1 FROM platform_workspace_bindings binding, users signed
         WHERE signed.id = ?2 AND binding.platform_user_id = signed.platform_user_id)`;
     const at = nowIso();
