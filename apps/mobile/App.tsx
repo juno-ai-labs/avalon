@@ -773,17 +773,17 @@ function PrepareArtifactSession({ canvas, scope }: { canvas: PreparedCanvas; sco
   return access ? <ArtifactSessionPreparation access={access} onReady={() => prepared.rememberSession(scope, access)} /> : null;
 }
 
-/** A pin slot's route: the canvas assigned to it, or back to Home when it empties. */
-/** A pin slot's route (`app/(main)/(tabs)/pin-N.tsx`): the canvas `CanvasTabs` assigned to it. */
+/** A pin slot's canvas: the one `CanvasTabs` assigned to it, or back to Home when it empties. */
 export function PinSlotRoute() {
   const props = useTabScreenProps();
+  const root = useNavigationContainerRef();
   const canvasId = useContext(CanvasRoutesContext)[props.route.name];
   const focused = useIsFocused();
   const previousCanvas = useRef(canvasId);
   useEffect(() => {
-    if (focused && (!canvasId || previousCanvas.current !== canvasId)) props.navigation.navigate(HOME_ROUTE);
+    if (focused && (!canvasId || previousCanvas.current !== canvasId)) { returnTabsToCanvas(root); props.navigation.navigate(HOME_ROUTE); }
     previousCanvas.current = canvasId;
-  }, [canvasId, focused, props.navigation]);
+  }, [canvasId, focused, props.navigation, root]);
   return canvasId ? <PinnedCanvasRoute key={canvasId} {...props} canvasId={canvasId} /> : null;
 }
 
@@ -812,6 +812,7 @@ function HeaderButton({ kind, label, onPress }: { kind: 'menu' | 'chat' | 'creat
 function useChatNavigation(navigation: TabScreenProps['navigation'], header: TabScreenProps['header'], returnCanvas: string) {
   const { controls, directory, chatReturn, setChatReturn, chatClosing } = useSession();
   const routeCanvases = useContext(CanvasRoutesContext);
+  const root = useNavigationContainerRef();
   const openChat = useCallback((id: string, title: string) => {
     if (!directory) return;
     if (!directory.inlineChat) {
@@ -821,8 +822,9 @@ function useChatNavigation(navigation: TabScreenProps['navigation'], header: Tab
     chatClosing.current = false;
     setChatReturn({ scope: `${directory.userId}:${directory.workspaceId}`, canvas: returnCanvas });
     controls.current.get('Home')?.send({ type: 'open-chat', id });
+    returnTabsToCanvas(root);
     navigation.navigate(HOME_ROUTE);
-  }, [controls, chatClosing, directory, navigation, header, returnCanvas, setChatReturn]);
+  }, [controls, chatClosing, directory, navigation, header, returnCanvas, setChatReturn, root]);
   const closeChat = useCallback(() => {
     Keyboard.dismiss();
     const page = controls.current.get('Home');
@@ -831,8 +833,9 @@ function useChatNavigation(navigation: TabScreenProps['navigation'], header: Tab
     // pin may hold its old slot, so return to its slot now or to Home.
     const slot = chatReturn ? pinSlotFor(chatReturn.canvas, routeCanvases, PIN_ROUTES) : null;
     setChatReturn(null);
+    returnTabsToCanvas(root);
     navigation.navigate(slot ?? HOME_ROUTE);
-  }, [chatReturn, chatClosing, controls, navigation, routeCanvases, setChatReturn]);
+  }, [chatReturn, chatClosing, controls, navigation, routeCanvases, setChatReturn, root]);
   return { openChat, closeChat, chatReturn };
 }
 
