@@ -61,12 +61,9 @@ export function mobileDeviceClientData(input: Pick<MobileDeviceSignIn, "secret" 
   return ["rally.mobile-device.v1", input.secret, input.deviceCheckToken ?? "", input.appTransaction ?? ""].join("\n");
 }
 
-/** Refusals a device sign-in can answer with, by name. */
-export const MobileDeviceRefusalCodes = [
-  /** This deployment does not create unclaimed accounts. */
-  "unclaimed_accounts_disabled",
-  /** A proof the policy needs was missing or did not verify. */
-  "device_attestation_required",
-  /** The device or Apple Account already had an unclaimed account: sign in instead. */
-  "sign_in_required",
-] as const;
+/**
+ * The device or Apple Account already made an unclaimed account, so this one
+ * must sign in. Native retires the device on it. Distinct from
+ * `sign_in_required`, which says an action needs a real identity.
+ */
+export const DEVICE_ALREADY_USED = "device_already_used";

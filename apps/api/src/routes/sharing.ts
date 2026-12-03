@@ -1,5 +1,4 @@
 import { Hono } from "hono";
-import { isUnclaimedEmail } from "@rally/contracts/mobile-device";
 import { z } from "zod";
 import { IdSchema } from "@rally/contracts";
 import { parentStub, publishJoined } from "../services/scope-invitation-claims";
@@ -62,9 +61,6 @@ sharingRoutes.post("/", requireWorkspaceAuth, zValidator("json", CreateRequestSc
   const body = c.req.valid("json");
   if (body.targets.some((target) => target.workspaceId !== auth.workspaceId || target.parentId !== body.parentId)) {
     throw new ApiError(400, "scope_address_mismatch", "Choose targets in this Canvas");
-  }
-  if (body.emails.some((email) => isUnclaimedEmail(email))) {
-    throw new ApiError(400, "scope_address_unavailable", "Enter each person's own email address");
   }
   const request = CreateScopeInvitationsSchema.parse({ ...body, workspaceId: auth.workspaceId, actorUserId: auth.userId });
   const result = sharingResult(

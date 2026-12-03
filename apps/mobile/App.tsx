@@ -39,6 +39,7 @@ import { StatusBar, useVerticalBarEdgeIOS } from 'expo-status-bar';
 import { IPAD } from './src/split-device';
 import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
+import { DEVICE_ALREADY_USED } from '@rally/contracts/mobile-device';
 import { deviceSignInRequest, retireDeviceAccount } from './src/device-integrity';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
@@ -352,7 +353,7 @@ function AppContent({ children }: { children: ReactNode }) {
     // A known secret the server no longer recognises proves the device once.
     if (code === 'device_attestation_required' && !deviceProofsAsked.current) { deviceProofsAsked.current = true; void deviceSignIn(web, true); return; }
     deviceProofsAsked.current = false;
-    if (code === 'sign_in_required') void retireDeviceAccount().catch(() => undefined);
+    if (code === DEVICE_ALREADY_USED) void retireDeviceAccount().catch(() => undefined);
   }, [deviceSignIn]);
   const claimEnded = useCallback((ok: boolean, message?: string) => {
     if (ok) { void retireDeviceAccount().catch(() => undefined); return; }

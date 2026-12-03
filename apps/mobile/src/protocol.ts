@@ -199,7 +199,7 @@ export const MobileEventSchema = z.discriminatedUnion('type', [
   /** A connector's sign-in page, which returns to the app's connector callback. */
   z.object({ type: z.literal('connector-authorize'), url: HttpUrlSchema }),
   z.object({ type: z.literal('signed-out') }),
-  /** How a `device-sign-in` ended; `code` names a refusal (`MobileDeviceRefusalCodes`) or another failure. */
+  /** How a `device-sign-in` ended; `code` names the failure, such as `DEVICE_ALREADY_USED`. */
   z.object({ type: z.literal('device-sign-in-result'), ok: z.boolean(), code: z.string().max(80).optional() }),
   /** How claiming the unclaimed account with a finished sign-in ended, and what to tell the person when it did not. */
   z.object({ type: z.literal('claim-result'), ok: z.boolean(), message: z.string().max(500).optional() }),

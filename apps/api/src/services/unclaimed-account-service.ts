@@ -4,7 +4,7 @@
  * claims that account in place. `docs/unclaimed-accounts.md` owns the design.
  */
 import { IDENTITY_REGION } from "@rally/contracts/regions";
-import { UNCLAIMED_EMAIL_DOMAIN, mobileDeviceClientData, type MobileDeviceSignIn } from "@rally/contracts/mobile-device";
+import { DEVICE_ALREADY_USED, UNCLAIMED_EMAIL_DOMAIN, mobileDeviceClientData, type MobileDeviceSignIn } from "@rally/contracts/mobile-device";
 import { newId, nowIso } from "@rally/db";
 import type { Session } from "@rally/contracts";
 import type { Env, IdentityAuthContext } from "../env";
@@ -64,8 +64,8 @@ function deviceCheckConfig(env: Env, app: ReturnType<typeof appleApp>): DeviceCh
     privateKey: env.APPLE_DEVICE_CHECK_PRIVATE_KEY, environment: app.environment };
 }
 
-function signInRequired(): ApiError {
-  return new ApiError(409, "sign_in_required", "Sign in to keep using Rally on this device.");
+function deviceAlreadyUsed(): ApiError {
+  return new ApiError(409, DEVICE_ALREADY_USED, "Sign in to keep using Rally on this device.");
 }
 
 type Claim = { signal: "app_attest_key" | "app_transaction"; value: string };
@@ -97,7 +97,7 @@ async function admitNewDevice(env: Env, input: MobileDeviceSignIn, policy: Polic
   const bits = await queryDeviceCheckBits(deviceCheck, input.deviceCheckToken);
   if (!("unset" in bits) && bits.bit0) {
     logInfo(env, "unclaimed_account_refused", { signal: "device_check" });
-    throw signInRequired();
+    throw deviceAlreadyUsed();
   }
   const token = input.deviceCheckToken;
   return { claims, afterCreate: () => setDeviceCheckBits(deviceCheck, token, { bit0: true, bit1: "unset" in bits ? false : bits.bit1 }) };
@@ -126,7 +126,7 @@ export class UnclaimedAccountService {
       created = userId !== null;
       // Two first launches racing on one secret: the loser restores the winner's.
       userId ??= await this.findBySecret(subject);
-      if (!userId) throw signInRequired();
+      if (!userId) throw deviceAlreadyUsed();
       if (created && admission.afterCreate) {
         this.defer(admission.afterCreate().catch((error: unknown) => {
           // The account exists; only the device's mark is missing, so the next
@@ -171,9 +171,13 @@ export class UnclaimedAccountService {
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       if (message.includes("unclaimed_device_claims")) {
-        const signal = claims.find((claim) => message.includes(claim.signal))?.signal ?? "recorded_claim";
-        logInfo(this.env, "unclaimed_account_refused", { signal });
-        throw signInRequired();
+        // The constraint message names the columns, not the values: ask which
+        // proof was already used. Refusals are rare, so the read is cheap.
+        const used = await this.env.DB.prepare(
+          `SELECT signal FROM unclaimed_device_claims WHERE ${claims.map(() => "(signal = ? AND value = ?)").join(" OR ")}`,
+        ).bind(...claims.flatMap((claim) => [claim.signal, claim.value])).all<{ signal: string }>();
+        logInfo(this.env, "unclaimed_account_refused", { signal: used.results.map((row) => row.signal).sort().join(",") });
+        throw deviceAlreadyUsed();
       }
       if (message.includes("user_login_identities")) return null;
       throw error;

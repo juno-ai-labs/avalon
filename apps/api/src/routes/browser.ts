@@ -8,6 +8,7 @@ import { observeSignup, observeSignupProgress } from '../telemetry/signup';
 import { authBodyLimit, deviceProofBodyLimit } from "../middleware/auth-body-limit";
 import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
 import { UnclaimedAccountService } from "../services/unclaimed-account-service";
+import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { z } from "zod";
@@ -137,20 +138,27 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
   routes.post('/mobile/claim', authBodyLimit, zValidator('json', MobileAuthExchangeSchema), async (c) => {
     const sessions = new BrowserSessionService(c.env);
     const current = credential(c);
-    const auth = await sessions.read(current);
+    // Before the ticket is spent: a claim that cannot happen keeps the sign-in.
+    const { unclaimed: isUnclaimed, ...resolved } = await sessions.resolve(current);
+    if (!isUnclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
+    const auth = await authenticateSession(c.env, resolved);
     const identity = new AuthService(c.env);
     const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
     const unclaimed = new UnclaimedAccountService(c.env, () => undefined);
     if (await unclaimed.claim(auth, redeemed.userId) === "claimed") {
+      identity.observeRedeemed(redeemed, auth.userId);
       return c.json(MobileClaimSessionSchema.parse(await sessions.describe(auth)));
     }
     // The sign-in already uses Rally: this browser becomes theirs, and what
-    // the unclaimed account made goes with them. A move that fails is logged
-    // by name and does not keep them out of their own account.
+    // the unclaimed account made goes with them. A move that fails ends here,
+    // before anything is retired, so the unclaimed account and its work stay
+    // reachable and signing in again retries the move.
     const moved = await unclaimed.moveOrganization(auth.userId, redeemed.userId).catch((error: unknown) => {
-      logWarn(c.env, "unclaimed_organization_move_failed", { code: diagnosticErrorCode(error, "unclaimed_organization_move_failed") });
-      return null;
+      const code = diagnosticErrorCode(error, "unclaimed_organization_move_failed");
+      logWarn(c.env, "unclaimed_organization_move_failed", { code });
+      throw new ApiError(502, "unclaimed_organization_move_failed", "Rally could not bring your work across. Sign in again to retry.");
     });
+    identity.observeRedeemed(redeemed, redeemed.userId);
     const cookie = await sessions.register(await identity.createIdentitySession(redeemed.userId));
     writeCookie(c, cookie.credential, cookie.expiresAt);
     await Promise.all([sessions.logout(current), unclaimed.retire(auth.userId)]);

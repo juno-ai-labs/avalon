@@ -1,5 +1,4 @@
 import type { CanvasSharingDefaultsUpdate } from "@rally/contracts/canvases";
-import { isUnclaimedEmail } from "@rally/contracts/mobile-device";
 import { initializeOrganizationBilling } from "./billing-coordination";
 import { closeOrganizationBilling } from './billing-coordination';
 import { resolveModelSelectorVisibleForNewOrgs } from "./client-feature-flags";
@@ -1002,11 +1001,6 @@ export class WorkspaceService {
   async addMember(email: string, role: MemberRole): Promise<AddWorkspaceMemberResponse> {
     this.requireAdminFor(role);
     const normalizedEmail = email.trim().toLowerCase();
-    // Nobody owns a placeholder address, so adding one would make an account
-    // nobody can sign in to (docs/unclaimed-accounts.md).
-    if (isUnclaimedEmail(normalizedEmail)) {
-      throw new ApiError(400, "member_address_unavailable", "Enter the person's own email address");
-    }
     const workspace = await this.env.DB.prepare(
       `SELECT w.name, w.region, inviter.name AS inviter_name FROM workspaces w, users inviter WHERE w.id = ? AND inviter.id = ?`,
     ).bind(this.auth.workspaceId, this.auth.userId).first<{ name: string; region: Region; inviter_name: string }>();

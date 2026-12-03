@@ -25,7 +25,7 @@ browser never make one.
 | `apps/api/src/routes/browser.ts` | `POST /browser/mobile/device` (sign in with the secret) and `POST /browser/mobile/claim` (claim with a sign-in ticket). The `/api/:workspaceId/*` adapter refuses claim-required routes. |
 | `apps/api/src/services/browser-session-service.ts` | `CLAIM_REQUIRED_ROUTES` and `requiresClaimedAccount` (the single list of gated routes), `readClaimed`, `unclaimedRefusal`, and `unclaimed: true` in the described session. |
 | `apps/api/src/durable-objects/workspace-do.ts` | `canvasSetArtifactAudience` refuses "anyone with the link" for an unclaimed account. |
-| `apps/api/src/services/email.ts`, `workspace-service.ts`, `routes/sharing.ts` | Never send mail to, and never invite or share with, a placeholder address. |
+| `apps/api/src/services/email.ts` | Never sends mail to a placeholder address. |
 | `apps/mobile/src/device-integrity.ts`, `modules/rally-device-integrity/` | The Keychain secret, Apple's proofs, `deviceSignInRequest`, and `retireDeviceAccount`. |
 | `apps/mobile/App.tsx`, `src/protocol.ts`, `src/SettingsScreen.tsx`, `src/Sidebar.tsx` | The `device-sign-in` command, retry and retire handling, the sign-in prompt, and the "Sign in" rows in Settings and in the sidebar below Home. |
 | `apps/browser/src/entry.tsx`, `apps/browser/src/mobile.tsx` | The page side: boot screen while waiting, `/mobile/device`, `/mobile/claim`, and `sign-in-required` when a gated action is asked for. |
@@ -69,7 +69,7 @@ With the policy at `attested`, a new secret must come with:
    or swap any proof without breaking the attestation.
 2. **DeviceCheck.** The server queries the device's two bits. `bit0` set means
    this device already made an unclaimed account, so the request is refused
-   with `sign_in_required`. After a successful create, the server sets `bit0`.
+   with `device_already_used`. After a successful create, the server sets `bit0`.
    `bit1` is kept as Apple holds it and unused. The bits are held by Apple per
    device and developer team, so they survive app deletion, reinstall and an
    erase of the device; only Rally can clear them.
@@ -80,7 +80,7 @@ With the policy at `attested`, a new secret must come with:
 
 The App Attest key id and the `appTransactionId` are the `unclaimed_device_claims`
 rows. Their primary key `(signal, value)` makes a second account from the same
-key or Apple Account fail the batch, which answers `sign_in_required`.
+key or Apple Account fail the batch, which answers `device_already_used`.
 
 The Keychain secret is the first layer: it survives app deletion on iOS (the
 Keychain is not cleared with the app), so a reinstall restores the same account
@@ -151,24 +151,30 @@ for history; its pins, read state and personal memory do not move.
   Organization and its work with them" in `apps/api/test/unclaimed-accounts.test.ts`.
 - **An empty unclaimed Organization does not move.** Guard: "leaves an empty
   Organization behind when switching".
-- **The switch never waits on the move.** A move that fails is logged as
-  `unclaimed_organization_move_failed` with its code, and the person still
-  lands in their own account. Verified by reading the route; no automated
-  guard.
+- **A failed move retires nothing.** The route answers 502
+  `unclaimed_organization_move_failed` before ending the unclaimed session or
+  its Keychain sign-in, so the work stays reachable, and signing in again
+  retries the move; each of its steps is safe to repeat. Guard: "keeps the
+  unclaimed account and its work when the move fails".
+- **The ticket is spent only on an account that can still be claimed.** The
+  route checks the cookie's account is unclaimed before redeeming. Guard:
+  "keeps the sign-in when the account was already claimed".
 - **The final `UPDATE` in `claim` runs last.** It requires the signed-in row to
   be gone, and the guard on the earlier statements stops holding the moment it
   runs. Reordering the batch would let a half-applied claim through. Guard: the
   same test, plus "claims the account in place".
 - **Every identity-bound route is in `CLAIM_REQUIRED_ROUTES`**, or refuses by
   itself (`readClaimed` for `/workspace/create` and `/oauth/approve`; the
-  Durable Object for a public artifact audience). A new route that sends mail,
-  shares, invites, or links an outside account must join the list, or an
-  unclaimed account can do it anonymously. Guard: "refuses sharing, adding
+  Durable Object for a public artifact audience). Every `POST`, `PUT` or
+  `PATCH` under `/connections` is refused as one family, so a new connector
+  route is covered. Any other new route that sends mail, shares or invites
+  must join the list, or an unclaimed account can do it anonymously. Guard: "refuses sharing, adding
   people, connecting and another Organization" and the workerd test "refuses an
   unclaimed account opening its artifacts to anyone with the link".
 - **No mail goes to `rallywithai.internal`.** `sendEmail` returns "skipped" for
-  it, and invites and shares refuse it by name. `.internal` is reserved by ICANN
-  and never resolves. Guard: "sends nothing to a placeholder address".
+  it. `.internal` is reserved by ICANN and never resolves, and the address
+  holds a random id nobody else can learn, so invites and shares need no
+  check of their own. Guard: "sends nothing to a placeholder address".
 - **A restore needs only the secret; a create needs every proof the policy
   asks for.** A known secret skips Apple entirely, which keeps launch fast and
   works when Apple is down. Guard: "makes an unclaimed account ... and restores
@@ -194,7 +200,8 @@ and Apple's DeviceCheck API.
 Does not: reuse the guest shell (an unclaimed person is an owner, not a guest);
 give any special quota (normal plans and trials apply); merge two real
 accounts; run on desktop or the plain browser; record signup telemetry for an
-unclaimed account (the claim does not emit a signup either).
+unclaimed account. A claim or switch records the sign-in's
+`authentication_completed` as any sign-in does, for the account it ends in.
 
 ## Failure modes and limits
 
@@ -216,7 +223,7 @@ unclaimed account (the claim does not emit a signup either).
   through the delivery queue, so for a short while it may still list the
   unclaimed account as a Sidekick delegate. The run-as check before each run
   reads it again.
-- **Repeat device or Apple Account**: 409 `sign_in_required`. Native retires
+- **Repeat device or Apple Account**: 409 `device_already_used`. Native retires
   the device and offers sign-in.
 - **Setting `bit0` fails after create**: the account exists; the log reads
   `unclaimed_device_check_mark_failed` with the code. That device could make
@@ -288,7 +295,7 @@ Configuration on Global:
   key from App Store Connect (secret).
 
 Logs: `unclaimed_account_created`, `unclaimed_account_claimed`,
-`unclaimed_account_refused` (with the signal), `unclaimed_device_check_mark_failed`,
+`unclaimed_account_refused` (with the signals already used), `unclaimed_device_check_mark_failed`,
 `unclaimed_organization_moved`, `unclaimed_organization_hand_off_refused`,
 `unclaimed_organization_move_failed`.
 
@@ -300,7 +307,7 @@ Logs: `unclaimed_account_created`, `unclaimed_account_claimed`,
 Organization on first launch, restores it from a Keychain secret, and claims it
 in place when the person signs in. A sign-in that already uses Rally switches
 the app to that account and moves the unclaimed Organization to them when it
-holds anything. Identity-bound actions refuse it with `sign_in_required`. New
+holds anything; a failed move leaves the unclaimed account as it was. Identity-bound actions refuse it with `sign_in_required`. New
 accounts are bounded per device and Apple Account by App Attest, DeviceCheck
 and the App Store transaction.
 
@@ -324,9 +331,9 @@ bound use. A vendor identifier (`identifierForVendor`) as the device key: it
 resets when the last app from the vendor is deleted, which a Keychain item and
 DeviceCheck bits do not.
 
-**Consequences:** Any new route that sends mail, shares, invites or links an
-outside account must be added to `CLAIM_REQUIRED_ROUTES` or refuse on its own.
-Signup telemetry does not see unclaimed accounts or their claims; a funnel that
-needs them must add events here. The Swift module compiles in an EAS Simulator
+**Consequences:** Any new route that sends mail, shares or invites must be
+added to `CLAIM_REQUIRED_ROUTES` or refuse on its own; connection writes are
+covered as a family. Signup telemetry does not see unclaimed accounts; a funnel
+that needs them must add events here. The Swift module compiles in an EAS Simulator
 build, but its Apple calls need a device run before the policy is turned on. Production stays
 `off` until the Apple keys are set.

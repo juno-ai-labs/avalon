@@ -133,14 +133,14 @@ it("sends a person who already had an unclaimed account on this device or Apple 
   // A reinstall that lost the Keychain, on the same Apple Account: a fresh key, the same download.
   const sameAccount = await request("mobile/device", undefined, { secret: secret("d"), ...proofs("a2V5Mg==") });
   expect(sameAccount.status).toBe(409);
-  expect(await sameAccount.json()).toMatchObject({ error: { code: "sign_in_required" } });
+  expect(await sameAccount.json()).toMatchObject({ error: { code: "device_already_used" } });
 
   // An erased device: no App Store record carried over, but Apple remembers the device.
   apple.verifyAppTransaction.mockResolvedValue({ appTransactionId: null, bundleId: "ai.rallywith.mobile", environment: "Production" });
   apple.queryDeviceCheckBits.mockResolvedValue({ bit0: true, bit1: false });
   const erased = await request("mobile/device", undefined, { secret: secret("e"), ...proofs("a2V5Mw==") });
   expect(erased.status).toBe(409);
-  expect(await erased.json()).toMatchObject({ error: { code: "sign_in_required" } });
+  expect(await erased.json()).toMatchObject({ error: { code: "device_already_used" } });
 
   // Without Apple's proofs nothing is made.
   const bare = await request("mobile/device", undefined, { secret: secret("f") });
@@ -236,6 +236,47 @@ it("leaves an empty Organization behind when switching to a sign-in that already
   expect(memberships(unclaimed.organization.workspaceId)).toEqual([{ user_id: unclaimed.user.id, role: "owner" }]);
 });
 
+it("keeps the unclaimed account and its work when the move fails, so signing in again finishes it", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("k") });
+  const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
+  const workspaceId = unclaimed.organization.workspaceId;
+  const organization = objects.instances.get(workspaceId)!;
+  await organization.canvasCreate({ workspaceId, canvasId: crypto.randomUUID(), title: "Trip plan",
+    createdByUserId: unclaimed.user.id, authorityGeneration: 1 });
+  const person = await existingPerson("busy@example.test");
+  // The Organization object is overloaded partway through the move, after the person was added.
+  const handOff = vi.spyOn(organization, "handOffMemberWork").mockRejectedValueOnce(new Error("overloaded"));
+
+  const failed = await request("mobile/claim", cookieOf(device), person.proof);
+  expect(failed.status).toBe(502);
+  expect(await failed.json()).toMatchObject({ error: { code: "unclaimed_organization_move_failed" } });
+  // Nothing was retired: the unclaimed cookie and the Keychain secret still open the account.
+  expect(await (await request("session", cookieOf(device))).json()).toMatchObject({ user: { id: unclaimed.user.id } });
+  expect(await (await request("mobile/device", undefined, { secret: secret("k") })).json())
+    .toMatchObject({ user: { id: unclaimed.user.id } });
+
+  handOff.mockRestore();
+  const again = await systemBrowserTicket("busy@example.test");
+  const switched = await request("mobile/claim", cookieOf(device), again.proof);
+  expect(switched.status).toBe(200);
+  expect(await switched.json()).toMatchObject({ user: { id: person.userId }, organization: { workspaceId } });
+  expect(memberships(workspaceId)).toEqual([{ user_id: person.userId, role: "owner" }]);
+});
+
+it("keeps the sign-in when the account was already claimed", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("l") });
+  const cookie = cookieOf(device);
+  const first = await systemBrowserTicket("first@example.test");
+  expect((await request("mobile/claim", cookie, first.proof)).status).toBe(200);
+
+  const late = await systemBrowserTicket("second@example.test");
+  const refused = await request("mobile/claim", cookie, late.proof);
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ error: { code: "account_already_claimed" } });
+  // The ticket was not spent: it still signs in where it was meant to.
+  expect((await request("mobile/exchange", undefined, late.proof)).status).toBe(200);
+});
+
 it("refuses sharing, adding people, connecting and another Organization until the account is claimed", async () => {
   const device = await request("mobile/device", undefined, { secret: secret("i") });
   const { organization } = await device.json() as { organization: { workspaceId: string } };
@@ -245,6 +286,8 @@ it("refuses sharing, adding people, connecting and another Organization until th
     request(`api/${organization.workspaceId}/sharing`, cookie, {}),
     request(`api/${organization.workspaceId}/workspace/members`, cookie, { email: "friend@example.test", role: "member" }),
     request(`api/${organization.workspaceId}/connections/google/start`, cookie, {}),
+    request(`api/${organization.workspaceId}/connections/custom-mcp`, cookie, {}),
+    request(`api/${organization.workspaceId}/connections/${crypto.randomUUID()}/installation/api-key`, cookie, { apiKey: "key" }),
     request("workspace/create", cookie, { name: "Second", operationId: crypto.randomUUID() }),
   ]);
   for (const response of refusals) {
