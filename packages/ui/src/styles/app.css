@@ -4296,6 +4296,11 @@ body:has(.dialog-content[role="alertdialog"]) .tooltip { z-index: 1008; }
 .connecting-card-sentence strong { color: var(--av-sys-color-text-default); font-weight: 570; }
 .connecting-card-copy small { color: var(--av-sys-color-text-muted); font-size: var(--av-sys-type-footnote); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .connecting-card > .button { flex: 0 0 auto; }
+/* The card's primary action is a pill inside the pill: the same radius, and
+   the card's right inset drops to its 6px block inset so the two curves run
+   concentric rather than leaving a wider gap on the button's far side. */
+.connecting-card-action { border-radius: var(--av-sys-size-radius-pill); padding-inline: 14px; }
+.connecting-card:has(> .connecting-card-action) { padding-right: 6px; }
 /* The card floats over rows a person may want to click or select; only its
    one action takes the pointer. */
 .connecting-card { pointer-events: none; }

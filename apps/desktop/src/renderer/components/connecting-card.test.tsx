@@ -75,7 +75,9 @@ describe('ConnectingCard', () => {
     expect(screen.getByText('Messages you send now go out once Rally reconnects')).toBeInTheDocument();
     // Not a failure: no dialog, Rally keeps retrying on its own.
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try now' }));
+    const tryNow = screen.getByRole('button', { name: 'Try now' });
+    expect(tryNow).toHaveClass('button-primary', 'connecting-card-action');
+    fireEvent.click(tryNow);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });
