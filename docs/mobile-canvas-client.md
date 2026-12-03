@@ -13,7 +13,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/NativeTabIcon.tsx` | Rasterizes saved Lucide glyphs after native layout; Android uses content-addressed PNG files in Expo FileSystem’s cache. |
 | `apps/mobile/src/prepared-canvases.ts` | Keeps account-scoped pin descriptors and prepared session URLs; matches fresh access replies from Home. |
 | `apps/mobile/src/tab-hold.ts` | Reads the navigation state: whether the front tab has a screen pushed (the tab bar holds its pins meanwhile, so a pin change does not remount the tabs and drop it), and which tab stacks have one. |
-| `apps/mobile/src/tab-reset.ts` | Returns every tab to its canvas, before Home is shown or a sidebar destination opens. |
+| `apps/mobile/src/tab-reset.ts` | Returns every tab to its canvas, before anything shows a tab: opening a canvas, Home's commands, a notification, a sidebar destination. |
 | `apps/mobile/src/pin-routes.ts` | Assigns Android’s four native pin destinations while preserving each canvas’s identity across reordering. |
 | `apps/mobile/src/use-app-resume.ts`, `app-resume.ts` | Refresh after a real background return, without treating transient iOS inactivity as another launch. |
 | `apps/mobile/src/theme.ts` | Native adapter over the same source color tokens as Electron. |
@@ -134,13 +134,14 @@ pushed over it. The five tab stacks come from one shared directory,
 so nothing navigates to one by URL: a screen pushes on its own stack screen's
 navigation (`header` in `TabScreenProps`) and switches tabs with the tab's,
 which `TabStack` lends it. Settings shows with the tab bar, so it can be left
-open in a tab behind. Showing Home (a notification, a Settings link) and a
-destination chosen in the docked sidebar return every tab to its canvas
-first (`returnTabsToCanvas`), or what opens would land behind that Settings.
-Changing which tabs show remounts every tab and drops what each pushed, so
-while the front tab has a screen pushed the tab bar keeps the pins it had and
-takes the live ones when the person is back on the canvas (`frontTabPushed`);
-the sidebar shows the live list throughout. A screen left open in a tab
+open in a tab behind. Anything that shows a tab (opening a canvas, Home's
+commands, a notification, a docked-sidebar destination) returns every tab to
+its canvas first (`returnTabsToCanvas`), or what opens would land behind that
+Settings. Changing which tabs show remounts every tab and drops what each
+pushed, so while the front tab has a screen pushed the tab bar keeps the pins
+it had and takes the live ones when the person is back on the canvas
+(`useTabPins`, from `frontTabPushed`). Prepared sites follow those pins, so a
+held tab keeps its staged site; the sidebar shows the live list throughout. A screen left open in a tab
 behind does not hold the tab bar: a pin change drops it. The tabs are
 Expo Router's `NativeTabs`, react-native-screens' native tab bar. They set no
 `preferredPlacement`: setting one turns on the tab bar's own sidebar, which

@@ -117,6 +117,23 @@ function useFrontTabPushed(): boolean {
   }, [root]);
   return pushed;
 }
+/**
+ * The pins the tabs show. A change to the pins changes which tabs show, and
+ * that remounts every tab, dropping whatever each has pushed (Settings,
+ * Diagnostics, the conversation sheet). A pin can change from another device
+ * at any moment, so while the front tab has a screen pushed the tabs keep
+ * their pins, and take the new ones once the person is back on its canvas. A
+ * change of Organization is never held. The sidebar shows the live list.
+ */
+function useTabPins(directory: MobileSnapshot | null): readonly string[] {
+  const scope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
+  const livePins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
+  const pushed = useFrontTabPushed();
+  const [held, setHeld] = useState({ scope, pins: livePins });
+  const holding = pushed && held.scope === scope;
+  if (!holding && (held.scope !== scope || held.pins.join(';') !== livePins.join(';'))) setHeld({ scope, pins: livePins });
+  return holding ? held.pins : livePins;
+}
 /** Shows Home at its canvas, with every tab back at its own. */
 function showHomeTab(root: ReturnType<typeof useNavigationContainerRef>) {
   returnTabsToCanvas(root);
@@ -157,6 +174,8 @@ type Session = {
   reportHomeBuild: (build: string | undefined) => void;
   /** The live directory, or the saved copy until Home delivers it. For display only. */
   shownDirectory: MobileSnapshot | null;
+  /** The pins the tabs show: the live ones, or those held while the front tab has a screen pushed (`useTabPins`). */
+  tabPins: readonly string[];
   /** The site a canvas last showed, on its cookie, for this account. */
   rememberedSite: (canvasId: string) => NativeArtifact | null;
   rememberSite: (access: NativeArtifact) => void;
@@ -172,7 +191,7 @@ type Session = {
 const SessionContext = createContext<Session | null>(null);
 const CanvasRoutesContext = createContext<Record<string, string | null>>({});
 /** The pins the tab bar shows, in order: the live ones, or those held while a screen is pushed. */
-const TabPinsContext = createContext<string[]>([]);
+const TabPinsContext = createContext<readonly string[]>([]);
 /** Each tab's rasterized icon, by canvas id ('Home' for Home). */
 const TabImagesContext = createContext<Record<string, ImageSourcePropType>>({});
 /** What Home's tab route lends Home's staged screen: its navigation, route and focus. */
@@ -323,7 +342,9 @@ function AppContent({ children }: { children: ReactNode }) {
   const wakeHome = useCallback(() => recovery.wake(HOME_RENDERER), []);
   // The saved directory scopes saved pins until Home answers; requests it makes
   // still wait for Home, so nothing reaches an unloaded page.
-  const prepared = usePreparedCanvases(directory ?? savedDirectory, sendHome, wakeHome, PREPARED_PINS);
+  // Prepared sites follow the tabs, so a held tab keeps its staged site.
+  const tabPins = useTabPins(directory ?? savedDirectory);
+  const prepared = usePreparedCanvases(directory ?? savedDirectory, tabPins, sendHome, wakeHome, PREPARED_PINS);
   const openNotification = useCallback((data: unknown) => {
     const target = notificationTarget(data, APP_URL);
     if (!target) { void Notifications.clearLastNotificationResponseAsync().catch(() => undefined); return; }
@@ -408,8 +429,8 @@ function AppContent({ children }: { children: ReactNode }) {
       return { ...sites, [access.canvasId]: { scope: shownScope, resourceId: access.resourceId, version: access.version, canonicalUrl: access.canonicalUrl } };
     });
   }, [shownScope]);
-  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, chatClosing, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand, present }),
-    [chatReturn, prepared, directory, savedDirectory, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
+  const session = useMemo(() => ({ directoryOwner, chatReturn, setChatReturn, chatClosing, prepared, directory, updateDirectory, controls, homeSender, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, shownDirectory: directory ?? savedDirectory, tabPins, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactTone: artifactStatusBar?.style, openSettingsSection, accountCommand, present }),
+    [chatReturn, prepared, directory, savedDirectory, tabPins, updateDirectory, signIn, signOut, authEpoch, notifications, notificationOpened, receiveCrashEvent, homeStale, reportHomeBuild, rememberedSite, rememberSite, claimStatusBar, releaseStatusBar, artifactStatusBar, openSettingsSection, accountCommand]);
   // Only under the floating header does the status bar sit over the artifact;
   // elsewhere it sits over a native bar and keeps the app's own style.
   const artifactHeader = useArtifactHeader();
@@ -445,20 +466,9 @@ export function SettingsRoute() {
  * The floating header and the sidebar's edge pull live here for the same reason.
  */
 function CanvasStage({ children }: { children: ReactNode }) {
-  const { shownDirectory: directory, prepared, chatReturn, setChatReturn, chatClosing, artifactTone, controls, present: presentRef } = useSession();
+  const { shownDirectory: directory, tabPins: pins, prepared, chatReturn, setChatReturn, chatClosing, artifactTone, controls, present: presentRef } = useSession();
   const dock = useSidebarDock();
   const scope = directory ? `${directory.userId}:${directory.workspaceId}` : '';
-  const livePins = directory?.pins.slice(0, VISIBLE_PIN_COUNT) ?? [];
-  // A change to the pins changes which tabs show, and that remounts every tab,
-  // dropping whatever each has pushed (Settings, Diagnostics, the conversation
-  // sheet). A pin can change from another device at any moment, so while a
-  // screen is pushed the tabs keep their pins, and take the new ones once the
-  // person is back on a canvas. The sidebar shows the live list throughout.
-  const pushed = useFrontTabPushed();
-  const [held, setHeld] = useState({ scope, pins: livePins });
-  const holding = pushed && held.scope === scope;
-  const pins = holding ? held.pins : livePins;
-  if (!holding && (held.scope !== scope || held.pins.join(';') !== livePins.join(';'))) setHeld({ scope, pins: livePins });
   const [images, setImages] = useState<Record<string, ImageSourcePropType>>({});
   const saveImage = useCallback((id: string, image: ImageSourcePropType) => setImages((current) => ({ ...current, [id]: image })), []);
   const [allocation, setAllocation] = useState<{ scope: string; slots: (string | null)[] }>({ scope: '', slots: [] });
@@ -530,9 +540,12 @@ function CanvasStage({ children }: { children: ReactNode }) {
   }, [controls, chatClosing, setChatReturn]);
   const live = useRef({ home, routeCanvases, chatReturn, browserPins, canvases: prepared.canvases });
   live.current = { home, routeCanvases, chatReturn, browserPins, canvases: prepared.canvases };
+  const root = useNavigationContainerRef();
   const present = useCallback((target: Presentation) => {
     const { home: registration, routeCanvases: routes, chatReturn: chat, browserPins: handedOff, canvases } = live.current;
     if (chat) closeHomeChat();
+    // The canvas's tab may have Settings left open over it.
+    returnTabsToCanvas(root);
     const slot = pinSlotFor(target.canvasId, routes, PIN_ROUTES);
     if (!slot) {
       registration?.navigation.navigate(HOME_ROUTE);
@@ -553,7 +566,7 @@ function CanvasStage({ children }: { children: ReactNode }) {
     else if (target.artifactId === canvas.resourceId) stageActions.select(target.canvasId, null);
     else if (artifact?.kind === 'site') stageActions.select(target.canvasId, target.artifactId);
     else if (artifact) stageActions.browser(target.canvasId, target.artifactId);
-  }, [controls, closeHomeChat, stageActions]);
+  }, [controls, closeHomeChat, stageActions, root]);
   useLayoutEffect(() => { presentRef.current = present; return () => { if (presentRef.current === present) presentRef.current = null; }; }, [present, presentRef]);
   // Staged views are placed in window coordinates, less this layer's own origin.
   const layer = useRef<ComponentRef<typeof View>>(null);
@@ -898,6 +911,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
     if (!answering || queued.current.length === 0) return;
     for (const command of queued.current.splice(0)) web.current?.send(command);
   }, [answering]);
+  const root = useNavigationContainerRef();
   const send = useCallback((command: MobileCommand) => {
     if (command.type === 'open') { present.current?.({ canvasId: command.id, artifactId: command.artifactId }); return; }
     if (command.type === 'pin' || command.type === 'reorder' || command.type === 'refresh' || command.type === 'load-more') {
@@ -907,9 +921,9 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
       return;
     }
     if (command.type === 'sign-out' || command.type === 'switch-workspace') receiveCrashEvent({ type: 'signed-out' });
-    if (command.type === 'home' || command.type === 'create' || command.type === 'switch-workspace' || command.type === 'sign-out') { if (chatReturn) closeChat(); tabs?.navigate(HOME_ROUTE); }
+    if (command.type === 'home' || command.type === 'create' || command.type === 'switch-workspace' || command.type === 'sign-out') { if (chatReturn) closeChat(); returnTabsToCanvas(root); tabs?.navigate(HOME_ROUTE); }
     controls.current.get('Home')?.send(command);
-  }, [controls, tabs, present, receiveCrashEvent, chatReturn, closeChat]);
+  }, [controls, tabs, present, receiveCrashEvent, chatReturn, closeChat, root]);
   const receive = useCallback((event: MobileEvent) => {
     if (home && prepared.receive(event)) return;
     if (event.type === 'notification-opened') { notificationOpened(event.url); return; }
@@ -1211,12 +1225,13 @@ function PreparedSiteScreen({ canvas, navigation, header }: TabScreenProps & { c
   const shown = useTabShown(focused);
   useEffect(() => { stage.front(canvas.canvasId, shown); if (shown) measure(); }, [stage.front, canvas.canvasId, shown, measure]);
   useEffect(() => () => stage.front(canvas.canvasId, false), [stage.front, canvas.canvasId]);
+  const root = useNavigationContainerRef();
   const send = useCallback((command: MobileCommand) => {
     if (command.type === 'open') { present.current?.({ canvasId: command.id, artifactId: command.artifactId }); return; }
     if (command.type === 'sign-out' || command.type === 'switch-workspace') receiveCrashEvent({ type: 'signed-out' });
-    if (['home', 'create', 'sign-out', 'switch-workspace'].includes(command.type)) navigation.navigate(HOME_ROUTE);
+    if (['home', 'create', 'sign-out', 'switch-workspace'].includes(command.type)) { returnTabsToCanvas(root); navigation.navigate(HOME_ROUTE); }
     controls.current.get('Home')?.send(command);
-  }, [present, navigation, receiveCrashEvent, controls]);
+  }, [present, navigation, receiveCrashEvent, controls, root]);
   const previousConnection = useRef(network.isConnected);
   useEffect(() => {
     // Home already keeps its socket live. A tab tap must not invalidate every
