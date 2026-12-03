@@ -46,7 +46,7 @@ export function decodeHtmlEntities(value: string): string {
   });
 }
 
-function htmlAttributes(tag: string): Map<string, string> {
+export function htmlAttributes(tag: string): Map<string, string> {
   const result = new Map<string, string>();
   const pattern = /([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gu;
   for (const match of tag.matchAll(pattern)) {

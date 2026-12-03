@@ -115,7 +115,10 @@ references. An authored local PNG, JPEG, GIF, or WebP is kept with its measured
 dimensions. When the page omits usable artwork, Rally writes a deterministic
 1200×630 PNG under `.rally/` using the page title and stores its descriptor in
 the manifest. This is publish-time work: a crawler request never parses source
-metadata, probes an image, or generates a card. `.rally/` is a platform-reserved
+metadata, probes an image, or generates a card. Serving replaces, rather than
+adds to, the authored tags it re-emits (`description`, canonical, `og:*` and
+`twitter:*` title, description, card, URL and every image tag), so a page holds
+one `og:image` and it is absolute. `.rally/` is a platform-reserved
 directory and authored files there are refused before any version is written.
 The bitmap font transliterates accented Latin text and gives titles with no
 supported glyphs a stable visible site code; an authored card remains the right
@@ -1031,6 +1034,29 @@ shows its saved quote and image. The script and trust boundaries are owned by
 [artifact annotations](artifact-annotations.md).
 
 ## Changelog
+
+### 2026-12-03 — Served social tags replace the authored ones
+
+**What changed:** Injecting the social preview now removes the authored
+`description`, canonical link, and the `og:*` and `twitter:*` tags Rally emits
+(every `og:image:*` and `twitter:image:*` included) before adding Rally's set,
+on both the static string path and the active `HTMLRewriter` path. Other
+authored tags, such as `og:locale`, stay.
+
+**Why:** A public site whose author followed the skill wrote
+`<meta property="og:image" content="social-preview.png">`. Rally appended its
+absolute copy after it, and Slack took the first `og:image`, could not use the
+relative URL, and unfurled a blank image box. The 2026-09-02 entry kept authored
+tags first so the author's intent would win, but publish already reads those
+tags into the manifest, so Rally's set carries the same values with absolute
+URLs. Duplicates only gave crawlers a worse copy to pick.
+
+**Considered and rejected:** Rewriting only relative image URLs in place would
+fix this one crawler but still leave two titles, two cards and two canonicals
+for each crawler to choose between.
+
+**Consequences:** A tag Rally emits must be in the replaced set, or the page
+carries it twice again.
 
 ### 2026-12-02 — New hostname stubs are random alphanumeric characters
 

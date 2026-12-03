@@ -45,15 +45,36 @@ describe("artifact social preview markup", () => {
     expect(injected.indexOf("og:title")).toBeLessThan(injected.indexOf("<body>"));
   });
 
-  it("preserves a leading doctype and keeps authored metadata first", () => {
-    const markup = "<meta property=\"og:title\" content=\"Fallback\">";
-    const headless = injectSocialPreviewIntoHtml("<!doctype html><h1>Report</h1>", markup);
-    const authored = injectSocialPreviewIntoHtml(
-      "<!doctype html><html><head><meta property=\"og:title\" content=\"Authored\"></head><body></body></html>",
+  it("preserves a leading doctype", () => {
+    const headless = injectSocialPreviewIntoHtml("<!doctype html><h1>Report</h1>", "<meta property=\"og:title\" content=\"Report\">");
+
+    expect(headless.startsWith("<!doctype html>\n<head>")).toBe(true);
+  });
+
+  it("replaces authored tags Rally also emits, so a relative image never comes first", () => {
+    const markup = socialPreviewMarkup(PREVIEW, new URL("https://clear-coral-g.rallyusercontent.test/"), 3);
+    const injected = injectSocialPreviewIntoHtml(
+      "<!doctype html><html><head><title>Page</title>"
+      + "<meta name=\"Description\" content=\"Authored\">"
+      + "<meta property=\"og:image\" content=\"social-preview.png\">"
+      + "<meta property=\"og:image:width\" content=\"10\">"
+      + "<meta name=\"twitter:card\" content=\"summary\">"
+      + "<link rel=\"canonical\" href=\"/elsewhere\">"
+      + "<meta property=\"og:locale\" content=\"en_US\">"
+      + "<link rel=\"stylesheet\" href=\"style.css\">"
+      + "</head><body><meta property=\"og:image\" content=\"in-body.png\"></body></html>",
       markup,
     );
 
-    expect(headless.startsWith("<!doctype html>\n<head>")).toBe(true);
-    expect(authored.indexOf("Authored")).toBeLessThan(authored.indexOf("Fallback"));
+    expect(injected.match(/property="og:image"/gu)).toHaveLength(2);
+    expect(injected).toContain(`<meta property="og:image" content="https://clear-coral-g.rallyusercontent.test/.rally/social-preview.png?v=3">`);
+    expect(injected).not.toContain(`content="social-preview.png"`);
+    expect(injected).not.toContain(`content="10"`);
+    expect(injected).not.toContain(`content="summary"`);
+    expect(injected).not.toContain("/elsewhere");
+    expect(injected).not.toContain(`content="Authored"`);
+    expect(injected).toContain(`<meta property="og:locale" content="en_US">`);
+    expect(injected).toContain(`<link rel="stylesheet" href="style.css">`);
+    expect(injected).toContain(`<body><meta property="og:image" content="in-body.png"></body>`);
   });
 });

@@ -5,15 +5,35 @@ import { describe, expect, it } from "vitest";
 import { injectSocialPreviewResponse } from "../src/artifacts/social-preview";
 
 describe("artifact social preview HTML rewriting in workerd", () => {
-  it("adds fallback metadata after authored head content", async () => {
+  it("replaces authored tags Rally also emits and keeps the rest", async () => {
     const response = injectSocialPreviewResponse(new Response(
-      "<!doctype html><html><head><title>Page</title><meta property=\"og:title\" content=\"Authored title\"></head><body>Body</body></html>",
+      "<!doctype html><html><head><title>Page</title>"
+      + "<meta property=\"og:image\" content=\"social-preview.png\">"
+      + "<meta property=\"OG:Image:Width\" content=\"10\">"
+      + "<meta name=\"twitter:card\" content=\"summary\">"
+      + "<link rel=\"canonical\" href=\"/elsewhere\">"
+      + "<meta property=\"og:locale\" content=\"en_US\">"
+      + "</head><body>Body</body></html>",
       { headers: { "content-type": "text/html; charset=utf-8" } },
-    ), `<meta property="og:title" content="Preview title">`);
+    ), `<meta property="og:image" content="https://site.test/social-preview.png?v=2">`);
 
     const body = await response.text();
-    expect(body).toContain(`content="Authored title">\n<meta property="og:title" content="Preview title">`);
-    expect(body.indexOf("Authored title")).toBeLessThan(body.indexOf("Preview title"));
+    expect(body).toBe(
+      "<!doctype html><html><head><title>Page</title>"
+      + "<meta property=\"og:locale\" content=\"en_US\">"
+      + "\n<meta property=\"og:image\" content=\"https://site.test/social-preview.png?v=2\"></head><body>Body</body></html>",
+    );
+  });
+
+  it("injects before an authored tag it removes from a head-less page", async () => {
+    const response = injectSocialPreviewResponse(new Response(
+      "<!doctype html><meta property=\"og:title\" content=\"Authored\"><p>Body</p>",
+      { headers: { "content-type": "text/html" } },
+    ), `<meta property="og:title" content="Preview">`);
+
+    expect(await response.text()).toBe(
+      "<!doctype html><head>\n<meta property=\"og:title\" content=\"Preview\">\n</head><p>Body</p>",
+    );
   });
 
   it("fills a tag-omitting fragment and accepts mixed-case HTML media types", async () => {

@@ -1,5 +1,7 @@
 import type { ArtifactSocialPreview } from "@rally/contracts";
 
+import { htmlAttributes } from "../lib/html-metadata";
+
 /** Build the complete crawler-facing metadata set for one successful page. */
 export function socialPreviewMarkup(
   preview: ArtifactSocialPreview,
@@ -41,8 +43,51 @@ export function socialPreviewMarkup(
   ].join("\n");
 }
 
+/**
+ * Whether an authored tag says something Rally's markup also says, and so must
+ * go. Publish already read these tags into the manifest, so Rally's set carries
+ * the author's values with absolute URLs. Kept beside Rally's set, the authored
+ * copy wins: crawlers take the first `og:image`, and Slack shows a blank image
+ * for an authored relative one. Every `og:image:*` and `twitter:image:*` goes
+ * with the image it describes.
+ */
+function isReplacedPreviewTag(
+  tagName: string,
+  attribute: (name: string) => string | null | undefined,
+): boolean {
+  const tag = tagName.toLowerCase();
+  if (tag === "link") {
+    return (attribute("rel") ?? "").toLowerCase().split(/\s+/u).includes("canonical");
+  }
+  if (tag !== "meta") return false;
+  const keys = [attribute("property"), attribute("name")]
+    .map((value) => (value ?? "").trim().toLowerCase())
+    .filter(Boolean);
+  return keys.some((key) => REPLACED_KEYS.has(key)
+    || key.startsWith("og:image:")
+    || key.startsWith("twitter:image:"));
+}
+
+const REPLACED_KEYS = new Set([
+  "description",
+  "og:type", "og:site_name", "og:title", "og:description", "og:url", "og:image",
+  "twitter:card", "twitter:title", "twitter:description", "twitter:image",
+]);
+
+/** Drop authored tags Rally's markup replaces, looking only before `<body>`. */
+function withoutReplacedPreviewTags(source: string): string {
+  const body = /<body\b/iu.exec(source);
+  const end = body?.index ?? source.length;
+  const head = source.slice(0, end).replace(/<(meta|link)\b[^>]*>\s*/giu, (tag, name: string) => {
+    const attributes = htmlAttributes(tag);
+    return isReplacedPreviewTag(name, (key) => attributes.get(key)) ? "" : tag;
+  });
+  return head + source.slice(end);
+}
+
 /** Inject into bounded, published HTML bytes without depending on the runtime. */
-export function injectSocialPreviewIntoHtml(source: string, markup: string): string {
+export function injectSocialPreviewIntoHtml(authored: string, markup: string): string {
+  const source = withoutReplacedPreviewTags(authored);
   const headEnd = /<\/head\s*>/iu.exec(source);
   if (headEnd?.index !== undefined) {
     return `${source.slice(0, headEnd.index)}${markup}\n${source.slice(headEnd.index)}`;
@@ -77,6 +122,11 @@ export function injectSocialPreviewResponse(response: Response, markup: string):
   }
   let injected = false;
   return new HTMLRewriter()
+    .on("meta, link", {
+      element(element) {
+        if (isReplacedPreviewTag(element.tagName, (name) => element.getAttribute(name))) element.remove();
+      },
+    })
     .on("head", {
       element(element) {
         element.append(`\n${markup}`, { html: true });
