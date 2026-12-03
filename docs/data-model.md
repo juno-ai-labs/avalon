@@ -330,7 +330,10 @@ ahead of the history it indexes. `revision_cause` stays null — this is none of
   even after the first is claimed or deleted. A sign-in the app starts to claim
   such an account carries its attempt in `claim_attempt_id` and
   `claim_code_challenge` on `oauth_states` or `email_login_challenges`, and a
-  first-time identity waits in `held_sign_ins` until the app claims it. See
+  first-time identity waits in `held_sign_ins` until the app claims it.
+  `users.unclaimed_moving_to` is set, once, to the account a switch moves the
+  unclaimed account's work to; it makes a second switch to another account and
+  any later claim in place refuse, so the work moves to one person. See
   [unclaimed-accounts.md](unclaimed-accounts.md).
 
 - `sessions`, `oauth_states`, and `desktop_login_tickets` support revocable

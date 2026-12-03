@@ -5,6 +5,10 @@
 -- account that signed in. Signing in with Google, Apple or email claims the
 -- account in place and sets it back to NULL.
 ALTER TABLE users ADD COLUMN unclaimed_at TEXT;
+-- The one account a switch is moving this unclaimed account's Organization to.
+-- Set once, before anyone is admitted, so two switches cannot both make an
+-- owner; a retry of the same switch finds its own value.
+ALTER TABLE users ADD COLUMN unclaimed_moving_to TEXT;
 
 -- Each Apple proof that has already created an unclaimed account. A second
 -- account from the same App Attest key or the same App Store download (one per

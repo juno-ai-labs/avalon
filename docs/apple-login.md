@@ -46,7 +46,12 @@ is in [provider-apps.md](provider-apps.md#sign-in-with-apple) and the
    `('apple', sub)` in `user_login_identities`. Failing that, it links to whoever
    holds the email verified in `user_verified_emails`; failing that, it creates
    a user with that email, named from Apple's `user` field when present.
-5. **Finish.** The rest is Google's path: the desktop gets a two-minute ticket
+   A browser start from the Expo client's unclaimed account carries the app's
+   attempt; when no account matches, the identity is held in `held_sign_ins`
+   instead of creating a user, and the app claims the account with it
+   ([unclaimed-accounts.md](unclaimed-accounts.md)).
+5. **Finish.** The rest is Google's path, or for a held identity a held ticket
+   in the `rally-mobile://` fragment: the desktop gets a two-minute ticket
    through the handoff page (the ticket now records its `login_provider`), and
    the browser gets its session cookie. Both callbacks answer 303, so the
    browser follows with a GET.

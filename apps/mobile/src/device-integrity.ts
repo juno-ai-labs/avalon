@@ -79,8 +79,9 @@ const RETIRED_KEY = 'rally-device-account-retired';
 /**
  * What to send `POST /browser/mobile/device`, or null when this device makes no
  * unclaimed account and the person signs in instead (`docs/unclaimed-accounts.md`).
- * A known secret restores its account alone. A new one, or a known one the
- * server asked to prove (`forceProofs`), carries Apple's proofs.
+ * The secret goes alone first, so a restore, or a deployment that makes no
+ * accounts, never waits on Apple. Proofs are gathered only when the server
+ * asks for them (`forceProofs`); a device that can give none answers null.
  */
 export async function deviceSignInRequest(forceProofs = false): Promise<MobileDeviceSignIn | null> {
   const [saved, retired] = await Promise.all([
@@ -88,11 +89,27 @@ export async function deviceSignInRequest(forceProofs = false): Promise<MobileDe
     SecureStore.getItemAsync(RETIRED_KEY, SECRET_OPTIONS),
   ]);
   if (!saved && retired) return null;
-  const { secret, created } = await loadOrCreateDeviceSecret();
-  return { secret, ...(created || forceProofs ? await collectDeviceProofs(secret) : {}) };
+  const { secret } = await loadOrCreateDeviceSecret();
+  if (!forceProofs) return { secret };
+  const proofs = await collectDeviceProofs(secret);
+  return proofs.attestation ? { secret, ...proofs } : null;
 }
 
-/** After any real sign-in, a claim or a refusal: drop the secret, and make no account on this device again. */
+let signedInMarked = false;
+
+/**
+ * A real account signed in on this device: it never makes a new unclaimed
+ * account. A secret it already holds is kept, because its account may still
+ * hold work that only that secret reaches; a claim, a switch or a refusal
+ * drops it (`retireDeviceAccount`).
+ */
+export async function markSignedInDevice(): Promise<void> {
+  if (signedInMarked) return;
+  signedInMarked = true;
+  await SecureStore.setItemAsync(RETIRED_KEY, '1', SECRET_OPTIONS);
+}
+
+/** After a claim, a switch or a refusal: drop the secret, and make no account on this device again. */
 export async function retireDeviceAccount(): Promise<void> {
   await SecureStore.setItemAsync(RETIRED_KEY, '1', SECRET_OPTIONS);
   await forgetDeviceSecret();

@@ -66,6 +66,11 @@ function deviceCheckConfig(env: Env, app: ReturnType<typeof appleApp>): DeviceCh
     privateKey: env.APPLE_DEVICE_CHECK_PRIVATE_KEY, environment: app.environment };
 }
 
+/** A switch chose another account for this one's work; only that account finishes it. */
+export function unclaimedAccountMoving(): ApiError {
+  return new ApiError(409, "unclaimed_account_moving", "Your work here is already moving to another Rally account. Sign in with that account to finish.");
+}
+
 function deviceAlreadyUsed(): ApiError {
   return new ApiError(409, DEVICE_ALREADY_USED, "Sign in to keep using Rally on this device.");
 }
@@ -117,11 +122,13 @@ export class UnclaimedAccountService {
     if (this.env.AVALON_REGION !== IDENTITY_REGION) {
       throw new ApiError(409, "global_identity_required", "Sign in through Rally's identity deployment");
     }
-    const policy = unclaimedAccountPolicy(this.env);
     const subject = await sha256(input.secret);
     let userId = await this.findBySecret(subject);
     let created = false;
     if (!userId) {
+      // Read only to create: a restore needs nothing but the secret, so a
+      // policy mistake can stop new accounts but never lock out existing ones.
+      const policy = unclaimedAccountPolicy(this.env);
       if (policy === "off") throw new ApiError(403, "unclaimed_accounts_disabled", "Sign in to use Rally.");
       const admission = await admitNewDevice(this.env, input, policy);
       userId = await this.create(subject, admission.claims);
@@ -217,7 +224,15 @@ export class UnclaimedAccountService {
    * Each is the product's own write; nothing rewrites a user id.
    */
   async moveOrganization(unclaimedUserId: string, toUserId: string): Promise<string | null> {
-    // Only while the account is still unclaimed: a claim that won a race keeps its Organization.
+    // One destination, fixed before anyone is admitted: of two switches racing
+    // to different people only one sets it, so only one becomes an owner. The
+    // same switch retried finds its own value and carries on. A claim in place
+    // refuses once it is set, and an account already claimed sets nothing.
+    const bound = await this.env.DB.prepare(
+      `UPDATE users SET unclaimed_moving_to = ?2 WHERE id = ?1 AND unclaimed_at IS NOT NULL
+         AND (unclaimed_moving_to IS NULL OR unclaimed_moving_to = ?2)`,
+    ).bind(unclaimedUserId, toUserId).run();
+    if (Number(bound.meta.changes ?? 0) !== 1) throw unclaimedAccountMoving();
     const owned = await this.env.DB.prepare(
       `SELECT member.workspace_id FROM workspace_members member JOIN users account ON account.id = member.user_id
        WHERE member.user_id = ? AND member.status = 'active' AND member.role = 'owner' AND account.unclaimed_at IS NOT NULL
@@ -239,6 +254,13 @@ export class UnclaimedAccountService {
     await new WorkspaceService(this.env, as(toUserId)).removeMember(unclaimedUserId);
     logInfo(this.env, "unclaimed_organization_moved", { workspaceId, canvases: handed.canvases, sidekicks: handed.sidekicks });
     return workspaceId;
+  }
+
+  /** Whether a switch has already chosen the account this one's work moves to. */
+  async moving(unclaimedUserId: string): Promise<boolean> {
+    const row = await this.env.DB.prepare("SELECT unclaimed_moving_to FROM users WHERE id = ?")
+      .bind(unclaimedUserId).first<{ unclaimed_moving_to: string | null }>();
+    return Boolean(row?.unclaimed_moving_to);
   }
 
   /** Ends the Keychain secret's sign-in once the device has gone to another account. */

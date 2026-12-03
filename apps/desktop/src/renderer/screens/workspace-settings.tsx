@@ -53,6 +53,7 @@ import {
   type ButtonHTMLAttributes,
   type ReactNode,
 } from 'react';
+import { isUnclaimedEmail, shownAddress } from '@rally/contracts/mobile-device';
 import { ConnectorEventConsoleProviders, ConnectorInstallationProviders, WorkspaceNameSchema, connectorApiKeyAcceptable } from '@rally/contracts';
 import type { AddWorkspaceMemberResponse, MemberRole } from '@rally/contracts';
 import type {
@@ -1608,7 +1609,7 @@ export function WorkspaceSettingsScreen({
               <section aria-labelledby="settings-title" className="settings-pane">
                 <div className="settings-pane-heading"><h2><SettingLabel setting={settings.profile} /></h2><p>Your Rally identity and access in this Organization.</p></div>
                 <PersonalSetup variant="settings" profileDetails={(displayName) => <>
-                  <span><strong>{displayName}</strong><small>{workspace.currentUser.email}</small></span>
+                  <span><strong>{displayName}</strong><small>{shownAddress(workspace.currentUser.email)}</small></span>
                   <Badge className="role-badge">{guest ? 'Guest' : workspace.currentUser.role}</Badge>
                 </>} />
                 {/* The timezone is saved through a member-only route, and only
@@ -1699,7 +1700,7 @@ export function WorkspaceSettingsScreen({
             {activeSection === 'notifications' && api && (
               <NotificationChannelSettings
                 api={api}
-                email={session?.user.email ?? null}
+                email={session && !isUnclaimedEmail(session.user.email) ? session.user.email : null}
                 pushAvailable={featureFlags.data?.pushNotificationsEnabled === true}
                 workspaceId={workspace.id}
               />
@@ -1797,7 +1798,7 @@ export function WorkspaceSettingsScreen({
                     return (
                       <div className="settings-member-row" key={member.id}>
                         <Avatar member={member} size="medium" />
-                        <span><strong>{member.name}</strong><small>{member.email}</small></span>
+                        <span><strong>{member.name}</strong><small>{shownAddress(member.email)}</small></span>
                         <div className="settings-member-actions">
                           <Badge className="role-badge">{isGuest ? 'Guest' : member.role ?? 'member'}</Badge>
                           {isAdmin && (

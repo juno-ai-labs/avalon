@@ -101,6 +101,20 @@ credentials. The persisted audience also determines whether desktop signup
 telemetry is emitted. A repeated attempt ID returns `409 attempt_already_used`
 without replacing its ticket, even after consumption or expiry.
 
+### Unclaimed accounts
+
+`POST /browser/mobile/device` signs a device secret in to its unclaimed account,
+creating one only behind App Attest, and `POST /browser/mobile/claim` claims it
+in place or moves its work to the account the person signed in with;
+[unclaimed-accounts.md](unclaimed-accounts.md) owns both. A session for an
+unclaimed account is refused, by `CLAIM_REQUIRED_ROUTES`, the routes that reach
+other people or money: sharing, members and invitations, billing checkout and
+connections. When a sign-in that would claim the account belongs to an existing
+person, the system browser receives a held login ticket in the
+`rally-mobile://` fragment; that is the one exception to credentials never
+entering URLs, and the ticket is single-use, two-minute and bound to the attempt's
+S256 verifier like any handoff ticket.
+
 The original system-browser session remains independent: signing out in the
 WebView revokes its own session and children. Tickets are not renewable or reusable.
 
@@ -113,7 +127,9 @@ WebView revokes its own session and children. Tickets are not renewable or reusa
   explicit workspace selection establishes a fresh binding.
 - Mutations require an exact configured browser Origin and reject cross-site
   Fetch Metadata. A bearer supplied alongside a cookie cannot choose the actor.
-- Browser responses are no-store. Credentials never enter URLs or JSON bootstraps.
+- Browser responses are no-store. Credentials never enter URLs or JSON
+  bootstraps, except the held login ticket of an unclaimed account's sign-in
+  (above).
 - The cookie transport is confined to `/browser`; ordinary API endpoints do not
   silently begin accepting cookies without the Origin gate.
 - Workspace IDs belong in request addresses, never shared mutable tab state.

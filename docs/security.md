@@ -437,6 +437,13 @@ and the shared microphone permission boundary.
 [Email sign-in](email-login.md) owns the configured passwordless challenge and
 resumable identity-session protocol. It does not itself grant workspace access.
 
+The Expo client may open with no sign-in at all: a device secret held in the
+iOS Keychain stands for an unclaimed account until the person signs in, and
+creating one needs Apple's App Attest proof that the request came from Rally on
+a real device. That account cannot share, invite, connect accounts or check
+out; [unclaimed-accounts.md](unclaimed-accounts.md) owns the model, its gate
+and its security notes.
+
 [Browser sessions](browser-sessions.md) place an opaque HttpOnly, host-only cookie
 in front of the same session authority. Only `/browser` accepts that cookie;
 mutations require the exact configured Origin. Workspace selection addresses a

@@ -174,6 +174,20 @@ callback; [apple-login.md](apple-login.md) says what the tests stand in for.
 Register Rally's sending domain and addresses under **Sign in with Apple for
 Email Communication** so mail reaches people who hide their address.
 
+### App Attest and DeviceCheck
+
+The Expo client's unclaimed accounts ([unclaimed-accounts.md](unclaimed-accounts.md))
+ask Apple whether a device already made one. In the Apple Developer account:
+
+1. On the app's **App ID**, enable **App Attest**. The app's entitlement asks
+   for the `production` environment in every build; after enabling it, run
+   `eas credentials:configure-build` so the provisioning profile carries it.
+2. Create a **key** with **DeviceCheck** enabled. Its `.p8` file is
+   `APPLE_DEVICE_CHECK_PRIVATE_KEY`; its Key ID is `APPLE_DEVICE_CHECK_KEY_ID`.
+3. `APPLE_APP_ATTEST_APP_ID` is the App ID's `TEAMID.bundle.id`.
+
+DeviceCheck answers only real devices; a Simulator build has none of these.
+
 ### GitHub App
 
 Register `github.json` as one public GitHub App installable on any account. Upload
@@ -359,6 +373,9 @@ Install the platform login clients **only on the Global Worker**:
 - `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`
 - `APPLE_OAUTH_CLIENT_ID`, `APPLE_OAUTH_TEAM_ID`, `APPLE_OAUTH_KEY_ID`,
   `APPLE_OAUTH_PRIVATE_KEY`
+- `APPLE_DEVICE_CHECK_PRIVATE_KEY` (secret), beside the vars
+  `APPLE_APP_ATTEST_APP_ID`, `APPLE_DEVICE_CHECK_KEY_ID`,
+  `APPLE_DEVICE_INTEGRITY_ENVIRONMENT` and `MOBILE_UNCLAIMED_ACCOUNTS`
 
 Install the separate Google service connector client in **every** configured
 regional Worker (Global is the only one today), so each region can complete connector OAuth and refresh connector tokens:

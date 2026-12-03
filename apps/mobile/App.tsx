@@ -40,7 +40,7 @@ import { IPAD } from './src/split-device';
 import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
 import { DEVICE_ALREADY_USED } from '@rally/contracts/mobile-device';
-import { deviceSignInRequest, retireDeviceAccount } from './src/device-integrity';
+import { deviceSignInRequest, markSignedInDevice, retireDeviceAccount } from './src/device-integrity';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
 import { frontTabPushed } from './src/tab-hold';
@@ -331,9 +331,10 @@ function AppContent({ children }: { children: ReactNode }) {
     directoryKeyRef.current = key;
     setDirectory(next);
     saveDirectory(next);
-    // A device that has held a signed-in account never makes an unclaimed one:
-    // signing out, or a session expiring, returns to sign-in.
-    if (next && !next.unclaimed) void retireDeviceAccount().catch(() => undefined);
+    // A device that has held a signed-in account never makes a new unclaimed
+    // one. A secret it holds stays: until a claim or switch moves its work,
+    // that secret is the only way back to it.
+    if (next && !next.unclaimed) void markSignedInDevice().catch(() => undefined);
   }, []);
   const unclaimed = useRef(false);
   unclaimed.current = Boolean(directory?.unclaimed);
@@ -428,7 +429,7 @@ function AppContent({ children }: { children: ReactNode }) {
   const deviceProofsAsked = useRef(false);
   const deviceSignInEnded = useCallback((web: CanvasWebViewHandle | null, ok: boolean, code?: string) => {
     if (ok) { deviceProofsAsked.current = false; return; }
-    // A known secret the server no longer recognises proves the device once.
+    // The secret went alone; the server wants Apple's proofs, once.
     if (code === 'device_attestation_required' && !deviceProofsAsked.current) { deviceProofsAsked.current = true; void deviceSignIn(web, true); return; }
     deviceProofsAsked.current = false;
     if (code === DEVICE_ALREADY_USED) void retireDeviceAccount().catch(() => undefined);
@@ -1016,7 +1017,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
     }
     if (home && event.type === 'device-sign-in-result') deviceSignInEnded(web.current, event.ok, event.code);
     if (home && event.type === 'claim-result') claimEnded(event.ok, event.message);
-    if (home && event.type === 'sign-in-required') offerSignIn(event.message);
+    if (event.type === 'sign-in-required') offerSignIn(event.message);
   }, [directoryOwner, home, url, reportHomeBuild, tabs, present, canvasId, signIn, signOut, deviceSignIn, deviceSignInEnded, claimEnded, offerSignIn, updateDirectory, notifications.receive, notificationOpened, receiveCrashEvent, prepared.receive, onContentReady]);
   useEffect(() => {
     const registry = controls.current;

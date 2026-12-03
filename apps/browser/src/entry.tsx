@@ -1,3 +1,4 @@
+import { isUnclaimedEmail } from '@rally/contracts/mobile-device';
 import { DEVICE_SIGN_IN_CAPABILITY, MOBILE_COMMAND_EVENT, MobileCommandSchema } from '../../mobile/src/protocol';
 import { forgetMobileWorkspace, mobileStorage, restoreMobileWorkspace } from './mobile-session';
 import { isMobileHost, mobileCapability, postMobileEvent } from './mobile-bridge';
@@ -184,7 +185,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
   // Signed out in a shell that declares device sign-in, the boot screen stays
   // up until the shell answers with an unclaimed account or with none
   // (docs/unclaimed-accounts.md); only then is sign-in offered.
-  const [deviceSignIn, setDeviceSignIn] = useState<'waiting' | 'unavailable'>(() =>
+  const [deviceSignIn, setDeviceSignIn] = useState<'waiting' | 'unavailable' | 'failed'>(() =>
     Reflect.get(window, 'ReactNativeWebView') && mobileCapability(DEVICE_SIGN_IN_CAPABILITY) ? 'waiting' : 'unavailable');
   const [error, setError] = useState<string | null>(null);
   // Kept apart from `error`, which the session read clears when it finds no session.
@@ -431,16 +432,26 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
       if (command.data.type === 'device-sign-in') {
         if (session) return;
         mobileExchangePending.current = true;
-        void browserRequest(IDENTITY_REGION, '/mobile/device', MobileDeviceSessionSchema, command.data.request)
+        const request = command.data.request;
+        setDeviceSignIn('waiting');
+        void browserRequest(IDENTITY_REGION, '/mobile/device', MobileDeviceSessionSchema, request)
           .then(async ({ organization, ...current }) => {
-            await adopt(current, IDENTITY_REGION);
+            // Straight into the Organization the account owns: the composer,
+            // not a picker, so there is no list to wait for.
+            await adopt(current, IDENTITY_REGION, false);
             postMobileEvent({ type: 'device-sign-in-result', ok: true });
-            // Straight into the Organization the account owns: the composer, not a picker.
             enterWorkspace(organization.region, organization.workspaceId);
           })
           .catch((cause: unknown) => {
-            setDeviceSignIn('unavailable');
-            postMobileEvent({ type: 'device-sign-in-result', ok: false, code: cause instanceof BrowserApiError && cause.code ? cause.code : 'device_sign_in_failed' });
+            const code = cause instanceof BrowserApiError && cause.code ? cause.code : 'device_sign_in_failed';
+            // Native answers with Apple's proofs; the wall would only flash.
+            const proving = code === 'device_attestation_required' && !request.attestation;
+            // A refusal is final and the person signs in. Anything else (no
+            // network, a server fault) may be a returning account's only way
+            // back to its work, so it is offered again rather than replaced.
+            const refused = cause instanceof BrowserApiError && cause.status >= 400 && cause.status < 500;
+            if (!proving) setDeviceSignIn(refused ? 'unavailable' : 'failed');
+            postMobileEvent({ type: 'device-sign-in-result', ok: false, code });
           })
           .finally(() => { mobileExchangePending.current = false; });
         return;
@@ -463,7 +474,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
               : '/?mobile=1');
           })
           .catch((cause: unknown) => postMobileEvent({ type: 'claim-result', ok: false,
-            message: cause instanceof BrowserApiError || cause instanceof BrowserResponseError ? cause.message : 'Please try again.' }))
+            message: (cause instanceof BrowserApiError ? cause.message : 'Please try again.').slice(0, 500) }))
           .finally(() => { mobileExchangePending.current = false; });
         return;
       }
@@ -485,7 +496,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
     await adopt(redeemed, sessionRegion);
   }
   /** Take a session a sign-in just issued in `sessionRegion`, as a restored one is taken. */
-  async function adopt(current: BrowserSession, sessionRegion: string) {
+  async function adopt(current: BrowserSession, sessionRegion: string, list = true) {
     const read = ++sessionRead.current;
     await clearAllDrafts();
     if (read !== sessionRead.current) return;
@@ -504,7 +515,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
     rememberSignupFlow(null);
     setSessionAbsent(false);
     setSession(current);
-    if (!destination) {
+    if (!destination && list) {
       const result = await listOrganizations(sessionRegion);
       if (read === sessionRead.current) setListed(result);
     }
@@ -633,6 +644,13 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
     </section></main>;
   }
   if (!checking && !session && sessionAbsent && Reflect.get(window, 'ReactNativeWebView') && deviceSignIn === 'waiting') return <BrowserBoot />;
+  if (!checking && !session && sessionAbsent && Reflect.get(window, 'ReactNativeWebView') && deviceSignIn === 'failed') {
+    return <main className="onboarding-shell signin-shell entry"><EntryReady /><section className="signin-card entry-card">
+      <RallyMark className="signin-mark" /><h1>Couldn’t open Rally</h1><p>Rally couldn’t open your work on this device. Check your connection and try again.</p>
+      <Button className="button-primary signin-button" onClick={() => { setDeviceSignIn('waiting'); postMobileEvent({ type: 'signed-out' }); }}>Try again</Button>
+      <button className="text-button onboarding-signout" type="button" onClick={() => setDeviceSignIn('unavailable')}>Sign in instead</button>
+    </section></main>;
+  }
   if (!checking && !session && sessionAbsent && Reflect.get(window, 'ReactNativeWebView')) {
     return <main className="onboarding-shell signin-shell entry"><EntryReady /><section className="signin-card entry-card" aria-busy={busy}>
       <RallyMark className="signin-mark" /><h1>Welcome to Rally</h1><p>Your canvases, wherever you are.</p>
@@ -666,7 +684,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
   if (creating && session && !proof) {
     return <main className="onboarding-shell workspace-setup-shell entry"><EntryReady />
       <CreateOrganizationCard onCreate={createOrganization} operation={createOperation} suggestedName={suggestedName}>
-        <p className="signed-in-identity">Signed in as {session.user.email}</p>
+        <p className="signed-in-identity">{isUnclaimedEmail(session.user.email) ? "Not signed in" : `Signed in as ${session.user.email}`}</p>
         <button className="text-button onboarding-signout" type="button" disabled={createPending} onClick={() => setCreating(false)}>Back</button>
       </CreateOrganizationCard>
     </main>;
@@ -678,7 +696,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
       <a className="entry-mark" href="/" aria-label="Rally"><RallyMark className="signin-mark" /></a>
       {session && !proof ? <>
         <h1>Your organizations</h1>
-        <p className="signed-in-identity">Signed in as {session.user.email}</p>
+        <p className="signed-in-identity">{isUnclaimedEmail(session.user.email) ? "Not signed in" : `Signed in as ${session.user.email}`}</p>
         {retiredLink && <p className="entry-lead" role="status">{RETIRED_LINK_MESSAGE}</p>}
         {templateHash && workspaces?.length ? <p className="entry-lead">Choose the organization to start this template in.</p> : null}
         {listed && listed.invitations.length > 0 && <InvitationChoices invitations={listed.invitations}

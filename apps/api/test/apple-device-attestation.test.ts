@@ -153,6 +153,9 @@ async function attestation(overrides: {
   counter?: number;
   cas?: { root: Issued; intermediate: Issued };
   credentialId?: Uint8Array;
+  /** Who signs the leaf, when not the intermediate; and what sits between them in `x5c`. */
+  leafIssuer?: Issued;
+  between?: Issued[];
 } = {}) {
   const cas = overrides.cas ?? attestCas;
   const keys = await ecKey("P-256");
@@ -172,12 +175,12 @@ async function attestation(overrides: {
   );
   const nonce = await sha256(concat(authData, clientDataHash));
   const leaf = await issue({
-    commonName: "credential", keys, issuer: cas.intermediate, ca: false,
+    commonName: "credential", keys, issuer: overrides.leafIssuer ?? cas.intermediate, ca: false,
     extensions: [["1.2.840.113635.100.8.2", seq(explicit(1, octets(nonce)))]],
   });
   const object = cbor({
     fmt: "apple-appattest",
-    attStmt: { x5c: [leaf.der, cas.intermediate.der], receipt: text.encode("receipt") },
+    attStmt: { x5c: [leaf.der, ...(overrides.between ?? []).map((certificate) => certificate.der), cas.intermediate.der], receipt: text.encode("receipt") },
     authData,
   });
   return { keyId: base64(keyId), object: base64(object), point };
@@ -256,6 +259,19 @@ describe("verifyAppAttestation", () => {
     delete againstApple.trustedRoot;
     expect(await rejection(verifyAppAttestation(againstApple as Awaited<ReturnType<typeof verifyInput>>)))
       .toEqual({ status: 401, code: "app_attest_chain_invalid", diagnosticCode: "untrusted_root" });
+  });
+
+  it("refuses a leaf beside Apple's intermediate that the intermediate did not sign", async () => {
+    // The intermediate is public; a leaf naming it as issuer, signed by another key, is a forgery.
+    const impostor = { ...attestCas.intermediate, keys: await ecKey("P-384") };
+    expect(await rejection(verifyAppAttestation(await verifyInput(await attestation({ leafIssuer: impostor })))))
+      .toEqual({ status: 401, code: "app_attest_chain_invalid", diagnosticCode: "certificate_0_signature_invalid" });
+  });
+
+  it("refuses a leaf signed by a certificate that is not a CA", async () => {
+    const notCa = await issue({ commonName: "Ordinary", keys: await ecKey("P-256"), issuer: attestCas.intermediate, ca: false });
+    expect(await rejection(verifyAppAttestation(await verifyInput(await attestation({ leafIssuer: notCa, between: [notCa] })))))
+      .toEqual({ status: 401, code: "app_attest_chain_invalid", diagnosticCode: "certificate_1_not_ca" });
   });
 
   it("refuses a chain outside its validity", async () => {
@@ -348,6 +364,12 @@ describe("DeviceCheck two bits", () => {
       .toEqual({ status: 401, code: "device_check_token_rejected", diagnosticCode: "http_400" });
   });
 
+  it("names a request that never reached Apple", async () => {
+    const unreachable = (() => Promise.reject(new TypeError("network"))) as unknown as typeof fetch;
+    expect(await rejection(queryDeviceCheckBits(deviceCheckConfig, "token", unreachable)))
+      .toEqual({ status: 502, code: "device_check_request_failed", diagnosticCode: "fetch_failed" });
+  });
+
   it("names the field of a query answer it cannot read", async () => {
     const { fetchImpl } = fakeFetch(() => new Response(JSON.stringify({ bit0: "yes", bit1: false })));
     expect(await rejection(queryDeviceCheckBits(deviceCheckConfig, "device-token", fetchImpl)))
@@ -361,14 +383,16 @@ describe("DeviceCheck two bits", () => {
 const NULL_VALUE = Uint8Array.of(0x05, 0x00);
 const storeCas = await caPair("Test Store", [["1.2.840.113635.100.6.2.1", NULL_VALUE]]);
 
-async function appTransaction(payload: Record<string, unknown>, cas = storeCas) {
-  const keys = await ecKey("P-256");
+async function appTransaction(payload: Record<string, unknown>, cas = storeCas,
+  options: { leafMarker?: boolean; between?: Issued; alg?: "ES256" | "ES384" } = {}) {
+  const keys = await ecKey(options.alg === "ES384" ? "P-384" : "P-256");
   const leaf = await issue({
-    commonName: "Test StoreKit Signing", keys, issuer: cas.intermediate, ca: false,
-    extensions: [["1.2.840.113635.100.6.11.1", NULL_VALUE]],
+    commonName: "Test StoreKit Signing", keys, issuer: options.between ?? cas.intermediate, ca: false,
+    extensions: options.leafMarker === false ? [] : [["1.2.840.113635.100.6.11.1", NULL_VALUE]],
   });
+  const chain = [leaf, ...(options.between ? [options.between] : []), cas.intermediate, cas.root];
   return new CompactSign(text.encode(JSON.stringify(payload)))
-    .setProtectedHeader({ alg: "ES256", x5c: [leaf, cas.intermediate, cas.root].map((certificate) => base64(certificate.der)) })
+    .setProtectedHeader({ alg: options.alg ?? "ES256", x5c: chain.map((certificate) => base64(certificate.der)) })
     .sign(keys.privateKey);
 }
 
@@ -423,6 +447,26 @@ describe("verifyAppTransaction", () => {
     const jws = await appTransaction(transactionPayload, unmarked);
     expect(await rejection(verifyAppTransaction({ jws, bundleId: "com.juno.rally", now, trustedRoot: pem(unmarked.root) })))
       .toEqual({ status: 401, code: "app_transaction_chain_invalid", diagnosticCode: "intermediate_marker_missing" });
+  });
+
+  it("refuses a leaf without the App Store's signing marker", async () => {
+    const jws = await appTransaction(transactionPayload, storeCas, { leafMarker: false });
+    expect(await rejection(verifyAppTransaction({ jws, bundleId: "com.juno.rally", now, trustedRoot: pem(storeCas.root) })))
+      .toEqual({ status: 401, code: "app_transaction_chain_invalid", diagnosticCode: "leaf_marker_missing" });
+  });
+
+  it("refuses a longer chain, even of marked CAs, under the root", async () => {
+    const between = await issue({ commonName: "Extra CA", keys: await ecKey("P-384"), issuer: storeCas.intermediate, ca: true,
+      extensions: [["1.2.840.113635.100.6.2.1", NULL_VALUE]] });
+    const jws = await appTransaction(transactionPayload, storeCas, { between });
+    expect(await rejection(verifyAppTransaction({ jws, bundleId: "com.juno.rally", now, trustedRoot: pem(storeCas.root) })))
+      .toEqual({ status: 401, code: "app_transaction_chain_invalid", diagnosticCode: "intermediate_marker_missing" });
+  });
+
+  it("refuses a transaction signed with anything but ES256", async () => {
+    const jws = await appTransaction(transactionPayload, storeCas, { alg: "ES384" });
+    expect(await rejection(verifyAppTransaction({ jws, bundleId: "com.juno.rally", now, trustedRoot: pem(storeCas.root) })))
+      .toEqual({ status: 401, code: "app_transaction_invalid", diagnosticCode: "alg" });
   });
 
   it("refuses a payload altered after signing", async () => {

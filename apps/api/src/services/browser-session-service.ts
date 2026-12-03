@@ -22,13 +22,15 @@ export function unclaimedRefusal(): ApiError {
 /**
  * Business routes an unclaimed account may not reach through the browser
  * adapter, by method and path: sharing and adding people, connecting another
- * service, and making another Organization each need a real identity. Every
- * connection write is refused as one family, so a connector route added later
- * is covered without joining this list. Reads and deletes stay open.
+ * service, paying, and making another Organization each need a real identity.
+ * Every connection write is refused as one family, so a connector route added
+ * later is covered without joining this list. Reads and deletes stay open.
  */
 const CLAIM_REQUIRED_ROUTES: readonly RegExp[] = [
-  /^POST \/sharing(\/|$)/u,
+  /^POST \/sharing$/u,
   /^POST \/workspace\/(members|invitations)$/u,
+  // A subscription paid by an account with no way back in would be lost with the device.
+  /^POST \/workspace\/billing\/checkout$/u,
   /^(POST|PUT|PATCH) \/connections(\/|$)/u,
 ];
 

@@ -54,6 +54,27 @@ describe('native web-view boundary', () => {
   });
 });
 
+describe('unclaimed account messages', () => {
+  const event = (body: unknown) => JSON.stringify({ channel: MOBILE_CHANNEL, token, event: body });
+  it('reads how a device sign-in and a claim ended, and an offer to sign in', () => {
+    expect(parseMobileEvent(event({ type: 'device-sign-in-result', ok: false, code: 'device_already_used' }), `${app}/`, app, token))
+      .toEqual({ type: 'device-sign-in-result', ok: false, code: 'device_already_used' });
+    expect(parseMobileEvent(event({ type: 'claim-result', ok: false, message: 'Please try again.' }), `${app}/`, app, token))
+      .toEqual({ type: 'claim-result', ok: false, message: 'Please try again.' });
+    expect(parseMobileEvent(event({ type: 'sign-in-required', message: 'Sign in to do this.' }), `${app}/`, app, token))
+      .toEqual({ type: 'sign-in-required', message: 'Sign in to do this.' });
+  });
+  it('drops a message too long for the alert it would fill', () => {
+    expect(parseMobileEvent(event({ type: 'claim-result', ok: false, message: 'x'.repeat(501) }), `${app}/`, app, token)).toBeNull();
+  });
+  it('carries a device secret to the page only in the shape the server takes', () => {
+    const secret = 'a'.repeat(43);
+    expect(MobileCommandSchema.parse({ type: 'device-sign-in', request: { secret } })).toEqual({ type: 'device-sign-in', request: { secret } });
+    expect(MobileCommandSchema.safeParse({ type: 'device-sign-in', request: { secret: 'short' } }).success).toBe(false);
+    expect(MobileCommandSchema.parse({ type: 'device-sign-in-unavailable' })).toEqual({ type: 'device-sign-in-unavailable' });
+  });
+});
+
 describe('pin ordering', () => {
   it('moves a pin in either direction without changing the input or losing other desktop pins', () => {
     const pins = ['trip', 'garden', 'week', 'reading', 'recipes'];

@@ -7,8 +7,9 @@ import { McpOAuthError, McpOAuthService } from "../services/mcp-oauth-service";
 import { observeSignup, observeSignupProgress } from '../telemetry/signup';
 import { authBodyLimit, deviceProofBodyLimit } from "../middleware/auth-body-limit";
 import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
-import { UnclaimedAccountService } from "../services/unclaimed-account-service";
+import { UnclaimedAccountService, unclaimedAccountMoving } from "../services/unclaimed-account-service";
 import { redeemHeldSignIn } from "../services/held-sign-in-service";
+import { claimScopeInvitations } from "../services/scope-invitation-claims";
 import { attachToUnclaimedAccount } from "../services/login-identity-service";
 import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
@@ -151,8 +152,12 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     const held = await redeemHeldSignIn(c.env, c.req.valid('json'));
     if (held) {
       if (!await attachToUnclaimedAccount(c.env.DB, auth.userId, held.provider, held.subject, held)) {
+        // Either the identity found an account first, or a switch already chose where this one's work goes.
+        if (await new UnclaimedAccountService(c.env, () => undefined).moving(auth.userId)) throw unclaimedAccountMoving();
         throw new ApiError(409, "sign_in_already_used", "That sign-in is already used by a Rally account. Sign in again to switch to it.");
       }
+      // Canvases already shared to this address join now, as at any sign-in.
+      await claimScopeInvitations(c.env, auth.userId);
       logInfo(c.env, "unclaimed_account_claimed", { userId: auth.userId });
       return c.json(MobileClaimSessionSchema.parse(await sessions.describe(auth)));
     }
@@ -164,14 +169,17 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     // reachable and signing in again retries the move.
     const unclaimed = new UnclaimedAccountService(c.env, () => undefined);
     const moved = await unclaimed.moveOrganization(auth.userId, redeemed.userId).catch((error: unknown) => {
+      if (error instanceof ApiError && error.code === unclaimedAccountMoving().code) throw error;
       const code = diagnosticErrorCode(error, "unclaimed_organization_move_failed");
       logWarn(c.env, "unclaimed_organization_move_failed", { code });
       throw new ApiError(502, "unclaimed_organization_move_failed", "Rally could not bring your work across. Sign in again to retry.");
     });
-    identity.observeRedeemed(redeemed, redeemed.userId);
+    // Retired before the new session: from here a failure means signing in
+    // again, never a Keychain secret restoring an account that has moved out.
+    await unclaimed.retire(auth.userId);
     const cookie = await sessions.register(await identity.createIdentitySession(redeemed.userId));
     writeCookie(c, cookie.credential, cookie.expiresAt);
-    await Promise.all([sessions.logout(current), unclaimed.retire(auth.userId)]);
+    await sessions.logout(current);
     return c.json(MobileClaimSessionSchema.parse({ ...cookie.session,
       ...(moved ? { organization: { region: c.env.AVALON_REGION, workspaceId: moved } } : {}) }));
   });

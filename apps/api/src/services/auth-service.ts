@@ -636,16 +636,8 @@ export class AuthService {
     const claimed = await this.redeemLoginTicket(input, audience);
     const identity = await this.loadIdentity(claimed.userId, claimed.workspaceId);
     const session = await this.createSession(identity);
-    this.observeRedeemed(claimed, claimed.userId);
+    if (claimed.method) observeAuthenticationCompleted(this.env, { flowId: claimed.telemetryFlowId, clientPlatform: 'desktop' }, claimed.method, claimed.userId, claimed.signupCreated);
     return session;
-  }
-
-  /**
-   * Records a redeemed ticket's sign-in as complete, for `userId`: the person
-   * it proved, or the unclaimed account that sign-in just claimed.
-   */
-  observeRedeemed(claimed: { method: LoginProvider | null; telemetryFlowId: string | null; signupCreated: boolean }, userId: string): void {
-    if (claimed.method) observeAuthenticationCompleted(this.env, { flowId: claimed.telemetryFlowId, clientPlatform: 'desktop' }, claimed.method, userId, claimed.signupCreated);
   }
 
   /**

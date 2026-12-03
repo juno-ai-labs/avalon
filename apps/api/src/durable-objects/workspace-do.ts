@@ -2326,19 +2326,27 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
     // Organization may change who opens its artifacts.
     if (relationship?.status !== "active") return { outcome: "not_found" as const };
     // Anyone with the link is sharing, and sharing needs a real identity: an
-    // unclaimed account signs in first (docs/unclaimed-accounts.md).
+    // unclaimed account signs in first (docs/unclaimed-accounts.md). A person
+    // who asked is told so; a skill's default settles for the Organization, so
+    // a publish does not end in a sign-in prompt nobody asked for.
+    let signInForLink = false;
     if (request.artifactVisibility === "public") {
       const account = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
         .bind(request.userId).first<{ unclaimed_at: string | null }>();
-      if (account?.unclaimed_at) return { outcome: "sign_in_required" as const };
+      if (account?.unclaimed_at) {
+        if (request.personAsked) return { outcome: "sign_in_required" as const };
+        signInForLink = true;
+      }
     }
+    const artifactVisibility = signInForLink ? "workspace" as const : request.artifactVisibility;
     const actorRole = relationship.accessClass === "member" ? relationship.role ?? "member" : null;
     return this.canvasWrite(async () => {
       try {
-        return canvas.setArtifactAudience({
+        const result = await canvas.setArtifactAudience({
           workspaceId: request.workspaceId, canvasId: request.canvasId, actor: { userId: request.userId, actorRole },
-          artifactVisibility: request.artifactVisibility, personAsked: request.personAsked,
+          artifactVisibility, personAsked: request.personAsked,
         });
+        return { ...result, signInForLink };
       } catch (error) {
         // Returned, not thrown: an RPC reduces a thrown ApiError to a bare
         // Error, and the tool owes the model which refusal it was.

@@ -51,6 +51,18 @@ claims remain parked for operator reconciliation. Scheduled recovery continues
 past individual delivery failures without resending parked attempts.
 Development delivery is skipped by the existing shared email sender.
 
+The Expo client's unclaimed accounts ([unclaimed-accounts.md](unclaimed-accounts.md))
+add one path. A browser start may carry `claim`, the app's attempt ID and S256
+challenge, stored as `claim_attempt_id` and `claim_code_challenge`; the
+desktop's `/auth/email/start` strips it. Redeeming such a challenge for an
+address no account holds makes no account: it stores the identity in
+`held_sign_ins` and answers `{ mobileTicket }`, which the app spends at
+`POST /browser/mobile/claim`. The challenge is spent by setting `expires_at`
+to zero, since it records no user or session, and the purge deletes it. A held
+challenge redeemed through `/auth/email/redeem` answers 409
+`email_login_invalid`. An address that already has an account signs in as
+usual and the app moves its work there instead.
+
 Authenticated GET `/auth/workspaces` lists active relationships in the current
 deployment. POST `/auth/workspace/select` validates the selected relationship and
 issues a workspace session. These routes use immutable user identity without a

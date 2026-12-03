@@ -21,6 +21,10 @@ const CompactJwsSchema = z.string().min(1).max(16_384).regex(/^[A-Za-z0-9_-]+\.[
  * receive mail there or prove they own it.
  */
 export const UNCLAIMED_EMAIL_DOMAIN = "rallywithai.internal";
+/** What to show for an address: an unclaimed account's placeholder is not one a person would know. */
+export function shownAddress(email: string): string {
+  return isUnclaimedEmail(email) ? "Not signed in" : email;
+}
 export function isUnclaimedEmail(email: string): boolean {
   return email.trim().toLowerCase().endsWith(`@${UNCLAIMED_EMAIL_DOMAIN}`);
 }

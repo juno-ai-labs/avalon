@@ -279,5 +279,24 @@ describe("verified login identities", () => {
         .toEqual({ email: "unclaimed@rallywithai.internal", unclaimed: 1 });
       expect(db.prepare("SELECT provider FROM user_login_identities WHERE user_id = 'unclaimed'").all()).toEqual([{ provider: "device" }]);
     });
+
+    it("attaches a second identity to nothing once the account is claimed or its work is moving", async () => {
+      const db = database();
+      const binding = sqliteD1(db);
+      unclaimedAccount(db);
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "google", google.subject, google)).toBe(true);
+      // A second claim that raced the first: the account is no longer unclaimed.
+      const apple = { subject: "apple-subject", email: "other@example.com", name: "Other", avatarUrl: null };
+      expect(await attachToUnclaimedAccount(binding, "unclaimed", "apple", apple.subject, apple)).toBe(false);
+      expect(db.prepare("SELECT email, google_subject FROM users WHERE id = 'unclaimed'").get())
+        .toEqual({ email: "person@example.com", google_subject: "google-subject" });
+      expect(identities(db)).toEqual([{ provider: "google", subject: "google-subject", user_id: "unclaimed" }]);
+
+      const moving = database();
+      unclaimedAccount(moving);
+      moving.prepare("UPDATE users SET unclaimed_moving_to = 'someone' WHERE id = 'unclaimed'").run();
+      expect(await attachToUnclaimedAccount(sqliteD1(moving), "unclaimed", "apple", apple.subject, apple)).toBe(false);
+      expect(moving.prepare("SELECT email FROM users WHERE id = 'unclaimed'").get()).toEqual({ email: "unclaimed@rallywithai.internal" });
+    });
   });
 });

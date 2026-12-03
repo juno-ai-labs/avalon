@@ -991,6 +991,10 @@ describe("Canvas artifact access propagated to local serving", () => {
     await env.DB.prepare("UPDATE users SET unclaimed_at='2026-12-03T00:00:00.000Z' WHERE id=?").bind(OWNER).run();
     try {
       const tool = audited([createArtifactAudienceTool(env, { workspaceId, canvasId: CANVAS, userId: OWNER })])[0]!;
+      // A skill's default after a publish settles for the Organization, and says why.
+      const defaulted = (await tool.execute({ audience: "public", personAsked: false }, {} as never)).output;
+      expect(defaulted).toMatchObject({ audience: "organization" });
+      expect(JSON.stringify(defaulted)).toContain("sign in");
       await expect(tool.execute({ audience: "public", personAsked: true }, {} as never)).rejects.toMatchObject({ code: "sign_in_required" });
       await sync(SITE_HOST, SITE);
       expect((await visit("quiet-blue-river-garden")).status).toBe(401);

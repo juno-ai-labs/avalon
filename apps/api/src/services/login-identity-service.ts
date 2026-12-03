@@ -77,7 +77,7 @@ export async function attachToUnclaimedAccount(db: D1Database, claimUserId: stri
     const [, linked] = await db.batch([
       db.prepare(`UPDATE users SET email = ?2, name = COALESCE(json_extract(presentation_json, '$.displayName'), ?3),
           avatar_url = ?4, google_subject = ?5, unclaimed_at = NULL, updated_at = ?6
-        WHERE id = ?1 AND unclaimed_at IS NOT NULL`)
+        WHERE id = ?1 AND unclaimed_at IS NOT NULL AND unclaimed_moving_to IS NULL`)
         .bind(claimUserId, input.email, input.name, input.avatarUrl, input.googleSubject, at),
       db.prepare(`INSERT INTO user_login_identities (provider, subject, user_id, verified_at)
         SELECT ?7, ?8, id, ?6 FROM users WHERE ${claimed}`)

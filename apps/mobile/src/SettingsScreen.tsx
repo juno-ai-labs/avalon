@@ -49,7 +49,7 @@ export function SettingsScreen({ directory, notifications, openSection, switchOr
   // The content, not the scroll view, takes the side insets (Expo's iPhone Duo
   // guide): beside the split view's sidebar and iPhone Duo's rail.
   return <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: colors.background }}><SafeAreaView edges={{ left: true, right: true }}><View style={styles.content}>
-    {directory?.unclaimed && <SettingsGroup footer="Sign in to share, connect your apps and open your Canvases on other devices. Everything you made here stays.">
+    {directory?.unclaimed && <SettingsGroup footer="Sign in to share, connect accounts and open your Canvases on other devices. Until you do, your Canvases are only on this device.">
       <SettingsRow label="Sign in" icon={LogIn} onPress={signIn} />
     </SettingsGroup>}
     {directory && <SettingsGroup>

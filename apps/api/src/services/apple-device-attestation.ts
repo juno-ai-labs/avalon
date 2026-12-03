@@ -558,12 +558,19 @@ async function deviceCheckRequest(
     .setIssuer(config.teamId)
     .setIssuedAt()
     .sign(key);
-  const response = await fetchImpl(`${DEVICE_CHECK_HOSTS[config.environment]}${path}`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ ...body, transaction_id: crypto.randomUUID(), timestamp: Date.now() }),
-  });
-  const text = await response.text();
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetchImpl(`${DEVICE_CHECK_HOSTS[config.environment]}${path}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ ...body, transaction_id: crypto.randomUUID(), timestamp: Date.now() }),
+    });
+    text = await response.text();
+  } catch {
+    // DNS, a reset or a dropped body: Apple was not reached, which is no proof either way.
+    throw new ApiError(502, "device_check_request_failed", "Apple DeviceCheck did not answer", undefined, "fetch_failed");
+  }
   if (!response.ok) {
     // Apple answers 400 for a device token it does not recognize — the proof
     // failed — and 401/403/5xx for a fault on Rally's or Apple's side. The

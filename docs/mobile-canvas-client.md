@@ -550,7 +550,7 @@ platform's bundle first to catch resolution errors before device testing.
 - Home cannot be removed or reordered. Pin ordering preserves every server pin, including desktop overflow; `movePin` tests cover preservation and invalid moves. The fixed Home control is verified visually, with no automated guard.
 - A failed resource request cannot imply no artifact. Error recovery precedes fallback routing; `mobile-session.test.ts` checks the routing decision, and browser acceptance exercises the stale-cache and recovery paths.
 - Native makes exactly one data request of its own (`artifact-access.ts`): fresh access to a pinned artifact, on the browser transport's endpoint and the same HttpOnly session cookie the WebViews hold, with the app's `Origin`. It reads no token and stores nothing but the canonical URL. Any failure records its reason code in diagnostics and falls back to asking Home. Its only other request, `web-build.ts`'s `GET /` of the public app shell to read the deployed build, reads no account data. Adding another native data request is a decision, not a convenience.
-- Credentials remain in browser cookies. The bridge transmits display metadata, commands, short-lived artifact open URLs, http(s) links the page opens outside (`open-external`), APNs registration tokens, account-bound regional crash envelopes and the single-use sign-in redemption proof, never a password, access/refresh token or session cookie. Runtime schemas define this boundary.
+- Credentials remain in browser cookies. The bridge transmits display metadata, commands, short-lived artifact open URLs, http(s) links the page opens outside (`open-external`), APNs registration tokens, account-bound regional crash envelopes and the single-use sign-in redemption proof, never a password, access/refresh token or session cookie. The one exception is the unclaimed account's Keychain secret, a long-lived bearer credential that `device-sign-in` hands to the first-party page for `/browser/mobile/device` ([`unclaimed-accounts.md`](unclaimed-accounts.md#security-and-trust-model)); script on the app origin could read it. Runtime schemas define this boundary.
 - The split view is mounted only in a regular-width window, and a collapse switches to the compact layout, so nothing relies on the system back button reaching the sidebar and the stage only follows focus. State that must survive a size-class change lives in the stage, above the routes the change remounts.
 
 ## Boundary
@@ -712,6 +712,29 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-03 — Open without signing in, and claim the account later
+
+**What changed:** The shell declares the `device-sign-in` capability. A
+signed-out Home is answered with the Keychain secret (`device-sign-in`) or
+`device-sign-in-unavailable`, and the page reports `device-sign-in-result`,
+`claim-result` and `sign-in-required` back. A sign-in started from an
+unclaimed account opens the system browser with `#claim=1`. Sign out moved from
+the sidebar footer to Settings, where an unclaimed account sees Sign in
+instead. The Swift module `rally-device-integrity` and the App Attest
+entitlement are new. The design is
+[`unclaimed-accounts.md`](unclaimed-accounts.md).
+
+**Why:** Product wants a person to open the app and type straight away.
+
+**Considered and rejected:** Native calling `/browser/mobile/device` itself and
+writing the cookie into the WebView: the cookie store the page reads is the
+WebView's, and the page already owns every other sign-in, so the secret goes
+over the bridge as the one long-lived credential it carries.
+
+**Consequences:** The bridge's credential rule above has that one exception,
+so a change that lets other script run on the app origin must account for it.
+The entitlement needs `eas credentials:configure-build` before a device build.
 
 ### 2026-12-03 — The tab bar is the root, each tab with its own stack
 

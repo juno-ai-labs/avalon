@@ -26,7 +26,7 @@ vi.mock('expo-secure-store', () => ({
   deleteItemAsync: async (key: string) => { keychain.delete(key); },
 }));
 
-const { collectDeviceProofs, deviceSignInRequest, forgetDeviceSecret, loadOrCreateDeviceSecret, retireDeviceAccount } = await import('./device-integrity');
+const { collectDeviceProofs, deviceSignInRequest, forgetDeviceSecret, loadOrCreateDeviceSecret, markSignedInDevice, retireDeviceAccount } = await import('./device-integrity');
 const { recordFailure } = await import('./diagnostics');
 
 const secret = 'AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8';
@@ -80,15 +80,25 @@ it('returns an existing secret without creating one, until it is forgotten', asy
   expect(await loadOrCreateDeviceSecret()).toEqual({ secret, created: true });
 });
 
-it('asks Apple only for a new secret, or when the server asks a known one to prove itself', async () => {
+it('sends the secret alone, and asks Apple only when the server wants proofs', async () => {
   randomBytes.next = new Uint8Array(32);
   native.deviceCheckToken.mockResolvedValue('ZGV2aWNlLWNoZWNr');
-  const first = await deviceSignInRequest();
-  expect(first).toEqual({ secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
-    attestation: { keyId: 'a2V5', object: 'b2JqZWN0' }, deviceCheckToken: 'ZGV2aWNlLWNoZWNr', appTransaction: jws });
   expect(await deviceSignInRequest()).toEqual({ secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' });
-  expect(await deviceSignInRequest(true)).toMatchObject({ secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', deviceCheckToken: 'ZGV2aWNlLWNoZWNr' });
-  expect(native.appAttest).toHaveBeenCalledTimes(2);
+  expect(native.appAttest).not.toHaveBeenCalled();
+  expect(await deviceSignInRequest(true)).toEqual({ secret: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    attestation: { keyId: 'a2V5', object: 'b2JqZWN0' }, deviceCheckToken: 'ZGV2aWNlLWNoZWNr', appTransaction: jws });
+  // A device that cannot attest has nothing more to send: the person signs in.
+  native.appAttest.mockRejectedValue(Object.assign(new Error('unsupported'), { code: 'app_attest_unsupported' }));
+  expect(await deviceSignInRequest(true)).toBeNull();
+});
+
+it('keeps a held secret when a real account signs in, and makes no new one after', async () => {
+  const { secret: held } = await loadOrCreateDeviceSecret();
+  await markSignedInDevice();
+  // Its account may still hold work only this secret reaches.
+  expect(await deviceSignInRequest()).toEqual({ secret: held });
+  await forgetDeviceSecret();
+  expect(await deviceSignInRequest()).toBeNull();
 });
 
 it('makes no account again on a device whose account was claimed or refused', async () => {

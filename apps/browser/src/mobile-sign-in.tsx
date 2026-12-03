@@ -40,12 +40,16 @@ export function MobileSignIn() {
     catch { setError('Sign-in couldn’t finish. Please try again.'); }
     finally { setBusy(false); }
   }
-  if (heldTicket.success) return <main className="onboarding-shell signin-shell"><section className="signin-card"><h1>Opening Rally…</h1></section></main>;
+  if (heldTicket.success) return <main className="onboarding-shell signin-shell"><section className="signin-card">
+    <RallyMark className="signin-mark" /><h1>Opening Rally…</h1>
+    <Button className="button-primary signin-button" onClick={() => openApp(heldTicket.data)}>Open Rally</Button>
+  </section></main>;
   return <BrowserEntry claim={fragment.get('claim') ? binding.data : undefined} onMobileTicket={openApp} renderAuthenticated={(session, signOut) => <main className="onboarding-shell signin-shell entry">
     <section className="signin-card entry-card" aria-busy={busy}>
       <RallyMark className="signin-mark" />
       <h1>Continue to Rally</h1>
       <p className="signed-in-identity">Signed in as {session.user.email}</p>
+      {fragment.get('claim') && <p className="entry-lead">What you made in the app before signing in moves to this account, in its Personal organization. Pins don’t move.</p>}
       <Button className="button-primary signin-button" disabled={busy} onClick={() => { void complete(); }}>{busy ? 'Opening Rally…' : 'Continue to Rally'}</Button>
       <button className="text-button onboarding-signout" disabled={busy} onClick={signOut}>Use another account</button>
       {error && <ErrorNotice>{error}</ErrorNotice>}
