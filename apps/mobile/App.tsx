@@ -535,8 +535,10 @@ export function CanvasTabs() {
     indicatorColor={colors.selected}
     backgroundColor={Platform.OS === 'android' ? colors.surface : undefined}
     screenListeners={({ route, navigation }) => ({ tabPress: () => {
-      if (route.name === HOME_ROUTE) controls.current.get('Home')?.send({ type: 'home' });
-      // Switching to a pinned canvas is felt; a tap on the tab already in front opens nothing.
+      // Home is felt more firmly than a canvas, and on every press: a press
+      // while in front still returns Home to its dashboard. A pinned tab
+      // already in front opens nothing, so it plays nothing.
+      if (route.name === HOME_ROUTE) { playHaptic('medium'); controls.current.get('Home')?.send({ type: 'home' }); }
       else if (!navigation.isFocused()) playHaptic('light');
     } })}>
     <NativeTabs.Trigger name={HOME_ROUTE} accessibilityLabel="Home">
