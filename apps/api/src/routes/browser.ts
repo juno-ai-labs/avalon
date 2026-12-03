@@ -111,7 +111,9 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
   // The system browser and native WebView have separate cookie stores. Only
   // a single-use, PKCE-bound ticket crosses that boundary; never the cookie.
   routes.post('/mobile/handoff', authBodyLimit, zValidator('json', MobileAuthStartSchema), async (c) => {
-    const auth = await new BrowserSessionService(c.env).read(credential(c));
+    // An unclaimed account has no sign-in to hand over; its own ticket would
+    // make a claim move it to itself (`docs/unclaimed-accounts.md`).
+    const auth = await new BrowserSessionService(c.env).readClaimed(credential(c));
     const ticket = await new AuthService(c.env).issueLoginTicket({ userId: auth.userId, audience: 'browser', ...c.req.valid('json') });
     return c.json(MobileAuthTicketSchema.parse(ticket));
   });
@@ -166,6 +168,8 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
       return c.json(MobileClaimSessionSchema.parse(cookie.session));
     }
     const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
+    // Only a real sign-in claims or moves the account, never its own ticket.
+    if (redeemed.userId === auth.userId) throw unclaimedRefusal();
     // The sign-in already uses Rally: this browser becomes theirs, and what
     // the unclaimed account made goes with them. A move that fails ends here,
     // before anything is retired, so the unclaimed account and its work stay

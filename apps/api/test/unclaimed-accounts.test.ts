@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DatabaseSync } from "node:sqlite";
 import { createApp } from "../src/app";
 import { sha256 } from "../src/lib/crypto";
+import { AuthService } from "../src/services/auth-service";
+import { UnclaimedAccountService } from "../src/services/unclaimed-account-service";
 import { openEmailLoginSecret } from "../src/services/email-login-service";
 import { sendEmail } from "../src/services/email";
 import { createTestEnv } from "./helpers/cloudflare-test";
@@ -427,6 +429,38 @@ it("spends a held sign-in only with its verifier, on an account still unclaimed,
   expect(again.status).toBe(409);
   expect(await again.json()).toMatchObject({ error: { code: "account_already_claimed" } });
   expect(db.prepare("SELECT consumed_at FROM held_sign_ins WHERE email='second@example.test'").get()).toEqual({ consumed_at: null });
+});
+
+it("never moves an unclaimed account to itself, so a real sign-in can still claim it", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("m") });
+  const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
+  const cookie = cookieOf(device);
+  const workspaceId = unclaimed.organization.workspaceId;
+  // Work in the Organization, so a move would have something to hand over.
+  await objects.instances.get(workspaceId)!.canvasCreate({ workspaceId, canvasId: crypto.randomUUID(), title: "Plan",
+    createdByUserId: unclaimed.user.id, authorityGeneration: 1 });
+  const moving = () => db.prepare("SELECT unclaimed_moving_to FROM users WHERE id=?").get(unclaimed.user.id);
+  const attempt = await appAttempt();
+
+  // The cookie alone has no sign-in to hand over.
+  const handoff = await request("mobile/handoff", cookie, { attemptId: attempt.attemptId, codeChallenge: attempt.codeChallenge });
+  expect(handoff.status).toBe(403);
+  expect(await handoff.json()).toMatchObject({ error: { code: "sign_in_required" } });
+  // Nor does a ticket for the account itself claim or move it.
+  const own = await new AuthService(bindings()).issueLoginTicket({ userId: unclaimed.user.id, audience: "browser",
+    attemptId: attempt.attemptId, codeChallenge: attempt.codeChallenge });
+  const self = await request("mobile/claim", cookie, { ...own, codeVerifier: attempt.codeVerifier });
+  expect(self.status).toBe(403);
+  expect(await self.json()).toMatchObject({ error: { code: "sign_in_required" } });
+  expect(moving()).toEqual({ unclaimed_moving_to: null });
+  await expect(new UnclaimedAccountService(bindings(), () => undefined).moveOrganization(unclaimed.user.id, unclaimed.user.id))
+    .rejects.toMatchObject({ code: "unclaimed_account_self_move" });
+  expect(moving()).toEqual({ unclaimed_moving_to: null });
+
+  const person = await systemBrowserTicket("later@example.test", { claim: true });
+  const claimed = await request("mobile/claim", cookie, person.proof);
+  expect(claimed.status).toBe(200);
+  expect(await claimed.json()).toMatchObject({ user: { id: unclaimed.user.id, email: "later@example.test" } });
 });
 
 it("refuses sharing, adding people, connecting and another Organization until the account is claimed", async () => {

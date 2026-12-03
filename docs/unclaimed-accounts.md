@@ -216,6 +216,13 @@ work has moved out.
   Guards: "moves an unclaimed Organization to one person only" and "attaches a
   second identity to nothing once the account is claimed or its work is
   moving".
+- **An unclaimed account never claims or moves to itself.** Its cookie cannot
+  get a handoff ticket (`/mobile/handoff` reads the session with
+  `readClaimed`), `/mobile/claim` refuses a ticket for the account itself, and
+  `moveOrganization` refuses the same id before writing `unclaimed_moving_to`.
+  Otherwise the secret alone could fix a destination no one can finish and
+  lock out every later claim. Guard: "never moves an unclaimed account to
+  itself".
 - **A failed move retires nothing.** The route answers 502
   `unclaimed_organization_move_failed` before ending the unclaimed session or
   its Keychain sign-in, so the work stays reachable, and signing in again
@@ -496,7 +503,8 @@ becomes a separate account. Nothing may attach an identity to an unclaimed
 account anywhere but `/mobile/claim`. Parallel first
 launches from one device are accepted as unbounded for now. A move must fix
 `unclaimed_moving_to` before admitting anyone. A claim must end every session
-of the account before issuing the new one. Native must not delete a secret
+of the account before issuing the new one. Nothing an unclaimed session can
+mint may stand in for a real sign-in at `/mobile/claim`. Native must not delete a secret
 except after a claim, a switch or a refusal. Signup and sign-in telemetry do not
 see unclaimed accounts or claims; a funnel that needs them must add events here. The Swift module compiles in an EAS Simulator
 build, but its Apple calls need a device run before the policy is turned on. Production stays

@@ -109,7 +109,8 @@ in place or moves its work to the account the person signed in with;
 [unclaimed-accounts.md](unclaimed-accounts.md) owns both. A session for an
 unclaimed account is refused, by `CLAIM_REQUIRED_ROUTES`, the routes that reach
 other people or money: sharing, members and invitations, every billing write and
-connections. When a sign-in that would claim the account belongs to an existing
+connections. `POST /browser/mobile/handoff` refuses it too, since its own
+ticket would make a claim move the account to itself. When a sign-in that would claim the account belongs to an existing
 person, the system browser receives a held login ticket in the
 `rally-mobile://` fragment; that is the one exception to credentials never
 entering URLs, and the ticket is single-use, two-minute and bound to the attempt's

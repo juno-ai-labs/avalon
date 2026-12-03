@@ -224,6 +224,9 @@ export class UnclaimedAccountService {
    * Each is the product's own write; nothing rewrites a user id.
    */
   async moveOrganization(unclaimedUserId: string, toUserId: string): Promise<string | null> {
+    // Moving to itself would fix a destination no one can finish, locking out
+    // every later claim; refused before the column is written.
+    if (unclaimedUserId === toUserId) throw new ApiError(409, "unclaimed_account_self_move", "Sign in with Apple, Google or email to keep your work.");
     // One destination, fixed before anyone is admitted: of two switches racing
     // to different people only one sets it, so only one becomes an owner. The
     // same switch retried finds its own value and carries on. A claim in place
