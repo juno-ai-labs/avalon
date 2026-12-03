@@ -1,6 +1,6 @@
 import { CryptoDigestAlgorithm, digest, getRandomBytes } from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { mobileDeviceClientData, type MobileAppAttestation } from '@rally/contracts/mobile-device';
+import { mobileDeviceClientData, type MobileAppAttestation, type MobileDeviceSignIn } from '@rally/contracts/mobile-device';
 import { codeShaped } from '@rally/contracts/zod-diagnostics';
 import NativeIntegrity from '../modules/rally-device-integrity/src/RallyDeviceIntegrityModule';
 import { recordFailure } from './diagnostics';
@@ -71,4 +71,29 @@ export function loadOrCreateDeviceSecret(): Promise<{ secret: string; created: b
 
 export async function forgetDeviceSecret(): Promise<void> {
   await SecureStore.deleteItemAsync(SECRET_KEY, SECRET_OPTIONS);
+}
+
+/** Set once this device's unclaimed account was claimed or refused: it never makes another. */
+const RETIRED_KEY = 'rally-device-account-retired';
+
+/**
+ * What to send `POST /browser/mobile/device`, or null when this device makes no
+ * unclaimed account and the person signs in instead (`docs/unclaimed-accounts.md`).
+ * A known secret restores its account alone. A new one, or a known one the
+ * server asked to prove (`forceProofs`), carries Apple's proofs.
+ */
+export async function deviceSignInRequest(forceProofs = false): Promise<MobileDeviceSignIn | null> {
+  const [saved, retired] = await Promise.all([
+    SecureStore.getItemAsync(SECRET_KEY, SECRET_OPTIONS),
+    SecureStore.getItemAsync(RETIRED_KEY, SECRET_OPTIONS),
+  ]);
+  if (!saved && retired) return null;
+  const { secret, created } = await loadOrCreateDeviceSecret();
+  return { secret, ...(created || forceProofs ? await collectDeviceProofs(secret) : {}) };
+}
+
+/** After a claim or a refusal: drop the secret, and make no account on this device again. */
+export async function retireDeviceAccount(): Promise<void> {
+  await SecureStore.setItemAsync(RETIRED_KEY, '1', SECRET_OPTIONS);
+  await forgetDeviceSecret();
 }

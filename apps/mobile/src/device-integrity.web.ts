@@ -7,3 +7,6 @@ export async function loadOrCreateDeviceSecret(): Promise<{ secret: string; crea
   throw new Error('device_secret_unavailable');
 }
 export async function forgetDeviceSecret(): Promise<void> {}
+/** The preview makes no unclaimed account: it signs in like the browser. */
+export async function deviceSignInRequest(): Promise<null> { return null; }
+export async function retireDeviceAccount(): Promise<void> {}

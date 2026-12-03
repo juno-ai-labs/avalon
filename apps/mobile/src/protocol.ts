@@ -1,5 +1,6 @@
 import { RegisterPushDeviceRequestSchema } from '@rally/contracts/push-notifications';
 import { MobileAuthExchangeSchema } from '@rally/contracts';
+import { MobileDeviceSignInSchema } from '@rally/contracts/mobile-device';
 import { MobileCrashReportSchema, MobileCrashScopeSchema } from '@rally/contracts/crash-reports';
 import { z } from 'zod';
 import { parseArtifactHost, parseArtifactSiteOpenPath } from '@rally/contracts';
@@ -119,6 +120,8 @@ export const MobileSnapshotSchema = z.object({
   settingsSections: z.array(z.string())
     .transform((sections) => sections.filter((section): section is MobileSettingsSection => MobileSettingsSectionSchema.safeParse(section).success))
     .optional(),
+  /** The account has not signed in yet (`docs/unclaimed-accounts.md`): Settings offers sign-in, not sign-out. */
+  unclaimed: z.boolean().optional(),
 });
 export type MobileSnapshot = z.infer<typeof MobileSnapshotSchema>;
 
@@ -161,8 +164,12 @@ export const CONNECTOR_AUTH_SESSION_CAPABILITY = 'connector-auth-session';
  * presents a canvas's own artifact tapped in chat. An older shell gets the page's
  * own picker and the chat's side panel. */
 export const CANVAS_ARTIFACT_PICKER_CAPABILITY = 'canvas-artifact-picker';
+/** The shell answers `signed-out` with `device-sign-in` or `device-sign-in-unavailable`,
+ * so the page waits on its boot screen rather than offering sign-in first
+ * (`docs/unclaimed-accounts.md`). An older shell never answers, so the page offers sign-in. */
+export const DEVICE_SIGN_IN_CAPABILITY = 'device-sign-in';
 /** What this shell declares to the browser host. */
-export const MOBILE_CAPABILITIES = [ARTIFACT_PICKER_CAPABILITY, CANVAS_ARTIFACT_PICKER_CAPABILITY, SETTINGS_CAPABILITY, OPEN_EXTERNAL_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY];
+export const MOBILE_CAPABILITIES = [ARTIFACT_PICKER_CAPABILITY, CANVAS_ARTIFACT_PICKER_CAPABILITY, SETTINGS_CAPABILITY, OPEN_EXTERNAL_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY, DEVICE_SIGN_IN_CAPABILITY];
 export const MOBILE_CAPABILITIES_GLOBAL = '__RALLY_MOBILE_CAPABILITIES__';
 export type PreparedCanvas = z.infer<typeof PreparedCanvasSchema>;
 
@@ -192,6 +199,12 @@ export const MobileEventSchema = z.discriminatedUnion('type', [
   /** A connector's sign-in page, which returns to the app's connector callback. */
   z.object({ type: z.literal('connector-authorize'), url: HttpUrlSchema }),
   z.object({ type: z.literal('signed-out') }),
+  /** How a `device-sign-in` ended; `code` names a refusal (`MobileDeviceRefusalCodes`) or another failure. */
+  z.object({ type: z.literal('device-sign-in-result'), ok: z.boolean(), code: z.string().max(80).optional() }),
+  /** How claiming the unclaimed account with a finished sign-in ended, and what to tell the person when it did not. */
+  z.object({ type: z.literal('claim-result'), ok: z.boolean(), message: z.string().max(500).optional() }),
+  /** Something the person asked for needs a real identity; the shell offers sign-in. */
+  z.object({ type: z.literal('sign-in-required'), message: z.string().max(500) }),
   z.object({ type: z.literal('snapshot'), snapshot: MobileSnapshotSchema }),
   /** A tap felt in the hand (`haptics.ts` in the shared renderer). An older shell drops it. */
   z.object({ type: z.literal('haptic'), kind: z.enum(['light', 'medium', 'success', 'error']) }),
@@ -205,6 +218,10 @@ export const MobileCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('push-device'), requestId: z.string().uuid(), userId: z.string(), workspaceId: z.string(), installationId: z.string().uuid(), registration: RegisterPushDeviceRequestSchema.nullable() }),
   z.object({ type: z.literal('open-notification'), url: HttpUrlSchema }),
   z.object({ type: z.literal('sign-in-complete'), proof: MobileAuthExchangeSchema }),
+  /** The Keychain secret and Apple's proofs, for `POST /browser/mobile/device`. Sent only to the first-party page, like `sign-in-complete`. */
+  z.object({ type: z.literal('device-sign-in'), request: MobileDeviceSignInSchema }),
+  /** This device makes no unclaimed account; the page offers sign-in. */
+  z.object({ type: z.literal('device-sign-in-unavailable') }),
   // Marketplace opens the create flow on its templates; an older host drops
   // the field and opens the prompt form instead.
   z.object({ type: z.literal('create'), marketplace: z.boolean().optional() }),

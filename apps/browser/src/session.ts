@@ -18,6 +18,7 @@ export function cookieClientSession(region: string, session: BrowserSession): Co
       ...(session.workspace.accessClass ? { accessClass: session.workspace.accessClass } : {}) } : null,
     ...(session.impersonator ? { impersonator: { id: session.impersonator.id, name: session.impersonator.name,
       email: session.impersonator.email, ...(session.impersonator.avatarUrl ? { avatarUrl: session.impersonator.avatarUrl } : {}) } } : {}),
+    ...(session.unclaimed ? { unclaimed: true as const } : {}),
   };
 }
 

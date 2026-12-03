@@ -126,6 +126,7 @@ function CanvasApp() {
           openSection={(section) => { setSettings(false); send({ type: 'settings', section }); }}
           switchOrganization={() => { setSettings(false); send({ type: 'switch-workspace' }); }}
           signOut={() => { setSettings(false); send({ type: 'sign-out' }); }}
+          signIn={() => setSettings(false)}
           openDiagnostics={() => undefined} />
       </View></SafeAreaProvider>
     </Modal>}

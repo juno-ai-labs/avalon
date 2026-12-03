@@ -196,7 +196,11 @@ function MobileContent(): React.JSX.Element {
       // Native sends this on resume and on reconnection. A socket that slept
       // can still read OPEN with its connection gone, so replace it outright.
       case 'refresh': socket.replace(); void queryClient.invalidateQueries({ queryKey: ['canvas'] }); break;
-      case 'connect-google': startGoogleConnect.current?.(); break;
+      case 'connect-google':
+        // Connecting another service needs a real identity (docs/unclaimed-accounts.md).
+        if (session && 'unclaimed' in session && session.unclaimed) postMobileEvent({ type: 'sign-in-required', message: 'Sign in to connect your Google account. Everything you made here stays.' });
+        else startGoogleConnect.current?.();
+        break;
       case 'sign-out':
         // Session revocation also disables every device bound only to that session.
         void signOut(); break;
@@ -292,7 +296,7 @@ function MobileContent(): React.JSX.Element {
       title: settingsSection ? MOBILE_SETTINGS_TITLES[settingsSection] : marketplace ? 'Marketplace' : creating ? 'New canvas' : canvasId ? descriptor?.title ?? rows.find((row) => row.id === canvasId)?.title ?? 'Canvas' : 'Your canvases',
       artifactId: descriptor?.artifactId ?? null, artifactPicker: descriptor?.artifactPicker ?? false,
       ...(descriptor?.artifacts ? { artifacts: descriptor.artifacts } : {}),
-      settingsSections, googleConnect,
+      settingsSections, googleConnect, unclaimed: Boolean(session && 'unclaimed' in session && session.unclaimed),
     } });
   }, [session, rows, summaries, sharedElsewhere, pinnedIds, directory, directoryError, pinBusy, pinNotice, canvasId, tabId, creating, marketplace, conversation, descriptors, settingsSection, settingsSections, googleConnect]);
   return <main className="mobile-canvas-app">
