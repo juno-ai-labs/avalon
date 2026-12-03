@@ -51,7 +51,6 @@ export function Dashboard({ canvases, sharedElsewhere = [], loading, failed, top
   }, [canvases, sharedElsewhere, query, shownFilter]);
   const narrowed = query !== '' || shownFilter !== 'all';
   const choose = (canvas: DashboardCanvas): void => {
-    // Felt at the tap: the page may take a moment to show the artifact.
     playHaptic('light');
     if (canvas.organization) openElsewhere({ ...canvas, organization: canvas.organization });
     else open(canvas.id);
