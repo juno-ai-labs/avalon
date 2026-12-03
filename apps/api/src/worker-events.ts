@@ -1,6 +1,7 @@
 import { settleBillingAccounts } from './services/billing-coordination';
 import { purgeExpiredPasswordLoginAttempts } from './services/password-login-service';
 import { purgeExpiredEmailLoginChallenges } from "./services/auth-service";
+import { purgeExpiredHeldSignIns } from "./services/held-sign-in-service";
 import { recoverEmailLoginDeliveries } from "./services/email-login-service";
 import { consumePushDeliveryQueue } from "./queues/push-delivery-consumer";
 import { isDurableObjectMigrationCommandQueue } from "@rally/contracts/durable-object-migrations";
@@ -196,6 +197,7 @@ export default {
       dispatch_workspace_relationship_changes: () => dispatchWorkspaceRelationshipChanges(env),
       recover_email_login_deliveries: () => recoverEmailLoginDeliveries(env),
       purge_expired_email_login_challenges: () => purgeExpiredEmailLoginChallenges(env),
+      purge_expired_held_sign_ins: () => purgeExpiredHeldSignIns(env),
       purge_expired_password_login_attempts: () => purgeExpiredPasswordLoginAttempts(env),
       prune_usage_events: () => pruneUsageEvents(env, Date.now()),
       settle_billing_accounts: () => settleBillingAccounts(env),

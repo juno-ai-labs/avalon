@@ -19,7 +19,27 @@ CREATE TABLE unclaimed_device_claims (
   PRIMARY KEY (signal, value)
 ) STRICT;
 
--- The unclaimed account an email sign-in started from it attaches to, when
--- the address is new to Rally. A Google or Apple sign-in carries it in
--- oauth_states.user_id, which identity states otherwise leave empty.
-ALTER TABLE email_login_challenges ADD COLUMN claim_user_id TEXT;
+-- A sign-in started from an unclaimed account carries the app's attempt and
+-- PKCE challenge. A first-time identity is not made into an account: it is held
+-- in held_sign_ins until POST /browser/mobile/claim presents the unclaimed
+-- account's cookie, the ticket and the verifier together.
+ALTER TABLE oauth_states ADD COLUMN claim_attempt_id TEXT;
+ALTER TABLE oauth_states ADD COLUMN claim_code_challenge TEXT;
+ALTER TABLE email_login_challenges ADD COLUMN claim_attempt_id TEXT;
+ALTER TABLE email_login_challenges ADD COLUMN claim_code_challenge TEXT;
+
+CREATE TABLE held_sign_ins (
+  ticket_hash TEXT PRIMARY KEY,
+  region TEXT NOT NULL,
+  attempt_id TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  avatar_url TEXT,
+  expires_at TEXT NOT NULL,
+  consumed_at TEXT,
+  created_at TEXT NOT NULL
+) STRICT;
+CREATE INDEX held_sign_ins_expiry ON held_sign_ins(expires_at);

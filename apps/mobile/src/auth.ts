@@ -9,17 +9,18 @@ async function randomProof(): Promise<string> {
 }
 
 /**
- * In-flight proof lives only in this invocation, never storage or a URL. A
- * claim token rides the fragment, which never reaches a server or its logs;
- * the page reads it and drops it from the address.
+ * In-flight proof lives only in this invocation, never storage or a URL.
+ * `claim` says the sign-in starts from an unclaimed account, so a first-time
+ * identity is held for this attempt rather than made into an account
+ * (`docs/unclaimed-accounts.md`).
  */
-export async function systemSignIn(appUrl: string, claimToken?: string): Promise<MobileAuthExchange | null> {
+export async function systemSignIn(appUrl: string, claim = false): Promise<MobileAuthExchange | null> {
   const attemptId = await randomProof();
   const codeVerifier = await randomProof();
   const challenge = (await digestStringAsync(CryptoDigestAlgorithm.SHA256, codeVerifier, { encoding: CryptoEncoding.BASE64 }))
     .replace(/\+/gu, '-').replace(/\//gu, '_').replace(/=+$/u, '');
   const url = new URL(`${MOBILE_SIGN_IN_PATH}/${attemptId}/${challenge}`, appUrl);
-  if (claimToken) url.hash = new URLSearchParams({ claim: claimToken }).toString();
+  if (claim) url.hash = 'claim=1';
   const result = await openAuthSessionAsync(url.href, MOBILE_AUTH_CALLBACK);
   if (result.type !== 'success') return null;
   return { ...readAuthCallback(result.url, attemptId), codeVerifier };

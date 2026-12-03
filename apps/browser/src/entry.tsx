@@ -14,7 +14,7 @@ import { ActivityCountBadge, Button, ConnectorMark, ErrorNotice, RallyMark, acti
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type FormEvent } from "react";
 import { z } from "zod";
 import { configuredRegions, ConfiguredRegionSchema, IDENTITY_REGION } from "@rally/contracts/regions";
-import { BrowserGoogleStartedSchema, BrowserSessionSchema, MobileClaimSessionSchema, MobileClaimTokenSchema, MobileDeviceSessionSchema, BrowserWorkspaceAttentionSchema, BrowserWorkspacesSchema, EmailLoginStartedSchema, EmailLoginRedeemSchema, type BrowserSession } from "@rally/contracts/browser-session";
+import { BrowserGoogleStartedSchema, BrowserSessionSchema, MobileClaimSessionSchema, MobileDeviceSessionSchema, MobileHeldTicketSchema, BrowserWorkspaceAttentionSchema, BrowserWorkspacesSchema, EmailLoginStartedSchema, EmailLoginRedeemSchema, type BrowserSession } from "@rally/contracts/browser-session";
 import { browserRequest, BrowserApiError, BrowserResponseError } from "./transport";
 import { scheduleSessionDeadline } from "./session-timer";
 import { acceptInvitation as acceptInvitationRequest, createOrganization as createOrganizationRequest, declineInvitation as declineInvitationRequest, listInvitations, type PendingInvitation } from "./organization-actions";
@@ -113,9 +113,11 @@ function rememberSignupFlow(flowId: string | null): void {
 }
 
 /** This entry has no account setup step. Collaboration mounts after authentication. */
-export function BrowserEntry({ renderCollaboration, renderAuthenticated, claimToken }: { renderAuthenticated?: (session: BrowserSession, onSignOut: () => void) => ReactNode; renderCollaboration?: (region: string, session: BrowserSession, onSignOut: () => void, onRevalidate: () => void) => ReactNode;
-  /** From the app's unclaimed account: a first-time sign-in here becomes that account (`docs/unclaimed-accounts.md`). */
-  claimToken?: string | undefined } = {}) {
+export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, onMobileTicket }: { renderAuthenticated?: (session: BrowserSession, onSignOut: () => void) => ReactNode; renderCollaboration?: (region: string, session: BrowserSession, onSignOut: () => void, onRevalidate: () => void) => ReactNode;
+  /** The app's attempt, when it signs in from an unclaimed account: a first-time identity is held for it (`docs/unclaimed-accounts.md`). */
+  claim?: { attemptId: string; codeChallenge: string } | undefined;
+  /** Takes a held sign-in's ticket to the app. */
+  onMobileTicket?: (ticket: { ticket: string; region: string; attemptId: string }) => void } = {}) {
   const signupFlow = useRef<string | null>(null);
   const signupViewed = useRef(false);
   if (signupFlow.current === null) {
@@ -426,16 +428,6 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claimTo
       const command = MobileCommandSchema.safeParse((event as CustomEvent<unknown>).detail);
       if (!command.success || mobileExchangePending.current) return;
       if (command.data.type === 'device-sign-in-unavailable') { setDeviceSignIn('unavailable'); return; }
-      // The shell is about to open sign-in: an unclaimed account names itself
-      // to it, so a first-time identity becomes this account.
-      if (command.data.type === 'claim-sign-in') {
-        if (!session?.unclaimed) { postMobileEvent({ type: 'sign-in' }); return; }
-        void browserRequest(IDENTITY_REGION, '/mobile/claim-token', MobileClaimTokenSchema, {})
-          .then(({ claimToken: token }) => postMobileEvent({ type: 'sign-in', claimToken: token }))
-          .catch((cause: unknown) => postMobileEvent({ type: 'claim-result', ok: false,
-            message: cause instanceof BrowserApiError || cause instanceof BrowserResponseError ? cause.message : 'Please try again.' }));
-        return;
-      }
       if (command.data.type === 'device-sign-in') {
         if (session) return;
         mobileExchangePending.current = true;
@@ -487,7 +479,10 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claimTo
 
   async function redeem(input: { challengeId: string; redemptionId: string; method: "otp" | "magic"; credential: string }) {
     const sessionRegion = proof?.region ?? IDENTITY_REGION;
-    await adopt(await browserRequest(sessionRegion, "/email/redeem", BrowserSessionSchema, input), sessionRegion);
+    const redeemed = await browserRequest(sessionRegion, "/email/redeem", z.union([MobileHeldTicketSchema, BrowserSessionSchema]), input);
+    // A held sign-in signs this browser in as no one; its ticket goes to the app.
+    if ("mobileTicket" in redeemed) { setProof(null); onMobileTicket?.(redeemed.mobileTicket); return; }
+    await adopt(redeemed, sessionRegion);
   }
   /** Take a session a sign-in just issued in `sessionRegion`, as a restored one is taken. */
   async function adopt(current: BrowserSession, sessionRegion: string) {
@@ -538,7 +533,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claimTo
           : { email: normalizedEmail, id: crypto.randomUUID(), redemptionId: crypto.randomUUID() };
         issuance.current = next;
         const returnPath = location.pathname.startsWith("/app/") ? { returnPath: location.pathname } : {};
-        await signupStart("/email/start", EmailLoginStartedSchema, { challengeId: next.id, email: normalizedEmail, signupFlowId: signupFlow.current, ...returnPath, ...(claimToken ? { claimToken } : {}) });
+        await signupStart("/email/start", EmailLoginStartedSchema, { challengeId: next.id, email: normalizedEmail, signupFlowId: signupFlow.current, ...returnPath, ...(claim ? { claim } : {}) });
         setChallenge(next);
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Unable to continue. Please try again."); }
@@ -591,7 +586,7 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claimTo
     setBusy(true); setError(null); setProviderNotice(null);
     try {
       const returnPath = location.pathname.startsWith("/app/") ? location.pathname : "/";
-      const { url } = await signupStart(`/${provider}/start`, BrowserGoogleStartedSchema, { returnPath, signupFlowId: signupFlow.current, ...(claimToken ? { claimToken } : {}) });
+      const { url } = await signupStart(`/${provider}/start`, BrowserGoogleStartedSchema, { returnPath, signupFlowId: signupFlow.current, ...(claim ? { claim } : {}) });
       location.assign(url);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : `Unable to start ${providerName[provider]} sign-in. Try again.`);

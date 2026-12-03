@@ -103,7 +103,7 @@ async function prepareBrowserSignIn(): Promise<Env> {
       expires_at INTEGER NOT NULL,max_failed_attempts INTEGER,failed_attempts INTEGER NOT NULL DEFAULT 0,
       delivery_payload_encrypted TEXT NOT NULL,delivery_sent_at INTEGER,created_at INTEGER NOT NULL,
       redeemed_at INTEGER,redemption_id TEXT,user_id TEXT,session_id TEXT UNIQUE,session_secret_encrypted TEXT,
-      telemetry_flow_id TEXT,telemetry_client_platform TEXT,signup_created INTEGER DEFAULT 0,claim_user_id TEXT)`),
+      telemetry_flow_id TEXT,telemetry_client_platform TEXT,signup_created INTEGER DEFAULT 0,claim_attempt_id TEXT,claim_code_challenge TEXT)`),
     env.DB.prepare("CREATE TABLE browser_sessions(session_id TEXT PRIMARY KEY,credential_hash TEXT UNIQUE)"),
     env.DB.prepare("CREATE TABLE browser_workspace_sessions(browser_session_id TEXT,workspace_id TEXT,session_id TEXT UNIQUE,PRIMARY KEY(browser_session_id,workspace_id))"),
   ]);

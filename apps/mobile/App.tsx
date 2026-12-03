@@ -99,7 +99,7 @@ type Session = {
   /** Home's own sender, which holds a command until Home's page answers. */
   homeSender: React.RefObject<((command: MobileCommand) => void) | null>;
   directoryOwner: React.RefObject<string>;
-  signIn: (web: CanvasWebViewHandle | null, claim?: { token: string | undefined }) => Promise<void>;
+  signIn: (web: CanvasWebViewHandle | null) => Promise<void>;
   signOut: () => void;
   deviceSignIn: (web: CanvasWebViewHandle | null, forceProofs?: boolean) => Promise<void>;
   deviceSignInEnded: (web: CanvasWebViewHandle | null, ok: boolean, code?: string) => void;
@@ -325,18 +325,12 @@ function AppContent({ children }: { children: ReactNode }) {
   }, [Boolean(directory), pendingNotification, sendHome]);
   const signingIn = useRef(false);
   const [authEpoch, setAuthEpoch] = useState(0);
-  /**
-   * From an unclaimed account, Home is asked first and answers `sign-in` with
-   * a claim token, which arrives here as `claim`; a first-time identity then
-   * becomes this account (`docs/unclaimed-accounts.md`).
-   */
-  const signIn = useCallback(async (web: CanvasWebViewHandle | null, claim?: { token: string | undefined }) => {
+  const signIn = useCallback(async (web: CanvasWebViewHandle | null) => {
     if (signingIn.current) return;
-    if (!claim && web && unclaimed.current) { web.send({ type: 'claim-sign-in' }); return; }
     signingIn.current = true;
     receiveCrashEvent({ type: 'signed-out' });
     try {
-      const proof = await systemSignIn(APP_URL, claim?.token);
+      const proof = await systemSignIn(APP_URL, unclaimed.current);
       if (proof) web?.send({ type: 'sign-in-complete', proof });
     } catch { Alert.alert('Sign-in couldn’t finish', 'Please try again.'); }
     finally { signingIn.current = false; setAuthEpoch((value) => value + 1); }
@@ -904,7 +898,7 @@ function CanvasScreenBody({ route, navigation, focused, headerHeight, bottomReac
       // Opened at a saved organization the account may no longer reach: the
       // page reads that as signed out. Retry once from the plain start first.
       if (home && url !== START_URL && !snapshotSeen.current) { saveDirectory(null); setUrl(START_URL); return; }
-      if (home) void signIn(web.current, { token: event.claimToken });
+      if (home) void signIn(web.current);
       else { tabs?.navigate(HOME_ROUTE); signOut(); }
       return;
     }

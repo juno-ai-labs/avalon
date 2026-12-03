@@ -39,24 +39,38 @@ function request(path: string, cookie?: string, body?: unknown) {
 }
 const cookieOf = (response: Response) => response.headers.get("set-cookie")!.split(";")[0]!;
 const secret = (fill: string) => fill.repeat(43);
-const claimToken = async (cookie: string) => (await (await request("mobile/claim-token", cookie, {})).json() as { claimToken: string }).claimToken;
 const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
 
-/** A person signing in with email in the system browser, then handing that sign-in to the app. */
-async function systemBrowserTicket(email: string, claimToken?: string) {
-  const challengeId = crypto.randomUUID();
-  expect((await request("email/start", undefined, { challengeId, email, ...(claimToken ? { claimToken } : {}) })).status).toBe(202);
+/** Finishes an email sign-in: the person types the code from the mail. */
+async function confirmEmail(challengeId: string) {
   const row = db.prepare("SELECT delivery_payload_encrypted FROM email_login_challenges WHERE id=?").get(challengeId)!;
   const delivery = await openEmailLoginSecret(bindings(), challengeId, String(row.delivery_payload_encrypted)) as { text: string };
   const otp = /code is (\d+)\./u.exec(delivery.text)![1]!;
-  const signedIn = await request("email/redeem", undefined, { challengeId, redemptionId: crypto.randomUUID(), method: "otp", credential: otp });
-  expect(signedIn.status).toBe(200);
-  const { user } = await signedIn.json() as { user: { id: string } };
-  const codeVerifier = "v".repeat(43);
+  return request("email/redeem", undefined, { challengeId, redemptionId: crypto.randomUUID(), method: "otp", credential: otp });
+}
+async function appAttempt() {
+  const codeVerifier = crypto.randomUUID().replaceAll("-", "").padEnd(43, "v");
   const attemptId = crypto.randomUUID().replaceAll("-", "").padEnd(43, "a");
-  const handoff = await request("mobile/handoff", cookieOf(signedIn), { attemptId, codeChallenge: await sha256(codeVerifier) });
+  return { codeVerifier, attemptId, codeChallenge: await sha256(codeVerifier) };
+}
+
+/**
+ * A person signing in with email in the system browser, then handing that
+ * sign-in to the app. With `claim`, the app started it from an unclaimed
+ * account: an address new to Rally comes back held, with no account.
+ */
+async function systemBrowserTicket(email: string, options: { claim?: boolean } = {}) {
+  const attempt = await appAttempt();
+  const challengeId = crypto.randomUUID();
+  const claim = options.claim ? { claim: { attemptId: attempt.attemptId, codeChallenge: attempt.codeChallenge } } : {};
+  expect((await request("email/start", undefined, { challengeId, email, ...claim })).status).toBe(202);
+  const signedIn = await confirmEmail(challengeId);
+  expect(signedIn.status).toBe(200);
+  const body = await signedIn.json() as { user?: { id: string }; mobileTicket?: object };
+  if (body.mobileTicket) return { userId: null, proof: { ...body.mobileTicket, codeVerifier: attempt.codeVerifier } };
+  const handoff = await request("mobile/handoff", cookieOf(signedIn), { attemptId: attempt.attemptId, codeChallenge: attempt.codeChallenge });
   expect(handoff.status).toBe(200);
-  return { userId: user.id, proof: { ...await handoff.json() as object, codeVerifier } };
+  return { userId: body.user!.id, proof: { ...await handoff.json() as object, codeVerifier: attempt.codeVerifier } };
 }
 
 beforeEach(() => {
@@ -155,9 +169,10 @@ it("claims the account in place with a sign-in new to Rally, creating and deleti
   const device = await request("mobile/device", undefined, { secret: secret("g") });
   const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
   const cookie = cookieOf(device);
-  const person = await systemBrowserTicket("new.person@example.test", await claimToken(cookie));
-  // The system browser's sign-in is already this account.
-  expect(person.userId).toBe(unclaimed.user.id);
+  const person = await systemBrowserTicket("new.person@example.test", { claim: true });
+  // Held: the system browser made no account and signed in no one.
+  expect(person.userId).toBeNull();
+  expect(count("users")).toBe(1);
 
   const claimed = await request("mobile/claim", cookie, person.proof);
   expect(claimed.status).toBe(200);
@@ -176,6 +191,23 @@ it("claims the account in place with a sign-in new to Rally, creating and deleti
   // The Keychain secret no longer opens it: the account signs in like any other now.
   const restore = await request("mobile/device", undefined, { secret: secret("g") });
   expect(await restore.json()).not.toMatchObject({ user: { id: unclaimed.user.id } });
+});
+
+it("gives an unclaimed account nothing when someone else finishes a sign-in it started", async () => {
+  // The account's holder starts a sign-in for another person's address, from their own app attempt.
+  const device = await request("mobile/device", undefined, { secret: secret("p") });
+  const unclaimed = await device.json() as { user: { id: string } };
+  const attempt = await appAttempt();
+  const challengeId = crypto.randomUUID();
+  expect((await request("email/start", undefined, { challengeId, email: "victim@example.test",
+    claim: { attemptId: attempt.attemptId, codeChallenge: attempt.codeChallenge } })).status).toBe(202);
+  // That person confirms the mail. The ticket reaches only the browser that confirmed it.
+  expect((await confirmEmail(challengeId)).status).toBe(200);
+
+  expect(db.prepare("SELECT email, unclaimed_at IS NOT NULL AS unclaimed FROM users WHERE id=?").get(unclaimed.user.id))
+    .toEqual({ email: `${unclaimed.user.id}@rallywithai.internal`, unclaimed: 1 });
+  expect(count("user_verified_emails")).toBe(0);
+  expect(await (await request("session", cookieOf(device))).json()).toMatchObject({ unclaimed: true });
 });
 
 /** A person who already uses Rally, with an Organization of their own. */
@@ -206,8 +238,8 @@ it("switches to a sign-in that already uses Rally, taking the Organization and i
   const sidekickId = crypto.randomUUID();
   await organization.sidekickCreate({ workspaceId, automationId: sidekickId, authorUserId: unclaimed.user.id, scope: "personal", authorityGeneration: 1 });
   const existing = await existingPerson("existing@example.test");
-  // A sign-in Rally already knows stays that person's, though it carries the claim.
-  const person = await systemBrowserTicket("existing@example.test", await claimToken(cookieOf(device)));
+  // A sign-in Rally already knows is that person's, though the app started it to claim.
+  const person = await systemBrowserTicket("existing@example.test", { claim: true });
   expect(person.userId).toBe(existing.userId);
   // Added by their id, not their address: one their account never verified does not stop the move.
   db.prepare("DELETE FROM user_verified_emails WHERE user_id=?").run(person.userId);
@@ -222,7 +254,7 @@ it("switches to a sign-in that already uses Rally, taking the Organization and i
   expect(db.prepare("SELECT COUNT(*) AS n FROM user_login_identities WHERE user_id=?").get(unclaimed.user.id)).toEqual({ n: 0 });
   // The Organization is theirs alone, the private Canvas is on their list, and the Sidekick runs as them.
   expect(memberships(workspaceId)).toEqual([{ user_id: person.userId, role: "owner" }]);
-  expect((await organization.canvasListFor({ workspaceId, userId: person.userId, accessClass: "member" })).map((row) => row.id))
+  expect((await organization.canvasListFor({ workspaceId, userId: person.userId!, accessClass: "member" })).map((row) => row.id))
     .toContain(privateCanvas);
   expect(await organization.sidekickReadExecutionDelegation({ workspaceId, automationId: sidekickId }))
     .toMatchObject({ delegates: expect.arrayContaining([expect.objectContaining({ userId: person.userId })]) });
@@ -268,29 +300,29 @@ it("keeps the unclaimed account and its work when the move fails, so signing in 
   expect(memberships(workspaceId)).toEqual([{ user_id: person.userId, role: "owner" }]);
 });
 
-it("refuses a claim token once the account is claimed, and one that was altered", async () => {
+it("spends a held sign-in only with its verifier, on an account still unclaimed, for an identity still new", async () => {
   const device = await request("mobile/device", undefined, { secret: secret("l") });
   const cookie = cookieOf(device);
-  const token = await claimToken(cookie);
-  const first = await systemBrowserTicket("first@example.test", token);
+  const wrong = await systemBrowserTicket("wrong@example.test", { claim: true });
+  const refused = await request("mobile/claim", cookie, { ...wrong.proof, codeVerifier: "x".repeat(43) });
+  expect(refused.status).toBe(401);
+  expect(await refused.json()).toMatchObject({ error: { code: "invalid_login_ticket" } });
+
+  // Someone signed up with the address after it was held.
+  const taken = await systemBrowserTicket("taken@example.test", { claim: true });
+  await systemBrowserTicket("taken@example.test");
+  const used = await request("mobile/claim", cookie, taken.proof);
+  expect(used.status).toBe(409);
+  expect(await used.json()).toMatchObject({ error: { code: "sign_in_already_used" } });
+
+  const first = await systemBrowserTicket("first@example.test", { claim: true });
   expect((await request("mobile/claim", cookie, first.proof)).status).toBe(200);
-  const minted = await request("mobile/claim-token", cookie, {});
-  expect(minted.status).toBe(409);
-  expect(await minted.json()).toMatchObject({ error: { code: "account_already_claimed" } });
-
-  // A second sign-in with the spent token attaches nothing: it is a new account, and this one is not given away.
-  const late = await systemBrowserTicket("second@example.test", token);
-  expect(late.userId).not.toBe(first.userId);
-  const refused = await request("mobile/claim", cookie, late.proof);
-  expect(refused.status).toBe(409);
-  expect(await refused.json()).toMatchObject({ error: { code: "account_already_claimed" } });
-  expect(db.prepare("SELECT email FROM users WHERE id=?").get(first.userId)).toEqual({ email: "first@example.test" });
-
-  const [userId, expiresAt, mac] = token.split(".");
-  const altered = await request("email/start", undefined, { challengeId: crypto.randomUUID(), email: "third@example.test",
-    claimToken: `${userId}.${Number(expiresAt) + 60_000}.${mac}` });
-  expect(altered.status).toBe(401);
-  expect(await altered.json()).toMatchObject({ error: { code: "claim_token_invalid" } });
+  // Claimed: a later held sign-in is refused, and its ticket is not spent.
+  const late = await systemBrowserTicket("second@example.test", { claim: true });
+  const again = await request("mobile/claim", cookie, late.proof);
+  expect(again.status).toBe(409);
+  expect(await again.json()).toMatchObject({ error: { code: "account_already_claimed" } });
+  expect(db.prepare("SELECT consumed_at FROM held_sign_ins WHERE email='second@example.test'").get()).toEqual({ consumed_at: null });
 });
 
 it("refuses sharing, adding people, connecting and another Organization until the account is claimed", async () => {

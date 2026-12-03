@@ -7,7 +7,9 @@ import { McpOAuthError, McpOAuthService } from "../services/mcp-oauth-service";
 import { observeSignup, observeSignupProgress } from '../telemetry/signup';
 import { authBodyLimit, deviceProofBodyLimit } from "../middleware/auth-body-limit";
 import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
-import { UnclaimedAccountService, mintClaimToken, readClaimToken } from "../services/unclaimed-account-service";
+import { UnclaimedAccountService } from "../services/unclaimed-account-service";
+import { redeemHeldSignIn } from "../services/held-sign-in-service";
+import { attachToUnclaimedAccount } from "../services/login-identity-service";
 import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
@@ -32,7 +34,7 @@ import { resolveSiteForViewer } from "../services/artifact-site-resolution";
 import { IDENTITY_REGION, configuredRegions, type Region } from "@rally/contracts/regions";
 import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema, MobileClaimSessionSchema, MobileDeviceSessionSchema, requiresClaimedAccount, unclaimedRefusal } from "../services/browser-session-service";
 import { BrowserGoogleStartSchema, BrowserGoogleStartedSchema, BrowserInvitationAcceptSchema, BrowserInvitationDeclineSchema, BrowserInvitationsSchema, BrowserSiteResolutionSchema, BrowserSiteResolveSchema, BrowserWorkspaceActivateSchema, BrowserWorkspaceAttentionSchema,
-  BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, MobileClaimTokenSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
+  BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, MobileHeldTicketSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
 import { decideSourceRequestByLink } from "../services/sidekick-source-decision-link";
 import { startEmailLogin, deliverEmailLogin, redeemEmailLogin, EmailLoginStartSchema,
   EmailLoginRedeemSchema, EmailLoginStartedSchema } from "../services/email-login-service";
@@ -136,28 +138,26 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
    * finished. The ticket is redeemed for the person it proved, with no session
    * of their own; the cookie this browser already holds becomes theirs.
    */
-  // The app's sign-in from an unclaimed account carries this into the system
-  // browser, so a first-time identity becomes this account rather than a new one.
-  routes.post('/mobile/claim-token', authBodyLimit, async (c) => {
-    const resolved = await new BrowserSessionService(c.env).resolve(credential(c));
-    if (!resolved.unclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
-    return c.json(MobileClaimTokenSchema.parse({ claimToken: await mintClaimToken(c.env, resolved.userId) }));
-  });
   routes.post('/mobile/claim', authBodyLimit, zValidator('json', MobileAuthExchangeSchema), async (c) => {
     const sessions = new BrowserSessionService(c.env);
     const current = credential(c);
     const { unclaimed: isUnclaimed, ...resolved } = await sessions.resolve(current);
+    // Before a ticket is spent: a claim that cannot happen keeps the sign-in.
+    if (!isUnclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
     const auth = await authenticateSession(c.env, resolved);
-    const identity = new AuthService(c.env);
-    const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
-    // The sign-in was new to Rally and became this account as it finished
-    // (`attachToUnclaimedAccount`): the cookie already holds the person.
-    if (redeemed.userId === auth.userId) {
+    // A sign-in new to Rally was held for this attempt. Here, and only here,
+    // the unclaimed cookie, the ticket and the verifier meet, so this is where
+    // it becomes this account. The cookie is kept.
+    const held = await redeemHeldSignIn(c.env, c.req.valid('json'));
+    if (held) {
+      if (!await attachToUnclaimedAccount(c.env.DB, auth.userId, held.provider, held.subject, held)) {
+        throw new ApiError(409, "sign_in_already_used", "That sign-in is already used by a Rally account. Sign in again to switch to it.");
+      }
       logInfo(c.env, "unclaimed_account_claimed", { userId: auth.userId });
-      identity.observeRedeemed(redeemed, auth.userId);
       return c.json(MobileClaimSessionSchema.parse(await sessions.describe(auth)));
     }
-    if (!isUnclaimed) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
+    const identity = new AuthService(c.env);
+    const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
     // The sign-in already uses Rally: this browser becomes theirs, and what
     // the unclaimed account made goes with them. A move that fails ends here,
     // before anything is retired, so the unclaimed account and its work stay
@@ -186,16 +186,14 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     return c.body(null, 204);
   });
   routes.post("/email/start",authBodyLimit,zValidator("json",EmailLoginStartSchema),async (c) => {
-    const { claimToken,...input } = c.req.valid("json");
-    const started = await startEmailLogin(c.env,input,"browser",claimToken ? await readClaimToken(c.env,claimToken) : null);
+    const started = await startEmailLogin(c.env,c.req.valid("json"));
     await deliverEmailLogin(c.env,started.challengeId);
     return c.json(EmailLoginStartedSchema.parse(started),202);
   });
   for (const provider of ["google","apple"] as const satisfies readonly LoginProvider[]) {
     routes.post(`/${provider}/start`,authBodyLimit,zValidator("json",BrowserGoogleStartSchema),async (c) => {
-      const { claimToken,...input } = c.req.valid("json");
-      const { url,state } = await new AuthService(c.env).beginBrowserIdentity(input,provider,
-        claimToken ? await readClaimToken(c.env,claimToken) : null);
+      const { claim,...input } = c.req.valid("json");
+      const { url,state } = await new AuthService(c.env).beginBrowserIdentity(input,provider,claim ?? null);
       const binding = stateCookie(c.env,provider,state);
       setCookie(c,binding.name,state,binding.attributes);
       return c.json(BrowserGoogleStartedSchema.parse({ url }));
@@ -230,7 +228,11 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
         if (!declined) logEvent(c,"warn",`browser_${provider}_sign_in_failed`,{ code,providerError:codeShaped(query.error ?? "missing_code") });
         return c.redirect(`${returnUrl}#${provider}_error=${code}`,status);
       }
-      const { session,returnUrl } = await service.consumeBrowserIdentityCallback(query.code,query.state,provider,extras);
+      const finished = await service.consumeBrowserIdentityCallback(query.code,query.state,provider,extras);
+      // A held sign-in returns to the app's sign-in page with its ticket, and
+      // signs this browser in as no one (docs/unclaimed-accounts.md).
+      if ("held" in finished) return c.redirect(`${finished.returnUrl}#${new URLSearchParams({ ...finished.held })}`,status);
+      const { session,returnUrl } = finished;
       const cookie = await new BrowserSessionService(c.env).register(session);
       writeCookie(c,cookie.credential,cookie.expiresAt);
       return c.redirect(returnUrl,status);
@@ -266,6 +268,7 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
   routes.get("/email/redeem",(c) => { c.header("Allow","POST");return c.body(null,405); });
   routes.post("/email/redeem",authBodyLimit,zValidator("json",EmailLoginRedeemSchema),async (c) => {
     const receipt = await redeemEmailLogin(c.env,c.req.valid("json"), 'browser');
+    if (receipt.held) return c.json(MobileHeldTicketSchema.parse({ mobileTicket:receipt.held }));
     const session = await new AuthService(c.env).resumeEmailLogin(receipt, 'browser');
     const service = new BrowserSessionService(c.env);
     const cookie = await service.register(session);

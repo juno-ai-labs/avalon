@@ -186,8 +186,7 @@ export const MobileEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('crash-uploaded'), scope: MobileCrashScopeSchema, uploadId: z.string().uuid(), ok: z.boolean() }),
   z.object({ type: z.literal('notification-opened'), url: HttpUrlSchema }),
   z.object({ type: z.literal('push-device-result'), requestId: z.string().uuid(), userId: z.string(), workspaceId: z.string(), ok: z.boolean(), enabled: z.boolean() }),
-  /** Open sign-in. `claimToken`, from an unclaimed account, makes a first-time identity that account. */
-  z.object({ type: z.literal('sign-in'), claimToken: z.string().min(1).optional() }),
+  z.object({ type: z.literal('sign-in') }),
   z.object({ type: z.literal('prepared-canvas'), userId: z.string(), workspaceId: z.string(), canvasId: z.string(), canvas: PreparedCanvasSchema.nullable() }),
   z.object({ type: z.literal('prepared-artifact'), requestId: z.string(), artifact: NativeArtifactSchema.nullable() }),
   z.object({ type: z.literal('artifact'), artifact: NativeArtifactSchema }),
@@ -221,8 +220,6 @@ export const MobileCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('sign-in-complete'), proof: MobileAuthExchangeSchema }),
   /** The Keychain secret and Apple's proofs, for `POST /browser/mobile/device`. Sent only to the first-party page, like `sign-in-complete`. */
   z.object({ type: z.literal('device-sign-in'), request: MobileDeviceSignInSchema }),
-  /** The shell is about to open sign-in; the page answers `sign-in`, with a claim token when unclaimed. */
-  z.object({ type: z.literal('claim-sign-in') }),
   /** This device makes no unclaimed account; the page offers sign-in. */
   z.object({ type: z.literal('device-sign-in-unavailable') }),
   // Marketplace opens the create flow on its templates; an older host drops

@@ -9,9 +9,9 @@ import { newId, nowIso } from "@rally/db";
 import type { Session } from "@rally/contracts";
 import type { Env, IdentityAuthContext } from "../env";
 import { ApiError } from "../lib/api-error";
-import { base64UrlToBytes, hmacSha256, sha256, timingSafeEqualText } from "../lib/crypto";
+import { base64UrlToBytes, sha256 } from "../lib/crypto";
 import { logInfo, logWarn, diagnosticErrorCode } from "../observability/logger";
-import { AuthService, IDENTITY_STATE_TTL_MS, verifyAccessToken } from "./auth-service";
+import { AuthService, verifyAccessToken } from "./auth-service";
 import { PlatformOnboardingService } from "./platform-onboarding-service";
 import { WorkspaceService } from "./workspace-service";
 import { asUserId, asWorkspaceId } from "@rally/contracts";
@@ -31,32 +31,6 @@ export const DEVICE_LOGIN_PROVIDER = "device";
 
 type Policy = "off" | "attested" | "unattested";
 
-/**
- * Names an unclaimed account to the system-browser sign-in the app opens to
- * claim it. That browser has no session for the account, so the token is the
- * proof: signed with the session key, naming the account and an expiry, and
- * read once when the sign-in starts. It lives as long as a started sign-in
- * may. Claiming ends the account's unclaimed state, so a second use attaches
- * nothing.
- */
-const claimMac = (env: Pick<Env, "SESSION_SIGNING_KEY">, userId: string, expiresAt: number) =>
-  hmacSha256(env.SESSION_SIGNING_KEY, JSON.stringify(["unclaimed-claim", userId, expiresAt]));
-
-export async function mintClaimToken(env: Pick<Env, "SESSION_SIGNING_KEY">, userId: string): Promise<string> {
-  const expiresAt = Date.now() + IDENTITY_STATE_TTL_MS;
-  return `${userId}.${expiresAt}.${await claimMac(env, userId, expiresAt)}`;
-}
-
-/** The unclaimed account a claim token names, or 401 `claim_token_invalid`. */
-export async function readClaimToken(env: Pick<Env, "SESSION_SIGNING_KEY">, token: string): Promise<string> {
-  const [userId, expires, mac, ...rest] = token.split(".");
-  const expiresAt = Number(expires);
-  if (!userId || !mac || rest.length > 0 || !Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()
-    || !timingSafeEqualText(mac, await claimMac(env, userId, expiresAt))) {
-    throw new ApiError(401, "claim_token_invalid", "Open sign-in from the app again");
-  }
-  return userId;
-}
 
 
 /**

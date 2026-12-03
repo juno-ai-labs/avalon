@@ -32,11 +32,19 @@ export const MobileClaimSessionSchema = deferredZodSchema(() => BrowserSessionSc
   organization: z.object({ region: ConfiguredRegionSchema, workspaceId: WorkspaceIdSchema }).optional(),
 }));
 /**
- * What `POST /browser/mobile/claim-token` answers an unclaimed account. The app
- * passes it to the system-browser sign-in, whose start request carries it, so
- * an identity new to Rally becomes this account (`docs/unclaimed-accounts.md`).
+ * The app's sign-in attempt, sent with a start request from an unclaimed
+ * account. A first-time identity is then held for that attempt rather than
+ * made into an account, and `POST /browser/mobile/claim` attaches it
+ * (`docs/unclaimed-accounts.md`).
  */
-export const MobileClaimTokenSchema = deferredZodSchema(() => z.object({ claimToken: z.string().min(1) }));
+export const MobileClaimAttemptSchema = deferredZodSchema(() => z.strictObject({
+  attemptId: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+  codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+}));
+/** A held sign-in's ticket, which the page hands to the app as a handoff ticket. */
+export const MobileHeldTicketSchema = deferredZodSchema(() => z.object({
+  mobileTicket: z.object({ ticket: z.string().min(1), region: ConfiguredRegionSchema, attemptId: z.string().min(1) }),
+}));
 export const BrowserWorkspacesSchema = deferredZodSchema(() => z.object({ workspaces: z.array(WorkspaceSchema) }));
 /** Attention for each listed membership; guests and failed reads are absent. */
 export const BrowserWorkspaceAttentionSchema = deferredZodSchema(() => z.object({
@@ -72,8 +80,7 @@ export const BrowserInvitationAcceptSchema = deferredZodSchema(() => z.strictObj
 export const BrowserInvitationDeclineSchema = deferredZodSchema(() => z.strictObject({ region: ConfiguredRegionSchema }));
 /** Starts Google sign-in for a browser; `returnPath` is a path on the browser host. */
 export const BrowserGoogleStartSchema = deferredZodSchema(() => z.strictObject({ returnPath: z.string().optional(), signupFlowId: UuidV7Schema.optional(),
-  /** From `MobileClaimTokenSchema`: a first-time identity becomes that unclaimed account. */
-  claimToken: z.string().min(1).optional() }));
+  claim: MobileClaimAttemptSchema.optional() }));
 export const BrowserGoogleStartedSchema = deferredZodSchema(() => z.object({ url: HttpsUrlSchema }));
 export const EmailLoginStartSchema = deferredZodSchema(() => z.strictObject({
   challengeId: IdSchema,
@@ -81,8 +88,7 @@ export const EmailLoginStartSchema = deferredZodSchema(() => z.strictObject({
   email: z.string().trim().email().transform((email) => email.toLowerCase()),
   /** The `/app/` path on the browser host the emailed link lands on, so a shared link survives sign-in. */
   returnPath: z.string().optional(),
-  /** From `MobileClaimTokenSchema`: a first-time address becomes that unclaimed account. */
-  claimToken: z.string().min(1).optional(),
+  claim: MobileClaimAttemptSchema.optional(),
 }));
 export const EmailLoginRedeemSchema = deferredZodSchema(() => z.strictObject({
   challengeId: IdSchema, redemptionId: IdSchema,
