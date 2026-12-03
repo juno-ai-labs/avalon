@@ -178,6 +178,9 @@ it("claims the account in place with a sign-in new to Rally, creating and deleti
   const device = await request("mobile/device", undefined, { secret: secret("g") });
   const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
   const cookie = cookieOf(device);
+  // A second session from the same secret, with an Organization selected: a copy of the cookie elsewhere.
+  const sibling = cookieOf(await request("mobile/device", undefined, { secret: secret("g") }));
+  expect((await request("workspace/select", sibling, { workspaceId: unclaimed.organization.workspaceId })).status).toBe(200);
   const person = await systemBrowserTicket("new.person@example.test", { claim: true });
   // Held: the system browser made no account and signed in no one.
   expect(person.userId).toBeNull();
@@ -193,10 +196,13 @@ it("claims the account in place with a sign-in new to Rally, creating and deleti
     .toEqual([{ provider: "email", user_id: unclaimed.user.id }]);
   expect(db.prepare("SELECT email, user_id FROM user_verified_emails").all())
     .toEqual([{ email: "new.person@example.test", user_id: unclaimed.user.id }]);
-  // The Organization and the cookie are the same ones.
+  // The Organization is the same one, opened under a new cookie.
   expect(db.prepare("SELECT role FROM workspace_members WHERE user_id=? AND workspace_id=?")
     .get(unclaimed.user.id, unclaimed.organization.workspaceId)).toEqual({ role: "owner" });
-  expect((await request("session", cookie)).status).toBe(200);
+  expect(await (await request("session", cookieOf(claimed))).json()).toMatchObject({ user: { id: unclaimed.user.id } });
+  // Every session the secret proved has ended, so none acts as the person who signed in.
+  for (const before of [cookie, sibling]) expect((await request("session", before)).status).toBe(401);
+  expect(db.prepare("SELECT COUNT(*) AS n FROM sessions WHERE user_id=? AND revoked_at IS NULL").get(unclaimed.user.id)).toEqual({ n: 1 });
   // The Keychain secret no longer opens it: the account signs in like any other now.
   const restore = await request("mobile/device", undefined, { secret: secret("g") });
   expect(restore.status).toBe(200);
@@ -274,6 +280,7 @@ it("switches to a sign-in that already uses Rally, taking the Organization and i
     update: { visibility: "creator", userIds: [] } });
   const sidekickId = crypto.randomUUID();
   await organization.sidekickCreate({ workspaceId, automationId: sidekickId, authorUserId: unclaimed.user.id, scope: "personal", authorityGeneration: 1 });
+  const sibling = cookieOf(await request("mobile/device", undefined, { secret: secret("h") }));
   const existing = await existingPerson("existing@example.test");
   // A sign-in Rally already knows is that person's, though the app started it to claim.
   const person = await systemBrowserTicket("existing@example.test", { claim: true });
@@ -290,6 +297,7 @@ it("switches to a sign-in that already uses Rally, taking the Organization and i
   const ended = await request("session", cookieOf(device));
   expect(ended.status).toBe(401);
   expect(await ended.json()).toMatchObject({ error: { code: "browser_session_required" } });
+  expect((await request("session", sibling)).status).toBe(401);
   expect(db.prepare("SELECT COUNT(*) AS n FROM user_login_identities WHERE user_id=?").get(unclaimed.user.id)).toEqual({ n: 0 });
   // The Organization is theirs alone, the private Canvas is on their list, and the Sidekick runs as them.
   expect(memberships(workspaceId)).toEqual([{ user_id: person.userId, role: "owner" }]);
@@ -411,10 +419,11 @@ it("spends a held sign-in only with its verifier, on an account still unclaimed,
   expect(await used.json()).toMatchObject({ error: { code: "sign_in_already_used" } });
 
   const first = await systemBrowserTicket("first@example.test", { claim: true });
-  expect((await request("mobile/claim", cookie, first.proof)).status).toBe(200);
+  const claimed = await request("mobile/claim", cookie, first.proof);
+  expect(claimed.status).toBe(200);
   // Claimed: a later held sign-in is refused, and its ticket is not spent.
   const late = await systemBrowserTicket("second@example.test", { claim: true });
-  const again = await request("mobile/claim", cookie, late.proof);
+  const again = await request("mobile/claim", cookieOf(claimed), late.proof);
   expect(again.status).toBe(409);
   expect(await again.json()).toMatchObject({ error: { code: "account_already_claimed" } });
   expect(db.prepare("SELECT consumed_at FROM held_sign_ins WHERE email='second@example.test'").get()).toEqual({ consumed_at: null });

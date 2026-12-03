@@ -756,7 +756,7 @@ export class AuthService {
    * session revoked without a message here stays connected until the window
    * closes.
    */
-  async logout(input: { refreshToken?: string; sessionId?: string }): Promise<void> {
+  async logout(input: { refreshToken?: string; sessionId?: string; userId?: string }): Promise<void> {
     // A verified bearer session is authoritative. A stale or attacker-supplied
     // refresh token must never prevent that authenticated session from being
     // revoked; when both are present, revoke both identifiers idempotently.
@@ -775,6 +775,18 @@ export class AuthService {
         .bind(nowIso(), input.sessionId)
         .first<RevokedSessionRow>();
       if (row) revoked.push(row);
+    }
+    // Every session the person holds, identity and workspace alike: the
+    // authority they were issued under has changed (an unclaimed account
+    // claimed or moved, `docs/unclaimed-accounts.md`).
+    if (input.userId) {
+      const result = await this.env.DB.prepare(
+        `UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL
+         RETURNING id, user_id, workspace_id`,
+      )
+        .bind(nowIso(), input.userId)
+        .all<RevokedSessionRow>();
+      revoked.push(...(result.results ?? []));
     }
     if (input.refreshToken) {
       const at = nowIso();

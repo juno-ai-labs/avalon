@@ -9,7 +9,6 @@ import { authBodyLimit, deviceProofBodyLimit } from "../middleware/auth-body-lim
 import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
 import { UnclaimedAccountService, unclaimedAccountMoving } from "../services/unclaimed-account-service";
 import { redeemHeldSignIn } from "../services/held-sign-in-service";
-import { claimScopeInvitations } from "../services/scope-invitation-claims";
 import { attachToUnclaimedAccount } from "../services/login-identity-service";
 import { authenticateSession } from "../services/session-authentication";
 import { Hono, type Context } from "hono";
@@ -136,8 +135,8 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
   });
   /**
    * Claims this browser's unclaimed account with a sign-in the system browser
-   * finished. The ticket is redeemed for the person it proved, with no session
-   * of their own; the cookie this browser already holds becomes theirs.
+   * finished. Either way every session the unclaimed account held ends, since
+   * each was proved only by the Keychain secret, and this browser gets a new one.
    */
   routes.post('/mobile/claim', authBodyLimit, zValidator('json', MobileAuthExchangeSchema), async (c) => {
     const sessions = new BrowserSessionService(c.env);
@@ -148,7 +147,8 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     const auth = await authenticateSession(c.env, resolved);
     // A sign-in new to Rally was held for this attempt. Here, and only here,
     // the unclaimed cookie, the ticket and the verifier meet, so this is where
-    // it becomes this account. The cookie is kept.
+    // it becomes this account.
+    const identity = new AuthService(c.env);
     const held = await redeemHeldSignIn(c.env, c.req.valid('json'));
     if (held) {
       if (!await attachToUnclaimedAccount(c.env.DB, auth.userId, held.provider, held.subject, held)) {
@@ -156,12 +156,15 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
         if (await new UnclaimedAccountService(c.env, () => undefined).moving(auth.userId)) throw unclaimedAccountMoving();
         throw new ApiError(409, "sign_in_already_used", "That sign-in is already used by a Rally account. Sign in again to switch to it.");
       }
-      // Canvases already shared to this address join now, as at any sign-in.
-      await claimScopeInvitations(c.env, auth.userId);
+      // Sessions from before the claim were proved only by the secret, so none
+      // of them, including a copy of this cookie, may act as the person now.
+      // The new one joins Canvases already shared to the address, as any sign-in does.
+      await identity.logout({ userId: auth.userId });
+      const cookie = await sessions.register(await identity.createIdentitySession(auth.userId));
+      writeCookie(c, cookie.credential, cookie.expiresAt);
       logInfo(c.env, "unclaimed_account_claimed", { userId: auth.userId });
-      return c.json(MobileClaimSessionSchema.parse(await sessions.describe(auth)));
+      return c.json(MobileClaimSessionSchema.parse(cookie.session));
     }
-    const identity = new AuthService(c.env);
     const redeemed = await identity.redeemLoginTicket(c.req.valid('json'), 'browser');
     // The sign-in already uses Rally: this browser becomes theirs, and what
     // the unclaimed account made goes with them. A move that fails ends here,
@@ -177,9 +180,9 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     // Retired before the new session: from here a failure means signing in
     // again, never a Keychain secret restoring an account that has moved out.
     await unclaimed.retire(auth.userId);
+    await identity.logout({ userId: auth.userId });
     const cookie = await sessions.register(await identity.createIdentitySession(redeemed.userId));
     writeCookie(c, cookie.credential, cookie.expiresAt);
-    await sessions.logout(current);
     return c.json(MobileClaimSessionSchema.parse({ ...cookie.session,
       ...(moved ? { organization: { region: c.env.AVALON_REGION, workspaceId: moved } } : {}) }));
   });

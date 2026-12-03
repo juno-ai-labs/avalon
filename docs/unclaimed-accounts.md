@@ -132,9 +132,12 @@ one batch: address, name, avatar and (for Google) `google_subject`, clearing
 the `device` identity. An identity that another account took meanwhile breaks
 a unique constraint and rolls the batch back: 409 `sign_in_already_used`, and
 signing in again switches to that account. Any other ticket is a handoff
-ticket, and the app switches to that person (below). The cookie is kept, so
-after a claim the page simply refreshes its session. Canvases already shared to
-the address join the account then (`claimScopeInvitations`), as at any sign-in.
+ticket, and the app switches to that person (below). Then every session the
+account held ends (`AuthService.logout({ userId })`, workspace sessions
+included), since each was proved only by the Keychain secret, and this browser
+gets a new identity session and cookie; the page reloads under it. Registering
+that session joins Canvases already shared to the address
+(`claimScopeInvitations`), as any sign-in does.
 
 This is the only step where the unclaimed account's cookie, the ticket and
 the verifier meet, which is why the identity is attached here and not when
@@ -154,7 +157,7 @@ still has one, and to sign-in if it does not.
 
 If the sign-in already uses Rally, it stays that person's account. They have
 just proved who they are, so the route signs this browser in as them instead: a new identity
-session and cookie, the unclaimed session ended, and the `device` identity
+session and cookie, every session of the unclaimed account ended, and the `device` identity
 deleted (`retire`), so the Keychain secret no longer restores anything. The
 answer carries `organization` when one moved, and the page starts again there
 with a full navigation, as switching Organizations does; with none, it starts
@@ -227,6 +230,11 @@ work has moved out.
   unclaimed. Guards: "spends a held sign-in once, before it expires, with its
   attempt and verifier" and "spends a held sign-in only with its verifier, on
   an account still unclaimed, for an identity still new".
+- **No session from before a claim or switch outlives it.** Each was proved
+  only by the Keychain secret, and a claim lifts `unclaimed_at` for the whole
+  account, so a copied cookie would otherwise act as the person who signed in.
+  Guards: "claims the account in place" and "switches to a sign-in that
+  already uses Rally", each with a second session from the same secret.
 - **A held email challenge is spent by expiring it.** Its table requires a
   redeemed row to name a user and session, which a held sign-in has neither
   of; the expiry purge then deletes it. No guard of its own: the table's
@@ -397,7 +405,10 @@ an account, pay, approve an MCP client or open artifacts to anyone with the
 link, so a stolen secret exposes that account's own Canvases. It can still run
 the agent, its sandbox and Sidekicks, as any account can. Apple's proofs bound
 account creation per device and Apple Account; they do not stop a farm of real
-devices, and are not meant to.
+devices, and are not meant to. A claim or switch ends every session the secret
+proved, so a copied cookie never gains the identity that claims the account.
+The few milliseconds between the claim's batch and that revocation are not
+closed.
 
 ## Operations
 
@@ -434,7 +445,8 @@ paying included, refuse it with `sign_in_required`, and an agent's default
 "anyone with the link" settles for the Organization. New accounts are bounded
 per device and Apple Account by App Attest, DeviceCheck and the App Store
 transaction, asked for only when the server needs them. A real sign-in on the
-device keeps the secret; only a claim, a switch or a refusal drops it.
+device keeps the secret; only a claim, a switch or a refusal drops it. A claim
+or switch ends every session the unclaimed account held.
 
 **Why:** Product wants a person to open the app and type straight away. Every
 sign-in screen before the first message loses people, and on a phone the
@@ -464,7 +476,11 @@ no tooling, where adding an owner, handing work over and removing a member are
 writes that already exist and keep their guards. Ordering a race on the move
 by compensation (undoing an admit when a later step lost): a crash between the
 steps would leave nothing to compensate from, where a destination fixed first
-leaves only the right person able to finish. Deleting the secret whenever a real
+leaves only the right person able to finish. Keeping the presenting cookie
+across a claim: every other session from the secret, and any copy of that
+cookie, then became the claimed person for up to 90 days; a fresh cookie costs
+one page reload. Marking claimed authority per session instead of ending them
+was more state for the same result. Deleting the secret whenever a real
 account signed in: a restore that failed once, followed by an ordinary sign-in,
 then left the unclaimed account and its work unreachable. A special quota for unclaimed accounts: normal plans and trials already
 bound use. A vendor identifier (`identifierForVendor`) as the device key: it
@@ -478,7 +494,8 @@ identity rather than make an account, or a first-time sign-in from the app
 becomes a separate account. Nothing may attach an identity to an unclaimed
 account anywhere but `/mobile/claim`. Parallel first
 launches from one device are accepted as unbounded for now. A move must fix
-`unclaimed_moving_to` before admitting anyone. Native must not delete a secret
+`unclaimed_moving_to` before admitting anyone. A claim must end every session
+of the account before issuing the new one. Native must not delete a secret
 except after a claim, a switch or a refusal. Signup and sign-in telemetry do not
 see unclaimed accounts or claims; a funnel that needs them must add events here. The Swift module compiles in an EAS Simulator
 build, but its Apple calls need a device run before the policy is turned on. Production stays

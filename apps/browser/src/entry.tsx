@@ -459,13 +459,16 @@ export function BrowserEntry({ renderCollaboration, renderAuthenticated, claim, 
       if (command.data.type !== 'sign-in-complete') return;
       const proof = command.data.proof;
       mobileExchangePending.current = true;
-      // An unclaimed account keeps its cookie and becomes the person who signed in.
+      // An unclaimed account becomes the person who signed in, with a new
+      // cookie: every session from before the claim, this page's included, ended.
       if (session?.unclaimed) {
         const unclaimedUserId = session.user.id;
         void browserRequest(proof.region, '/mobile/claim', MobileClaimSessionSchema, proof)
           .then(({ organization, user }) => {
             postMobileEvent({ type: 'claim-result', ok: true });
-            if (user.id === unclaimedUserId) { refreshSession.current?.(false); return; }
+            // Claimed in place: the same account and Organization, opened again
+            // under the new cookie.
+            if (user.id === unclaimedUserId) { window.location.reload(); return; }
             // The sign-in already used Rally, so the cookie is now that person's:
             // start the page again as them, in the Organization that moved to them
             // or, with none, wherever they were last, as switching Organizations does.
