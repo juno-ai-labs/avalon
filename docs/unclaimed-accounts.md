@@ -247,8 +247,9 @@ unclaimed account. A claim or switch records the sign-in's
   test-and-set, and `bit0` is set after the account is made, so requests that
   all read `bit0` before the first sets it each make an account. Each needs a
   fresh App Attest key, which a modified client can make freely; the App Store
-  transaction, when sent, still limits the Apple Account to one. Known and
-  open.
+  transaction, when sent, still limits the Apple Account to one. Accepted
+  for now: a burst needs a modified client, and closing it would mean
+  requiring the App Store transaction, which Xcode installs lack.
 - **Two claims racing on one account**: the loser finds the account claimed
   after its batch and answers `account_already_claimed`, and
   `moveOrganization` acts only while the account is unclaimed, so a lost race
@@ -357,7 +358,7 @@ DeviceCheck bits do not.
 added to `CLAIM_REQUIRED_ROUTES` or refuse on its own; connection writes are
 covered as a family. A claim deletes the sign-in's row only when the guard
 proves it new; widening that test risks deleting a real account. Parallel first
-launches from one device are not yet bounded. Signup telemetry does not see unclaimed accounts; a funnel
+launches from one device are accepted as unbounded for now. Signup telemetry does not see unclaimed accounts; a funnel
 that needs them must add events here. The Swift module compiles in an EAS Simulator
 build, but its Apple calls need a device run before the policy is turned on. Production stays
 `off` until the Apple keys are set.
