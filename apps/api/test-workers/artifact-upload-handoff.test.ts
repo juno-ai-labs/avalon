@@ -239,6 +239,9 @@ describe("a viewer's upload sent to a Sidekick", () => {
       "SELECT attachment_status, content_ref FROM resources WHERE id = ?", fileId);
     expect(row?.attachment_status).toBe("attached");
     expect(await env.PAYLOADS.head(row!.content_ref)).not.toBeNull();
+    // The site has let it go, so its code cannot send it to a new run.
+    const resent = await upload({ send: "other", other: fileId });
+    expect(resent.body.reply).toEqual({ code: "sidekick_invocation_file_not_found" });
 
     const declined = await upload({ mode: "decline" });
     expect(declined.status).toBe(403);
@@ -246,6 +249,23 @@ describe("a viewer's upload sent to a Sidekick", () => {
     const [sent] = await workspaceRows<{ resource_id: string }>("SELECT resource_id FROM artifact_upload_sends WHERE run_id = ?", runId);
     expect(await workspaceRows("SELECT attachment_status FROM resources WHERE id = ?", sent!.resource_id))
       .toEqual([{ attachment_status: "attached" }]);
+  });
+
+  it("deletes a deleted site's unsent uploads, and keeps a sent one with its run but unsendable", async () => {
+    const sent = await upload({});
+    const sentId = sent.body.file!.id;
+    const unsentId = crypto.randomUUID();
+    await runInDurableObject(workspace(), (_instance, state) => {
+      state.storage.sql.exec(`INSERT INTO resources
+        (id, workspace_id, resource_type, provider, title, mime_type, metadata_json, attachment_status, uploaded_by_user_id, created_at, updated_at)
+        VALUES (?, ?, 'artifact_upload', 'avalon_upload', 'receipt.png', 'image/png', ?, 'attached', NULL, ?, ?)`,
+      unsentId, workspaceId, JSON.stringify({ artifactId, size: 4 }), NOW, NOW);
+      state.storage.sql.exec("DELETE FROM resources WHERE id = ?", resourceId);
+    });
+    expect(await workspaceRows<{ id: string; removed: number | null }>(
+      `SELECT id, json_extract(metadata_json, '$.removedFromSite') AS removed FROM resources
+        WHERE resource_type = 'artifact_upload' ORDER BY id`))
+      .toEqual([{ id: sentId, removed: 1 }]);
   });
 
   it("lists the site's kept files with the runs each was sent to, and takes one down", async () => {

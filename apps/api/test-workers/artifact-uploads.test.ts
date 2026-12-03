@@ -31,12 +31,13 @@ export class SiteData extends DurableObject {
     super(ctx, env);
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS uploads (id TEXT, note TEXT, url TEXT)");
   }
-  async onUpload(file, { fields }) {
+  async onUpload(file, { fields, uploadId }) {
     if (fields.mode === "decline") return { keep: false, status: 401, reply: { why: "sign in" } };
     if (fields.mode === "throw") throw new Error("hook exploded");
     if (fields.mode === "invalid") return { keep: "yes" };
+    if (fields.mode === "bigint") return { keep: true, reply: { count: 1n } };
     this.ctx.storage.sql.exec("INSERT INTO uploads VALUES (?, ?, ?)", file.id, fields.note ?? "", file.url);
-    return { keep: true, served: fields.mode !== "private", reply: { saved: file.id } };
+    return { keep: true, served: fields.mode !== "private", reply: { saved: file.id, ...(uploadId ? { uploadId } : {}) } };
   }
   async fetch(request) {
     const url = new URL(request.url);
@@ -211,16 +212,30 @@ describe("a site's viewer uploads", () => {
     const invalid = await upload({ mode: "invalid" });
     expect(invalid.status).toBe(500);
     expect((await invalid.json<{ error: string }>()).error).toMatch(/^artifact_upload_decision_invalid:/u);
+    // A reply the page cannot be sent as JSON is refused before the file is kept.
+    const unsendable = await upload({ mode: "bigint" });
+    expect(unsendable.status).toBe(500);
+    expect(await unsendable.json()).toEqual({ error: "artifact_upload_reply_invalid" });
     expect(await uploadedResourceCount()).toBe(0);
   });
 
   it("runs the hook once for a retried uploadId and returns the first answer", async () => {
     await publishSite({ uploads: true });
     const uploadId = crypto.randomUUID();
-    const first = await (await upload({ uploadId, note: "once" })).json();
+    const first = await (await upload({ uploadId, note: "once" })).json<{ reply: unknown }>();
+    expect(first.reply).toMatchObject({ uploadId });
     const again = await upload({ uploadId, note: "once" });
     expect(again.status).toBe(201);
     expect(await again.json()).toEqual(first);
+    expect(await siteRows()).toHaveLength(1);
+  });
+
+  it("asks the hook again when a retried uploadId was declined, so signing in can change the answer", async () => {
+    await publishSite({ uploads: true });
+    const uploadId = crypto.randomUUID();
+    expect((await upload({ uploadId, mode: "decline" })).status).toBe(401);
+    const signedIn = await upload({ uploadId });
+    expect(signedIn.status).toBe(201);
     expect(await siteRows()).toHaveLength(1);
   });
 

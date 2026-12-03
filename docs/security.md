@@ -52,6 +52,18 @@ Sidekick through a live, accepted binding. The run keeps the Sidekick's existing
 principal, delegation, and tool permissions. See
 [reactive web artifacts](reactive-web-artifacts.md).
 
+A stateful site whose code defines `onUpload` takes viewer files at
+`POST /__rally/files`, behind the same audience gate and fetch-metadata fence
+as its other writes. Rally stores the bytes as an Organization resource only
+the site can name; the site's hook decides whether to keep it. Its code reaches
+its own uploads through a `FILES` binding scoped to that artifact, and can send
+them to its accepted Sidekicks. Rally serves an upload at its own URL only if
+the hook chose to, with its type checked, script-capable types downloaded, and
+a CSP `sandbox` on every upload but a PDF. A framed site in Safari can ask the
+app, by message type alone, to open a fixed access page at the frame's own
+origin; the app opens it with `noopener`, and the frame holds no popup tokens.
+See [Canvas artifact access](canvas-artifact-access.md#framed-sites-in-safari).
+
 ## Search and cached content
 
 Ordinary member search and resource reads use the [authorization primitive](authorization.md):

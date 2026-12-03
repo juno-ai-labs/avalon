@@ -502,7 +502,10 @@ export function SiteResourceDetail({
     return () => { cancelled = true; };
   }, [previewShown, surface, resourceId, version]);
 
-  useArtifactAccessWindow(frameRef, surface.framed ? frameUrl : null);
+  const reloadFrame = React.useCallback(() => {
+    void mintAccess().then((navigation) => setFrame({ resourceId, url: navigation.openUrl }), () => undefined);
+  }, [mintAccess, resourceId]);
+  useArtifactAccessWindow(frameRef, surface.framed ? frameUrl : null, reloadFrame);
 
   // The framed host's half of the annotation script's bridge: the frame
   // announces each document it loads, reports pins while Comment mode is on,

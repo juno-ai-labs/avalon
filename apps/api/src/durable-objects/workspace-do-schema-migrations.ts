@@ -3583,5 +3583,28 @@ export const WORKSPACE_DO_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrati
       PRIMARY KEY (resource_id, run_id)
     ) STRICT`,
     `CREATE INDEX artifact_upload_sends_artifact_idx ON artifact_upload_sends(artifact_id, resource_id)`,
+    // A run row's tiles read its sends by run.
+    `CREATE INDEX artifact_upload_sends_run_idx ON artifact_upload_sends(run_id)`,
+    // A deleted site takes its uploads with it, as its own delete would one
+    // at a time: unheld rows go (their bytes follow through the resource
+    // deletion triggers), and a held one stays with its run but can no longer
+    // be sent. Without this they would be rows no list shows and no route
+    // can delete. The registry row goes by cascade when the site's resource
+    // does, so this rides every path that deletes a site.
+    `CREATE TRIGGER artifact_registry_delete_uploads
+      AFTER DELETE ON artifact_registry
+      BEGIN
+        DELETE FROM resources
+         WHERE workspace_id = OLD.workspace_id AND provider = 'avalon_upload'
+           AND resource_type = 'artifact_upload'
+           AND json_extract(metadata_json, '$.artifactId') = OLD.artifact_id
+           AND NOT EXISTS (SELECT 1 FROM canvas_artifacts WHERE resource_id = resources.id)
+           AND NOT EXISTS (SELECT 1 FROM pending_attachment_reservations WHERE resource_id = resources.id)
+           AND NOT EXISTS (SELECT 1 FROM artifact_upload_sends WHERE resource_id = resources.id);
+        UPDATE resources SET metadata_json = json_set(metadata_json, '$.removedFromSite', json('true'))
+         WHERE workspace_id = OLD.workspace_id AND provider = 'avalon_upload'
+           AND resource_type = 'artifact_upload'
+           AND json_extract(metadata_json, '$.artifactId') = OLD.artifact_id;
+      END`,
   ],
 }];

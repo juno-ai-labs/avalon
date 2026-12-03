@@ -363,7 +363,7 @@ async function serveAdmitted(
     }
     const admitted: Admitted = admission;
     if (url.pathname === ARTIFACT_FILES_PATH || url.pathname.startsWith(`${ARTIFACT_FILES_PATH}/`)) {
-      return serveUploads(env, artifact, request, url, admission);
+      return serveUploads(env, artifact, artifactId, request, url, admission);
     }
 
     const mount = splitVersionMount(url.pathname);
@@ -403,6 +403,7 @@ async function serveAdmitted(
 async function serveUploads(
   env: ArtifactServingEnv,
   artifact: DurableObjectStub<ArtifactHostDO>,
+  artifactId: string,
   request: Request,
   url: URL,
   admission: Extract<Awaited<ReturnType<ArtifactHostDO['admitRequest']>>, { allowed: true; kind: 'site' }>,
@@ -412,10 +413,22 @@ async function serveUploads(
     // Elsewhere a cross-origin write reaches the handler anonymous; here,
     // as at redeem, it is refused, so another site cannot post into this one.
     if (classifyFetchMetadata(request, url.origin) === "refused") return html(neutralPage(), 403);
-    const answer = await artifact.acceptUpload(
-      forwardable(request, admission),
-      admission.viewerId ? { id: admission.viewerId } : null,
-    );
+    let answer: { status: number; json: string };
+    try {
+      answer = await artifact.acceptUpload(
+        forwardable(request, admission),
+        admission.viewerId ? { id: admission.viewerId } : null,
+      );
+    } catch (error) {
+      // Storage, a Workspace call, or the hook's reply failed after the hook
+      // was asked. The page gets JSON it can read rather than the platform's
+      // error page, and the log names the reason.
+      const code = diagnosticErrorCode(error, "artifact_upload_failed");
+      logWarn({ LOG_LEVEL: "info", AVALON_REGION: env.AVALON_REGION }, "artifact_upload_failed", {
+        artifact_id: artifactId, code,
+      });
+      answer = { status: 500, json: JSON.stringify({ error: "artifact_upload_failed" }) };
+    }
     return withSecurityHeaders(new Response(answer.json, {
       status: answer.status,
       headers: { "content-type": "application/json; charset=utf-8" },

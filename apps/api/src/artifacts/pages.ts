@@ -42,7 +42,7 @@ export function neutralPage(): string {
   return page(
     "Rally",
     "<h1>Open this from Rally</h1>"
-    + "<p>This page is part of a Rally thread. Open it from the thread to view it.</p>",
+    + "<p>This page is part of a Rally Canvas. Open it from the Canvas to view it.</p>",
   );
 }
 
@@ -97,8 +97,12 @@ export function redeemBootstrapPage(redeemPath: string, accessWindowMessage: str
     '<div id="w"><h1>Opening…</h1><p>One moment.</p></div>'
     + '<div id="a" hidden><h1>Continue to this site</h1>'
     + "<p>Your browser asks before a site in Rally can keep you signed in.</p>"
-    + '<p id="n" hidden>Tap Done in the window Rally opened, then Continue here.</p>'
     + '<button id="b" type="button">Continue</button></div>'
+    + '<div id="s" hidden><h1>One more step</h1>'
+    + "<p>Your browser needs you to visit this site once on its own first.</p>"
+    + '<button id="o" type="button">Open it</button>'
+    + '<p id="n" hidden>Choose Done on the page that opened, then come back and choose Continue. '
+    + "If nothing opened, allow pop-ups for Rally and try again.</p></div>"
     + `<form id="f" method="POST" action="${redeemPath}"><input type="hidden" name="code" id="c"><input type="hidden" name="return" id="r"></form>`
     + `<script>
 (function () {
@@ -122,17 +126,22 @@ export function redeemBootstrapPage(redeemPath: string, accessWindowMessage: str
   document.cookie = "__rally_probe=" + attributes + "; Max-Age=0";
   // A browser with no Storage Access API has nothing better to offer.
   if (kept || !document.requestStorageAccess) { redeem(); return; }
-  function ask() {
-    document.getElementById("w").hidden = true;
-    document.getElementById("a").hidden = false;
+  function show(id) {
+    ["w", "a", "s"].forEach(function (each) { document.getElementById(each).hidden = each !== id; });
   }
-  document.requestStorageAccess().then(redeem, ask);
+  document.requestStorageAccess().then(redeem, function () { show("a"); });
+  // A refusal here is either Safari wanting a visit first or the person
+  // choosing Don't Allow, which the page cannot tell apart: the next step is
+  // offered, never taken for them.
   document.getElementById("b").onclick = function () {
-    document.requestStorageAccess().then(redeem, function () {
-      // Only the type crosses: the app opens its own fixed URL.
-      window.parent.postMessage({ type: ${JSON.stringify(accessWindowMessage)} }, "*");
-      document.getElementById("n").hidden = false;
-    });
+    document.requestStorageAccess().then(redeem, function () { show("s"); });
+  };
+  // Posted inside this click, so the app's window.open runs while the
+  // person's tap still counts. Only the type crosses: the app opens its own
+  // fixed URL, and loads this frame again from a fresh code when it is back.
+  document.getElementById("o").onclick = function () {
+    window.parent.postMessage({ type: ${JSON.stringify(accessWindowMessage)} }, "*");
+    document.getElementById("n").hidden = false;
   };
 })();
 </script>`,
@@ -149,10 +158,10 @@ export function redeemBootstrapPage(redeemPath: string, accessWindowMessage: str
 export function storageAccessPage(): string {
   return page(
     "Rally",
-    "<h1>Rally can now keep you signed in</h1>"
-    + "<p>Tap Done, then Continue in the site.</p>"
+    "<h1>Almost there</h1>"
+    + "<p>Choose Done, then go back to the site in Rally and choose Continue.</p>"
     + '<button id="d" type="button">Done</button>'
-    + '<p id="x" hidden>You can close this tab.</p>'
+    + '<p id="x" hidden>You can close this page.</p>'
     + `<script>
 document.getElementById("d").onclick = function () {
   window.close();

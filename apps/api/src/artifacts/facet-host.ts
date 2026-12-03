@@ -102,9 +102,9 @@ export class ${FACET_HOST_CLASS} extends DurableObject {
    * nothing here interprets it. A site without the method throws, which the
    * supervisor answers as a failed hook.
    */
-  rallyUpload(file, fields, request) {
+  rallyUpload(file, fields, request, uploadId) {
     if (typeof this.site.onUpload !== "function") throw new Error("SiteData has no onUpload method");
-    return this.site.onUpload(file, { fields, request });
+    return this.site.onUpload(file, { fields, request, uploadId });
   }
 
   /** Every request for this artifact, served by the model's own handler. */

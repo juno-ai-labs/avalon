@@ -459,7 +459,9 @@ function HostedSite({ canvasId, resourceId, version, title, active }: { canvasId
     if (active && access.isError) { postMobileEvent({ type: 'artifact-unavailable', canvasId, resourceId }); return; }
     if (active && access.data) postMobileEvent({ type: 'artifact', artifact: { canvasId, resourceId, version, openUrl: access.data.openUrl, canonicalUrl: access.data.canonicalUrl } });
   }, [native, active, access.data, access.isError, canvasId, resourceId, version]);
-  useArtifactAccessWindow(frameRef, native ? null : access.data?.openUrl ?? null);
+  const { refetch } = access;
+  const reloadFrame = useCallback(() => { void refetch(); }, [refetch]);
+  useArtifactAccessWindow(frameRef, native ? null : access.data?.openUrl ?? null, reloadFrame);
   if (access.isError) return <Recovery title="This canvas couldn’t open" retry={() => void access.refetch()} />;
   // Native uses a first-party WebView; the browser preview frames that same
   // hosted document. Neither surface receives the application's bridge.

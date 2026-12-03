@@ -118,7 +118,7 @@ export function SidekickRunRow({ message, loadAttachmentContent, onOpenAttachmen
     {/* The files an app sent with the run (`send({ files })`), shown as a
         sent message shows its own, so the row says what the run was given. */}
     {message.attachments?.length && loadAttachmentContent && onOpenAttachment
-      ? <MessageAttachments attachments={message.attachments} loadContent={loadAttachmentContent} onOpen={onOpenAttachment} />
+      ? <div className="sidekick-run-row-files"><MessageAttachments attachments={message.attachments} loadContent={loadAttachmentContent} onOpen={onOpenAttachment} /></div>
       : null}
   </article>;
 }

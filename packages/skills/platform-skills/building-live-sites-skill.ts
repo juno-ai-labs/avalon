@@ -885,13 +885,15 @@ them through Rally's upload endpoint. These rules are firm:
 1. **Uploads need a storage class.** A static or plain active site cannot
    take a file; add \`SiteData\` first, even if the request never said
    "database".
-2. **Define \`async onUpload(file, { fields, request })\` on \`SiteData\`.**
+2. **Define \`async onUpload(file, { fields, request, uploadId })\` on \`SiteData\`.**
    Rally finds it at publish; \`publish_resource\` reports \`uploads: true\`.
    If it says \`false\`, the hook was not found and every upload answers 404.
 3. **The page posts with \`fetch("/__rally/files", { method: "POST", body })\`**,
    where \`body\` is a \`FormData\` with one \`file\` part and any text fields.
    Root-absolute path, \`fetch\` only, never a \`<form action>\`: a native form
-   post can lose the viewer.
+   post can lose the viewer. Add an \`uploadId\` field, \`crypto.randomUUID()\`
+   minted once per picked file: a retry or double submit with the same id gets
+   the first answer and the hook runs once.
 4. **Check \`res.ok\` before \`res.json()\`.** A refusal by Rally's gate is HTML.
    A kept file answers 201 \`{ file, reply }\`; a decline answers 401/403
    \`{ error, reply }\`.
@@ -904,7 +906,7 @@ them through Rally's upload endpoint. These rules are firm:
    own route with \`this.env.FILES.get(id, request)\` after your own check.
    \`this.env.FILES.delete(id)\` removes one.
 7. **To hand files to a Sidekick, pass their ids**:
-   \`this.env.SIDEKICKS.<name>.send({ operationId, input, files: [file.id] })\`.
+   \`this.env.SIDEKICKS.<name>.send({ operationId: uploadId ?? file.id, input, files: [file.id] })\`.
    The run opens with them attached, images included. Never put bytes or
    base64 in \`input\`.
 8. **\`ASSETS\` is read-only at runtime.** Files you write while building
@@ -1041,11 +1043,17 @@ export class SiteData extends DurableObject {
 <p id="status" role="status"></p><div id="board"></div>
 <script>
   const status = document.getElementById("status");
+  let uploadId = crypto.randomUUID();
+  document.querySelector("#add input[type=file]")
+    .addEventListener("change", () => { uploadId = crypto.randomUUID(); });
   document.getElementById("add").addEventListener("submit", async (event) => {
     event.preventDefault();
     status.textContent = "Uploading…";
     // fetch, never the form's own submit: a native post can lose the viewer.
-    const res = await fetch("/__rally/files", { method: "POST", body: new FormData(event.target) });
+    const form = new FormData(event.target);
+    // One id per picked file, so a retry is answered once.
+    form.set("uploadId", uploadId);
+    const res = await fetch("/__rally/files", { method: "POST", body: form });
     if (!res.ok) {
       // A gate refusal is HTML, so read JSON only when it says it is JSON.
       const body = res.headers.get("content-type")?.includes("json") ? await res.json() : null;
@@ -1081,13 +1089,14 @@ Create the Sidekick first (see **Give an app semantic functionality**), bound as
 \`triage\`. The hook keeps the file unserved and passes its id:
 
 \`\`\`js
-async onUpload(file, { fields, request }) {
+async onUpload(file, { fields, request, uploadId }) {
   const reporter = request.headers.get("x-rally-viewer-id");
   if (!reporter) return { keep: false, status: 401, reply: { error: "sign in to report" } };
   const note = String(fields.note ?? "").slice(0, 2000);
-  // operationId: the file id, so a retried upload does not start a second run.
+  // operationId: the page's uploadId, the same across retries of this file,
+  // so a retry that reaches the hook again does not start a second run.
   const { runId } = await this.env.SIDEKICKS.triage.send({
-    operationId: file.id, input: { note }, files: [file.id],
+    operationId: uploadId ?? file.id, input: { note }, files: [file.id],
   });
   this.ctx.storage.sql.exec(
     "INSERT INTO reports (file_id, reporter_id, note, run_id) VALUES (?, ?, ?, ?)",

@@ -171,12 +171,19 @@ bootstrap page at `/__rally/open` handles this before it spends the code
    asking when the person already agreed for `rallyusercontent.com` under the
    app's site; every artifact shares that grant.
 3. Otherwise it shows Continue. The tap asks again, and Safari asks the person.
-4. If Safari refuses without asking, because the person has not used the
-   artifact domain as a top-level page lately, the page posts
-   `ARTIFACT_ACCESS_WINDOW_MESSAGE` to the app. The app opens
-   `/__rally/access` at the origin of the frame address it set, with
-   `noopener` (`useArtifactAccessWindow`). Tapping Done there is that use; the
-   person then taps Continue again.
+4. If that is refused too, the page shows a second step, Open it. A refusal
+   means either that Safari wants the person to have used the artifact domain
+   as a top-level page first, or that the person chose Don't Allow; the page
+   cannot tell which, so it offers the step and never takes it for them. The
+   Open it click posts `ARTIFACT_ACCESS_WINDOW_MESSAGE` to the app inside the
+   click, so the app's `window.open` still has the person's gesture. The app
+   opens `/__rally/access` at the origin of the frame address it set, with
+   `noopener` (`useArtifactAccessWindow`). Choosing Done there is that use.
+5. `noopener` means the app cannot tell whether a pop-up blocker stopped the
+   window, so the page says what to do if nothing opened. When the app has
+   focus again, it loads the frame from a fresh open address: the 60-second
+   code may have run out while the person was away. The person then chooses
+   Continue once more.
 
 The frame's sandbox (`ARTIFACT_FRAME_SANDBOX` in `@rally/contracts`) has
 `allow-storage-access-by-user-activation` for this and no popup tokens: a

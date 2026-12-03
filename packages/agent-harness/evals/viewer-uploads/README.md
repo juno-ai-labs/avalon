@@ -28,6 +28,10 @@ The checks read the source text, so they test what the skill teaches, not that
 the site runs; a site built this way runs under
 `apps/api/test-workers/artifact-uploads.test.ts`.
 
+The model is given the skill body and `reference/viewer-uploads.md` up front.
+In production it has to choose to read that reference, so a pass here shows
+the skill teaches the right site once read, not that a builder reads it.
+
 On 2026-12-02, `google/gemini-3.8-flash` (the medium fallback model) passed
 5 of 5 runs of every case. An earlier version of this script asked for the
 files as one JSON answer; one run produced malformed JSON, which is why the

@@ -187,13 +187,16 @@ export const ARTIFACT_HOST_SCHEMA_MIGRATIONS: readonly DurableObjectSqliteMigrat
   // The host's index of the uploads it owns, written when the site's hook
   // keeps one. The canonical row and the bytes are the Workspace's; this is
   // what serving reads, so showing a file never leaves this object.
+  //
+  // `upload_id` and `answer_json` are a page's `uploadId` and the 201 it was
+  // sent, so a retry of a kept upload gets the same answer without the hook
+  // running again. Only a kept file is recorded, on its own row, so the
+  // record goes when the file does and nothing else needs pruning; a decline
+  // or a failure may be tried again.
   `CREATE TABLE uploaded_files(id TEXT PRIMARY KEY, storage_key TEXT NOT NULL, type TEXT NOT NULL,
     name TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0), served INTEGER NOT NULL CHECK(served IN (0,1)),
-    upload_id TEXT, created_at INTEGER NOT NULL) STRICT`,
-  // A page's `uploadId`, so a retry returns the first answer and runs the hook once.
-  // Only a decided upload is recorded; one that failed may be tried again.
-  `CREATE TABLE upload_attempts(upload_id TEXT PRIMARY KEY, status INTEGER NOT NULL,
-    body_json TEXT NOT NULL CHECK(json_valid(body_json))) STRICT`,
+    upload_id TEXT, answer_json TEXT NOT NULL CHECK(json_valid(answer_json)), created_at INTEGER NOT NULL) STRICT`,
+  `CREATE UNIQUE INDEX uploaded_files_upload_id ON uploaded_files(upload_id) WHERE upload_id IS NOT NULL`,
 ]}];
 
 /**
@@ -266,7 +269,7 @@ interface ArtifactFacetHost extends Rpc.DurableObjectBranded {
     | { ok: false; detail: string }
   >;
   /** The site's own `onUpload`, unvalidated: the supervisor parses what it returns. */
-  rallyUpload(file: ArtifactSiteFile, fields: Record<string, string>, request: Request): Promise<unknown>;
+  rallyUpload(file: ArtifactSiteFile, fields: Record<string, string>, request: Request, uploadId: string | null): Promise<unknown>;
 }
 
 /**
@@ -1142,22 +1145,14 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       : null;
     if (uploadId) {
       const first = this.state.storage.sql
-        .exec<{ status: number; body_json: string }>(
-          "SELECT status, body_json FROM upload_attempts WHERE upload_id = ?", uploadId)
+        .exec<{ answer_json: string }>("SELECT answer_json FROM uploaded_files WHERE upload_id = ?", uploadId)
         .toArray()[0];
-      if (first) return { status: first.status, json: first.body_json };
+      if (first) return { status: 201, json: first.answer_json };
       if (this.uploadsInFlight.has(uploadId)) return uploadAnswer(409, { error: "artifact_upload_in_progress" });
       this.uploadsInFlight.add(uploadId);
     }
     try {
-      const answer = await this.storeAndDecide(state, file, fields, request, viewer, uploadId);
-      // A decided upload is the answer a retry gets; a failure may be tried again.
-      if (uploadId && answer.status < 500) {
-        this.state.storage.sql.exec(
-          "INSERT OR REPLACE INTO upload_attempts(upload_id, status, body_json) VALUES (?, ?, ?)",
-          uploadId, answer.status, answer.json);
-      }
-      return answer;
+      return await this.storeAndDecide(state, file, fields, request, viewer, uploadId);
     } finally {
       if (uploadId) this.uploadsInFlight.delete(uploadId);
     }
@@ -1225,7 +1220,7 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       // the fields; `FILES.get` finds the file only once it is kept, since
       // the index entry is written after this returns.
       const raw = await facet.rallyUpload(siteFile, fields,
-        new Request(request.url, { method: "POST", headers: request.headers }));
+        new Request(request.url, { method: "POST", headers: request.headers }), uploadId);
       const parsed = ArtifactUploadDecisionSchema.safeParse(raw);
       if (!parsed.success) {
         await discard();
@@ -1253,15 +1248,25 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       await discard();
       return uploadAnswer(decision.status ?? 403, { error: "artifact_upload_declined", ...reply });
     }
+    // The reply is the page's answer, so it must be JSON before anything is
+    // kept: a BigInt or a cycle the hook returned would otherwise throw after
+    // the file was committed, leaving a kept file and no answer.
+    let answer: ArtifactUploadAnswer;
+    try {
+      answer = uploadAnswer(201, { file: siteFile, ...reply });
+    } catch {
+      await discard();
+      return uploadAnswer(500, { error: "artifact_upload_reply_invalid" });
+    }
     // The index entry is written before the Workspace row is kept, never
     // after: the two live in different objects, and a crash between them
     // should leave what someone can see and fix. An entry whose draft the
     // reaper later takes is listed and answers 503 until deleted; a kept row
     // with no entry would be a file no list shows and no path removes.
     this.state.storage.sql.exec(
-      `INSERT INTO uploaded_files(id, storage_key, type, name, size, served, upload_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, key, type, name, file.size, decision.served ? 1 : 0, uploadId, Date.now(),
+      `INSERT INTO uploaded_files(id, storage_key, type, name, size, served, upload_id, answer_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      id, key, type, name, file.size, decision.served ? 1 : 0, uploadId, answer.json, Date.now(),
     );
     const kept = await workspace.keepArtifactUpload({ workspaceId, resourceId: id, artifactId })
       .catch((error: unknown) => {
@@ -1272,7 +1277,7 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
       this.state.storage.sql.exec("DELETE FROM uploaded_files WHERE id = ?", id);
       throw new Error("artifact_upload_draft_missing");
     }
-    return uploadAnswer(201, { file: siteFile, ...reply });
+    return answer;
   }
 
   /** One file this artifact kept, served or not, for the site's `FILES.get`. */
@@ -1561,7 +1566,6 @@ export class ArtifactHostDO extends InternallyInspectableDurableObject<Env> {
     this.state.storage.sql.exec(`DELETE FROM viewer_sessions`);
     this.state.storage.sql.exec(`DELETE FROM error_log`);
     this.state.storage.sql.exec(`DELETE FROM artifact_state`);
-    this.state.storage.sql.exec(`DELETE FROM upload_attempts`);
   }
 
   private stateRow(): z.infer<typeof ARTIFACT_STATE_ROW> | null {

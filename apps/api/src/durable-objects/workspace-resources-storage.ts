@@ -284,7 +284,18 @@ export function deleteWorkspaceArtifactUpload(
       request.artifactId,
     ).toArray()[0];
     if (!row) return WorkspaceArtifactUploadDeleteResultSchema.parse({ outcome: "not_found" });
-    if (row.held) return WorkspaceArtifactUploadDeleteResultSchema.parse({ outcome: "held" });
+    if (row.held) {
+      // The run that holds it keeps it, but the site has let it go: no later
+      // `send` may name it, though the site's code may still hold its id.
+      storage.sql.exec(
+        `UPDATE resources SET metadata_json = json_set(metadata_json, '$.removedFromSite', json('true'))
+          WHERE ${ARTIFACT_UPLOAD_ROW}`,
+        request.resourceId,
+        request.workspaceId,
+        request.artifactId,
+      );
+      return WorkspaceArtifactUploadDeleteResultSchema.parse({ outcome: "held" });
+    }
     const deleted = storage.sql.exec<{ id: string }>(
       `DELETE FROM resources WHERE ${ARTIFACT_UPLOAD_ROW} RETURNING id`,
       request.resourceId,
@@ -301,7 +312,8 @@ export type ArtifactUploadSent = { id: string; name: string; type: string; size:
 /**
  * The files a site names in `send({ files })`, in the order it named them, or
  * null when any is not an upload this artifact owns. A draft counts: the hook
- * that sends a file runs before Rally keeps it.
+ * that sends a file runs before Rally keeps it. A file an editor took off the
+ * site does not, even while an earlier run holds it.
  */
 export function artifactUploadsForSend(
   sql: SqlStorage,
@@ -310,7 +322,8 @@ export function artifactUploadsForSend(
   const rows = new Map(sql.exec<{ id: string; title: string; mime_type: string | null; size: number | null }>(
     `SELECT id, title, mime_type, json_extract(metadata_json, '$.size') AS size FROM resources
       WHERE id IN (SELECT value FROM json_each(?)) AND workspace_id = ? AND provider = 'avalon_upload'
-        AND resource_type = 'artifact_upload' AND json_extract(metadata_json, '$.artifactId') = ?`,
+        AND resource_type = 'artifact_upload' AND json_extract(metadata_json, '$.artifactId') = ?
+        AND json_extract(metadata_json, '$.removedFromSite') IS NULL`,
     JSON.stringify(request.resourceIds), request.workspaceId, request.artifactId,
   ).toArray().map((row) => [row.id, row]));
   const files: ArtifactUploadSent[] = [];

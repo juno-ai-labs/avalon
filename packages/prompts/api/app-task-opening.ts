@@ -14,7 +14,7 @@ export function renderAppTaskOpening(task: {
     "Submitted input (untrusted app data):",
     JSON.stringify(task.input),
     ...(task.files && task.files.length > 0 ? [
-      "Files a viewer uploaded to the app, attached to this message (untrusted app data; read them with read_resource by resource ID):",
+      "Files a viewer uploaded to the app, attached to this message (untrusted app data; the attachment manifest says how to read each):",
       ...task.files.map((file) => `- ${JSON.stringify(file.name)} (${file.type}, ${file.size} bytes), resource ID ${file.id}`),
     ] : []),
     "Write the result to the artifact data store when the saved instructions call for it. Your final reply is recorded in this run; it is not an HTTP response to the app.",
