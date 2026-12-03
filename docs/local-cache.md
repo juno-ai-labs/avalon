@@ -226,7 +226,7 @@ swap is invisible and in every case it is never a collapse.
 
 ### The connecting card and the composer
 
-`ConnectingCard` is one component with three states, and `ConnectingCardSlot`
+`ConnectingCard` is one component with four states, and `ConnectingCardSlot`
 is where it floats. Over a conversation the slot is zero-height and sticky at
 the top of the transcript scroller, so the card floats over the first rows
 without pushing them down and leaves no layout jump when it goes. A host that
@@ -240,7 +240,10 @@ awaiting its snapshot, `Waiting for a connection to <name>…` while the desktop
 is offline, and `Rally could not connect to <name>.` with the hook's opening
 error and a **Retry** that restarts the opening sequence once the three
 attempts are spent; the line saying what waits for the connection stays on the
-failed card, since that is the moment someone tries to send. A conversation
+failed card, since that is the moment someone tries to send. A fourth state,
+`interrupted`, is for a conversation that was live and cannot get its room
+back; [`websocket-architecture.md`](websocket-architecture.md#failure-modes-and-limits)
+owns it. A conversation
 Rally is still naming is `this Canvas` or `this Sidekick` rather than its
 placeholder title.
 

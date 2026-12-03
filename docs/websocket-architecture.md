@@ -670,6 +670,16 @@ move the workspace synchronization socket or dictation transport into Node.
 
 - **Ticket request fails:** that socket remains unavailable and its renderer
   state machine retries with jitter. Other feeds proceed independently.
+- **A live feed cannot get its room back:** the conversation's object failing
+  (its storage, say) answers every ticket 500, and the retries above never
+  succeed. Once a reconnect attempt after a drop has failed, the feed hook
+  reports `interrupted` while it keeps retrying; the Chat shows the connecting card's `interrupted`
+  state ("Can’t reach <name>. Retrying…", **Retry**) and marks each send
+  still awaiting the room's acceptance **Not sent yet**. Both clear when a
+  socket opens or the acceptance arrives. A drop that reconnects on its first
+  attempt shows neither. A cold open's failures are the opening deadline's,
+  not this state's, and going offline reads as offline: the hook waits for the
+  network rather than retrying.
 - **IPC input is malformed or the target is outside the allowlist:** main
   rejects the open before creating a network client; the adapter emits the same
   failed-open sequence the hook already handles.
@@ -830,6 +840,45 @@ initial connection, reconnect, wake, and delivered application frame still uses
 platform resources.
 
 ## Changelog
+
+### 2026-12-03 — A live conversation that loses its room says so
+
+**What changed:** `useWorkstreamSocket` reports `interrupted` once a reconnect
+attempt after a drop has failed, only for a feed that has been live and only
+while it is dialling again, and clears it when a socket opens and on
+revocation. It counts reconnects since the last open rather than reading
+backoff depth, which resets only after a stable connection, so a flapping
+socket does not raise it; a **Retry** that fails keeps it up. The conversation surface shows the connecting
+card in a new `interrupted` state while it is set, and provides
+`ConversationConnectionContext`, from which `MessageBlock` marks a send still
+in `deliveryState: 'sending'` **Not sent yet**. `platformErrorCode` names the
+two Cloudflare storage-reset sentences (`durable_object_storage_reset`,
+`durable_object_storage_startup_reset`).
+
+**Why:** On 2026-12-02 one Canvas's `AgentLoopDO` lost its Cloudflare storage
+for eleven minutes. Every ticket for its feed answered 500 and the renderer
+retried as designed, but a conversation that had already opened showed nothing:
+the bounded opening deadline (2026-09-01 in
+[`realtime-sockets.md`](realtime-sockets.md)) is retired once the feed is live,
+and the connecting card was drawn only over a local-cache seed or a first open.
+A message sent in that window kept the faint in-flight shimmer for ten minutes
+and read as delivered, and the API log said `internal_error`.
+
+**Considered and rejected:** A wall-clock grace period before the notice is a
+new limit with no number grounded in anything; "a reconnect attempt has failed"
+is the line `PushedListPending` already draws for the workspace socket, and an
+ordinary blip never crosses it. Ending the retries after the live feed's
+failures was rejected for the reason the opening deadline is retired: the room
+usually comes back, as it did here, and the replay queue then delivers what was
+held. A per-message timer for **Not sent yet** was rejected: the room's
+acceptance is what ends the state, so the label follows the connection, not a
+clock.
+
+**Consequences:** A host that renders `MessageBlock` without the context reads
+as reachable and never marks a send held. The notice keys on the feed socket
+alone; a workspace-socket failure is still `PushedListPending`'s to show. The
+ticket route still answers `500 internal_error` to the client for a storage
+reset; the named code reaches the log row's `error_code`.
 
 ### 2026-11-15 — Replace the workspace socket when the mobile shell resumes
 

@@ -750,6 +750,10 @@ acknowledgements wait as they do for a reconnecting socket, because each
 reads against the room's fence and a seed has none. The gate lifts when the
 live snapshot lands, not when the socket opens. [`local-cache.md`](local-cache.md)
 owns the seed, the card, and what waits on the live frame.
+The surface also provides `ConversationConnectionContext` to its transcript,
+for the `interrupted` state
+[`websocket-architecture.md`](websocket-architecture.md#failure-modes-and-limits)
+describes.
 
 ## Dictation capture and connection startup
 

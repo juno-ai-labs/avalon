@@ -19,6 +19,10 @@ const PLATFORM_ERRORS: readonly (readonly [RegExp, string])[] = [
   [/D1 DB reset because its code was updated/u, "d1_code_updated"],
   [/D1 DB storage operation exceeded timeout/u, "d1_storage_timeout"],
   [/exceeded timeout which caused object to be reset/u, "durable_object_storage_timeout"],
+  // Cloudflare's own storage failing under one object: every request to it
+  // resets the object until the platform recovers.
+  [/Internal error while starting up Durable Object storage/u, "durable_object_storage_startup_reset"],
+  [/Internal error in Durable Object storage caused object to be reset/u, "durable_object_storage_reset"],
   [/this Durable Object instance is no longer active/u, "durable_object_inactive"],
   [/(?:^|: )Network connection lost/u, "network_connection_lost"],
   [/code had hung and would never generate a response/u, "worker_hung"],

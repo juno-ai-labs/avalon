@@ -124,6 +124,15 @@ export interface WorkstreamSocketConnection {
   state: SocketState;
   /** Terminal opening failure shown after the bounded socket attempts expire. */
   openingError?: string;
+  /**
+   * The live connection dropped and an attempt to restore it has since failed.
+   * A drop that reconnects on its first try never sets this, so the Chat can
+   * say it cannot reach the conversation without flashing on every blip. It
+   * clears the moment a socket opens. Only a feed that has been live, and only
+   * while Rally is retrying: a cold open's failures belong to `openingError`,
+   * and offline reads as `unavailable`.
+   */
+  interrupted: boolean;
   /** Replaces this connection immediately, preserving caches and pending commands. */
   retryOpening(): void;
   /** The workstream handler can admit sends to the room-socket queue. The painted
@@ -766,6 +775,7 @@ export function useWorkstreamSocket(
   const resumeState = useWorkstreamSocketResumeState(parentId, substreamId);
   const [state, setState] = useState<SocketState>('idle');
   const [openingError, setOpeningError] = useState<string>();
+  const [reconnectFailed, setReconnectFailed] = useState(false);
   const [openingRetryGeneration, setOpeningRetryGeneration] = useState(0);
   const [sendReady, setSendReady] = useState(false);
   const [activeInferenceDelays, setActiveInferenceDelays] = useState<InferenceDelayState[]>(resumeState.activeInferenceDelays);
@@ -859,6 +869,7 @@ export function useWorkstreamSocket(
       setActiveInferenceDelays((current) => current.length === 0 && next.length === 0 ? current : next);
     };
     setOpeningError(undefined);
+    setReconnectFailed(false);
     if (!api || !enabled) {
       setState('idle');
       setSendReady(false);
@@ -1018,6 +1029,11 @@ export function useWorkstreamSocket(
       && (substreamId === '0' || queryClient.getQueryData(contextQueryKey) !== undefined);
     let openingCompleted = canonicalCachesAvailable();
     let hasOpenedCanonically = openingCompleted;
+    // Reconnects scheduled since the last socket opened, or null before any
+    // has: only a feed that was live can be interrupted, and a cold open's
+    // failures belong to its opening deadline. Kept apart from `attempts`,
+    // which is backoff depth and resets only after a stable connection.
+    let reconnectsSinceOpen: number | null = null;
     let connectGeneration = 0;
     let activeTicketAbort: AbortController | null = null;
     let ticketRequestInFlight = false;
@@ -1934,6 +1950,7 @@ export function useWorkstreamSocket(
       activeTicketAbort?.abort();
       activeTicketAbort = null;
       ticketRequestInFlight = false;
+      setReconnectFailed(false);
       setState('unavailable');
       setSendReady(false);
       evictCachedSubstream(queryClient, parentId, substreamId);
@@ -1946,6 +1963,13 @@ export function useWorkstreamSocket(
       if (isOffline()) {
         setState('unavailable');
         return;
+      }
+      // The first drop schedules attempt one; scheduling a second means that
+      // attempt failed. That is the same line the workspace socket's pushed
+      // lists draw ("once a dial has failed"), so no wall-clock grace is needed.
+      if (reconnectsSinceOpen !== null) {
+        reconnectsSinceOpen += 1;
+        if (reconnectsSinceOpen >= 2) setReconnectFailed(true);
       }
       setState('reconnecting');
       reconnectTimer = window.setTimeout(() => {
@@ -2153,6 +2177,8 @@ export function useWorkstreamSocket(
           // Before the stability timer resets the counter: the depth this
           // handshake arrived at is what the event is measuring.
           socketTelemetry.connected(attempts.current);
+          reconnectsSinceOpen = 0;
+          setReconnectFailed(false);
           setState('connected');
           trace.mark('handshake');
           // A reconnect needs no separate reconciliation. The cursor makes the
@@ -2337,6 +2363,7 @@ export function useWorkstreamSocket(
       openingTimedOutAttempts = 0;
       attempts.current = 0;
       setOpeningError(undefined);
+      // `reconnectFailed` stays: a Retry that fails again keeps the notice up.
       void connect();
     };
 
@@ -2520,6 +2547,9 @@ export function useWorkstreamSocket(
     () => ({
       state,
       ...(openingError ? { openingError } : {}),
+      // Offline is its own state: the hook waits for `online` rather than
+      // retrying. A Retry dials from attempt zero, which reads `connecting`.
+      interrupted: reconnectFailed && (state === 'connecting' || state === 'reconnecting'),
       retryOpening,
       sendReady: sendReady && admissionAllowed,
       workspaceSocketState,
@@ -2543,6 +2573,7 @@ export function useWorkstreamSocket(
       createMessage,
       loadTranscriptRange,
       openingError,
+      reconnectFailed,
       requestSnapshot,
       reorderPendingInputs,
       retryOpening,

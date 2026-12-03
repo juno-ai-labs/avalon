@@ -1,4 +1,5 @@
 import { MemoryRouter } from 'react-router-dom';
+import { ConversationConnectionContext } from './conversation-connection';
 import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '../lib/api';
@@ -774,6 +775,31 @@ describe('MessageBlock human identity', () => {
       expect(screen.getByText('Unseen')).toHaveClass('message-delivery-pill');
       unmount();
     }
+  });
+
+  it('marks a send held by a lost connection Not sent yet, and only while the connection is lost', () => {
+    const message = { ...baseMessage, deliveryState: 'sending' as const };
+    const { rerender } = render(<MessageBlock {...actions} currentUserId="user-adam" message={message} />);
+    expect(screen.getByLabelText('Sending message')).toBeInTheDocument();
+    expect(screen.queryByText('Not sent yet')).not.toBeInTheDocument();
+
+    rerender(
+      <ConversationConnectionContext.Provider value={{ interrupted: true }}>
+        <MessageBlock {...actions} currentUserId="user-adam" message={message} />
+      </ConversationConnectionContext.Provider>,
+    );
+    expect(screen.getByText('Not sent yet')).toHaveClass('message-delivery-pill');
+    expect(screen.getByLabelText('Not sent yet: message from Adam')).toHaveClass('is-sending');
+
+    // The server's acceptance clears `deliveryState`; the lost connection alone
+    // never marks a turn the room already has.
+    rerender(
+      <ConversationConnectionContext.Provider value={{ interrupted: true }}>
+        <MessageBlock {...actions} currentUserId="user-adam" message={baseMessage} />
+      </ConversationConnectionContext.Provider>,
+    );
+    expect(screen.queryByText('Not sent yet')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Message from Adam')).toBeInTheDocument();
   });
 
   it('names the signed-in person over their own prompt, like every other turn', () => {

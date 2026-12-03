@@ -6,6 +6,7 @@ import { rehypeStreamingCaret, STREAMING_CARET_CLASS } from '../lib/streaming-ca
 import clsx from 'clsx';
 import { personalColor, personalColorInk } from './personal-avatar';
 import { MemberPresentationContext } from '../lib/member-presentation';
+import { useConversationConnection } from './conversation-connection';
 import {
   IconBrain,
   IconBug,
@@ -2928,6 +2929,7 @@ export function MessageBlock({
   onResourceAuthorized,
 }: MessageBlockProps): React.JSX.Element {
   const presentations = useContext(MemberPresentationContext);
+  const { interrupted } = useConversationConnection();
   const profileUserId = message.authorType === 'human' ? message.author?.id
     : message.authorType === 'agent' && !message.author && message.messageType === 'elicitation'
       && message.elicitation?.status === 'answered' ? currentUserId : undefined;
@@ -3122,14 +3124,17 @@ export function MessageBlock({
   const sending = message.deliveryState === 'sending';
   const pending = message.deliveryState === 'steer_pending'
     || message.deliveryState === 'queue_pending';
+  // A send held while the room is unreachable, replayed when it answers. The
+  // server's acceptance, not a clock, ends it: it clears `deliveryState`.
+  const held = sending && interrupted;
   // Every queued message says the same thing, whatever will deliver it: Rally
   // has not read it yet.
-  const pendingLabel = pending ? 'Unseen' : null;
+  const pendingLabel = pending ? 'Unseen' : held ? 'Not sent yet' : null;
   const article = (
     <article
-      aria-label={sending ? 'Sending message' : pending && pendingLabel
+      aria-label={pendingLabel
         ? `${pendingLabel}: message from ${humanAuthorName}`
-        : human ? `Message from ${humanAuthorName}`
+        : sending ? 'Sending message' : human ? `Message from ${humanAuthorName}`
           : automation ? `Result from ${automationAuthor}` : undefined}
       aria-busy={message.streaming || sending || undefined}
       className={clsx(
