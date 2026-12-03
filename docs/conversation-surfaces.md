@@ -750,6 +750,10 @@ acknowledgements wait as they do for a reconnecting socket, because each
 reads against the room's fence and a seed has none. The gate lifts when the
 live snapshot lands, not when the socket opens. [`local-cache.md`](local-cache.md)
 owns the seed, the card, and what waits on the live frame.
+A conversation that was live shows the same card in its `interrupted` state
+while the feed hook reports `interrupted`, and wraps its transcript in
+`ConversationConnectionContext` so a send still awaiting the room's acceptance
+carries a **Not sent yet** pill in the place a queued turn carries **Unseen**.
 
 ## Dictation capture and connection startup
 

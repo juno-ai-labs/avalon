@@ -12,6 +12,7 @@ import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-quer
 import { act, render, renderHook } from '@testing-library/react';
 import { useState, type PropsWithChildren } from 'react';
 import { useOpenAttachedArtifact } from './use-open-attached-artifact';
+import { ApiError } from './api';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { DesktopRealtimeSocketHandshakePhase } from '../../common/realtime-socket';
 import type { Message, WorkstreamBoot, WorkstreamDetail, WorkstreamSummary } from './types';
@@ -758,6 +759,61 @@ describe('useWorkstreamSocket', () => {
     await act(async () => vi.advanceTimersByTimeAsync(1_500));
     expect(getSocketTicket).toHaveBeenCalledTimes(3);
     expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('reports an interrupted feed only once a reconnect attempt has failed, and clears it on open', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const workstreamId = '00000000-0000-7000-8000-00000000074b';
+    const ticket = {
+      url: `wss://api.rally.test/workstreams/${workstreamId}`,
+      ticket: 'socket-ticket',
+      protocols: socketTicketProtocols('socket-ticket'),
+    };
+    let requestCount = 0;
+    // The conversation object's storage failing: the ticket route answers 500.
+    const getSocketTicket = vi.fn(() => {
+      requestCount += 1;
+      if (requestCount === 2) {
+        return Promise.reject(new ApiError('An unexpected error occurred', 500, 'internal_error'));
+      }
+      return Promise.resolve(ticket);
+    });
+    const api = socketApiWith({ getSocketTicket });
+    const { result } = renderHook(
+      () => useWorkstreamSocket(api, workstreamId, true),
+      { wrapper: createWrapper() },
+    );
+    await flushPromises();
+    act(() => {
+      FakeWebSocket.instances[0]!.open();
+      FakeWebSocket.instances[0]!.message(snapshotFrame({
+        sequence: 1,
+        workstream: { id: workstreamId, title: 'Opened feed' },
+      }));
+    });
+    expect(result.current.interrupted).toBe(false);
+
+    // The drop alone is an ordinary blip.
+    act(() => FakeWebSocket.instances[0]!.close(1006));
+    expect(result.current.state).toBe('reconnecting');
+    expect(result.current.interrupted).toBe(false);
+
+    // The first reconnect's ticket fails: now it is an interruption.
+    await act(async () => vi.advanceTimersByTimeAsync(750));
+    expect(getSocketTicket).toHaveBeenCalledTimes(2);
+    expect(result.current.state).toBe('reconnecting');
+    expect(result.current.interrupted).toBe(true);
+
+    // The next attempt gets a ticket; the notice stays until a socket opens.
+    await act(async () => vi.advanceTimersByTimeAsync(1_500));
+    expect(getSocketTicket).toHaveBeenCalledTimes(3);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    expect(result.current.interrupted).toBe(true);
+    act(() => FakeWebSocket.instances[1]!.open());
+    expect(result.current.state).toBe('connected');
+    expect(result.current.interrupted).toBe(false);
   });
 
   it('ignores future feed events and added fields before applying the next snapshot', async () => {

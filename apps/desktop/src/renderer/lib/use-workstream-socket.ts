@@ -124,6 +124,13 @@ export interface WorkstreamSocketConnection {
   state: SocketState;
   /** Terminal opening failure shown after the bounded socket attempts expire. */
   openingError?: string;
+  /**
+   * The live connection dropped and an attempt to restore it has since failed.
+   * A drop that reconnects on its first try never sets this, so the Chat can
+   * say it cannot reach the conversation without flashing on every blip. It
+   * clears the moment a socket opens.
+   */
+  interrupted: boolean;
   /** Replaces this connection immediately, preserving caches and pending commands. */
   retryOpening(): void;
   /** The workstream handler can admit sends to the room-socket queue. The painted
@@ -766,6 +773,7 @@ export function useWorkstreamSocket(
   const resumeState = useWorkstreamSocketResumeState(parentId, substreamId);
   const [state, setState] = useState<SocketState>('idle');
   const [openingError, setOpeningError] = useState<string>();
+  const [reconnectFailed, setReconnectFailed] = useState(false);
   const [openingRetryGeneration, setOpeningRetryGeneration] = useState(0);
   const [sendReady, setSendReady] = useState(false);
   const [activeInferenceDelays, setActiveInferenceDelays] = useState<InferenceDelayState[]>(resumeState.activeInferenceDelays);
@@ -859,6 +867,7 @@ export function useWorkstreamSocket(
       setActiveInferenceDelays((current) => current.length === 0 && next.length === 0 ? current : next);
     };
     setOpeningError(undefined);
+    setReconnectFailed(false);
     if (!api || !enabled) {
       setState('idle');
       setSendReady(false);
@@ -1934,6 +1943,7 @@ export function useWorkstreamSocket(
       activeTicketAbort?.abort();
       activeTicketAbort = null;
       ticketRequestInFlight = false;
+      setReconnectFailed(false);
       setState('unavailable');
       setSendReady(false);
       evictCachedSubstream(queryClient, parentId, substreamId);
@@ -1947,6 +1957,10 @@ export function useWorkstreamSocket(
         setState('unavailable');
         return;
       }
+      // The first drop schedules attempt one; scheduling a second means that
+      // attempt failed. That is the same line the workspace socket's pushed
+      // lists draw ("once a dial has failed"), so no wall-clock grace is needed.
+      if (attempts.current >= 2) setReconnectFailed(true);
       setState('reconnecting');
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
@@ -2153,6 +2167,7 @@ export function useWorkstreamSocket(
           // Before the stability timer resets the counter: the depth this
           // handshake arrived at is what the event is measuring.
           socketTelemetry.connected(attempts.current);
+          setReconnectFailed(false);
           setState('connected');
           trace.mark('handshake');
           // A reconnect needs no separate reconciliation. The cursor makes the
@@ -2337,6 +2352,7 @@ export function useWorkstreamSocket(
       openingTimedOutAttempts = 0;
       attempts.current = 0;
       setOpeningError(undefined);
+      setReconnectFailed(false);
       void connect();
     };
 
@@ -2520,6 +2536,7 @@ export function useWorkstreamSocket(
     () => ({
       state,
       ...(openingError ? { openingError } : {}),
+      interrupted: reconnectFailed && (state === 'reconnecting' || state === 'unavailable'),
       retryOpening,
       sendReady: sendReady && admissionAllowed,
       workspaceSocketState,
@@ -2543,6 +2560,7 @@ export function useWorkstreamSocket(
       createMessage,
       loadTranscriptRange,
       openingError,
+      reconnectFailed,
       requestSnapshot,
       reorderPendingInputs,
       retryOpening,

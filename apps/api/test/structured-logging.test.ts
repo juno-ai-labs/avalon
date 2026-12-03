@@ -97,6 +97,8 @@ describe("structured logging", () => {
       ["Durable Object reset because its code was updated.", "durable_object_code_updated"],
       ["Durable Object storage operation exceeded timeout which caused object to be reset.", "durable_object_storage_timeout"],
       ["Connection closed: this Durable Object instance is no longer active. Reconnect or retry the request.", "durable_object_inactive"],
+      ["Internal error in Durable Object storage caused object to be reset; reference = vgaidrg3p9m9cca922afcprh", "durable_object_storage_reset"],
+      ["Internal error while starting up Durable Object storage caused object to be reset; reference = p3m1qfnklor0nc96co5h5r2t", "durable_object_storage_startup_reset"],
       ["Network connection lost.", "network_connection_lost"],
       ["The Workers runtime canceled this request because it detected that your Worker's code had hung and would never generate a response.", "worker_hung"],
     ];

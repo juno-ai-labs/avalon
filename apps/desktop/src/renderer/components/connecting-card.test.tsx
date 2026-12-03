@@ -56,4 +56,26 @@ describe('ConnectingCard', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
+
+  it('says a live screen lost its room, that Rally is still trying, and lets the person try now', () => {
+    const onRetry = vi.fn();
+    render(
+      <ConnectingCard
+        detail="Messages you send now go out once Rally reconnects"
+        name="Whitefish retirement planner"
+        onRetry={onRetry}
+        state="interrupted"
+        subject="Canvas"
+      />,
+    );
+
+    const card = document.querySelector('.connecting-card');
+    expect(card).toHaveClass('is-interrupted');
+    expect(card).toHaveTextContent('Can’t reach Whitefish retirement planner. Retrying…');
+    expect(screen.getByText('Messages you send now go out once Rally reconnects')).toBeInTheDocument();
+    // Not a failure: no dialog, Rally keeps retrying on its own.
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try now' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
 });

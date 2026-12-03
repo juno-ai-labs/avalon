@@ -4,7 +4,12 @@ import clsx from 'clsx';
 import type { PropsWithChildren } from 'react';
 import { Button } from './primitives';
 
-export type ConnectingCardState = 'connecting' | 'offline' | 'failed';
+/**
+ * `interrupted` is a screen that was live, lost its connection, and failed to
+ * get it back on the first try. Rally keeps trying on its own; the card says
+ * so and offers to try at once.
+ */
+export type ConnectingCardState = 'connecting' | 'offline' | 'interrupted' | 'failed';
 
 /** What the card is connecting to, for the sentence when the thing has no name yet. */
 export type ConnectingCardSubject = 'Canvas' | 'Sidekick';
@@ -43,7 +48,7 @@ export function ConnectingCardSlot({ children, className }: PropsWithChildren<{ 
 
 /**
  * The small floating card over a screen that painted from the local cache
- * before its socket answered.
+ * before its socket answered, or that was live and has lost its socket.
  *
  * What it says is the whole of what a person needs to know about a cached
  * paint: the screen is real, it is what the workspace last said, and the live
@@ -56,7 +61,9 @@ export function ConnectingCard({ detail, error, name, onRetry, state, subject }:
     ? <>Connecting to {target}…</>
     : state === 'offline'
       ? <>Waiting for a connection to {target}…</>
-      : <>Rally could not connect to {target}.</>;
+      : state === 'interrupted'
+        ? <>Can’t reach {target}. Retrying…</>
+        : <>Rally could not connect to {target}.</>;
   return (
     <div className={clsx('connecting-card', `is-${state}`)}>
       <span aria-hidden="true" className="connecting-card-icon">
@@ -64,7 +71,9 @@ export function ConnectingCard({ detail, error, name, onRetry, state, subject }:
           ? <LoaderCircle className="spin" size={14} />
           : state === 'offline'
             ? <WifiOff size={14} />
-            : <AlertTriangle size={14} />}
+            : state === 'interrupted'
+              ? <LoaderCircle className="spin" size={14} />
+              : <AlertTriangle size={14} />}
       </span>
       <span className="connecting-card-copy">
         <span className="connecting-card-sentence">{state === 'failed' ? <>Connect to {target}</> : sentence}</span>
@@ -72,6 +81,7 @@ export function ConnectingCard({ detail, error, name, onRetry, state, subject }:
         {detail && <small>{detail}</small>}
       </span>
       {state === 'failed' && onRetry && <Button onClick={onRetry}>Retry</Button>}
+      {state === 'interrupted' && onRetry && <Button onClick={onRetry}>Try now</Button>}
     </div>
   );
 }

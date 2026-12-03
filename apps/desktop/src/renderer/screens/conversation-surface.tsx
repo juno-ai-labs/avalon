@@ -107,6 +107,7 @@ import { answerConversationElicitation } from '../lib/conversation-elicitation';
 import type { ElicitationData, HarnessRunMetadata, HarnessStatus, Message, Participant, PendingOpening, ResourceVersion, WorkspaceMember, WorkstreamDetail, WorkstreamResource } from '../lib/types';
 import { AgentCompactionIndicator, AgentWorkTiming, RunStopAcknowledgement, type AgentWorkTimingProps } from '../components/agent-work-timing';
 import { ConnectingCard, ConnectingCardSlot } from '../components/connecting-card';
+import { ConversationConnectionContext } from '../components/conversation-connection';
 import { InspectorRail } from '../components/inspector-rail';
 import { AttachmentPanel } from '../components/attachment-panel';
 import { PanelHost, RailSurface, type PanelSide } from '../components/rail-surface';
@@ -2474,6 +2475,9 @@ function ConversationSurfaceContent({
   const blank = feedLive && routedDetail != null && !openingPrompt && !sending && draftEmpty
     && attachmentDraft.restored && attachmentDraft.attachments.length === 0
     && workstreamShowsReadyState(transcript.length, Boolean(activeElicitation), routedDetail.harnessStatus);
+  const interrupted = socketConnection.interrupted;
+  // Stable across renders, so rows reading it re-render only when it changes.
+  const conversationConnection = useMemo(() => ({ interrupted }), [interrupted]);
   const currentTicketId = socketConnection.currentTicketId;
   useEffect(() => {
     onBlankChange?.(blank, currentTicketId?.() ?? null);
@@ -2564,6 +2568,7 @@ function ConversationSurfaceContent({
     <MessageIssueProvider api={api} target={issueSubstreamId ? { kind: 'conversation', parentId: id, substreamId: issueSubstreamId } : null}>
     <EmailMentionContext.Provider value={emailMentions}>
     <ConnectorConnectionsProvider connections={visibleConnections}>
+    <ConversationConnectionContext.Provider value={conversationConnection}>
     {/* An embedded conversation passes its host's through: its panels cover the slot it sits in. */}
     <PanelHost side={embedded ? undefined : panelSide ?? 'trailing'}>
     <div className="conversation-layout" ref={layoutRef}>
@@ -2631,15 +2636,21 @@ function ConversationSurfaceContent({
         ref={transcriptRef}
       >
         <ConnectingCardSlot>
-          {(feedFromLocalCache || (opening && connectionEnabled)) && (
+          {/* A live conversation that loses its room says so too. Before this it
+              showed nothing: on 2026-12-02 a Canvas's room failed for eleven
+              minutes and the Chat looked idle the whole time. */}
+          {(feedFromLocalCache || (opening && connectionEnabled) || interrupted) && (
             <ConnectingCard
-              detail="Sending is available once Rally connects"
+              detail={interrupted
+                ? 'Messages you send now go out once Rally reconnects'
+                : 'Sending is available once Rally connects'}
               error={socketConnection.openingError}
               name={conversationName ?? (detail.titleStatus === 'naming' ? null : detail.title)}
               onRetry={socketConnection.retryOpening}
               state={socketConnection.openingError
                 ? 'failed'
-                : socketState === 'unavailable' ? 'offline' : 'connecting'}
+                : interrupted ? 'interrupted'
+                  : socketState === 'unavailable' ? 'offline' : 'connecting'}
               subject={parentKind === 'automation' ? 'Sidekick' : 'Canvas'}
             />
           )}
@@ -2911,6 +2922,7 @@ function ConversationSurfaceContent({
     </div>
     </div>
     </PanelHost>
+    </ConversationConnectionContext.Provider>
     </ConnectorConnectionsProvider>
     </EmailMentionContext.Provider>
     </MessageIssueProvider>
