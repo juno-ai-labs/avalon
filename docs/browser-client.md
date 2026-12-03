@@ -196,6 +196,15 @@ returns with a cross-site POST, which changes the state cookie, the same-origin
 guard and the Worker's cookie forwarding; [apple-login.md](apple-login.md) owns
 those details.
 
+### Unclaimed accounts
+
+Inside the Expo shell, a signed-out page with the `device-sign-in` capability
+shows the boot screen until native sends `device-sign-in` or
+`device-sign-in-unavailable`, rather than the sign-in screen. The session read
+carries `unclaimed: true` for such an account, and a gated action posts
+`sign-in-required` to native. The plain browser never sees either. See
+[`unclaimed-accounts.md`](unclaimed-accounts.md).
+
 ### Development sign-in
 
 Against a local API with `APP_ENV=development` and `RALLY_DEV_AUTH=true`, the

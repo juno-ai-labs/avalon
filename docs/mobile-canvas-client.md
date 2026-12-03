@@ -193,6 +193,14 @@ HttpOnly cookie and returns credential-free identity metadata. Artifact WebViews
 never receive this proof. The exchange joins the existing per-region Web Locks queue for cookie writers, so a late renewal cannot overwrite the new session. A transient session read failure offers retry without announcing sign-out or discarding native tabs. Sanitized response-schema errors retain rejected field names. The system browser's existing cookie is neither copied
 nor revoked when the app signs out.
 
+Before any of this, a shell with the `device-sign-in` capability answers a
+signed-out page with `device-sign-in`, carrying the Keychain secret and, for a
+new one, Apple's proofs. The page posts it to `/browser/mobile/device` and enters
+the account's own Organization with no sign-in. A later `sign-in-complete` on
+such an unclaimed session goes to `/browser/mobile/claim`, which turns the same
+account into the signed-in person. [`unclaimed-accounts.md`](unclaimed-accounts.md)
+owns that flow.
+
 Deploy the API handoff routes and browser bundle together before distributing
 the updated native shell. The native build needs `expo-web-browser`; an OTA or
 Metro reload of the earlier development client cannot add that native module.

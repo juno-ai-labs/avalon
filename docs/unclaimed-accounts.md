@@ -1,0 +1,266 @@
+# Unclaimed accounts
+
+On the Expo client, a person can open Rally and start typing with no sign-in.
+The first launch makes an **unclaimed account**: a `users` row with a
+placeholder address `<user id>@rallywithai.internal`, a random secret held in
+the iOS Keychain as its only sign-in method, and a "Personal" Organization the
+account owns. When the person does something that needs a real identity
+(sharing, adding people, connecting an account, a second Organization), Rally
+asks them to sign in with Apple, Google or email, and that sign-in **claims**
+the account in place: the same user id, Organization and Canvases, now with the
+real address.
+
+The account is not a guest. It owns its Organization outright, on the normal
+plan and trial, so every existing permission rule applies unchanged. Only the
+flag `users.unclaimed_at` sets it apart. Expo only: desktop and the plain
+browser never make one.
+
+## Where the code lives
+
+| Path | Responsibility |
+| --- | --- |
+| `packages/contracts/src/mobile-device.ts` | `MobileDeviceSignInSchema`, `mobileDeviceClientData` (the one definition of what App Attest signs), `UNCLAIMED_EMAIL_DOMAIN`, `isUnclaimedEmail`, the refusal codes. |
+| `apps/api/src/services/unclaimed-account-service.ts` | The deployment policy, admitting a new device, creating and restoring an account, `ensureOrganization`, and `claim`. |
+| `apps/api/src/services/apple-device-attestation.ts` | Verifies App Attest attestations, queries and sets DeviceCheck bits, verifies StoreKit `AppTransaction` JWS. Apple's root certificates are embedded; no dependency. |
+| `apps/api/src/routes/browser.ts` | `POST /browser/mobile/device` (sign in with the secret) and `POST /browser/mobile/claim` (claim with a sign-in ticket). The `/api/:workspaceId/*` adapter refuses claim-required routes. |
+| `apps/api/src/services/browser-session-service.ts` | `CLAIM_REQUIRED_ROUTES` and `requiresClaimedAccount` (the single list of gated routes), `readClaimed`, `unclaimedRefusal`, and `unclaimed: true` in the described session. |
+| `apps/api/src/durable-objects/workspace-do.ts` | `canvasSetArtifactAudience` refuses "anyone with the link" for an unclaimed account. |
+| `apps/api/src/services/email.ts`, `workspace-service.ts`, `routes/sharing.ts` | Never send mail to, and never invite or share with, a placeholder address. |
+| `apps/mobile/src/device-integrity.ts`, `modules/rally-device-integrity/` | The Keychain secret, Apple's proofs, `deviceSignInRequest`, and `retireDeviceAccount`. |
+| `apps/mobile/App.tsx`, `src/protocol.ts`, `src/SettingsScreen.tsx` | The `device-sign-in` command, retry and retire handling, the sign-in prompt, the Settings "Sign in" row. |
+| `apps/browser/src/entry.tsx`, `apps/browser/src/mobile.tsx` | The page side: boot screen while waiting, `/mobile/device`, `/mobile/claim`, and `sign-in-required` when a gated action is asked for. |
+| `packages/db/migrations/0138_unclaimed_accounts.sql` | `users.unclaimed_at` and `unclaimed_device_claims`. |
+
+## How it works
+
+### First launch and restore
+
+The shell declares the `device-sign-in` capability. A signed-out page in that
+shell shows the boot screen and posts `signed-out`. Native answers with
+`deviceSignInRequest()`:
+
+- A secret already in the Keychain is sent alone. That restores its account:
+  the server looks up `sha256(secret)` as a `device` identity in
+  `user_login_identities` on a user that is still unclaimed.
+- No secret: the app makes 32 random bytes (base64url), saves them with
+  `AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY`, and gathers Apple's proofs (below).
+- No secret and the "retired" flag set: native sends
+  `device-sign-in-unavailable`, and the page shows the normal sign-in.
+
+The page posts the request to `POST /browser/mobile/device`. The response sets
+the ordinary browser cookie and names the Organization, and the page enters it
+directly, at the composer, with no picker.
+
+Creating an account is one D1 batch: the `users` row (name "Rally user",
+`unclaimed_at` set), the `device` identity, and one `unclaimed_device_claims`
+row per signal. Then `ensureOrganization` makes the "Personal" Organization
+through `PlatformOnboardingService.createWorkspace`, with the user id as the
+operation id, so a retry or a launch after a half-finished one completes the
+same Organization. The bearer session that path returns is revoked at once.
+
+### Apple's proofs
+
+With the policy at `attested`, a new secret must come with:
+
+1. **App Attest.** A fresh key's attestation over the SHA-256 of
+   `mobileDeviceClientData`: a version tag, the secret, the DeviceCheck token
+   and the app transaction, one per line, an absent one as an empty line. The
+   server hashes the request's own fields the same way, so a proxy cannot drop
+   or swap any proof without breaking the attestation.
+2. **DeviceCheck.** The server queries the device's two bits. `bit0` set means
+   this device already made an unclaimed account, so the request is refused
+   with `sign_in_required`. After a successful create, the server sets `bit0`.
+   `bit1` is kept as Apple holds it and unused. The bits are held by Apple per
+   device and developer team, so they survive app deletion, reinstall and an
+   erase of the device; only Rally can clear them.
+3. **AppTransaction** (optional). The StoreKit download record's
+   `appTransactionId` names the Apple Account across devices and reinstalls,
+   from iOS 18.4. It is recorded when present and never required, since a
+   build Xcode installed has none Apple signed.
+
+The App Attest key id and the `appTransactionId` are the `unclaimed_device_claims`
+rows. Their primary key `(signal, value)` makes a second account from the same
+key or Apple Account fail the batch, which answers `sign_in_required`.
+
+The Keychain secret is the first layer: it survives app deletion on iOS (the
+Keychain is not cleared with the app), so a reinstall restores the same account
+without any Apple call at all.
+
+### Claiming
+
+When the person asks for a gated action, the server answers 403
+`sign_in_required` ("Sign in to do this. Your Canvases stay with you."). The
+page posts `sign-in-required` to native, which offers **Sign in**. The ordinary
+system-browser sign-in runs (Apple, Google, email). Its `sign-in-complete`
+proof, on a page whose session is unclaimed, goes to `POST /browser/mobile/claim`
+instead of `/mobile/exchange`.
+
+`claim` redeems the ticket (which may have just created a new, empty account
+for that identity), then runs one guarded batch: delete the `device` identity,
+move the sign-in's identities and verified addresses onto the unclaimed
+account, delete the sign-in's own account, and finally copy its email, name,
+avatar and `google_subject` across and clear `unclaimed_at`. Each statement
+carries the same guard: the unclaimed account is still unclaimed, the signed-in
+account exists, is claimed, and has no `workspace_members` rows. The cookie is
+kept, so the page simply refreshes its session.
+
+On success native calls `retireDeviceAccount()`: the secret is deleted and the
+retired flag set, so this device never makes another unclaimed account.
+
+## Invariants
+
+- **An identity already in use is never merged.** If the signed-in person
+  belongs to any Organization, the guard stops every statement, and `claim`
+  answers 409 `account_already_exists`; the unclaimed account stays as it was.
+  Merging two real accounts' Organizations is a different feature. Guard:
+  "refuses to claim with a sign-in that already uses Rally, and changes nothing"
+  in `apps/api/test/unclaimed-accounts.test.ts`.
+- **The final `UPDATE` in `claim` runs last.** It requires the signed-in row to
+  be gone, and the guard on the earlier statements stops holding the moment it
+  runs. Reordering the batch would let a half-applied claim through. Guard: the
+  same test, plus "claims the account in place".
+- **Every identity-bound route is in `CLAIM_REQUIRED_ROUTES`**, or refuses by
+  itself (`readClaimed` for `/workspace/create` and `/oauth/approve`; the
+  Durable Object for a public artifact audience). A new route that sends mail,
+  shares, invites, or links an outside account must join the list, or an
+  unclaimed account can do it anonymously. Guard: "refuses sharing, adding
+  people, connecting and another Organization" and the workerd test "refuses an
+  unclaimed account opening its artifacts to anyone with the link".
+- **No mail goes to `rallywithai.internal`.** `sendEmail` returns "skipped" for
+  it, and invites and shares refuse it by name. `.internal` is reserved by ICANN
+  and never resolves. Guard: "sends nothing to a placeholder address".
+- **A restore needs only the secret; a create needs every proof the policy
+  asks for.** A known secret skips Apple entirely, which keeps launch fast and
+  works when Apple is down. Guard: "makes an unclaimed account ... and restores
+  it from the same secret".
+- **`unclaimed_device_claims` has no foreign key and rows are never deleted.**
+  Deleting or claiming an account must not free its device or Apple Account to
+  make another. Verified by reading the migration; no automated guard.
+- **`unattested` is development only.** Outside `APP_ENV=development` it
+  answers 503 `unclaimed_accounts_misconfigured`. Guard: "refuses to skip
+  Apple's proofs outside development".
+
+## Boundary
+
+Owns: the unclaimed flag, the `device` login provider, the device claims table,
+the two routes, the gated-route list, and the native secret.
+
+Depends on: `AuthService.redeemLoginTicket` and `createIdentitySession`
+([`browser-sessions.md`](browser-sessions.md)),
+`PlatformOnboardingService.createWorkspace`, the mobile sign-in handoff
+([`mobile-canvas-client.md`](mobile-canvas-client.md#system-sign-in-and-production-rollout)),
+and Apple's DeviceCheck API.
+
+Does not: reuse the guest shell (an unclaimed person is an owner, not a guest);
+give any special quota (normal plans and trials apply); merge two real
+accounts; run on desktop or the plain browser; record signup telemetry for an
+unclaimed account (the claim does not emit a signup either).
+
+## Failure modes and limits
+
+- **Policy off** (the production default until set): a new secret gets 403
+  `unclaimed_accounts_disabled`; the page shows normal sign-in.
+- **Missing App Attest app id or DeviceCheck key** with `attested`: 503
+  `app_attest_not_configured` or `device_check_not_configured`.
+- **A proof missing**: 401 `device_attestation_required`. Native retries once
+  with fresh proofs (`forceProofs`), then falls back to sign-in.
+- **A proof that fails** answers its own code: `app_attest_chain_invalid`,
+  `app_attest_nonce_mismatch`, `device_check_token_rejected` and the rest in
+  `apple-device-attestation.ts`. Apple unreachable is 502
+  `device_check_request_failed`. The page falls back to sign-in.
+- **Repeat device or Apple Account**: 409 `sign_in_required`. Native retires
+  the device and offers sign-in.
+- **Setting `bit0` fails after create**: the account exists; the log reads
+  `unclaimed_device_check_mark_failed` with the code. That device could make
+  one more account after an erase, which clears the Keychain; the App Attest
+  claim does not help there, since the app makes a new key.
+- **Two launches racing on one secret**: the identity insert loses for one;
+  it restores the winner's account.
+- **Body limit**: `deviceProofBodyLimit` is 32 KiB, sized above an App Attest
+  object (about 5 KiB base64) plus a JWS. The number is the team's to set.
+- **Swift not compiled in CI**: the native module builds only in an EAS or Xcode
+  build. Its failures are recorded as `device_integrity_failed` with a code.
+
+## Testing
+
+- `apps/api/test/unclaimed-accounts.test.ts` (Node, migrated sqlite): create and
+  restore, policy off, `unattested` outside development, attested repeat signals
+  with Apple mocked, claim in place, refusal of an existing account, gated
+  routes, skipped mail.
+- `apps/api/test/apple-device-attestation.test.ts`: the verifiers against real
+  attestation and JWS shapes, with a generated root standing in for Apple's.
+- `apps/api/test-workers/canvas-artifact-access.test.ts` (workerd): the public
+  audience refusal. Workerd suites declare their own `users` table; one that
+  does must include `unclaimed_at`, or `BrowserSessionService.resolve` fails
+  with "no such column".
+- `apps/mobile/src/device-integrity.test.ts`: the client-data hash, omitted
+  proofs, secret creation, `deviceSignInRequest`, `retireDeviceAccount`. Set
+  `randomBytes.next` in each test that creates a secret; the fake keeps the
+  last value.
+- Verified visually against a local stack with `MOBILE_UNCLAIMED_ACCOUNTS=unattested`:
+  the boot screen while waiting, the Canvases list of the new Organization
+  after `device-sign-in`, restore by the same secret, and the 403 on an invite.
+
+## Regional impact
+
+Unclaimed accounts exist only on Global (`IDENTITY_REGION`); `signIn` on any
+other deployment answers 409 `global_identity_required`. The Organization is
+made on Global too. The Apple keys and the policy key are Global-only
+variables.
+
+## Security and trust model
+
+The secret is a bearer credential: whoever holds it is the account. It never
+leaves the device except to `/browser/mobile/device`, and only its SHA-256 is
+stored. It is not synced to iCloud Keychain or restored onto another device
+(`THIS_DEVICE_ONLY`). An unclaimed account can do nothing that reaches another
+person or an outside service, so a stolen secret exposes only that account's
+own Canvases. Apple's proofs bound account creation per device and Apple
+Account; they do not stop a farm of real devices, and are not meant to.
+
+## Operations
+
+Configuration on Global:
+
+- `MOBILE_UNCLAIMED_ACCOUNTS`: `off` (default), `attested`, or `unattested`
+  (development only; the local default).
+- `APPLE_APP_ATTEST_APP_ID`: `TEAMID.bundle.id`.
+- `APPLE_DEVICE_INTEGRITY_ENVIRONMENT`: `production` or `development`.
+  The app's entitlement asks for `production` App Attest in every build.
+- `APPLE_DEVICE_CHECK_KEY_ID`, `APPLE_DEVICE_CHECK_PRIVATE_KEY`: the DeviceCheck
+  key from App Store Connect (secret).
+
+Logs: `unclaimed_account_created`, `unclaimed_account_claimed`,
+`unclaimed_account_refused` (with the signal), `unclaimed_device_check_mark_failed`.
+
+## Changelog
+
+### 2026-12-03 — Expo opens without sign-in, and a later sign-in claims the account
+
+**What changed:** The Expo client makes an unclaimed account with its own
+Organization on first launch, restores it from a Keychain secret, and claims it
+in place when the person signs in. Identity-bound actions refuse it with
+`sign_in_required`. New accounts are bounded per device and Apple Account by
+App Attest, DeviceCheck and the App Store transaction.
+
+**Why:** Product wants a person to open the app and type straight away. Every
+sign-in screen before the first message loses people, and on a phone the
+system-browser round trip is the slowest step of the first launch.
+
+**Considered and rejected:** Reusing the guest shell. A guest has no
+Organization of their own and few permissions, so an anonymous person would hit
+walls for ordinary use, and claiming would mean moving their work. Owning an
+Organization from the start means claiming only changes the `users` row.
+Merging into an existing account on claim: it moves Organizations and
+memberships between people, a far larger change; refusing is reversible and
+loud. A special quota for unclaimed accounts: normal plans and trials already
+bound use. A vendor identifier (`identifierForVendor`) as the device key: it
+resets when the last app from the vendor is deleted, which a Keychain item and
+DeviceCheck bits do not.
+
+**Consequences:** Any new route that sends mail, shares, invites or links an
+outside account must be added to `CLAIM_REQUIRED_ROUTES` or refuse on its own.
+Signup telemetry does not see unclaimed accounts or their claims; a funnel that
+needs them must add events here. The Swift module was written without a compile
+on Linux and needs an EAS build before the policy is turned on. Production stays
+`off` until the Apple keys are set.

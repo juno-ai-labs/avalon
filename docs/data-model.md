@@ -321,6 +321,15 @@ ahead of the history it indexes. `revision_cause` stays null — this is none of
   `user_verified_emails` row, for a `users` row that has never signed in, so
   that proving the address reaches that account.
 
+- `users.unclaimed_at` (migration 0138) marks an account made on the Expo
+  client without sign-in; its address is `<id>@rallywithai.internal` and its
+  only sign-in method is a `device` row in `user_login_identities` whose subject
+  is the SHA-256 of a Keychain secret. `unclaimed_device_claims` records the App
+  Attest key and App Store transaction id each such account was made with, keyed
+  `(signal, value)` with no foreign key, so neither can make a second account
+  even after the first is claimed or deleted. See
+  [unclaimed-accounts.md](unclaimed-accounts.md).
+
 - `sessions`, `oauth_states`, and `desktop_login_tickets` support revocable
   sessions, PKCE, and single-use Electron deep-link completion. `oauth_states.provider`
   is the sign-in provider (`google` or `apple`) and its callback claims only its
