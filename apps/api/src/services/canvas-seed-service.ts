@@ -21,7 +21,7 @@ import { createCanvas } from "./canvas-service";
 import { ConversationService } from "./conversation-service";
 import { insertPublishedResource, publicationIdentity, publishedRowByIdentity } from "./resource-publication";
 import { allocateResourceSlugBesideCreation } from "./resource-slug";
-import { declaresStorageClass } from "./terminal/site-publish";
+import { declaresStorageClass, declaresUploadHook } from "./terminal/site-publish";
 import { activateSiteVersion, existingArtifactForResource, publishSiteVersion } from "./terminal/site-resource-bridge";
 import { attachWorkstreamRuntimeResource } from "./workstream-object-client";
 import { withWorkspaceRuntimeDatabase } from "./workspace-runtime-database";
@@ -209,6 +209,7 @@ async function publishSeedSite(env: Env, target: { workspaceId: string; canvasId
   const serverModule = files.find((file) => file.path === "index.js");
   const mode = serverModule ? "active" as const : "static" as const;
   const stateful = serverModule ? declaresStorageClass(new TextDecoder().decode(serverModule.bytes)) : false;
+  const uploads = serverModule ? declaresUploadHook(new TextDecoder().decode(serverModule.bytes)) : false;
   const contentDigest = await sha256Hex(new TextEncoder().encode(JSON.stringify(files.map((file) => [file.path, file.sha256]))));
 
   const resourceId = await namedId(`canvas-seed-resource:${canvasId}:${site.path}`);
@@ -235,7 +236,7 @@ async function publishSeedSite(env: Env, target: { workspaceId: string; canvasId
   } else {
     await publishSiteVersion(env, runtime.DB, {
       workspaceId, workstreamId: canvasId, resourceId, previous: null, artifactId,
-      claimant: `canvas-seed:${target.seedKey}`, mode, stateful,
+      claimant: `canvas-seed:${target.seedKey}`, mode, stateful, uploads,
       files, fallbackTitle: target.title, serverModuleSha256: serverModule?.sha256 ?? null,
       recordResource: async ({ written }) => {
         await insertPublishedResource(runtime.DB, {

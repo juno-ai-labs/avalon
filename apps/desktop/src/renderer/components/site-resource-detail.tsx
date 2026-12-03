@@ -1,6 +1,7 @@
 import { ErrorNotice } from './primitives';
+import { useArtifactAccessWindow } from '../lib/artifact-access-window';
 import { isComposingKeyEvent } from '@rally/ui/lib/ime';
-import { AnnotationFrameMessageSchema, buildAnnotation, type AnnotationCommentPins, type AnnotationCommentAction, type AnnotationHostMessage, type AnnotationSelection, type ArtifactElementRect, type ArtifactPickerPin } from '@rally/contracts';
+import { ARTIFACT_FRAME_SANDBOX, type ArtifactUploadedFile, type ArtifactUploadedFileList, AnnotationFrameMessageSchema, buildAnnotation, type AnnotationCommentPins, type AnnotationCommentAction, type AnnotationHostMessage, type AnnotationSelection, type ArtifactElementRect, type ArtifactPickerPin } from '@rally/contracts';
 import { placeAnnotationEditor } from '../lib/annotation-anchor';
 import { AnnotationComment, useAnnotationDraft } from './artifact-annotations';
 import { IconAlertCircle, IconCheck, IconCopy, IconDatabase, IconExternalLink, IconPointerCollaboration, IconWindowMaximize } from '@tabler/icons-react';
@@ -12,7 +13,8 @@ import type { DetailHeaderAction } from './detail-header-actions';
 import { useCopy } from '../lib/use-copy';
 import { useDetailHeaderActions } from './detail-header-actions';
 import { CopyButton, CopyStatus, copyStateLabel } from './copy-button';
-import { EmptyState, InsetSurface, SegmentedControl } from './primitives';
+import { Button, EmptyState, InsetSurface, SegmentedControl } from './primitives';
+import { formatAttachmentSize } from './attachments';
 import { observePanelPlacement, visibleRect } from './rail-surface';
 
 /**
@@ -61,6 +63,14 @@ export interface SiteResourceDetailProps {
     rows: Record<string, unknown>[];
     csv: string;
   }>;
+  /**
+   * The files the site's viewers uploaded and the site kept, and taking one
+   * off the site. Absent on a surface that has no API session for them.
+   */
+  uploadedFiles?: {
+    list: (resourceId: string) => Promise<ArtifactUploadedFileList>;
+    remove: (resourceId: string, fileId: string) => Promise<void>;
+  } | undefined;
   /** The desktop bridge. Absent where nothing can composite a view. */
   surface: {
     present: (request: {
@@ -93,15 +103,6 @@ export interface SiteResourceDetailProps {
   };
 }
 
-/**
- * What a framed artifact may do. It needs its own origin (`allow-same-origin`)
- * for its viewer cookie and storage, scripts, and forms; it gets no top
- * navigation, popups or downloads. The artifact host is a different
- * registrable domain and allows exactly the browser origin to frame it, so
- * `allow-same-origin` means the artifact's origin, never the app's. Widening
- * this is a security change: see `docs/reactive-web-artifacts.md`.
- */
-const ARTIFACT_FRAME_SANDBOX = 'allow-scripts allow-same-origin allow-forms';
 
 /** Resolves once `src` is decoded, so mounting it paints on the next frame. */
 async function decoded(src: string): Promise<void> {
@@ -153,6 +154,7 @@ export function SiteResourceDetail({
   openArtifact,
   describeData,
   loadTable,
+  uploadedFiles,
   surface,
 }: SiteResourceDetailProps): React.JSX.Element {
   const annotationDraft = useAnnotationDraft();
@@ -501,6 +503,11 @@ export function SiteResourceDetail({
     return () => { cancelled = true; };
   }, [previewShown, surface, resourceId, version]);
 
+  const reloadFrame = React.useCallback(() => {
+    void mintAccess().then((navigation) => setFrame({ resourceId, url: navigation.openUrl }), () => undefined);
+  }, [mintAccess, resourceId]);
+  useArtifactAccessWindow(frameRef, surface.framed ? frameUrl : null, reloadFrame);
+
   // The framed host's half of the annotation script's bridge: the frame
   // announces each document it loads, reports pins while Comment mode is on,
   // and reports card clicks. Only the preview frame's own window, at the
@@ -555,7 +562,10 @@ export function SiteResourceDetail({
       key: 'stored-data',
       label: 'Stored data',
       icon: <IconDatabase aria-hidden="true" size={16} stroke={1.9} />,
-      menu: <section aria-label="Stored data" data-title-menu-autofocus="" tabIndex={-1}><SiteDataPanel describeData={describeData} loadTable={loadTable} resourceId={resourceId} surface={surface} /></section>,
+      menu: <section aria-label="Stored data" data-title-menu-autofocus="" tabIndex={-1}>
+        <SiteDataPanel describeData={describeData} loadTable={loadTable} resourceId={resourceId} surface={surface} />
+        {uploadedFiles && <UploadedFilesList files={uploadedFiles} resourceId={resourceId} />}
+      </section>,
       onSelect: () => undefined,
     }] : []),
     {
@@ -602,7 +612,7 @@ export function SiteResourceDetail({
         async (navigation) => await surface.openExternal(navigation.openUrl),
       ),
     },
-  ], [access, copy, copyState, mintAccess, resourceId, surface, title, version, annotationDraft, picking, previewShown, commentReady, describeData, loadTable, editable]);
+  ], [access, copy, copyState, mintAccess, resourceId, surface, title, version, annotationDraft, picking, previewShown, commentReady, describeData, loadTable, uploadedFiles, editable]);
   const orderedHeaderActions = React.useMemo(() => [...headerActions.filter((action) => action.key !== 'comment-mode'), ...headerActions.filter((action) => action.key === 'comment-mode')], [headerActions]);
   useDetailHeaderActions(orderedHeaderActions);
 
@@ -766,6 +776,75 @@ function SiteDataPanel({
           </tbody>
         </table>
       </InsetSurface>
+    </div>
+  );
+}
+
+/**
+ * The site's Uploaded files list: what its viewers uploaded and it kept, for
+ * whoever can edit the Canvas to see and take down. Deleting takes the file
+ * off the site at once and cannot be undone, so it asks first; a run it was
+ * sent to keeps its own copy, as a run keeps any attachment. Left out for a
+ * site whose live version takes no uploads and holds none.
+ * `docs/reactive-web-artifacts.md` owns the mechanism.
+ */
+function UploadedFilesList({ files, resourceId }: {
+  files: NonNullable<SiteResourceDetailProps['uploadedFiles']>;
+  resourceId: string;
+}): React.JSX.Element | null {
+  const [listing, setListing] = React.useState<ArtifactUploadedFileList | null>(null);
+  const [failure, setFailure] = React.useState<{ title: string; message: string; occurrence: object } | null>(null);
+  const [confirming, setConfirming] = React.useState<ArtifactUploadedFile | null>(null);
+  const [removing, setRemoving] = React.useState<ReadonlySet<string>>(() => new Set());
+  React.useEffect(() => {
+    let cancelled = false;
+    void files.list(resourceId)
+      .then((list) => { if (!cancelled) setListing(list); })
+      .catch(() => { if (!cancelled) setFailure({ title: 'Files unavailable', message: 'Could not read this site’s uploaded files.', occurrence: {} }); });
+    return () => { cancelled = true; };
+  }, [files, resourceId]);
+  const remove = (file: ArtifactUploadedFile) => {
+    setConfirming(null);
+    setRemoving((current) => new Set(current).add(file.id));
+    void files.remove(resourceId, file.id)
+      .then(() => setListing((current) => current && { ...current, files: current.files.filter((entry) => entry.id !== file.id) }))
+      .catch(() => setFailure({ title: 'File not deleted', message: `Could not delete ${file.name}.`, occurrence: {} }))
+      .finally(() => setRemoving((current) => { const next = new Set(current); next.delete(file.id); return next; }));
+  };
+  if (listing && !listing.uploads && listing.files.length === 0) return null;
+  return (
+    <div aria-label="Uploaded files" className="site-uploaded-files" role="group">
+      {failure && <ErrorNotice occurrence={failure.occurrence} title={failure.title}>{failure.message}</ErrorNotice>}
+      <h3 className="site-uploaded-files-title">Uploaded files</h3>
+      {listing === null ? (!failure && <p className="site-detail-status">Reading…</p>)
+        : listing.files.length === 0 ? <p className="site-detail-status">No uploads yet.</p>
+        : (
+          <ul className="site-uploaded-files-list">
+            {listing.files.map((file) => (
+              <li className="site-uploaded-file" key={file.id}>
+                {/* Rendered as text: a viewer chose this name. */}
+                <span className="site-uploaded-file-name" title={file.name}>{file.name}</span>
+                <span className="site-uploaded-file-facts">
+                  {[formatAttachmentSize(file.size), new Date(file.createdAt).toLocaleDateString(),
+                    file.served ? 'Has its own link' : 'Site controls access',
+                    ...(file.sentTo.length > 0 ? [`Sent to ${file.sentTo.length === 1 ? '1 run' : `${file.sentTo.length} runs`}`] : []),
+                  ].join(' · ')}
+                </span>
+                {confirming?.id === file.id ? (
+                  // Asked in the row, not a dialog: this list lives in a menu,
+                  // which a dialog would open behind.
+                  <span className="site-uploaded-file-confirm" role="group" aria-label={`Delete ${file.name}? Rally cannot bring it back.`}>
+                    <Button onClick={() => setConfirming(null)}>Cancel</Button>
+                    <Button className="button-danger" onClick={() => remove(file)}>Delete</Button>
+                  </span>
+                ) : (
+                  <Button aria-label={`Delete ${file.name}`} className="site-uploaded-file-delete" disabled={removing.has(file.id)} onClick={() => setConfirming(file)}>Delete</Button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      {confirming && <p className="site-detail-status">Deleting takes {confirming.name} off the site for good; anything on the site that shows it will show nothing.</p>}
     </div>
   );
 }

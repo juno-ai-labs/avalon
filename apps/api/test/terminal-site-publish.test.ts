@@ -6,6 +6,7 @@ import {
   assetContentType,
   bundleArchive,
   declaresStorageClass,
+  declaresUploadHook,
   resolveDirectoryPublish,
   type DirectoryEntry,
 } from "../src/services/terminal/site-publish";
@@ -98,6 +99,24 @@ describe("whether a server module asks for a database", () => {
     expect(declaresStorageClass("class SiteData {}")).toBe(false);
     expect(declaresStorageClass("export class SiteDataStore {}")).toBe(false);
     expect(declaresStorageClass("export class MySiteData {}")).toBe(false);
+  });
+});
+
+describe("whether a stateful module takes uploads", () => {
+  const site = (body: string) => `export class SiteData extends DurableObject {\n${body}\n}`;
+
+  it("sees the hook defined as a method, async or not", () => {
+    expect(declaresUploadHook(site("  async onUpload(file, { fields }) { return { keep: true }; }"))).toBe(true);
+    expect(declaresUploadHook(site("  onUpload(file) { return { keep: false }; }"))).toBe(true);
+  });
+
+  it("does not take a call or a comment for the definition", () => {
+    expect(declaresUploadHook(site("  async fetch(request) { return this.onUpload(request); }"))).toBe(false);
+    expect(declaresUploadHook(site("  // TODO: add onUpload(file) later"))).toBe(false);
+  });
+
+  it("does not opt in a stateless module that happens to define the name", () => {
+    expect(declaresUploadHook("export default {\n  onUpload(file) { return { keep: true }; },\n};")).toBe(false);
   });
 });
 

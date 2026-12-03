@@ -34,6 +34,17 @@ export function wrapSidekicks(binding) {
   });
 }
 
+export function wrapFiles(binding) {
+  return {
+    get(id, request) {
+      return binding.get(String(id), request instanceof Request ? request : new Request("https://artifact.invalid/"));
+    },
+    delete(id) {
+      return binding.delete(String(id));
+    },
+  };
+}
+
 export function wrapAssets(binding) {
   return {
     fetch(request) {

@@ -146,6 +146,30 @@ None. A site upload reaches a Sidekick under the same untrusted-task-data rule a
 - **2026-12-02: Protected sites work in Safari's browser client, through the Storage Access API, in this PRD.** The requester required Safari for uploads and downloads, which needs protected framed sites to work there at all. Rejected: opening protected sites in their own tab in Safari (loses the framed view), and serving framed artifacts under the app's own site (puts model-written code same-site with the app).
 - **2026-12-02: Downloads work in every client on day 1, mobile included.** The requester ruled out launching with downloads broken in the browser frame or the mobile app. This replaced the open question about sandboxed frames.
 
+### 2026-12-02 — A PDF upload is not sandboxed, and a downloaded type is sent as octet-stream
+
+**Decided:** The CSP `sandbox` directive goes on every served upload except a PDF. A type outside the inline allowlist is sent as `application/octet-stream` with `attachment`, not under its own type.
+
+**Why:** Chromium's PDF viewer refuses to show a sandboxed document, and a PDF is on the inline list because people expect to read it in place; a PDF cannot run script in the page's origin. Sending a download under its own type would let the serving Worker's HTML rewriting (the annotation script, social tags) treat an uploaded HTML file as a page.
+
+**Changes:** Acceptance item 10 ("every file response carries `sandbox`") now excludes PDF. The file's recorded type is unchanged, so `SiteFile.type` and the Workspace row still say what it is. Shipped in the first implementing pull request.
+
+### 2026-12-02 — The app opens Safari's one-time window; the frame gets no popup tokens
+
+**Decided:** The site frame does not gain `allow-popups` or `allow-popups-to-escape-sandbox`. When Safari needs the one-time window, the framed redeem page asks the app by `postMessage`, and the app opens the fixed `/__rally/access` URL on the artifact's origin with `noopener`, ignoring any URL in the message.
+
+**Why:** A security review of the merged PRD showed that `allow-popups-to-escape-sandbox` applies to site script too. After one click, site script can open a window outside the sandbox that keeps `opener` and set `opener.top.location`, sending the viewer's Rally tab to any page. Every publisher could do this to every viewer in the browser client. Rejected: keeping `allow-popups` without the escape token. That window would stay sandboxed and could not reach the Rally tab, but once the app opens the window the frame has no need for it. This overturns the entry "The browser client frame gains `allow-popups`" above, which reasoned that "a site can already link anywhere": true of the frame, but not of the Rally tab around it.
+
+**Changes:** Step 3 and step 5 of "Protected sites in Safari", the Safari check list, and Rollout. The frame gains two sandbox tokens, not four. The app's message listener accepts the message only from that frame's `contentWindow`, as the annotation listener does. Safari must let the app open the window on the frame's tap; that joins the checks done in Safari before the plan is final.
+
+### 2026-12-02 — The Safari check runs in the bootstrap page, with no added round trip
+
+**Decided:** The cookie check and the first storage access request run in the `/__rally/open` bootstrap page before it posts the ticket. There is no framed `GET /__rally/redeem` page.
+
+**Why:** The check needs only script in the frame, and the bootstrap page is already script in the frame on every open. The planned redeem page added one request to every framed open in every browser, which the requester accepted only as a known cost to be noted (the entry "Every browser pays the extra round trip on a framed open" above, which this overturns). Moving the check removes that cost, so there is nothing left to note as a round trip. What remains not great is in Safari: a Continue tap, and the first time the access window; [Canvas artifact access](../../canvas-artifact-access.md) lists it as a known limit.
+
+**Changes:** Step 1 of "Protected sites in Safari". The Safari device checks are unchanged.
+
 ## Key design decisions
 
 1. **The row is a Workspace resource; serving reads a host index.** Most uploads go to a Sidekick, and a Workspace resource is what a run attaches, reads, lists and keeps through compaction. But "no cross-DO call while serving" is recorded in [Canvas artifact access](../../canvas-artifact-access.md), so `ArtifactHostDO` keeps `(id, storage key, type, name, served)` for the files it owns and serving never leaves it. Rejected: host-only storage, which would copy each file into a resource at send time; and resource-only, which puts the WorkspaceDO on every image load.

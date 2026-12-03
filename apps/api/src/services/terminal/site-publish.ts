@@ -25,6 +25,7 @@ import {
   ARTIFACT_SERVER_ENTRY,
   ARTIFACT_STATIC_ENTRY,
   ARTIFACT_STORAGE_CLASS_NAME,
+  ARTIFACT_UPLOAD_HOOK_NAME,
   type ArtifactMode,
 } from "@rally/contracts";
 import { zipSync } from "fflate";
@@ -118,6 +119,22 @@ export function declaresStorageClass(source: string): boolean {
     "u",
   );
   return declaration.test(source) || named.test(source);
+}
+
+/**
+ * Whether a stateful site's module defines the upload hook, and so takes
+ * uploads at `/__rally/files`.
+ *
+ * A definition, not a mention: a method `onUpload(` at the start of a line,
+ * optionally `async`, the way a class body writes one. A call such as
+ * `this.onUpload(file)` or a comment naming the hook does not match. Like
+ * `declaresStorageClass`, it is a promise about what Rally will try: a site
+ * that matches and whose class lacks the method answers the upload with
+ * `artifact_upload_hook_failed`, which is loud rather than silent.
+ */
+export function declaresUploadHook(source: string): boolean {
+  return declaresStorageClass(source)
+    && new RegExp(String.raw`^[ \t]*(?:async[ \t]+)?${ARTIFACT_UPLOAD_HOOK_NAME}[ \t]*\(`, "mu").test(source);
 }
 
 /**

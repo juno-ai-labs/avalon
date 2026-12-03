@@ -39,9 +39,12 @@ import type { Region } from "@rally/contracts/regions";
  * See `docs/reactive-web-artifacts.md`.
  */
 import {
+  ARTIFACT_FILES_PATH,
   ARTIFACT_ANNOTATION_SCRIPT_PATH_PATTERN,
   ArtifactSidekickAddressSchema,
   type ArtifactSidekickDispatchBinding,
+  ARTIFACT_ACCESS_PATH,
+  ARTIFACT_ACCESS_WINDOW_MESSAGE,
   ARTIFACT_RESERVED_PREFIX,
   ARTIFACT_SIGN_IN_PATH,
   artifactReturnPath,
@@ -85,8 +88,9 @@ import {
   injectAnnotationScriptIntoHtml,
   injectAnnotationScriptResponse,
 } from "./annotation-script";
-import { neutralPage, plainErrorPage, redeemBootstrapPage } from "./pages";
+import { neutralPage, plainErrorPage, redeemBootstrapPage, storageAccessPage } from "./pages";
 import { storedObjectResponse } from "./stored-object-response";
+import { parseUploadedFilePath, uploadedFileHeaders } from "./uploaded-files";
 import { isPublishedFileNamePath } from "@rally/contracts/artifact-access";
 import {
   injectSocialPreviewIntoHtml,
@@ -141,7 +145,15 @@ function withSecurityHeaders(
   options: ArtifactSecurityHeaderOptions = {},
 ): Response {
   const headers = new Headers(response.headers);
+  // A bare `sandbox` on the incoming response survives the artifact policy
+  // replacing it: an upload carries one from `uploadedFileHeaders`, whether
+  // Rally's route or a site's own `FILES.get` answers it. It only narrows
+  // what the response may do, so a site setting one itself is harmless.
+  const sandboxed = /(?:^|;)\s*sandbox\s*(?:;|$)/iu.test(response.headers.get("content-security-policy") ?? "");
   for (const [name, value] of Object.entries(artifactSecurityHeaders())) headers.set(name, value);
+  if (sandboxed) {
+    headers.set("content-security-policy", `${headers.get("content-security-policy")}${SANDBOX_DIRECTIVE}`);
+  }
   if (options.referrerPolicy === "same-origin") {
     headers.set("referrer-policy", options.referrerPolicy);
   }
@@ -229,7 +241,7 @@ const artifactServer = {
     // from an unknown one; redemption, next, still resolves the artifact.
     if (url.pathname === `${ARTIFACT_RESERVED_PREFIX}/open`) {
       return html(
-        redeemBootstrapPage(`${ARTIFACT_RESERVED_PREFIX}/redeem`),
+        redeemBootstrapPage(`${ARTIFACT_RESERVED_PREFIX}/redeem`, ARTIFACT_ACCESS_WINDOW_MESSAGE),
         200,
         {
           // The default no-referrer policy serializes this same-origin form
@@ -241,6 +253,10 @@ const artifactServer = {
         },
       );
     }
+
+    // Safari's one-time access window: the same page on every host, so it is
+    // answered before the hostname lookup and says nothing about what exists.
+    if (url.pathname === ARTIFACT_ACCESS_PATH) return html(storageAccessPage(), 200);
 
     // Rally's annotation script, also served before the hostname lookup: it
     // is the same file for every artifact and reads nothing about one. The
@@ -291,6 +307,10 @@ const artifactServer = {
     // local SQLite; no WorkspaceDO or product D1 authorization read occurs here.
     const verdict = classifyFetchMetadata(request, origin);
     const session = verdict === 'same_origin' || verdict === 'top_level' ? readCookie(request,SESSION_COOKIE) : null;
+    // A served upload is looked up in the same call as admission.
+    const uploadedFile = request.method === "GET" || request.method === "HEAD"
+      ? parseUploadedFilePath(url.pathname, ARTIFACT_FILES_PATH)
+      : null;
     let admission: Awaited<ReturnType<ArtifactHostDO['admitRequest']>>;
     // Only a person opening the page renews its session: a top-level navigation
     // from the address bar or an app's WebView (`Sec-Fetch-Site: none`) or one a
@@ -298,7 +318,7 @@ const artifactServer = {
     // outside redirect on a timer sends neither, so it cannot keep itself alive.
     const opened = verdict === 'top_level'
       && (request.headers.get('sec-fetch-site') === 'none' || request.headers.get('sec-fetch-user') === '?1');
-    try { admission=await artifact.admitRequest({session, opened}); }
+    try { admission=await artifact.admitRequest({session, opened, ...(uploadedFile ? { uploadedFile: uploadedFile.id } : {})}); }
     catch(error) {
       logWarn({LOG_LEVEL:'info',AVALON_REGION:env.AVALON_REGION},'artifact_admission_failed',{
         artifact_id:artifactId,code:diagnosticErrorCode(error,'artifact_admission_failed'),
@@ -342,6 +362,9 @@ async function serveAdmitted(
       return withSecurityHeaders(served,{revalidate:revalidatable(request)});
     }
     const admitted: Admitted = admission;
+    if (url.pathname === ARTIFACT_FILES_PATH || url.pathname.startsWith(`${ARTIFACT_FILES_PATH}/`)) {
+      return serveUploads(env, artifact, artifactId, request, url, admission);
+    }
 
     const mount = splitVersionMount(url.pathname);
     if (mount.version !== null && mount.version !== admitted.version) {
@@ -370,6 +393,61 @@ async function serveAdmitted(
     }
     return response;
 }
+
+/**
+ * Rally's own file routes on a site's origin, which the site's code never
+ * sees: a page posts a viewer's file to `/__rally/files`, and a file the site
+ * chose to serve answers at `/__rally/files/<id>/<name>`. The audience gate
+ * has already run, so a private site's files are as private as its pages.
+ */
+async function serveUploads(
+  env: ArtifactServingEnv,
+  artifact: DurableObjectStub<ArtifactHostDO>,
+  artifactId: string,
+  request: Request,
+  url: URL,
+  admission: Extract<Awaited<ReturnType<ArtifactHostDO['admitRequest']>>, { allowed: true; kind: 'site' }>,
+): Promise<Response> {
+  if (url.pathname === ARTIFACT_FILES_PATH) {
+    if (request.method !== "POST") return html(neutralPage(), 405);
+    // Elsewhere a cross-origin write reaches the handler anonymous; here,
+    // as at redeem, it is refused, so another site cannot post into this one.
+    if (classifyFetchMetadata(request, url.origin) === "refused") return html(neutralPage(), 403);
+    let answer: { status: number; json: string };
+    try {
+      answer = await artifact.acceptUpload(
+        forwardable(request, admission),
+        admission.viewerId ? { id: admission.viewerId } : null,
+      );
+    } catch (error) {
+      // Storage, a Workspace call, or the hook's reply failed after the hook
+      // was asked. The page gets JSON it can read rather than the platform's
+      // error page, and the log names the reason.
+      const code = diagnosticErrorCode(error, "artifact_upload_failed");
+      logWarn({ LOG_LEVEL: "info", AVALON_REGION: env.AVALON_REGION }, "artifact_upload_failed", {
+        artifact_id: artifactId, code,
+      });
+      answer = { status: 500, json: JSON.stringify({ error: "artifact_upload_failed" }) };
+    }
+    return withSecurityHeaders(new Response(answer.json, {
+      status: answer.status,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    }));
+  }
+  if (request.method !== "GET" && request.method !== "HEAD") return html(neutralPage(), 405);
+  const entry = admission.uploadedFile;
+  if (!entry) return html(neutralPage(), 404);
+  const served = await storedObjectResponse(env.PAYLOADS, entry.storageKey, request,
+    uploadedFileHeaders(entry.type, entry.name));
+  if (!served) return html(neutralPage(), 503);
+  return withSecurityHeaders(served, { revalidate: revalidatable(request) });
+}
+
+/**
+ * Appended to the artifact policy on a response that asked for a sandbox (an
+ * upload); `allowBrowserFraming` keeps it.
+ */
+const SANDBOX_DIRECTIVE = "; sandbox";
 
 /** The viewer-session cookie, with a `Max-Age` that ends when the session does. */
 function sessionCookie(session: string, expiresAt: number, framed: boolean): string {
@@ -681,9 +759,12 @@ function assetLoopback(ctx: ExecutionContext, artifactId: string, manifest: Arti
  */
 export function allowBrowserFraming(response: Response, frameAncestor: string | null): Response {
   if (!frameAncestor || response.status === 101) return response;
-  if (response.headers.get("content-security-policy") !== ARTIFACT_CONTENT_SECURITY_POLICY) return response;
+  const policy = response.headers.get("content-security-policy");
+  const sandboxed = policy === `${ARTIFACT_CONTENT_SECURITY_POLICY}${SANDBOX_DIRECTIVE}`;
+  if (policy !== ARTIFACT_CONTENT_SECURITY_POLICY && !sandboxed) return response;
   const headers = new Headers(response.headers);
-  headers.set("content-security-policy", artifactContentSecurityPolicy(frameAncestor));
+  headers.set("content-security-policy",
+    `${artifactContentSecurityPolicy(frameAncestor)}${sandboxed ? SANDBOX_DIRECTIVE : ""}`);
   headers.delete("x-frame-options");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }

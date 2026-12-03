@@ -106,6 +106,9 @@ export const WORKSPACE_LOCAL_TABLES = [
   // one would mean every directory publish failing after its bytes had already
   // landed in the bucket.
   "artifact_registry",
+  // WorkspaceDO migration 158: which runs a site upload was sent to. Read and
+  // written inside the object; routed so a statement can never reach D1.
+  "artifact_upload_sends",
   // Emptied by WorkspaceDO migration 139 and kept by 141: `schedules` still
   // names it in a foreign key. Routed so an accidental statement reaches the
   // object.

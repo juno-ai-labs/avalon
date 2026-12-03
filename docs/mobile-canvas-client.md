@@ -34,6 +34,7 @@ The native shell owns navigation and the Muse-inspired sidebar. The browser host
 | `apps/mobile/src/recovery-order.ts` | Orders WebView recovery after a renderer crash: the visible screen first, hidden ones (Home included) once it has presented, shown or needed. |
 | `apps/mobile/src/prepared-requests.ts` | Holds fresh-access requests while Home reloads and re-sends ones its old page never answered. |
 | `apps/mobile/src/prepared-site-access.ts` | Reuses prepared cookies and clears consumed access while a retry requests its replacement. |
+| `apps/mobile/src/artifact-download.ts`, `use-artifact-downloads.ts` | iOS saves a site's file: the page fetches it with its own cookie and posts the bytes; the shell writes them to the cache and opens the share sheet. |
 | `apps/mobile/src/artifact-presentation.ts` | Applies the artifact inset at document readiness and signals presentation without waiting for images. |
 | `apps/mobile/src/CanvasWebView.web.tsx` | Development-only iframe preview of the native shell. |
 | `apps/mobile/src/background.ts`, `runtime.ts` | Top-level background update task and registration; downloads never interrupt an open canvas. |
@@ -517,7 +518,7 @@ platform's bundle first to catch resolution errors before device testing.
 ## Invariants
 
 - Only the configured application origin and a per-WebView capability can update native navigation. `protocol.test.ts` exercises origin, document-path, nonce, and malformed-message rejection. Routing generated artifact messages through that application handler would give generated code account-level navigation capabilities.
-- Reactive artifact open and canonical URLs share one origin under the configured artifact domain. The validator's tests reject nested, deceptive, credential-bearing, and cross-origin URLs. Artifact WebViews accept only their presentation-ready marker, which can dismiss a loading cover and has no shell actions, account metadata or credentials. Never route it through the application bridge.
+- Reactive artifact open and canonical URLs share one origin under the configured artifact domain. The validator's tests reject nested, deceptive, credential-bearing, and cross-origin URLs. Artifact WebViews accept only their presentation-ready marker, which can dismiss a loading cover, and on iOS the download chunks the shell asked for itself (`artifact-download.ts`: an id the shell minted, a file name, base64 bytes), which it writes to its cache and shares. Neither has shell actions, account metadata or credentials. Never route them through the application bridge.
 - Home cannot be removed or reordered. Pin ordering preserves every server pin, including desktop overflow; `movePin` tests cover preservation and invalid moves. The fixed Home control is verified visually, with no automated guard.
 - A failed resource request cannot imply no artifact. Error recovery precedes fallback routing; `mobile-session.test.ts` checks the routing decision, and browser acceptance exercises the stale-cache and recovery paths.
 - Native makes exactly one data request of its own (`artifact-access.ts`): fresh access to a pinned artifact, on the browser transport's endpoint and the same HttpOnly session cookie the WebViews hold, with the app's `Origin`. It reads no token and stores nothing but the canonical URL. Any failure records its reason code in diagnostics and falls back to asking Home. Its only other request, `web-build.ts`'s `GET /` of the public app shell to read the deployed build, reads no account data. Adding another native data request is a decision, not a convenience.
@@ -683,6 +684,29 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-02 — Save a site's file on iOS through the share sheet
+
+**What changed:** The artifact WebView handles `onFileDownload` on iOS. The
+shell injects a call into the page, whose before-content script kept a copy of
+`fetch`; the page fetches the file with its HttpOnly viewer cookie and posts
+the bytes back in base64 chunks. The shell writes them to the cache with
+`expo-file-system` and opens React Native's `Share` sheet. Android keeps the
+WebView's own path to the system download manager.
+
+**Why:** Sites can now take uploads and offer files back, and the requester
+required downloads to work on mobile on day 1
+([file store PRD](PRDs/2026-12-02_artifact-file-store/prd.md)). WKWebView
+drops a response it cannot show, and native code cannot read the WebView's
+HttpOnly cookie to fetch the file itself. Both modules are already in the
+binary, so this ships over the air. Rejected: a native download module, which
+would need a store build first.
+
+**Respect:** The shell accepts chunks only for an id it made, and only starts
+a download on the artifact's own origin. The page function is not writable,
+but a site can still post its own chunks for a live id; that changes only what
+its own file looks like. Device checks for iOS and Android are listed in the
+PRD's acceptance criteria.
 
 ### 2026-12-02 — Choose the split view by size class
 

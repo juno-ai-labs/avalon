@@ -198,6 +198,20 @@ describe("artifact serving hostname routes", () => {
     expect(idFromName).not.toHaveBeenCalled();
   });
 
+  it("serves Safari's access window without reading the route, for any host", async () => {
+    // The app opens it top-level when Safari refused a frame storage access;
+    // like the bootstrap, it must not tell a known host from an unknown one.
+    const { env, readRoute, idFromName } = fixture(null);
+    const response = await artifactWorker.fetch(new Request(
+      `https://${STUB}-g.rallyusercontent.test/__rally/access`,
+    ), env, context());
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("text/html; charset=utf-8");
+    expect(readRoute).not.toHaveBeenCalled();
+    expect(idFromName).not.toHaveBeenCalled();
+  });
+
   it("keeps the Rally bootstrap same-origin without weakening artifact responses", async () => {
     const { env, redeemCode } = fixture({
       hostname_stub: STUB,

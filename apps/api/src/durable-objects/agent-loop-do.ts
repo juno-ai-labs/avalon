@@ -2185,7 +2185,10 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
       const current = held();
       if (!current) {
         if (!prepared) throw new Error("sidekick_run_row_turn_unprepared");
-        const appended = this.messages.appendPreparedMessage(prepared);
+        const appended = this.messages.appendPreparedMessage(prepared, (request.attachments ?? []).map((attachment, position) => ({
+          ...attachment, position, attachmentJson: JSON.stringify({ attachedAt: new Date(now).toISOString() }),
+          attachedByUserId: null, watchEnabled: false, relationshipType: "message_attachment", attachedAt: now, updatedAt: now,
+        })));
         this.ctx.storage.sql.exec(
           `INSERT INTO sidekick_run_rows
              (run_id, turn_id, state, step_count, reply, source_version, updated_at, requester_user_id, run_number)
@@ -2910,7 +2913,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
       ? await this.product.commitRuntimeMutation(
         () => {
           if (preparedMessage && parsedAppendInput) {
-            return this.messages.appendPreparedMessage(preparedMessage);
+            return this.messages.appendPreparedMessage(preparedMessage, parsedAppendInput.attachments);
           }
           return method.apply(this.messages, parsed.data.args);
         },

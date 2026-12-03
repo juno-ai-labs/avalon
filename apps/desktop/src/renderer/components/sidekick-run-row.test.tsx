@@ -43,7 +43,7 @@ function runRow(state: 'needs_input' | 'running' | 'failed', reply = ''): Messag
   } as Message;
 }
 
-function renderRow(message: Message): void {
+function renderRow(message: Message, attachments?: { loadAttachmentContent: (id: string) => Promise<Blob>; onOpenAttachment: () => void }): void {
   const client = new QueryClient();
   applyVersionedSidebarList(client, 'automations', 1, [{
     id: SIDEKICK, name: 'Incident triage', description: '', scope: 'you', status: 'active', updatedAt: '2026-11-08T09:00:00.000Z',
@@ -53,7 +53,7 @@ function renderRow(message: Message): void {
   // or a reconnect restoring \`openElicitations\`: an overlay, with no
   // canonical turn yet.
   client.setQueryData<TranscriptOverlay[]>(transcriptOverlaysQueryKey(SIDEKICK, RUN), [question]);
-  render(<QueryClientProvider client={client}><MemoryRouter><SidekickRunRow message={message} /></MemoryRouter></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><MemoryRouter><SidekickRunRow message={message} {...attachments} /></MemoryRouter></QueryClientProvider>);
 }
 
 const question: TranscriptOverlay = {
@@ -146,6 +146,18 @@ describe('SidekickRunRow', () => {
     } finally {
       unmount();
     }
+  });
+
+  it('shows the files an app sent with the run and opens one', () => {
+    const loadAttachmentContent = vi.fn(async () => new Blob(['%PDF'], { type: 'application/pdf' }));
+    const onOpenAttachment = vi.fn();
+    renderRow({ ...runRow('running'), attachments: [{
+      id: '00000000-0000-7000-8000-0000000000cc', fileName: 'receipt.pdf', mimeType: 'application/pdf',
+      sizeBytes: 2048, contentAvailable: true, createdAt: '2026-11-08T10:00:00.000Z',
+    }] }, { loadAttachmentContent, onOpenAttachment });
+    const row = screen.getByRole('article', { name: 'Incident triage run' });
+    fireEvent.click(within(row).getByRole('button', { name: 'Preview receipt.pdf' }));
+    expect(onOpenAttachment).toHaveBeenCalledWith(expect.objectContaining({ resourceId: '00000000-0000-7000-8000-0000000000cc', name: 'receipt.pdf' }));
   });
 
   it('opens no run conversation for a run that is not waiting', () => {

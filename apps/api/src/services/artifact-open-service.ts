@@ -18,12 +18,14 @@
 import {
   ARTIFACT_RESERVED_PREFIX,
   ArtifactHostnameStubSchema,
+  artifactFileUrl,
   artifactOrigin,
   asArtifactId,
+  type ArtifactUploadedFile,
 } from "@rally/contracts";
 
 import { artifactRowScope } from "../artifacts/read-only-sql";
-import { artifactHostDOName } from "../durable-objects/names";
+import { artifactHostDOName, workspaceDOName } from "../durable-objects/names";
 import type { AuthContext, Env, RequestMembershipObservation } from "../env";
 import { AuthorizationService } from "./authorization-service";
 import { ApiError } from "../lib/api-error";
@@ -31,6 +33,7 @@ import { ensureArtifactHostname } from "./artifact-hostname";
 import { withWorkspaceRuntimeDatabase } from "./workspace-runtime-database";
 import {
   durableObjectStubForArtifact,
+  durableObjectStubForWorkspace,
   workspacePlacementAffinity,
 } from "../lib/durable-object-namespace";
 
@@ -103,7 +106,7 @@ export class ArtifactOpenService {
     // row here.
     const author = metadata.resource.uploaded_by_user_id;
     const scope = artifactRowScope(this.auth.userId, typeof author === "string" ? author : null);
-    return { row, host, scope };
+    return { row, host, scope, workspaceId };
   }
 
   /** Shareable address only: no viewer session is created. */
@@ -216,6 +219,39 @@ export class ArtifactOpenService {
       throw new ApiError(404, "artifact_table_not_found", "That table is not part of this site's data.");
     }
     return { rows: page.rows, csv: toCsv(page.rows) };
+  }
+
+  /**
+   * The files the site's viewers uploaded and the site kept, newest first,
+   * with the runs each was sent to: the Uploaded files list, for the people
+   * who can edit the Canvas, which is who reads the site's rows.
+   */
+  async uploadedFiles(resourceId: string): Promise<{ uploads: boolean; files: ArtifactUploadedFile[] }> {
+    const { row, host, workspaceId } = await this.resolveAuthorized(resourceId, true);
+    if (row.stateful !== 1) return { uploads: false, files: [] };
+    const workspace = await durableObjectStubForWorkspace(this.regionalEnv, this.regionalEnv.WORKSPACE_DOS, workspaceId,
+      workspaceDOName(this.regionalEnv.AVALON_REGION, workspaceId));
+    const [{ uploads, files }, sends] = await Promise.all([
+      host.listUploadedFiles(),
+      workspace.artifactUploadSends({ workspaceId, artifactId: row.artifact_id }),
+    ]);
+    return { uploads, files: files.map((file) => ({
+      id: file.id, name: file.name, type: file.type, size: file.size, served: file.served,
+      url: artifactFileUrl(file.id, file.name), createdAt: file.createdAt,
+      sentTo: sends.filter((sent) => sent.resourceId === file.id)
+        .map((sent) => ({ automationId: sent.automationId, runId: sent.runId })),
+    })) };
+  }
+
+  /**
+   * Take a file off the site: its URL and `FILES.get` lose it at once. Its
+   * Workspace row and bytes stay while a run it was sent to holds them.
+   */
+  async deleteUploadedFile(resourceId: string, fileId: string): Promise<void> {
+    const { host } = await this.resolveAuthorized(resourceId, true);
+    if (!await host.deleteUploadedFile(fileId)) {
+      throw new ApiError(404, "artifact_file_not_found", "That file is not part of this site.");
+    }
   }
 
   /** What the model's server module threw, for the rail's error log. */
