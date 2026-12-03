@@ -21,6 +21,7 @@ import { LocalCacheScopeProvider } from '../../desktop/src/renderer/lib/local-ca
 import { localCacheScope } from '../../desktop/src/renderer/lib/local-cache';
 import { WorkspaceSocketProvider, useWorkspaceSocket } from '../../desktop/src/renderer/lib/workspace-socket';
 import { CANVASES_ROUTE, canvasRoute, openCanvasId, useCanvasList } from '../../desktop/src/renderer/lib/canvases';
+import { opensFirstRunMarketplace } from './mobile-first-run';
 import { SpeechPlaybackProvider } from '../../desktop/src/renderer/components/speech-playback';
 import { canvasMark } from '../../desktop/src/renderer/components/canvas-mark';
 import { useOtherOrganizationCanvases, type OtherOrganizationCanvas } from '../../desktop/src/renderer/lib/shared-canvases';
@@ -112,6 +113,21 @@ function MobileContent(): React.JSX.Element {
   currentCreating.current = creating;
   const create = (fromMarketplace = false) => { returnLocation.current = null; void navigate(CANVASES_ROUTE, { state: { createCanvas: true, marketplace: fromMarketplace } }); };
   useEffect(() => { if (location.pathname === '/') void navigate(CANVASES_ROUTE, { replace: true }); }, [location.pathname, navigate]);
+  // A member with no Canvases starts on the Marketplace. Home reports it as the
+  // create view, so a native shell hides its own dashboard and shows it too.
+  const firstRunMarketplace = useRef(false);
+  const firstRun = !firstRunMarketplace.current && opensFirstRunMarketplace({
+    onDashboard: !params.has('tab') && location.pathname === CANVASES_ROUTE && !creating,
+    canvasCount: directory === undefined ? undefined : directory.length + elsewhere.length,
+    guest: session?.workspace?.accessClass === 'guest',
+    unclaimed: Boolean(session && 'unclaimed' in session && session.unclaimed),
+  });
+  useEffect(() => {
+    if (!firstRun) return;
+    firstRunMarketplace.current = true;
+    create(true);
+  // `create` is rebuilt each render; it only navigates.
+  }, [firstRun]);
   useEffect(() => { if (creating) setCreationSession(true); }, [creating]);
   // A shared Settings page, which reads its section from the route once, so
   // each request mounts it afresh (keyed by the navigation) on the section asked for.

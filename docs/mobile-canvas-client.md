@@ -78,6 +78,13 @@ every client. A host that sends no facts gets no filter row.
 through the create form's own receipts. An older host drops the flag and opens
 the prompt form.
 
+A member whose Canvas list arrives empty starts on the Marketplace: Home opens
+it once per page (`opensFirstRunMarketplace`, `apps/browser/src/mobile-first-run.ts`),
+as desktop's Canvases home does. Home then reports `view: 'create'`, so the
+native shell hides its dashboard with no change of its own. Leaving returns to
+the empty dashboard without reopening it. A guest, and a device not yet signed
+in (whose empty dashboard holds the sign-in link), stay on the dashboard.
+
 Canvases shared with the person as a guest in their other Organizations
 ([`canvas-share-federation.md`](canvas-share-federation.md)), which the server
 pushes on Home's workspace socket, reach the shell
@@ -712,6 +719,18 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-03 — A member with no Canvases starts on the Marketplace
+
+**What changed:** Home opens its Marketplace by itself when a member's Canvas
+list arrives empty, once per page, matching desktop and web.
+
+**Why:** A first-time member does better picking a template than facing an
+empty list. The page decides, not the native shell: the page knows who is a
+guest, and reporting `view: 'create'` already hides the native dashboard, so
+the change reaches existing builds over the air. A device not yet signed in is
+left out so an existing user keeps the sign-in link on the empty dashboard.
+Opening only once per page keeps Back from looping into the Marketplace.
 
 ### 2026-12-03 — Open without signing in, and claim the account later
 
