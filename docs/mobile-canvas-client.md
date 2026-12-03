@@ -699,8 +699,10 @@ Diagnostics and the older-host conversation sheet pushed over it. Tab routes
 are now `(home)` and `(pin-1)`…`(pin-4)`. Screens set their header, and push
 Settings and the conversation, on their own stack screen's navigation
 (`header` in `TabScreenProps`); they switch tabs with the tab's navigation,
-which `TabStack` lends them. Leaving Settings for Home pops the front tab's
-stack and selects Home (`showHomeTab`). Settings now shows with the tab bar.
+which `TabStack` lends them. Leaving Settings for Home, or opening a
+notification, returns every tab to its canvas and selects Home
+(`showHomeTab`): a Settings left open in a tab behind would otherwise cover
+what opens there next. Settings now shows with the tab bar.
 While any tab has a screen pushed, the tab bar keeps the pins it had and takes
 the live ones once the person is back on a canvas (`screenPushedInTab` in
 `src/tab-hold.ts`); the sidebar shows the live list throughout.

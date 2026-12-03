@@ -29,8 +29,8 @@ import { useNetworkState } from 'expo-network';
 import { type ComponentRef, type ReactNode, createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, BackHandler, Linking, Keyboard, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions, type KeyboardEvent, type ImageSourcePropType } from 'react-native';
 // Expo Router carries its own React Navigation; hooks must read its contexts.
-import { DefaultTheme, DarkTheme, ThemeProvider, useHeaderHeight, useIsFocused, useNavigation, useNavigationState, useRoute, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from 'expo-router/react-navigation';
-import { router, Stack, useNavigationContainerRef, usePathname } from 'expo-router';
+import { DefaultTheme, DarkTheme, ThemeProvider, useHeaderHeight, useIsFocused, useNavigation, useNavigationState, useRoute, CommonActions, StackActions, type NavigationProp, type ParamListBase, type RouteProp, type TabNavigationState } from 'expo-router/react-navigation';
+import { Stack, useNavigationContainerRef, usePathname } from 'expo-router';
 import { NativeTabs } from 'expo-router/native-tabs';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from 'react-native-screens/experimental';
@@ -41,7 +41,7 @@ import { stageBottomReach } from './src/layout';
 import { systemSignIn } from './src/auth';
 import { CanvasWebView, ArtifactView, ArtifactSessionPreparation, type CanvasWebViewHandle } from './src/CanvasWebView';
 import { NativeTabIcon } from './src/NativeTabIcon';
-import { screenPushedInTab } from './src/tab-hold';
+import { pushedTabStacks, screenPushedInTab } from './src/tab-hold';
 import { allocatePinSlots, pinSlotOrder } from './src/pin-routes';
 import { Sidebar } from './src/Sidebar';
 import { SidebarDockProvider, useDockedSidebarContent, useSidebarDock } from './src/SidebarDock';
@@ -119,10 +119,12 @@ function useScreenPushedInTab(): boolean {
   }, [root]);
   return pushed;
 }
-/** Leaves whatever the front tab has pushed (Settings, Diagnostics) and shows Home. */
-function showHomeTab(root: { navigate: (name: string) => void }) {
-  if (router.canDismiss()) router.dismissAll();
-  root.navigate(HOME_ROUTE);
+/** Shows Home at its canvas. Each tab keeps its own stack, so Settings left
+ * open in a tab behind would cover what opens there next: every tab returns
+ * to its canvas, not just the front one. */
+function showHomeTab(root: ReturnType<typeof useNavigationContainerRef>) {
+  for (const target of pushedTabStacks(root.getRootState())) root.dispatch({ ...StackActions.popToTop(), target });
+  root.dispatch(CommonActions.navigate(HOME_ROUTE));
 }
 /** The tab's navigation and route, and its stack screen's for the header, for the screen components below. */
 export function useTabScreenProps(): TabScreenProps {
@@ -352,7 +354,7 @@ function AppContent({ children }: { children: ReactNode }) {
   });
   useEffect(() => {
     if (!pendingNotification || !directory || !rootNavigation.isReady()) return;
-    showHomeTab(rootNavigation as unknown as { navigate: (name: string) => void });
+    showHomeTab(rootNavigation);
     // A canvas in this Organization opens as any tap on it does, in its pin's
     // tab when it has one. A message link (its chat) or another Organization
     // stays with Home's page.
@@ -386,7 +388,7 @@ function AppContent({ children }: { children: ReactNode }) {
   // there first. A Settings page is Home's page, like the create flow.
   const showHome = useCallback(() => {
     setChatReturn(null);
-    showHomeTab(rootNavigation as unknown as { navigate: (name: string) => void });
+    showHomeTab(rootNavigation);
   }, []);
   // Opening Settings hides Home, which is when a stale Home reloads, so these
   // go through Home's queue rather than into a page that may be loading.
