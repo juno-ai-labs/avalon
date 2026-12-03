@@ -602,6 +602,25 @@ export class AuthService {
     codeVerifier: string;
     timezone?: string | undefined;
   }, audience: "desktop" | "browser" = "desktop"): Promise<Session> {
+    const claimed = await this.redeemLoginTicket(input, audience);
+    const identity = await this.loadIdentity(claimed.userId, claimed.workspaceId);
+    const session = await this.createSession(identity);
+    if (claimed.method) observeAuthenticationCompleted(this.env, { flowId: claimed.telemetryFlowId, clientPlatform: 'desktop' }, claimed.method, claimed.userId, claimed.signupCreated);
+    return session;
+  }
+
+  /**
+   * Consumes a login ticket and answers whom it proved, without a session.
+   * Claiming an unclaimed account (`docs/unclaimed-accounts.md`) needs the
+   * person, not a second session for them.
+   */
+  async redeemLoginTicket(input: {
+    ticket: string;
+    region: Region;
+    attemptId: string;
+    codeVerifier: string;
+    timezone?: string | undefined;
+  }, audience: "desktop" | "browser"): Promise<{ userId: string; workspaceId: string | null; method: LoginProvider | null; telemetryFlowId: string | null; signupCreated: boolean }> {
     if (input.region !== this.env.AVALON_REGION) {
       throw new ApiError(409, "region_mismatch", "The login ticket belongs to another region");
     }
@@ -639,10 +658,8 @@ export class AuthService {
         .bind(input.timezone, nowIso(), claimed.user_id)
         .run();
     }
-    const identity = await this.loadIdentity(claimed.user_id, claimed.workspace_id);
-    const session = await this.createSession(identity);
-    if (method) observeAuthenticationCompleted(this.env, { flowId: claimed.telemetry_flow_id, clientPlatform: 'desktop' }, method, claimed.user_id, claimed.signup_created === 1);
-    return session;
+    return { userId: claimed.user_id, workspaceId: claimed.workspace_id, method,
+      telemetryFlowId: claimed.telemetry_flow_id, signupCreated: claimed.signup_created === 1 };
   }
 
   /**

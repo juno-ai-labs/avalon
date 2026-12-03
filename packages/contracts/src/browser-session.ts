@@ -8,8 +8,20 @@ import { ArtifactHostnameStubSchema } from "./artifacts";
 import { deferredZodSchema } from "./deferred-zod-schema";
 
 /** Browser metadata deliberately excludes bearer and refresh credentials. */
-export const BrowserSessionSchema = SessionSchema.pick({ user: true, workspace: true, impersonator: true, expiresAt: true });
+export const BrowserSessionSchema = SessionSchema.pick({ user: true, workspace: true, impersonator: true, expiresAt: true }).extend({
+  /**
+   * The Expo app made this account with no sign-in, and its address is a
+   * placeholder. Signing in claims it (`docs/unclaimed-accounts.md`). Absent
+   * means claimed.
+   */
+  unclaimed: z.literal(true).optional(),
+});
 export type BrowserSession = z.infer<typeof BrowserSessionSchema>;
+/** A device sign-in's answer: the session, and the Organization the account owns. */
+export const MobileDeviceSessionSchema = deferredZodSchema(() => BrowserSessionSchema.extend({
+  organization: z.object({ region: ConfiguredRegionSchema, workspaceId: WorkspaceIdSchema }),
+}));
+export type MobileDeviceSession = z.infer<typeof MobileDeviceSessionSchema>;
 export const BrowserWorkspacesSchema = deferredZodSchema(() => z.object({ workspaces: z.array(WorkspaceSchema) }));
 /** Attention for each listed membership; guests and failed reads are absent. */
 export const BrowserWorkspaceAttentionSchema = deferredZodSchema(() => z.object({

@@ -5,7 +5,9 @@ import { McpAuthorizationApprovalSchema, McpAuthorizationDescriptionSchema, McpA
   McpAuthorizationRequestSchema } from "@rally/contracts/mcp-oauth";
 import { McpOAuthError, McpOAuthService } from "../services/mcp-oauth-service";
 import { observeSignup, observeSignupProgress } from '../telemetry/signup';
-import { authBodyLimit } from "../middleware/auth-body-limit";
+import { authBodyLimit, deviceProofBodyLimit } from "../middleware/auth-body-limit";
+import { MobileDeviceSignInSchema } from "@rally/contracts/mobile-device";
+import { UnclaimedAccountService } from "../services/unclaimed-account-service";
 import { Hono, type Context } from "hono";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import { z } from "zod";
@@ -26,7 +28,7 @@ import { PlatformOnboardingService } from "../services/platform-onboarding-servi
 import { membershipAttention } from "../services/workspace-attention-service";
 import { resolveSiteForViewer } from "../services/artifact-site-resolution";
 import { IDENTITY_REGION, configuredRegions, type Region } from "@rally/contracts/regions";
-import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema } from "../services/browser-session-service";
+import { BrowserSessionService, BrowserSessionSchema, BrowserWorkspacesSchema, MobileDeviceSessionSchema, requiresClaimedAccount, unclaimedRefusal } from "../services/browser-session-service";
 import { BrowserGoogleStartSchema, BrowserGoogleStartedSchema, BrowserInvitationAcceptSchema, BrowserInvitationDeclineSchema, BrowserInvitationsSchema, BrowserSiteResolutionSchema, BrowserSiteResolveSchema, BrowserWorkspaceActivateSchema, BrowserWorkspaceAttentionSchema,
   BrowserWorkspaceCreateSchema, BrowserWorkspaceCreatedSchema, SourceDecisionLinkSchema, SourceDecisionResultSchema } from "@rally/contracts/browser-session";
 import { decideSourceRequestByLink } from "../services/sidekick-source-decision-link";
@@ -114,6 +116,30 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     const cookie = await new BrowserSessionService(c.env).register(session);
     writeCookie(c, cookie.credential, cookie.expiresAt);
     return c.json(BrowserSessionSchema.parse(cookie.session));
+  });
+  /**
+   * The Expo app's Keychain secret: restores the unclaimed account it names, or
+   * makes one with its Organization (`docs/unclaimed-accounts.md`). Answers the
+   * same cookie and description as any other sign-in, plus the Organization.
+   */
+  routes.post('/mobile/device', deviceProofBodyLimit, zValidator('json', MobileDeviceSignInSchema), async (c) => {
+    const service = new UnclaimedAccountService(c.env, (work) => { try { c.executionCtx.waitUntil(work); } catch { void work; } });
+    const signedIn = await service.signIn(c.req.valid('json'), c.req.raw.cf);
+    const cookie = await new BrowserSessionService(c.env).register(signedIn.session);
+    writeCookie(c, cookie.credential, cookie.expiresAt);
+    return c.json(MobileDeviceSessionSchema.parse({ ...cookie.session, organization: { region: c.env.AVALON_REGION, workspaceId: signedIn.workspaceId } }));
+  });
+  /**
+   * Claims this browser's unclaimed account with a sign-in the system browser
+   * finished. The ticket is redeemed for the person it proved, with no session
+   * of their own; the cookie this browser already holds becomes theirs.
+   */
+  routes.post('/mobile/claim', authBodyLimit, zValidator('json', MobileAuthExchangeSchema), async (c) => {
+    const sessions = new BrowserSessionService(c.env);
+    const auth = await sessions.read(credential(c));
+    const redeemed = await new AuthService(c.env).redeemLoginTicket(c.req.valid('json'), 'browser');
+    await new UnclaimedAccountService(c.env, () => undefined).claim(auth, redeemed.userId);
+    return c.json(BrowserSessionSchema.parse(await sessions.describe(auth)));
   });
   routes.post('/password', authBodyLimit, zValidator('json', PasswordLoginRequestSchema), async (c) => {
     const session = await passwordLogin(c.env, c.req.valid('json'));
@@ -306,7 +332,7 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     const { name,operationId } = c.req.valid("json");
     const region = c.env.AVALON_REGION;
     if (region !== IDENTITY_REGION) throw new ApiError(409,"global_identity_required","Create an organization through Rally's identity deployment");
-    const auth = await new BrowserSessionService(c.env).read(credential(c));
+    const auth = await new BrowserSessionService(c.env).readClaimed(credential(c));
     observeSignupProgress(c.env, auth.userId, 'signup_organization_requested', 'new_organization', 'browser');
     const telemetryId = telemetryOperationId(operationId);
     try {
@@ -385,7 +411,7 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
     return c.json(McpAuthorizationDescriptionSchema.parse(await mcpConsent(() => new McpOAuthService(c.env).describe(c.req.valid("query")))));
   });
   routes.post("/oauth/approve",authBodyLimit,zValidator("json",McpAuthorizationApprovalSchema),async (c) => {
-    const identity = await new BrowserSessionService(c.env).read(credential(c));
+    const identity = await new BrowserSessionService(c.env).readClaimed(credential(c));
     const redirectUrl = await mcpConsent(() => new McpOAuthService(c.env).approve(identity,c.req.valid("json")));
     return c.json(McpAuthorizationRedirectSchema.parse({ redirectUrl }));
   });
@@ -426,7 +452,8 @@ export function createBrowserRoutes(dispatch: (request:Request, context:Context<
       throw new ApiError(404,"not_found","This browser operation is unavailable");
     }
     if (c.req.header("upgrade")) throw new ApiError(400,"browser_socket_route_required","Use the socket ticket endpoint");
-    const auth = await new BrowserSessionService(c.env).resolve(credential(c),workspaceId);
+    const { unclaimed,...auth } = await new BrowserSessionService(c.env).resolve(credential(c),workspaceId);
+    if (unclaimed && requiresClaimedAccount(c.req.method,url.pathname)) throw unclaimedRefusal();
     const headers = new Headers(c.req.raw.headers);
     headers.delete("cookie");
     for (const key of [RALLY_HEADERS.DEV_USER_ID,RALLY_HEADERS.DEV_WORKSPACE_ID]) {

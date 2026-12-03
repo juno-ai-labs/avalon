@@ -65,6 +65,13 @@ export function createArtifactAudienceTool(env: Env, input: {
         throw new ArtifactDataToolError("artifact_audience_not_manager",
           `The artifact audience was not changed: the person you are acting for does not manage this Canvas. ${reason}`, { reason });
       }
+      if (result.outcome === "sign_in_required") {
+        const reason = "The person has not signed in yet, so this Canvas's artifacts cannot open to anyone with the link. "
+          + "Opening them to the Organization or to the Canvas's editors still works.";
+        throw new ArtifactDataToolError("sign_in_required",
+          `The artifact audience was not changed. ${reason} Tell the person to sign in from Settings to share publicly, `
+          + "then call again.", { reason });
+      }
       if (result.outcome === "not_found") {
         throw new ArtifactDataToolError("canvas_not_found",
           "This Canvas is archived or no longer exists, so its artifact audience cannot change.",

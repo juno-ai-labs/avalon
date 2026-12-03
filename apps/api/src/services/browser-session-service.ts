@@ -8,7 +8,34 @@ import { claimScopeInvitations } from "./scope-invitation-claims";
 import { SupportAccessService } from "./support-access";
 
 import { BrowserSessionSchema, type BrowserSession } from "@rally/contracts/browser-session";
-export { BrowserSessionSchema, BrowserWorkspacesSchema } from "@rally/contracts/browser-session";
+export { BrowserSessionSchema, BrowserWorkspacesSchema, MobileDeviceSessionSchema } from "@rally/contracts/browser-session";
+
+/**
+ * What an unclaimed account is told when it reaches something that needs a
+ * real identity (`docs/unclaimed-accounts.md`). The client answers it by
+ * offering sign-in, which claims the account.
+ */
+export function unclaimedRefusal(): ApiError {
+  return new ApiError(403, "sign_in_required", "Sign in to do this. Your Canvases stay with you.");
+}
+
+/**
+ * Business routes an unclaimed account may not reach through the browser
+ * adapter, by method and path: sharing and adding people, connecting another
+ * service, and making another Organization each need a real identity. Reads
+ * stay open.
+ */
+const CLAIM_REQUIRED_ROUTES: readonly RegExp[] = [
+  /^POST \/sharing(\/|$)/u,
+  /^POST \/workspace\/(members|invitations)$/u,
+  /^POST \/connections\/[a-z-]+\/start$/u,
+  /^POST \/connections\/oauth\/claim$/u,
+];
+
+export function requiresClaimedAccount(method: string, path: string): boolean {
+  const request = `${method.toUpperCase()} ${path}`;
+  return CLAIM_REQUIRED_ROUTES.some((route) => route.test(request));
+}
 
 /** A credential index into the ordinary session ledger, never a second user identity. */
 export class BrowserSessionService {
@@ -34,30 +61,40 @@ export class BrowserSessionService {
   }
 
   async read(credential: string, workspaceId?: string): Promise<IdentityAuthContext> {
-    return authenticateSession(this.env, await this.resolve(credential, workspaceId));
+    const { unclaimed: _unclaimed, ...resolved } = await this.resolve(credential, workspaceId);
+    return authenticateSession(this.env, resolved);
+  }
+
+  /** As `read`, refusing an unclaimed account by name: what follows needs a real identity. */
+  async readClaimed(credential: string, workspaceId?: string): Promise<IdentityAuthContext> {
+    const { unclaimed, ...resolved } = await this.resolve(credential, workspaceId);
+    if (unclaimed) throw unclaimedRefusal();
+    return authenticateSession(this.env, resolved);
   }
 
   /** Resolve the root cookie binding; ordinary middleware authenticates the target once. */
   async resolve(credential: string, workspaceId?: string) {
     const selected = workspaceId === undefined ? "root.id" : "selected.session_id";
     const join = workspaceId === undefined ? "" : "JOIN browser_workspace_sessions selected ON selected.browser_session_id=browser.session_id AND selected.workspace_id=?";
-    const row = await this.env.DB.prepare(`SELECT target.id,target.user_id,target.workspace_id
+    const row = await this.env.DB.prepare(`SELECT target.id,target.user_id,target.workspace_id,account.unclaimed_at
       FROM browser_sessions browser JOIN sessions root ON root.id=browser.session_id
+      JOIN users account ON account.id=root.user_id
       ${join} JOIN sessions target ON target.id=${selected}
         AND (target.user_id=root.user_id OR target.impersonator_user_id=root.user_id)
       WHERE browser.credential_hash=? AND root.workspace_id IS NULL AND root.region=?
         AND root.revoked_at IS NULL AND root.expires_at>? AND target.region=?`)
       .bind(...(workspaceId === undefined ? [] : [workspaceId]),await sha256(credential),this.env.AVALON_REGION,
         new Date().toISOString(),this.env.AVALON_REGION)
-      .first<{ id:string;user_id:string;workspace_id:string|null }>();
+      .first<{ id:string;user_id:string;workspace_id:string|null;unclaimed_at:string|null }>();
     if (!row || row.workspace_id !== (workspaceId ?? null)) throw new ApiError(401,"browser_session_required","Sign in to continue");
     return { sessionId:row.id,userId:asUserId(row.user_id),
-      workspaceId:row.workspace_id === null ? null : asWorkspaceId(row.workspace_id),region:this.env.AVALON_REGION };
+      workspaceId:row.workspace_id === null ? null : asWorkspaceId(row.workspace_id),region:this.env.AVALON_REGION,
+      unclaimed:row.unclaimed_at !== null };
   }
 
   async describe(auth: IdentityAuthContext) {
-    const row = await this.env.DB.prepare("SELECT id,email,name,avatar_url,timezone,created_at FROM users WHERE id=?")
-      .bind(auth.userId).first<{ id:string;email:string;name:string;avatar_url:string|null;timezone:string;created_at:string }>();
+    const row = await this.env.DB.prepare("SELECT id,email,name,avatar_url,timezone,created_at,unclaimed_at FROM users WHERE id=?")
+      .bind(auth.userId).first<{ id:string;email:string;name:string;avatar_url:string|null;timezone:string;created_at:string;unclaimed_at:string|null }>();
     if (!row) throw new ApiError(401,"browser_session_required","Sign in to continue");
     const workspace = auth.workspaceId === null ? null
       : (await new AuthService(this.env).listRegionalWorkspaces(auth.userId)).find((entry) => entry.id === auth.workspaceId);
@@ -67,6 +104,7 @@ export class BrowserSessionService {
     return BrowserSessionSchema.parse({ user:UserSchema.parse({ id:row.id,email:row.email,name:row.name,
       avatarUrl:row.avatar_url,timezone:row.timezone,createdAt:row.created_at }),workspace,
       ...(impersonator ? { impersonator } : {}),
+      ...(row.unclaimed_at === null ? {} : { unclaimed:true as const }),
       expiresAt:await this.expiry(auth.sessionId) });
   }
 

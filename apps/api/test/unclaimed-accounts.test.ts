@@ -1,0 +1,228 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { DatabaseSync } from "node:sqlite";
+import { createApp } from "../src/app";
+import { sha256 } from "../src/lib/crypto";
+import { openEmailLoginSecret } from "../src/services/email-login-service";
+import { sendEmail } from "../src/services/email";
+import { createTestEnv } from "./helpers/cloudflare-test";
+import { migratedSqliteDatabase, sqliteD1 } from "./helpers/sqlite-d1";
+import { creatingWorkspaceObjectBinding } from "./helpers/workspace-object-rpcs";
+
+// Apple's proofs cannot be produced off a real device, and DeviceCheck is
+// Apple's API: these are the only doubles. Everything else runs for real.
+const apple = vi.hoisted(() => ({
+  verifyAppAttestation: vi.fn(),
+  verifyAppTransaction: vi.fn(),
+  queryDeviceCheckBits: vi.fn(),
+  setDeviceCheckBits: vi.fn(),
+}));
+vi.mock("../src/services/apple-device-attestation", () => apple);
+
+const origin = "https://app.example.test";
+const apiOrigin = "https://api.example.test";
+let db: DatabaseSync;
+let objects: ReturnType<typeof creatingWorkspaceObjectBinding>;
+let policy: Record<string, string>;
+
+function bindings() {
+  return createTestEnv({ DB: sqliteD1(db), APP_ENV: "development", RALLY_DEV_AUTH: "false", AVALON_REGION: "global",
+    ALLOWED_ORIGINS: origin, PUBLIC_API_BASE_URL: apiOrigin, LOG_LEVEL: "error",
+    SESSION_SIGNING_KEY: "unclaimed-test-signing-key", OAUTH_STATE_ENCRYPTION_KEY: "unclaimed-test-encryption-key",
+    BROWSER_APP_ORIGIN: origin, EMAIL_FROM: "Rally <login@example.test>",
+    EMAIL_LOGIN_POLICY_JSON: JSON.stringify({ otpDigits: 6, ttlSeconds: 600, maxFailedAttempts: 3 }),
+    WORKSPACE_DOS: objects.binding, ...policy });
+}
+function request(path: string, cookie?: string, body?: unknown) {
+  return createApp().request(`${apiOrigin}/browser/${path}`, { method: body === undefined ? "GET" : "POST",
+    headers: { origin, ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, bindings());
+}
+const cookieOf = (response: Response) => response.headers.get("set-cookie")!.split(";")[0]!;
+const secret = (fill: string) => fill.repeat(43);
+const count = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+/** A person signing in with email in the system browser, then handing that sign-in to the app. */
+async function systemBrowserTicket(email: string) {
+  const challengeId = crypto.randomUUID();
+  expect((await request("email/start", undefined, { challengeId, email })).status).toBe(202);
+  const row = db.prepare("SELECT delivery_payload_encrypted FROM email_login_challenges WHERE id=?").get(challengeId)!;
+  const delivery = await openEmailLoginSecret(bindings(), challengeId, String(row.delivery_payload_encrypted)) as { text: string };
+  const otp = /code is (\d+)\./u.exec(delivery.text)![1]!;
+  const signedIn = await request("email/redeem", undefined, { challengeId, redemptionId: crypto.randomUUID(), method: "otp", credential: otp });
+  expect(signedIn.status).toBe(200);
+  const { user } = await signedIn.json() as { user: { id: string } };
+  const codeVerifier = "v".repeat(43);
+  const attemptId = crypto.randomUUID().replaceAll("-", "").padEnd(43, "a");
+  const handoff = await request("mobile/handoff", cookieOf(signedIn), { attemptId, codeChallenge: await sha256(codeVerifier) });
+  expect(handoff.status).toBe(200);
+  return { userId: user.id, proof: { ...await handoff.json() as object, codeVerifier } };
+}
+
+beforeEach(() => {
+  db = migratedSqliteDatabase();
+  objects = creatingWorkspaceObjectBinding(db);
+  policy = { MOBILE_UNCLAIMED_ACCOUNTS: "unattested" };
+  for (const mock of Object.values(apple)) mock.mockReset();
+});
+afterEach(() => { for (const database of objects.databases) database.close(); db.close(); });
+
+it("makes an unclaimed account that owns an Organization, and restores it from the same secret", async () => {
+  const first = await request("mobile/device", undefined, { secret: secret("a") });
+  expect(first.status).toBe(200);
+  const created = await first.json() as { user: { id: string; email: string; name: string }; unclaimed: boolean; organization: { region: string; workspaceId: string } };
+  expect(created.unclaimed).toBe(true);
+  expect(created.user.email).toBe(`${created.user.id}@rallywithai.internal`);
+  expect(created.user.name).toBe("Rally user");
+  expect(created.organization.region).toBe("global");
+  expect(db.prepare("SELECT name, created_by_user_id FROM workspaces").all())
+    .toEqual([{ name: "Personal", created_by_user_id: created.user.id }]);
+  expect(db.prepare("SELECT role, status FROM workspace_members WHERE user_id=?").get(created.user.id))
+    .toEqual({ role: "owner", status: "active" });
+  // A placeholder address is never one anyone proved.
+  expect(count("user_verified_emails")).toBe(0);
+
+  const selected = await request("workspace/select", cookieOf(first), { workspaceId: created.organization.workspaceId });
+  expect(selected.status).toBe(200);
+  expect(await selected.json()).toMatchObject({ unclaimed: true, workspace: { id: created.organization.workspaceId, role: "owner" } });
+
+  const again = await request("mobile/device", undefined, { secret: secret("a") });
+  expect(again.status).toBe(200);
+  expect(await again.json()).toMatchObject({ user: { id: created.user.id }, organization: created.organization });
+  expect(count("users")).toBe(1);
+  expect(count("workspaces")).toBe(1);
+});
+
+it("creates nothing while the deployment has unclaimed accounts off", async () => {
+  policy = {};
+  const response = await request("mobile/device", undefined, { secret: secret("b") });
+  expect(response.status).toBe(403);
+  expect(await response.json()).toMatchObject({ error: { code: "unclaimed_accounts_disabled" } });
+  expect(count("users")).toBe(0);
+});
+
+it("refuses to skip Apple's proofs outside development", async () => {
+  policy = { MOBILE_UNCLAIMED_ACCOUNTS: "unattested", APP_ENV: "production" };
+  const response = await request("mobile/device", undefined, { secret: secret("b") });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: { code: "unclaimed_accounts_misconfigured" } });
+  expect(count("users")).toBe(0);
+});
+
+it("sends a person who already had an unclaimed account on this device or Apple Account to sign in", async () => {
+  policy = { MOBILE_UNCLAIMED_ACCOUNTS: "attested", APPLE_APP_ATTEST_APP_ID: "ABCDE12345.ai.rallywith.mobile",
+    APPLE_DEVICE_CHECK_KEY_ID: "KEY1234567", APPLE_DEVICE_CHECK_PRIVATE_KEY: "pem" };
+  apple.verifyAppAttestation.mockImplementation(async (input: { keyId: string }) => ({ keyId: input.keyId }));
+  apple.verifyAppTransaction.mockResolvedValue({ appTransactionId: "transaction-1", bundleId: "ai.rallywith.mobile", environment: "Production" });
+  apple.queryDeviceCheckBits.mockResolvedValue({ unset: true });
+  apple.setDeviceCheckBits.mockResolvedValue(undefined);
+  const proofs = (key: string) => ({ attestation: { keyId: key, object: "b2JqZWN0" }, deviceCheckToken: "dG9rZW4=", appTransaction: "a.b.c" });
+
+  const first = await request("mobile/device", undefined, { secret: secret("c"), ...proofs("a2V5MQ==") });
+  expect(first.status).toBe(200);
+  // The attestation vouches for the secret and every proof beside it.
+  const clientData = ["rally.mobile-device.v1", secret("c"), "dG9rZW4=", "a.b.c"].join("\n");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(clientData)));
+  expect(apple.verifyAppAttestation).toHaveBeenCalledWith(expect.objectContaining({
+    appId: "ABCDE12345.ai.rallywith.mobile", environment: "production", clientDataHash: digest }));
+  expect(apple.verifyAppTransaction).toHaveBeenCalledWith(expect.objectContaining({ bundleId: "ai.rallywith.mobile" }));
+  expect(db.prepare("SELECT signal, value FROM unclaimed_device_claims ORDER BY signal").all()).toEqual([
+    { signal: "app_attest_key", value: "a2V5MQ==" }, { signal: "app_transaction", value: "transaction-1" }]);
+  await vi.waitFor(() => expect(apple.setDeviceCheckBits).toHaveBeenCalledWith(
+    expect.objectContaining({ teamId: "ABCDE12345", keyId: "KEY1234567" }), "dG9rZW4=", { bit0: true, bit1: false }));
+
+  // A reinstall that lost the Keychain, on the same Apple Account: a fresh key, the same download.
+  const sameAccount = await request("mobile/device", undefined, { secret: secret("d"), ...proofs("a2V5Mg==") });
+  expect(sameAccount.status).toBe(409);
+  expect(await sameAccount.json()).toMatchObject({ error: { code: "sign_in_required" } });
+
+  // An erased device: no App Store record carried over, but Apple remembers the device.
+  apple.verifyAppTransaction.mockResolvedValue({ appTransactionId: null, bundleId: "ai.rallywith.mobile", environment: "Production" });
+  apple.queryDeviceCheckBits.mockResolvedValue({ bit0: true, bit1: false });
+  const erased = await request("mobile/device", undefined, { secret: secret("e"), ...proofs("a2V5Mw==") });
+  expect(erased.status).toBe(409);
+  expect(await erased.json()).toMatchObject({ error: { code: "sign_in_required" } });
+
+  // Without Apple's proofs nothing is made.
+  const bare = await request("mobile/device", undefined, { secret: secret("f") });
+  expect(bare.status).toBe(401);
+  expect(await bare.json()).toMatchObject({ error: { code: "device_attestation_required" } });
+  expect(count("users")).toBe(1);
+  expect(count("workspaces")).toBe(1);
+});
+
+it("claims the account in place with a sign-in new to Rally", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("g") });
+  const unclaimed = await device.json() as { user: { id: string }; organization: { workspaceId: string } };
+  const cookie = cookieOf(device);
+  const person = await systemBrowserTicket("new.person@example.test");
+
+  const claimed = await request("mobile/claim", cookie, person.proof);
+  expect(claimed.status).toBe(200);
+  const session = await claimed.json() as Record<string, unknown>;
+  expect(session).toMatchObject({ user: { id: unclaimed.user.id, email: "new.person@example.test" } });
+  expect(session).not.toHaveProperty("unclaimed");
+  // The sign-in's own empty account is gone; its methods and address are this account's.
+  expect(db.prepare("SELECT id FROM users").all()).toEqual([{ id: unclaimed.user.id }]);
+  expect(db.prepare("SELECT provider, user_id FROM user_login_identities").all())
+    .toEqual([{ provider: "email", user_id: unclaimed.user.id }]);
+  expect(db.prepare("SELECT email, user_id FROM user_verified_emails").all())
+    .toEqual([{ email: "new.person@example.test", user_id: unclaimed.user.id }]);
+  // The Organization and the cookie are the same ones.
+  expect(db.prepare("SELECT role FROM workspace_members WHERE user_id=? AND workspace_id=?")
+    .get(unclaimed.user.id, unclaimed.organization.workspaceId)).toEqual({ role: "owner" });
+  expect((await request("session", cookie)).status).toBe(200);
+  // The Keychain secret no longer opens it: the account signs in like any other now.
+  const restore = await request("mobile/device", undefined, { secret: secret("g") });
+  expect(await restore.json()).not.toMatchObject({ user: { id: unclaimed.user.id } });
+});
+
+it("refuses to claim with a sign-in that already uses Rally, and changes nothing", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("h") });
+  const unclaimed = await device.json() as { user: { id: string } };
+  const person = await systemBrowserTicket("existing@example.test");
+  const now = new Date().toISOString();
+  const workspaceId = crypto.randomUUID();
+  db.prepare(`INSERT INTO workspaces(id,name,slug,region,created_by_user_id,created_at,updated_at)
+    VALUES (?,'Existing',?,'global',?,?,?)`).run(workspaceId, workspaceId, person.userId, now, now);
+  db.prepare("INSERT INTO workspace_members(workspace_id,user_id,access_class,role,status,joined_at) VALUES (?,?,'member','owner','active',?)")
+    .run(workspaceId, person.userId, now);
+
+  const refused = await request("mobile/claim", cookieOf(device), person.proof);
+  expect(refused.status).toBe(409);
+  expect(await refused.json()).toMatchObject({ error: { code: "account_already_exists" } });
+  expect(db.prepare("SELECT unclaimed_at IS NOT NULL AS unclaimed, email FROM users WHERE id=?").get(unclaimed.user.id))
+    .toEqual({ unclaimed: 1, email: `${unclaimed.user.id}@rallywithai.internal` });
+  expect(db.prepare("SELECT provider, user_id FROM user_login_identities ORDER BY provider").all()).toEqual([
+    { provider: "device", user_id: unclaimed.user.id }, { provider: "email", user_id: person.userId }]);
+});
+
+it("refuses sharing, adding people, connecting and another Organization until the account is claimed", async () => {
+  const device = await request("mobile/device", undefined, { secret: secret("i") });
+  const { organization } = await device.json() as { organization: { workspaceId: string } };
+  const cookie = cookieOf(device);
+  expect((await request("workspace/select", cookie, { workspaceId: organization.workspaceId })).status).toBe(200);
+  const refusals = await Promise.all([
+    request(`api/${organization.workspaceId}/sharing`, cookie, {}),
+    request(`api/${organization.workspaceId}/workspace/members`, cookie, { email: "friend@example.test", role: "member" }),
+    request(`api/${organization.workspaceId}/connections/google/start`, cookie, {}),
+    request("workspace/create", cookie, { name: "Second", operationId: crypto.randomUUID() }),
+  ]);
+  for (const response of refusals) {
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: "sign_in_required" } });
+  }
+  expect(count("workspaces")).toBe(1);
+  // Reading the Organization is ordinary.
+  expect((await request(`api/${organization.workspaceId}/workspace/members`, cookie)).status).toBe(200);
+});
+
+it("sends nothing to a placeholder address", async () => {
+  const send = vi.fn();
+  const delivery = await sendEmail(createTestEnv({ APP_ENV: "production", EMAIL_FROM: "Rally <login@example.test>" }), {
+    recipientEmail: "0198a000-0000-7000-8000-000000000001@rallywithai.internal", subject: "Hello", text: "Hello",
+    idempotencyKey: "k", category: "notice", region: "global", sender: "transactional",
+    errors: { unavailable: { code: "u", message: "u" }, failed: { code: "f", message: "f" } },
+  }, send);
+  expect(delivery).toBe("skipped");
+  expect(send).not.toHaveBeenCalled();
+});

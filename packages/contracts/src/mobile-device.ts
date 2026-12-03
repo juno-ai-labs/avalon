@@ -15,6 +15,16 @@ const Base64Schema = z.string().min(1).max(16_384).regex(/^[A-Za-z0-9+/]+={0,2}$
 const Base64UrlSecretSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
 const CompactJwsSchema = z.string().min(1).max(16_384).regex(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/u);
 
+/**
+ * An unclaimed account's address: `<user id>@rallywithai.internal`. ICANN
+ * reserves `.internal` for private use, so it never resolves and nobody can
+ * receive mail there or prove they own it.
+ */
+export const UNCLAIMED_EMAIL_DOMAIN = "rallywithai.internal";
+export function isUnclaimedEmail(email: string): boolean {
+  return email.trim().toLowerCase().endsWith(`@${UNCLAIMED_EMAIL_DOMAIN}`);
+}
+
 /** One App Attest key's attestation, generated for this request's client data. */
 export const MobileAppAttestationSchema = deferredZodSchema(() => z.strictObject({
   /** The key identifier `DCAppAttestService.generateKey` returned, base64. */

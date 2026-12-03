@@ -2307,6 +2307,13 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
     // A creator's id outlives their membership; only someone still in the
     // Organization may change who opens its artifacts.
     if (relationship?.status !== "active") return { outcome: "not_found" as const };
+    // Anyone with the link is sharing, and sharing needs a real identity: an
+    // unclaimed account signs in first (docs/unclaimed-accounts.md).
+    if (request.artifactVisibility === "public") {
+      const account = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
+        .bind(request.userId).first<{ unclaimed_at: string | null }>();
+      if (account?.unclaimed_at) return { outcome: "sign_in_required" as const };
+    }
     const actorRole = relationship.accessClass === "member" ? relationship.role ?? "member" : null;
     return this.canvasWrite(async () => {
       try {

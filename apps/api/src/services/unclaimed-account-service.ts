@@ -1,0 +1,243 @@
+/**
+ * Unclaimed accounts: the Expo app's first launch makes an account and an
+ * Organization with no sign-in, and a later Google, Apple or email sign-in
+ * claims that account in place. `docs/unclaimed-accounts.md` owns the design.
+ */
+import { IDENTITY_REGION } from "@rally/contracts/regions";
+import { UNCLAIMED_EMAIL_DOMAIN, mobileDeviceClientData, type MobileDeviceSignIn } from "@rally/contracts/mobile-device";
+import { newId, nowIso } from "@rally/db";
+import type { Session } from "@rally/contracts";
+import type { Env, IdentityAuthContext } from "../env";
+import { ApiError } from "../lib/api-error";
+import { base64UrlToBytes, sha256 } from "../lib/crypto";
+import { logInfo, logWarn, diagnosticErrorCode } from "../observability/logger";
+import { AuthService, verifyAccessToken } from "./auth-service";
+import { PlatformOnboardingService } from "./platform-onboarding-service";
+import {
+  queryDeviceCheckBits, setDeviceCheckBits, verifyAppAttestation, verifyAppTransaction,
+  type DeviceCheckConfig,
+} from "./apple-device-attestation";
+
+/** `users.name` is required; this is what an unclaimed account is called until it signs in. */
+const UNCLAIMED_NAME = "Rally user";
+/** The Organization made beside it. The person can rename it. */
+const UNCLAIMED_ORGANIZATION_NAME = "Personal";
+/** `user_login_identities.provider` for the Keychain secret. */
+export const DEVICE_LOGIN_PROVIDER = "device";
+
+type Policy = "off" | "attested" | "unattested";
+
+/**
+ * `MOBILE_UNCLAIMED_ACCOUNTS`. Unset is `off`, so a deployment creates nothing
+ * until someone turns it on. `unattested` skips Apple's proofs, which only a
+ * development deployment may do: a simulator has no App Attest.
+ */
+export function unclaimedAccountPolicy(env: Pick<Env, "MOBILE_UNCLAIMED_ACCOUNTS" | "APP_ENV">): Policy {
+  const value = env.MOBILE_UNCLAIMED_ACCOUNTS?.trim() || "off";
+  if (value !== "off" && value !== "attested" && value !== "unattested") {
+    throw new ApiError(503, "unclaimed_accounts_misconfigured", "Rally could not start here");
+  }
+  if (value === "unattested" && env.APP_ENV !== "development") {
+    throw new ApiError(503, "unclaimed_accounts_misconfigured", "Rally could not start here");
+  }
+  return value;
+}
+
+/** `APPLE_APP_ATTEST_APP_ID` is `<team id>.<bundle id>`, Apple's App ID; DeviceCheck and StoreKit need its halves. */
+function appleApp(env: Env): { appId: string; teamId: string; bundleId: string; environment: "production" | "development" } {
+  const appId = env.APPLE_APP_ATTEST_APP_ID?.trim();
+  const match = appId ? /^([A-Z0-9]{10})\.(.+)$/u.exec(appId) : null;
+  if (!appId || !match) throw new ApiError(503, "app_attest_not_configured", "Rally could not start here");
+  const environment = env.APPLE_DEVICE_INTEGRITY_ENVIRONMENT === "development" ? "development" : "production";
+  return { appId, teamId: match[1]!, bundleId: match[2]!, environment };
+}
+
+function deviceCheckConfig(env: Env, app: ReturnType<typeof appleApp>): DeviceCheckConfig {
+  if (!env.APPLE_DEVICE_CHECK_KEY_ID?.trim() || !env.APPLE_DEVICE_CHECK_PRIVATE_KEY?.trim()) {
+    throw new ApiError(503, "device_check_not_configured", "Rally could not start here");
+  }
+  return { teamId: app.teamId, keyId: env.APPLE_DEVICE_CHECK_KEY_ID.trim(),
+    privateKey: env.APPLE_DEVICE_CHECK_PRIVATE_KEY, environment: app.environment };
+}
+
+function signInRequired(): ApiError {
+  return new ApiError(409, "sign_in_required", "Sign in to keep using Rally on this device.");
+}
+
+type Claim = { signal: "app_attest_key" | "app_transaction"; value: string };
+type Admission = { claims: Claim[]; afterCreate?: () => Promise<void> };
+
+/**
+ * Checks what Apple says about the device before a new account. Each proof
+ * that identifies a device or an Apple Account becomes a claim recorded with
+ * the account, so the same one cannot make a second.
+ */
+async function admitNewDevice(env: Env, input: MobileDeviceSignIn, policy: Policy): Promise<Admission> {
+  if (policy === "unattested") return { claims: [] };
+  const app = appleApp(env);
+  const deviceCheck = deviceCheckConfig(env, app);
+  if (!input.attestation || !input.deviceCheckToken) {
+    throw new ApiError(401, "device_attestation_required", "Sign in to use Rally on this device.");
+  }
+  const clientDataHash = base64UrlToBytes(await sha256(mobileDeviceClientData(input)));
+  const attested = await verifyAppAttestation({ keyId: input.attestation.keyId, object: input.attestation.object,
+    clientDataHash, appId: app.appId, environment: app.environment });
+  const claims: Claim[] = [{ signal: "app_attest_key", value: attested.keyId }];
+  // The App Store download names the Apple Account across devices and
+  // reinstalls, but only from iOS 18.4, and a build Xcode installed has none
+  // Apple signed. It is a second key when present, never a requirement.
+  if (input.appTransaction) {
+    const transaction = await verifyAppTransaction({ jws: input.appTransaction, bundleId: app.bundleId });
+    if (transaction.appTransactionId) claims.push({ signal: "app_transaction", value: transaction.appTransactionId });
+  }
+  const bits = await queryDeviceCheckBits(deviceCheck, input.deviceCheckToken);
+  if (!("unset" in bits) && bits.bit0) {
+    logInfo(env, "unclaimed_account_refused", { signal: "device_check" });
+    throw signInRequired();
+  }
+  const token = input.deviceCheckToken;
+  return { claims, afterCreate: () => setDeviceCheckBits(deviceCheck, token, { bit0: true, bit1: "unset" in bits ? false : bits.bit1 }) };
+}
+
+export class UnclaimedAccountService {
+  constructor(private readonly env: Env, private readonly defer: (work: Promise<unknown>) => void) {}
+
+  /**
+   * Restores the account a known secret names, or makes one. Answers an
+   * identity session, bound to no Organization, for the browser cookie, and the
+   * Organization the account owns.
+   */
+  async signIn(input: MobileDeviceSignIn, requestLocation?: unknown): Promise<{ session: Session; workspaceId: string; created: boolean }> {
+    if (this.env.AVALON_REGION !== IDENTITY_REGION) {
+      throw new ApiError(409, "global_identity_required", "Sign in through Rally's identity deployment");
+    }
+    const policy = unclaimedAccountPolicy(this.env);
+    const subject = await sha256(input.secret);
+    let userId = await this.findBySecret(subject);
+    let created = false;
+    if (!userId) {
+      if (policy === "off") throw new ApiError(403, "unclaimed_accounts_disabled", "Sign in to use Rally.");
+      const admission = await admitNewDevice(this.env, input, policy);
+      userId = await this.create(subject, admission.claims);
+      created = userId !== null;
+      // Two first launches racing on one secret: the loser restores the winner's.
+      userId ??= await this.findBySecret(subject);
+      if (!userId) throw signInRequired();
+      if (created && admission.afterCreate) {
+        this.defer(admission.afterCreate().catch((error: unknown) => {
+          // The account exists; only the device's mark is missing, so the next
+          // reset of this device could make one more. Logged by name to notice.
+          logWarn(this.env, "unclaimed_device_check_mark_failed", { code: diagnosticErrorCode(error, "device_check_update_failed") });
+        }));
+      }
+    }
+    const auth = new AuthService(this.env);
+    const session = await auth.createIdentitySession(userId);
+    const workspaceId = await this.ensureOrganization(session, userId, requestLocation);
+    if (created) logInfo(this.env, "unclaimed_account_created", { userId, workspaceId });
+    return { session, workspaceId, created };
+  }
+
+  private async findBySecret(subject: string): Promise<string | null> {
+    const row = await this.env.DB.prepare(
+      `SELECT users.id FROM user_login_identities identity JOIN users ON users.id = identity.user_id
+       WHERE identity.provider = ? AND identity.subject = ? AND users.unclaimed_at IS NOT NULL`,
+    ).bind(DEVICE_LOGIN_PROVIDER, subject).first<{ id: string }>();
+    return row?.id ?? null;
+  }
+
+  /** One batch: a claim already recorded aborts it, and nothing is left behind. */
+  private async create(subject: string, claims: readonly Claim[]): Promise<string | null> {
+    const id = newId();
+    const at = nowIso();
+    try {
+      await this.env.DB.batch([
+        this.env.DB.prepare(
+          `INSERT INTO users (id, email, name, avatar_url, created_at, updated_at, platform_user_id, unclaimed_at)
+           VALUES (?, ?, ?, NULL, ?, ?, ?, ?)`,
+        ).bind(id, `${id}@${UNCLAIMED_EMAIL_DOMAIN}`, UNCLAIMED_NAME, at, at, id, at),
+        this.env.DB.prepare(
+          "INSERT INTO user_login_identities (provider, subject, user_id, verified_at) VALUES (?, ?, ?, ?)",
+        ).bind(DEVICE_LOGIN_PROVIDER, subject, id, at),
+        ...claims.map((claim) => this.env.DB.prepare(
+          "INSERT INTO unclaimed_device_claims (signal, value, user_id, created_at) VALUES (?, ?, ?, ?)",
+        ).bind(claim.signal, claim.value, id, at)),
+      ]);
+      return id;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.includes("unclaimed_device_claims")) {
+        const signal = claims.find((claim) => message.includes(claim.signal))?.signal ?? "recorded_claim";
+        logInfo(this.env, "unclaimed_account_refused", { signal });
+        throw signInRequired();
+      }
+      if (message.includes("user_login_identities")) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * The account's Organization, made on first use. The operation id is the
+   * account's own id, so a retry, or a launch after one that failed halfway,
+   * finishes the same Organization rather than starting a second.
+   */
+  private async ensureOrganization(session: Session, userId: string, requestLocation: unknown): Promise<string> {
+    const owned = await this.env.DB.prepare(
+      `SELECT workspace_id FROM workspace_members WHERE user_id = ? AND status = 'active'
+       ORDER BY joined_at LIMIT 1`,
+    ).bind(userId).first<{ workspace_id: string }>();
+    if (owned) return owned.workspace_id;
+    const claims = await verifyAccessToken(this.env, session.accessToken);
+    const auth: IdentityAuthContext = { sessionId: claims.sessionId, userId: claims.userId, workspaceId: null, region: this.env.AVALON_REGION, role: null };
+    const workspaceSession = await new PlatformOnboardingService(this.env, auth)
+      .createWorkspace(UNCLAIMED_ORGANIZATION_NAME, IDENTITY_REGION, requestLocation, userId);
+    // The bearer that path answers with is never handed to a browser.
+    await new AuthService(this.env).logout({ sessionId: (await verifyAccessToken(this.env, workspaceSession.accessToken)).sessionId });
+    if (!workspaceSession.workspace) throw new ApiError(500, "unclaimed_organization_missing", "Rally could not start here");
+    return workspaceSession.workspace.id;
+  }
+
+  /**
+   * Claims the unclaimed account `auth` names with the person a sign-in ticket
+   * proved. That person must be new to Rally, with no Organization: their
+   * sign-in methods and address move onto this account, and their empty
+   * account is deleted. Someone who already uses Rally is refused, and this
+   * account stays as it was.
+   */
+  async claim(auth: IdentityAuthContext, signedInUserId: string): Promise<void> {
+    const unclaimedId = auth.userId;
+    if (signedInUserId === unclaimedId) return;
+    const current = await this.env.DB.prepare("SELECT unclaimed_at FROM users WHERE id = ?")
+      .bind(unclaimedId).first<{ unclaimed_at: string | null }>();
+    if (current?.unclaimed_at == null) throw new ApiError(409, "account_already_claimed", "This account is already signed in.");
+    const signedIn = await this.env.DB.prepare(
+      "SELECT email, name, avatar_url, google_subject, unclaimed_at FROM users WHERE id = ?",
+    ).bind(signedInUserId).first<{ email: string; name: string; avatar_url: string | null; google_subject: string | null; unclaimed_at: string | null }>();
+    if (!signedIn || signedIn.unclaimed_at !== null) throw new ApiError(401, "invalid_login_ticket", "Sign in again to continue");
+    const guard = `EXISTS (SELECT 1 FROM users WHERE id = ?1 AND unclaimed_at IS NOT NULL)
+      AND EXISTS (SELECT 1 FROM users WHERE id = ?2 AND unclaimed_at IS NULL)
+      AND NOT EXISTS (SELECT 1 FROM workspace_members WHERE user_id = ?2)`;
+    const at = nowIso();
+    const results = await this.env.DB.batch([
+      this.env.DB.prepare(`DELETE FROM user_login_identities WHERE user_id = ?1 AND provider = '${DEVICE_LOGIN_PROVIDER}' AND ${guard}`)
+        .bind(unclaimedId, signedInUserId),
+      this.env.DB.prepare(`UPDATE user_login_identities SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
+        .bind(unclaimedId, signedInUserId),
+      this.env.DB.prepare(`UPDATE user_verified_emails SET user_id = ?1 WHERE user_id = ?2 AND ${guard}`)
+        .bind(unclaimedId, signedInUserId),
+      this.env.DB.prepare(`DELETE FROM users WHERE id = ?2 AND ${guard}`).bind(unclaimedId, signedInUserId),
+      // Last, and only once the new account is gone: the guard above stops
+      // holding the moment this runs.
+      this.env.DB.prepare(
+        `UPDATE users SET email = ?3, name = ?4, avatar_url = ?5, google_subject = ?6, unclaimed_at = NULL, updated_at = ?7
+         WHERE id = ?1 AND unclaimed_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM users WHERE id = ?2) RETURNING id`,
+      ).bind(unclaimedId, signedInUserId, signedIn.email, signedIn.name, signedIn.avatar_url, signedIn.google_subject, at),
+    ]);
+    if ((results.at(-1)?.results ?? []).length === 1) {
+      logInfo(this.env, "unclaimed_account_claimed", { userId: unclaimedId });
+      return;
+    }
+    throw new ApiError(409, "account_already_exists",
+      "That account already uses Rally. Sign in with another, or sign out here to use it.");
+  }
+}

@@ -1,4 +1,5 @@
 import type { Region } from "@rally/contracts";
+import { isUnclaimedEmail } from "@rally/contracts/mobile-device";
 
 import type { Env } from "../env";
 import { ApiError } from "../lib/api-error";
@@ -49,6 +50,9 @@ export async function sendEmail(
   email: Email,
   send?: (message: EmailMessageBuilder) => Promise<EmailSendResult>,
 ): Promise<EmailDelivery> {
+  // An unclaimed account's placeholder address has no mailbox
+  // (docs/unclaimed-accounts.md): nothing is sent to it, whichever surface asks.
+  if (isUnclaimedEmail(email.recipientEmail)) return "skipped";
   if (env.APP_ENV !== "production") return "skipped";
   const transactional = env.EMAIL_FROM?.trim();
   const from = email.from?.trim() || (email.sender === "notification"
