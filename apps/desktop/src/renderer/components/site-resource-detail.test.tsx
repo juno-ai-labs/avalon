@@ -1,5 +1,5 @@
 import * as Tooltip from '@radix-ui/react-tooltip';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { TitlePill } from '@rally/ui/components/title-pill';
 import { Toast } from '@rally/ui/components/toast';
@@ -827,7 +827,7 @@ describe('the data a stateful site collected', () => {
         createdAt: Date.UTC(2026, 11, 2), sentTo: [] },
     ] }));
     const remove = vi.fn(async () => undefined);
-    const { props } = setup({ editable: true, uploadedFiles: { list, remove } });
+    const { props } = setup({ uploadedFiles: { list, remove } });
     await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
     fireEvent.click(storedDataToggle());
 
@@ -840,9 +840,9 @@ describe('the data a stateful site collected', () => {
     ]);
 
     fireEvent.click(within(rows[0]!).getByRole('button', { name: 'Delete receipt.pdf' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Delete this file?' });
+    const ask = within(rows[0]!).getByRole('group', { name: 'Delete receipt.pdf? Rally cannot bring it back.' });
     expect(remove).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(within(group).getAllByRole('listitem')).toHaveLength(1));
     expect(remove).toHaveBeenCalledWith(RESOURCE, 'f1');
   });
@@ -850,12 +850,12 @@ describe('the data a stateful site collected', () => {
   it('keeps an upload it could not delete and says so', async () => {
     const list = vi.fn(async () => ({ uploads: true, files: [{ id: 'f1', name: 'a.txt', type: 'text/plain', size: 3, served: false, url: 'https://x/__rally/files/f1/a.txt', createdAt: 0, sentTo: [] }] }));
     const remove = vi.fn(async () => { throw new Error('artifact_file_not_found'); });
-    const { props } = setup({ editable: true, uploadedFiles: { list, remove } });
+    const { props } = setup({ uploadedFiles: { list, remove } });
     await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
     fireEvent.click(storedDataToggle());
     const group = await screen.findByRole('group', { name: 'Uploaded files' });
     fireEvent.click(await within(group).findByRole('button', { name: 'Delete a.txt' }));
-    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete this file?' })).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(within(group).getByRole('group', { name: 'Delete a.txt? Rally cannot bring it back.' })).getByRole('button', { name: 'Delete' }));
 
     expect(await screen.findByText('Could not delete a.txt.')).toBeInTheDocument();
     // The notice is modal, so the list under it leaves the accessibility tree
@@ -863,22 +863,13 @@ describe('the data a stateful site collected', () => {
     expect(within(group).getAllByRole('listitem', { hidden: true })).toHaveLength(1);
   });
 
-  it('leaves the list out for a site that takes no uploads, and for someone who cannot edit', async () => {
+  it('leaves the list out for a site that takes no uploads and holds none', async () => {
     const list = vi.fn(async () => ({ uploads: false, files: [] }));
-    const { props } = setup({ editable: true, uploadedFiles: { list, remove: vi.fn() } });
+    const { props } = setup({ uploadedFiles: { list, remove: vi.fn() } });
     await waitFor(() => expect(props.surface.present).toHaveBeenCalled());
     fireEvent.click(storedDataToggle());
     await waitFor(() => expect(list).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Uploaded files' })).toBeNull());
-    cleanup();
-
-    const reader = vi.fn(async () => ({ uploads: true, files: [] }));
-    const viewer = setup({ editable: false, uploadedFiles: { list: reader, remove: vi.fn() } });
-    await waitFor(() => expect(viewer.props.surface.present).toHaveBeenCalled());
-    fireEvent.click(storedDataToggle());
-    await screen.findByText('rsvps');
-    expect(reader).not.toHaveBeenCalled();
-    expect(screen.queryByRole('group', { name: 'Uploaded files' })).toBeNull();
   });
 });
 

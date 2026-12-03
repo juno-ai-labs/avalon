@@ -13,7 +13,7 @@ import type { DetailHeaderAction } from './detail-header-actions';
 import { useCopy } from '../lib/use-copy';
 import { useDetailHeaderActions } from './detail-header-actions';
 import { CopyButton, CopyStatus, copyStateLabel } from './copy-button';
-import { Button, EmptyState, InsetSurface, Modal, SegmentedControl } from './primitives';
+import { Button, EmptyState, InsetSurface, SegmentedControl } from './primitives';
 import { formatAttachmentSize } from './attachments';
 import { observePanelPlacement, visibleRect } from './rail-surface';
 
@@ -564,7 +564,7 @@ export function SiteResourceDetail({
       icon: <IconDatabase aria-hidden="true" size={16} stroke={1.9} />,
       menu: <section aria-label="Stored data" data-title-menu-autofocus="" tabIndex={-1}>
         <SiteDataPanel describeData={describeData} loadTable={loadTable} resourceId={resourceId} surface={surface} />
-        {uploadedFiles && editable && <UploadedFilesList files={uploadedFiles} resourceId={resourceId} />}
+        {uploadedFiles && <UploadedFilesList files={uploadedFiles} resourceId={resourceId} />}
       </section>,
       onSelect: () => undefined,
     }] : []),
@@ -830,23 +830,21 @@ function UploadedFilesList({ files, resourceId }: {
                     ...(file.sentTo.length > 0 ? [`Sent to ${file.sentTo.length === 1 ? '1 run' : `${file.sentTo.length} runs`}`] : []),
                   ].join(' · ')}
                 </span>
-                <Button aria-label={`Delete ${file.name}`} className="site-uploaded-file-delete" disabled={removing.has(file.id)} onClick={() => setConfirming(file)}>Delete</Button>
+                {confirming?.id === file.id ? (
+                  // Asked in the row, not a dialog: this list lives in a menu,
+                  // which a dialog would open behind.
+                  <span className="site-uploaded-file-confirm" role="group" aria-label={`Delete ${file.name}? Rally cannot bring it back.`}>
+                    <Button onClick={() => setConfirming(null)}>Cancel</Button>
+                    <Button className="button-danger" onClick={() => remove(file)}>Delete</Button>
+                  </span>
+                ) : (
+                  <Button aria-label={`Delete ${file.name}`} className="site-uploaded-file-delete" disabled={removing.has(file.id)} onClick={() => setConfirming(file)}>Delete</Button>
+                )}
               </li>
             ))}
           </ul>
         )}
-      <Modal
-        description={`${confirming?.name ?? 'This file'} will be taken off the site. Anything on the site that shows it will show nothing. Rally cannot bring it back.`}
-        footer={(
-          <>
-            <Button onClick={() => setConfirming(null)}>Cancel</Button>
-            <Button className="button-danger" onClick={() => { if (confirming) remove(confirming); }}>Delete</Button>
-          </>
-        )}
-        onOpenChange={(open) => { if (!open) setConfirming(null); }}
-        open={confirming !== null}
-        title="Delete this file?"
-      />
+      {confirming && <p className="site-detail-status">Deleting takes {confirming.name} off the site for good; anything on the site that shows it will show nothing.</p>}
     </div>
   );
 }

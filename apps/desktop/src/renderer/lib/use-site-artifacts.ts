@@ -1,7 +1,7 @@
 import { useAnnotationDraft } from '../components/artifact-annotations';
 import { useMemo } from 'react';
 
-import type { RallyApi } from './api';
+import { ApiError, type RallyApi } from './api';
 import { useShellCapabilities } from './collaboration-session';
 import { desktopBridge } from './platform';
 
@@ -31,7 +31,13 @@ export function useSiteArtifacts(api: SiteArtifactsApi | null) {
       describeData: (resourceId: string) => api.describeArtifactData(resourceId),
       loadTable: (resourceId: string, table: string) => api.readArtifactTable(resourceId, table),
       uploadedFiles: {
-        list: (resourceId: string) => api.listArtifactUploadedFiles(resourceId),
+        // The route answers 404 to someone who cannot edit the Canvas, and
+        // this surface has no edit-rights signal to ask first: for them there
+        // is simply no list.
+        list: (resourceId: string) => api.listArtifactUploadedFiles(resourceId).catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 404) return { uploads: false, files: [] };
+          throw error;
+        }),
         remove: (resourceId: string, fileId: string) => api.deleteArtifactUploadedFile(resourceId, fileId),
       },
       surface: {

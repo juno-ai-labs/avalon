@@ -5101,6 +5101,7 @@ body:has(.attachment-lightbox) .tooltip { z-index: 1005; }
 .site-uploaded-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
 .site-uploaded-file-facts { grid-column: 1; color: var(--av-sys-color-text-muted); overflow-wrap: anywhere; }
 .site-uploaded-file-delete { grid-column: 2; grid-row: 1 / span 2; }
+.site-uploaded-file-confirm { display: flex; gap: 6px; grid-column: 2; grid-row: 1 / span 2; }
 /* History under the actions: what the resource is comes first, what it was
    comes after. The rows are their own grid so the version number, the author
    and the time line up down the column rather than per row. */
