@@ -449,6 +449,8 @@ it("refuses sharing, adding people, connecting and another Organization until th
     request(`api/${organization.workspaceId}/connections/${crypto.randomUUID()}/installation/api-key`, cookie, { apiKey: "key" }),
     request("workspace/create", cookie, { name: "Second", operationId: crypto.randomUUID() }),
     request(`api/${organization.workspaceId}/workspace/billing/checkout`, cookie, { offerId: "plan", currency: "usd" }),
+    request(`api/${organization.workspaceId}/workspace/billing/portal`, cookie, {}),
+    request(`api/${organization.workspaceId}/workspace/billing/overages`, cookie, { enabled: true }),
     request("oauth/approve", cookie, { clientId: "client", redirectUri: "https://claude.ai/api/mcp/auth_callback",
       codeChallenge: "c".repeat(43), codeChallengeMethod: "S256", workspaceId: organization.workspaceId }),
   ]);
@@ -459,6 +461,7 @@ it("refuses sharing, adding people, connecting and another Organization until th
   expect(count("workspaces")).toBe(1);
   // Reading the Organization is ordinary, and so is any sharing path that is not a new share.
   expect((await request(`api/${organization.workspaceId}/workspace/members`, cookie)).status).toBe(200);
+  expect((await request(`api/${organization.workspaceId}/workspace/billing/credits`, cookie)).status).not.toBe(403);
   expect((await request(`api/${organization.workspaceId}/sharing/list`, cookie, {})).status).not.toBe(403);
 });
 

@@ -108,7 +108,7 @@ creating one only behind App Attest, and `POST /browser/mobile/claim` claims it
 in place or moves its work to the account the person signed in with;
 [unclaimed-accounts.md](unclaimed-accounts.md) owns both. A session for an
 unclaimed account is refused, by `CLAIM_REQUIRED_ROUTES`, the routes that reach
-other people or money: sharing, members and invitations, billing checkout and
+other people or money: sharing, members and invitations, every billing write and
 connections. When a sign-in that would claim the account belongs to an existing
 person, the system browser receives a held login ticket in the
 `rally-mobile://` fragment; that is the one exception to credentials never

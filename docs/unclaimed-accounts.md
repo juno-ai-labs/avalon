@@ -488,8 +488,9 @@ resets when the last app from the vendor is deleted, which a Keychain item and
 DeviceCheck bits do not.
 
 **Consequences:** Any new route that sends mail, shares or invites must be
-added to `CLAIM_REQUIRED_ROUTES` or refuse on its own; connection writes are
-covered as a family. A new sign-in route must carry `claim` from its start and hold a first-time
+added to `CLAIM_REQUIRED_ROUTES` or refuse on its own; connection and billing
+writes are each covered as a family, the Stripe portal included, since it can
+turn a trial paid. A new sign-in route must carry `claim` from its start and hold a first-time
 identity rather than make an account, or a first-time sign-in from the app
 becomes a separate account. Nothing may attach an identity to an unclaimed
 account anywhere but `/mobile/claim`. Parallel first

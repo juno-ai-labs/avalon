@@ -29,8 +29,10 @@ export function unclaimedRefusal(): ApiError {
 const CLAIM_REQUIRED_ROUTES: readonly RegExp[] = [
   /^POST \/sharing$/u,
   /^POST \/workspace\/(members|invitations)$/u,
-  // A subscription paid by an account with no way back in would be lost with the device.
-  /^POST \/workspace\/billing\/checkout$/u,
+  // Every billing write, checkout, the Stripe portal (which can add a card and
+  // turn a trial paid) and overages: a paid Organization with no way back in
+  // would be lost with the device.
+  /^(POST|PUT|PATCH|DELETE) \/workspace\/billing(\/|$)/u,
   /^(POST|PUT|PATCH) \/connections(\/|$)/u,
 ];
 
