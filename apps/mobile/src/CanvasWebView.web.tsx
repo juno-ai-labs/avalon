@@ -1,6 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import { randomUUID } from 'expo-crypto';
-import { CONNECTOR_AUTH_SESSION_CAPABILITY, MOBILE_CAPABILITIES, MOBILE_CHANNEL, parseMobileEvent } from './protocol';
+import { CANVAS_ARTIFACT_PICKER_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY, MOBILE_CAPABILITIES, MOBILE_CHANNEL, parseMobileEvent } from './protocol';
 import type { CanvasWebViewHandle, CanvasWebViewProps } from './CanvasWebView';
 
 /** Development preview only. Device builds use WKWebView / Android WebView. */
@@ -29,7 +29,8 @@ export const CanvasWebView = forwardRef<CanvasWebViewHandle, CanvasWebViewProps>
       props.onLoading();
       // The preview has no auth session; its page returns to the browser's own completion page.
       frame.current?.contentWindow?.postMessage({ channel: MOBILE_CHANNEL, attach: token.current, topInset: props.topInset ?? 0,
-        capabilities: MOBILE_CAPABILITIES.filter((name) => name !== CONNECTOR_AUTH_SESSION_CAPABILITY) }, origin);
+        // The preview draws no artifact picker and presents nothing natively, so the page keeps its own.
+        capabilities: MOBILE_CAPABILITIES.filter((name) => name !== CONNECTOR_AUTH_SESSION_CAPABILITY && name !== CANVAS_ARTIFACT_PICKER_CAPABILITY) }, origin);
     }} onError={props.onError} />;
 });
 

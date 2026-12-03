@@ -17,6 +17,11 @@ describe('native web-view boundary', () => {
     expect(isAppUrl('https://app.rallywith.ai.evil.example/', app)).toBe(false);
     expect(isAppUrl('https://attacker@app.rallywith.ai/', app)).toBe(false);
   });
+  it('accepts a haptic the page names and drops a kind the shell cannot play', () => {
+    const haptic = (kind: string) => JSON.stringify({ channel: MOBILE_CHANNEL, token, event: { type: 'haptic', kind } });
+    expect(parseMobileEvent(haptic('success'), `${app}/`, app, token)).toEqual({ type: 'haptic', kind: 'success' });
+    expect(parseMobileEvent(haptic('rumble'), `${app}/`, app, token)).toBeNull();
+  });
   it('rejects malformed messages without breaking the native shell', () => {
     expect(parseMobileEvent('not json', app, app, token)).toBeNull();
     expect(parseMobileEvent(JSON.stringify({ channel: MOBILE_CHANNEL, token, event: { type: 'snapshot', snapshot: {} } }), app, app, token)).toBeNull();

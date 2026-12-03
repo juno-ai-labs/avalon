@@ -86,6 +86,8 @@ import { WorkstreamComposer } from './workstream-composer';
 import { MessageIssueProvider } from './message-issue-dialog';
 import { MessageActions } from './workstream-blocks';
 import { asSubstreamId } from '@rally/contracts';
+import { installHapticSink, type HapticKind } from '../lib/haptics';
+import { clearAllDrafts } from '../lib/draft-cache';
 
 const workstream: WorkstreamDetail = {
   id: 'workstream-1',
@@ -135,9 +137,12 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterEach(async () => {
   Reflect.deleteProperty(HTMLButtonElement.prototype, 'setPointerCapture');
   vi.unstubAllGlobals();
+  // Every test writes to the same draft key, and the draft cache outlives a
+  // render: a draft one test left would arm the next test's Send.
+  await clearAllDrafts();
 });
 
 describe('WorkstreamComposer live dictation', () => {
@@ -580,6 +585,106 @@ describe('WorkstreamComposer live dictation', () => {
     now = 400;
     fireEvent.pointerUp(screen.getByRole('button', { name: 'Stop dictation' }), { button: 0, pointerId: 1 });
     await waitFor(() => expect(dictationHarness.stop).toHaveBeenCalledOnce());
+  });
+
+  it('keeps a press the permission alert cancels, and still stops one cancelled while listening', async () => {
+    dictationHarness.startState = 'requesting';
+    render(
+      <Tooltip.Provider>
+        <WorkstreamComposer
+          draftKey="test-draft"
+          api={{ getTranscriptionSocketTicket: vi.fn(), prefetchTranscriptionSocketTicket: vi.fn() }}
+          attachments={[]}
+          fileInputRef={createRef<HTMLInputElement>()}
+          members={[]}
+          onAttach={() => undefined}
+          onOpenAttachment={() => undefined}
+          onRemoveAttachment={() => undefined}
+          onRetryAttachment={() => undefined}
+          onSend={async () => undefined}
+          onStop={async () => undefined}
+          sending={false}
+          uploading={false}
+          workstream={workstream}
+        />
+      </Tooltip.Provider>,
+    );
+
+    // The order iOS delivers when the microphone alert opens over a tap:
+    // pointerdown, then pointercancel with no pointerup.
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Start voice input' }), { button: 0, pointerId: 1 });
+    await waitFor(() => expect(dictationHarness.start).toHaveBeenCalledOnce());
+    fireEvent.pointerCancel(screen.getByRole('button', { name: 'Stop dictation' }), { pointerId: 1 });
+    expect(dictationHarness.stop).not.toHaveBeenCalled();
+
+    act(() => dictationHarness.setState?.('listening'));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Stop dictation' }), { button: 0, pointerId: 2 });
+    await waitFor(() => expect(dictationHarness.stop).toHaveBeenCalledOnce());
+  });
+
+  it('stops a held press that a scroll cancels once capture is listening', async () => {
+    render(
+      <Tooltip.Provider>
+        <WorkstreamComposer
+          draftKey="test-draft"
+          api={{ getTranscriptionSocketTicket: vi.fn(), prefetchTranscriptionSocketTicket: vi.fn() }}
+          attachments={[]}
+          fileInputRef={createRef<HTMLInputElement>()}
+          members={[]}
+          onAttach={() => undefined}
+          onOpenAttachment={() => undefined}
+          onRemoveAttachment={() => undefined}
+          onRetryAttachment={() => undefined}
+          onSend={async () => undefined}
+          onStop={async () => undefined}
+          sending={false}
+          uploading={false}
+          workstream={workstream}
+        />
+      </Tooltip.Provider>,
+    );
+
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'Start voice input' }), { button: 0, pointerId: 1 });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop dictation' })).toBeVisible());
+    fireEvent.pointerCancel(screen.getByRole('button', { name: 'Stop dictation' }), { pointerId: 1 });
+    await waitFor(() => expect(dictationHarness.stop).toHaveBeenCalledOnce());
+  });
+
+  it('plays a haptic when the microphone opens and when the recording ends, not on the press', async () => {
+    const played: HapticKind[] = [];
+    installHapticSink((kind) => played.push(kind));
+    dictationHarness.startState = 'requesting';
+    try {
+      render(
+        <Tooltip.Provider>
+          <WorkstreamComposer
+            draftKey="test-draft"
+            api={{ getTranscriptionSocketTicket: vi.fn(), prefetchTranscriptionSocketTicket: vi.fn() }}
+            attachments={[]}
+            fileInputRef={createRef<HTMLInputElement>()}
+            members={[]}
+            onAttach={() => undefined}
+            onOpenAttachment={() => undefined}
+            onRemoveAttachment={() => undefined}
+            onRetryAttachment={() => undefined}
+            onSend={async () => undefined}
+            onStop={async () => undefined}
+            sending={false}
+            uploading={false}
+            workstream={workstream}
+          />
+        </Tooltip.Provider>,
+      );
+
+      fireEvent.pointerDown(screen.getByRole('button', { name: 'Start voice input' }), { button: 0, pointerId: 1 });
+      await waitFor(() => expect(dictationHarness.start).toHaveBeenCalledOnce());
+      expect(played).toEqual([]);
+      act(() => dictationHarness.setState?.('listening'));
+      expect(played).toEqual(['medium']);
+      act(() => dictationHarness.setState?.('finalizing'));
+      act(() => dictationHarness.setState?.('error'));
+      expect(played).toEqual(['medium', 'light', 'error']);
+    } finally { installHapticSink(() => undefined); }
   });
 
   it('arms the microphone on the press, and fills it only once capture is listening', async () => {

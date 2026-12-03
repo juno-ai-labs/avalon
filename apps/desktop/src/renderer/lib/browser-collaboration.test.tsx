@@ -7,6 +7,7 @@ import { BrowserEntry } from '../../../../browser/src/entry';
 import { cookieClientSession } from '../../../../browser/src/session';
 import BrowserShell from '../../../../browser/src/shell';
 import { MOBILE_COMMAND_EVENT } from '../../../../mobile/src/protocol';
+import { clearAllLocalCache } from './local-cache';
 
 function deferred<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -55,10 +56,14 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn((input: string, init?: RequestInit) => fetchHandler(input, init)));
 });
 
-afterEach(() => {
+afterEach(async () => {
   history.replaceState(null, '', '/');
   sessionStorage.clear();
   vi.unstubAllGlobals();
+  // Every test signs in as the same person in the same Organization, so the
+  // on-device cache one test fills would paint the next test's lists, and a
+  // cached canvas row followed by the live one reads that canvas twice.
+  await clearAllLocalCache();
 });
 
 it('reopens mobile hosted sites with fresh access and follows live resource heads', async () => {
@@ -141,6 +146,103 @@ it('reopens mobile hosted sites with fresh access and follows live resource head
   } finally { view.unmount(); }
 });
 
+it('presents a canvas\'s first artifact from its chat, and hands the shell the picker, when the shell presents artifacts', async () => {
+  // A canvas no other test has loaded, so nothing cached shows it published.
+  const fresh = '00000000-0000-7000-8000-0000000000bf';
+  const siteA = '00000000-0000-7000-8000-0000000000b1';
+  const siteB = '00000000-0000-7000-8000-0000000000b2';
+  let published = false;
+  const artifact = (id: string) => ({ resourceId: id, title: id === siteA ? 'Site A' : 'Site B', kind: 'site', mimeType: 'text/html', version: 1, updatedAt: at });
+  const canvas = { id: fresh, title: 'Mobile Canvas', createdByUserId: user.id, createdAt: at, updatedAt: at,
+    lastEditor: null, writerSidekickId: null, visibility: 'participants', participantUserIds: [user.id], canManage: false };
+  const opens: string[] = [];
+  fetchHandler = async (input) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path.endsWith('/workspace/socket')) return workspaceTicket();
+    if (path.endsWith(`/canvases/${fresh}`)) return Response.json({ ...canvas, artifacts: published ? [artifact(siteA), artifact(siteB)] : [] });
+    if (path.endsWith('/socket')) return Response.json({ url: `wss://api.rallywith.ai/socket/conversations/${fresh}/0`, ticket: 'conversation-ticket' });
+    for (const id of [siteA, siteB]) {
+      if (path.endsWith(`/resources/${id}/artifact/open`)) {
+        opens.push(id);
+        return Response.json({ openUrl: `https://${id}.rallyusercontent.com/open#code`, canonicalUrl: `https://${id}.rallyusercontent.com/`, artifactId: id, mode: 'static', stateful: false });
+      }
+    }
+    return Response.json({ error: { message: 'Unexpected request: ' + path } }, { status: 404 });
+  };
+  const events: Array<{ event: { type: string; id?: string; artifactId?: string; snapshot?: { view: string; artifactId: string | null; artifactPicker: boolean; artifacts?: Array<{ resourceId: string }> } } }> = [];
+  vi.stubGlobal('__RALLY_MOBILE_BRIDGE_TOKEN__', 'test-capability');
+  vi.stubGlobal('__RALLY_MOBILE_CAPABILITIES__', ['artifact-picker', 'canvas-artifact-picker']);
+  vi.stubGlobal('ReactNativeWebView', { postMessage: (raw: string) => events.push(JSON.parse(raw)) });
+  history.replaceState(null, '', `/app/global/${uuidToBase58(workspace.id)}/cv/${uuidToBase58(fresh)}?mobile=1`);
+  const view = render(<BrowserShell region="global" session={cookieClientSession('global', { user, workspace, expiresAt: new Date(Date.now() + 3_600_000).toISOString() })} onSignOut={() => undefined} onRevalidate={() => undefined} />);
+  const presented = () => events.filter(({ event }) => event.type === 'open-canvas').map(({ event }) => ({ id: event.id, artifactId: event.artifactId }));
+  try {
+    await waitFor(() => expect(location.hash).toContain('view=chat'));
+    await waitFor(() => expect(workspaceSockets()).toHaveLength(1));
+    const socket = workspaceSockets()[0]!;
+    act(() => socket.open());
+    // The chat has read the canvas while it is still empty; only a publish it
+    // then sees is a first artifact.
+    await waitFor(() => expect(events.some(({ event }) => event.type === 'snapshot' && event.snapshot?.view === 'conversation')).toBe(true));
+    expect(presented()).toEqual([]);
+    published = true;
+    const row = { ...canvas, artifactKind: 'site', unread: false, presentUserIds: [], pinnedPosition: null, sharedWithMe: true };
+    act(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'workspace_canvas_list', occurredAt: at, waterline: 1, items: [row] }) })));
+    // Nobody tapped View canvas: the first artifact is presented by itself.
+    await waitFor(() => expect(presented()).toEqual([{ id: fresh, artifactId: siteA }]));
+    // The shell answers by opening the canvas, here at the second site.
+    act(() => window.dispatchEvent(new CustomEvent(MOBILE_COMMAND_EVENT, { detail: { type: 'open', id: fresh, pinned: false, artifactId: siteB } })));
+    await waitFor(() => expect(opens).toContain(siteB));
+    const snapshot = () => events.filter(({ event }) => event.type === 'snapshot').at(-1)?.event.snapshot;
+    await waitFor(() => expect(snapshot()).toMatchObject({ view: 'artifact', artifactId: siteB, artifactPicker: false }));
+    expect(snapshot()?.artifacts?.map((item) => item.resourceId)).toEqual([siteA, siteB]);
+    expect(screen.queryByRole('combobox', { name: 'Choose artifact' })).not.toBeInTheDocument();
+  } finally { view.unmount(); }
+});
+
+it('does not leave a reopened chat for an artifact published while it was hidden', async () => {
+  // A canvas no other test has loaded, so nothing cached shows it published.
+  const fresh = '00000000-0000-7000-8000-0000000000cf';
+  const site = '00000000-0000-7000-8000-0000000000c1';
+  let published = false;
+  const canvas = { id: fresh, title: 'Hidden publish', createdByUserId: user.id, createdAt: at, updatedAt: at,
+    lastEditor: null, writerSidekickId: null, visibility: 'participants', participantUserIds: [user.id], canManage: false };
+  fetchHandler = async (input) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path.endsWith('/workspace/socket')) return workspaceTicket();
+    if (path.endsWith(`/canvases/${fresh}`)) return Response.json({ ...canvas, artifacts: published ? [{ resourceId: site, title: 'Site', kind: 'site', mimeType: 'text/html', version: 1, updatedAt: at }] : [] });
+    if (path.endsWith('/socket')) return Response.json({ url: `wss://api.rallywith.ai/socket/conversations/${fresh}/0`, ticket: 'conversation-ticket' });
+    if (path.endsWith(`/resources/${site}/artifact/open`)) return Response.json({ openUrl: `https://${site}.rallyusercontent.com/open#code`, canonicalUrl: `https://${site}.rallyusercontent.com/`, artifactId: site, mode: 'static', stateful: false });
+    return Response.json({ error: { message: 'Unexpected request: ' + path } }, { status: 404 });
+  };
+  const events: Array<{ event: { type: string; id?: string; snapshot?: { view: string; artifactId: string | null } } }> = [];
+  vi.stubGlobal('__RALLY_MOBILE_BRIDGE_TOKEN__', 'test-capability');
+  vi.stubGlobal('__RALLY_MOBILE_CAPABILITIES__', ['artifact-picker', 'canvas-artifact-picker']);
+  vi.stubGlobal('ReactNativeWebView', { postMessage: (raw: string) => events.push(JSON.parse(raw)) });
+  history.replaceState(null, '', `/app/global/${uuidToBase58(workspace.id)}/cv/${uuidToBase58(fresh)}?mobile=1`);
+  const view = render(<BrowserShell region="global" session={cookieClientSession('global', { user, workspace, expiresAt: new Date(Date.now() + 3_600_000).toISOString() })} onSignOut={() => undefined} onRevalidate={() => undefined} />);
+  const snapshot = () => events.filter(({ event }) => event.type === 'snapshot').at(-1)?.event.snapshot;
+  const navigateTo = (hash: string) => act(() => { location.hash = hash; window.dispatchEvent(new HashChangeEvent('hashchange')); });
+  try {
+    await waitFor(() => expect(workspaceSockets()).toHaveLength(1));
+    const socket = workspaceSockets()[0]!;
+    act(() => socket.open());
+    await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: null }));
+    // Leave the chat (it stays mounted, hidden), and publish while it is: the
+    // publication's list update arrives on Home's live socket meanwhile.
+    navigateTo('#/canvases');
+    await waitFor(() => expect(snapshot()?.view).toBe('home'));
+    published = true;
+    const row = { ...canvas, updatedAt: '2026-09-18T00:00:00.000Z', artifactKind: 'site', unread: false, presentUserIds: [], pinnedPosition: null, sharedWithMe: true };
+    act(() => socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'workspace_canvas_list', occurredAt: at, waterline: 1, items: [row] }) })));
+    // Reopened, the chat reads the canvas again and shows the artifact.
+    navigateTo(`#/canvases/${fresh}?view=chat`);
+    await waitFor(() => expect(snapshot()).toMatchObject({ view: 'conversation', artifactId: site }));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(events.filter(({ event }) => event.type === 'open-canvas')).toEqual([]);
+  } finally { view.unmount(); }
+});
+
 it('keeps creation drafts during submission and reuses the canvas after an edited retry', async () => {
   const memberWorkspace = { ...workspace, accessClass: 'member' as const, role: 'member' as const };
   const maya = { ...user, id: '00000000-0000-7000-8000-0000000000a2', name: 'Maya Lin', email: 'maya@example.test' };
@@ -192,6 +294,30 @@ it('keeps creation drafts during submission and reuses the canvas after an edite
     expect(sent[1]!.clientMessageId).not.toBe(sent[0]!.clientMessageId);
     await act(async () => sends[1]!.resolve(refuse()));
   } finally { for (const send of sends) send.resolve(refuse()); view.unmount(); }
+});
+
+it('gives the creation composer a microphone that reaches the transcription API', async () => {
+  const memberWorkspace = { ...workspace, accessClass: 'member' as const, role: 'member' as const };
+  const ticketReads: string[] = [];
+  fetchHandler = async (input) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path.endsWith('/workspace/socket')) return workspaceTicket();
+    if (path.endsWith('/workspace/members')) return Response.json({ items: [{ user, role: 'member', status: 'active', joinedAt: at }] });
+    if (path.endsWith('/realtime/transcription/socket')) {
+      ticketReads.push(path);
+      return Response.json({ url: 'wss://transcription.example.test/socket', protocols: [] });
+    }
+    return Response.json({ error: { message: 'Unexpected request: ' + path } }, { status: 404 });
+  };
+  history.replaceState(null, '', `/app/workspaces/global/${workspace.id}?mobile=1#/canvases`);
+  const view = render(<BrowserShell region="global" session={cookieClientSession('global', { user, workspace: memberWorkspace, expiresAt: new Date(Date.now() + 3_600_000).toISOString() })} onSignOut={() => undefined} onRevalidate={() => undefined} />);
+  try {
+    act(() => window.dispatchEvent(new CustomEvent(MOBILE_COMMAND_EVENT, { detail: { type: 'create' } })));
+    const microphone = await screen.findByRole('button', { name: 'Start voice input' });
+    expect(microphone).toBeEnabled();
+    fireEvent.focus(microphone);
+    await waitFor(() => expect(ticketReads).toHaveLength(1));
+  } finally { view.unmount(); }
 });
 
 /**

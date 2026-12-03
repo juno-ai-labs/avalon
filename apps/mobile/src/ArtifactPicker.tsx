@@ -41,7 +41,7 @@ export const ARTIFACT_PICKER_HEIGHT = 48;
 
 const styles = StyleSheet.create({
   row: { position: 'absolute', left: 0, right: 0, height: ARTIFACT_PICKER_HEIGHT, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, gap: 12, borderBottomWidth: StyleSheet.hairlineWidth },
-  choice: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '75%', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
+  choice: { flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '75%', minHeight: 44, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
   scrim: { flex: 1 },
   sheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '60%', borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingTop: 18 },
   heading: { fontSize: 17, fontWeight: '600', paddingHorizontal: 20, paddingBottom: 8 },

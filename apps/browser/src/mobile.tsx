@@ -12,7 +12,7 @@ import { HashRouter, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowUpRight, Plus, Search, Sparkles, Store } from 'lucide-react';
 import { ARTIFACT_FRAME_SANDBOX, type CanvasSidebarRow } from '@rally/contracts';
 import { CANVAS_FILTERS, ELSEWHERE_CANVAS_FACTS, canvasFilterFacts, matchesCanvasFilter, type CanvasFilter, type CanvasFilterFacts } from '@rally/contracts/canvas-filters';
-import { ARTIFACT_PICKER_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY, MOBILE_COMMAND_EVENT, MOBILE_SETTINGS_SECTIONS, MOBILE_SETTINGS_TITLES, MobileCommandSchema, SETTINGS_CAPABILITY, MobileSettingsSectionSchema, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from '../../mobile/src/protocol';
+import { ARTIFACT_PICKER_CAPABILITY, CANVAS_ARTIFACT_PICKER_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY, MOBILE_COMMAND_EVENT, MOBILE_SETTINGS_SECTIONS, MOBILE_SETTINGS_TITLES, MobileCommandSchema, SETTINGS_CAPABILITY, MobileSettingsSectionSchema, VISIBLE_PIN_COUNT, type MobileCommand, type MobileSnapshot } from '../../mobile/src/protocol';
 import { GUEST_SETTINGS_SECTIONS } from '../../desktop/src/common/settings';
 import { useResourceHeads } from '../../desktop/src/renderer/lib/resource-heads';
 import { useArtifactAccessWindow } from '../../desktop/src/renderer/lib/artifact-access-window';
@@ -27,6 +27,7 @@ import { useOtherOrganizationCanvases, type OtherOrganizationCanvas } from '../.
 import { mobileCapability, mobileScreenReady, postMobileEvent, shellExternalLinkOpener } from './mobile-bridge';
 import { setExternalLinkOpener } from '../../desktop/src/renderer/lib/platform';
 import { selectMobileConnectorHandoff } from '../../desktop/src/renderer/lib/mobile-connector-handoff';
+import { installHapticSink } from '../../desktop/src/renderer/lib/haptics';
 import { GoogleConnectOffer, type GoogleConnectOfferState } from '../../desktop/src/renderer/components/google-connect-offer';
 import { ConnectorOAuthClaimSchema, parseConnectorClaimLink } from '@rally/contracts/connector-oauth-claim';
 import { BrowserApiError, browserRequest } from './transport';
@@ -35,7 +36,10 @@ import { BrowserApiError, browserRequest } from './transport';
 setExternalLinkOpener(shellExternalLinkOpener);
 // A shell with an auth session takes connector authorizations back itself.
 if (mobileCapability(CONNECTOR_AUTH_SESSION_CAPABILITY)) selectMobileConnectorHandoff();
+// Shared screens name a haptic; the shell plays it. An older shell drops the event.
+installHapticSink((kind) => postMobileEvent({ type: 'haptic', kind }));
 import './mobile.css';
+import { primaryArtifact } from './primary-artifact';
 import { useMobileCanvasDetail, useMobileCanvasUpdates } from './mobile-canvas-detail';
 // Chat/composition and file previews are paid for only when those screens open.
 // eslint-disable-next-line rally/no-dynamic-import
@@ -48,7 +52,7 @@ const MobileSettings = lazy(() => import('./mobile-settings').then(module => ({ 
 const InspectorRail = lazy(() => import('../../desktop/src/renderer/components/inspector-rail').then(module => ({ default: module.InspectorRail })));
 const opening = <div className="mobile-empty" role="status">Opening…</div>;
 
-export type Descriptor = Pick<MobileSnapshot, 'view' | 'title' | 'artifactId' | 'artifactPicker'>;
+export type Descriptor = Pick<MobileSnapshot, 'view' | 'title' | 'artifactId' | 'artifactPicker' | 'artifacts'>;
 
 /** Cookie-authenticated web content. The native shell never receives tokens. */
 export function MobileCanvasApp(): React.JSX.Element | null {
@@ -125,7 +129,14 @@ function MobileContent(): React.JSX.Element {
   const describe = useCallback((id: string, descriptor: Descriptor) => {
     setDescriptors((current) => JSON.stringify(current[id]) === JSON.stringify(descriptor) ? current : { ...current, [id]: descriptor });
   }, []);
-  const open = useCallback((id: string, pinned = false) => { returnLocation.current = null; void navigate(`${canvasRoute(id)}${pinned ? '?tab=1' : ''}`); }, [navigate]);
+  const open = useCallback((id: string, pinned = false, artifactId?: string) => {
+    returnLocation.current = null;
+    const params = new URLSearchParams();
+    if (pinned) params.set('tab', '1');
+    if (artifactId) params.set('artifact', artifactId);
+    const query = params.toString();
+    void navigate(`${canvasRoute(id)}${query ? `?${query}` : ''}`);
+  }, [navigate]);
   const currentPushScope = useRef({ userId: session?.user.id, workspaceId: session?.workspace?.id });
   currentPushScope.current = { userId: session?.user.id, workspaceId: session?.workspace?.id };
   const pushWrite = useRef<MobileWrites | null>(null);
@@ -176,7 +187,7 @@ function MobileContent(): React.JSX.Element {
         returnLocation.current = null;
         void navigate(`${SETTINGS_ROUTE}?section=${message.section}`);
         break;
-      case 'open': open(message.id, message.pinned); break;
+      case 'open': open(message.id, message.pinned, message.artifactId); break;
       case 'open-elsewhere': {
         const region = ConfiguredRegionSchema.safeParse(message.region);
         if (region.success) openElsewhere({ region: region.data, workspaceId: message.workspaceId, canvasId: message.canvasId });
@@ -281,6 +292,7 @@ function MobileContent(): React.JSX.Element {
       view: settingsSection ? 'settings' : creating ? 'create' : conversation ? 'conversation' : canvasId ? descriptor?.view ?? 'artifact' : 'home',
       title: settingsSection ? MOBILE_SETTINGS_TITLES[settingsSection] : marketplace ? 'Marketplace' : creating ? 'New canvas' : canvasId ? descriptor?.title ?? rows.find((row) => row.id === canvasId)?.title ?? 'Canvas' : 'Your canvases',
       artifactId: descriptor?.artifactId ?? null, artifactPicker: descriptor?.artifactPicker ?? false,
+      ...(descriptor?.artifacts ? { artifacts: descriptor.artifacts } : {}),
       settingsSections, googleConnect,
     } });
   }, [session, rows, summaries, sharedElsewhere, pinnedIds, directory, directoryError, pinBusy, pinNotice, canvasId, tabId, creating, marketplace, conversation, descriptors, settingsSection, settingsSections, googleConnect]);
@@ -379,9 +391,9 @@ function PrepareCanvas({ id }: { id: string }) {
   // A shell with a native picker takes any canvas with a site, opening the one
   // this page would (its first site); an older shell only a single-site canvas.
   const picker = mobileCapability(ARTIFACT_PICKER_CAPABILITY);
-  const resource = picker
-    ? artifacts.find((item) => item.kind === 'site') ?? null
-    : artifacts.length === 1 && artifacts[0]?.kind === 'site' ? artifacts[0] : null;
+  // A pin is drawn natively only when the canvas's primary artifact is a site.
+  const primary = primaryArtifact(artifacts);
+  const resource = primary?.kind === 'site' && (picker || artifacts.length === 1) ? primary : null;
   const current = (item: { resourceId: string; version: number }) => Math.max(item.version, heads[item.resourceId]?.version ?? 0);
   const version = resource ? current(resource) : 0;
   const listed = picker && artifacts.length > 1
@@ -422,13 +434,18 @@ function Canvas({ id, active, describe }: { id: string; active: boolean; describ
     params.set('artifact', resourceId);
     void navigate(`${canvasRoute(id)}?${params}`, { replace: true });
   };
-  const resource = artifacts.find((item) => item.resourceId === selected) ?? artifacts.find((item) => item.kind === 'site') ?? artifacts[0];
+  const resource = primaryArtifact(artifacts, selected);
+  const nativePicker = mobileCapability(CANVAS_ARTIFACT_PICKER_CAPABILITY);
   useEffect(() => {
     if (!active) return;
     if (query.isError) { describe(id, { title: 'Canvas', artifactId: null, artifactPicker: false, view: 'artifact' }); return; }
     if (!query.data) return;
-    describe(id, { title: query.data.title, artifactId: resource?.resourceId ?? null, artifactPicker: artifacts.length > 1, view: resource ? 'artifact' : 'conversation' });
-  }, [active, describe, id, query.data, query.isError, resource, artifacts.length]);
+    // A shell that draws the picker gets the list and the page draws none.
+    const listed = nativePicker && artifacts.length > 1
+      ? artifacts.map((item) => ({ resourceId: item.resourceId, title: item.title, version: Math.max(item.version, heads[item.resourceId]?.version ?? 0), kind: item.kind }))
+      : undefined;
+    describe(id, { title: query.data.title, artifactId: resource?.resourceId ?? null, artifactPicker: !nativePicker && artifacts.length > 1, view: resource ? 'artifact' : 'conversation', ...(listed ? { artifacts: listed } : {}) });
+  }, [active, describe, id, query.data, query.isError, resource, artifacts, heads, nativePicker]);
   const version = resource ? Math.max(resource.version, heads[resource.resourceId]?.version ?? 0) : undefined;
   const content = useQuery({ queryKey: ['mobile-resource', resource?.resourceId, version], queryFn: () => api!.getResource(resource!.resourceId), enabled: Boolean(api && resource && resource.kind !== 'site' && active) });
   useEffect(() => {
@@ -440,7 +457,7 @@ function Canvas({ id, active, describe }: { id: string; active: boolean; describ
   if (!query.data) return <div className="mobile-empty" role="status">Opening canvas…</div>;
   if (!resource) return null;
   return <>
-    {artifacts.length > 1 && <label className="mobile-artifact-picker">Artifact <select aria-label="Choose artifact" value={resource.resourceId} onChange={(event) => selectArtifact(event.target.value)}>{artifacts.map((item) => <option key={item.resourceId} value={item.resourceId}>{item.title}</option>)}</select></label>}
+    {artifacts.length > 1 && !nativePicker && <label className="mobile-artifact-picker">Artifact <select aria-label="Choose artifact" value={resource.resourceId} onChange={(event) => selectArtifact(event.target.value)}>{artifacts.map((item) => <option key={item.resourceId} value={item.resourceId}>{item.title}</option>)}</select></label>}
     {resource.kind === 'site'
       ? <HostedSite key={`${resource.resourceId}:${version}`} canvasId={id} resourceId={resource.resourceId} version={version ?? resource.version} title={resource.title} active={active} />
       : content.isError ? <Recovery title="This artifact couldn’t load" retry={() => void content.refetch()} /> : !content.data ? <div className="mobile-empty" role="status">Opening artifact…</div>

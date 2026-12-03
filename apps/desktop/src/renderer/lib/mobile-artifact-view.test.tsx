@@ -12,6 +12,7 @@ vi.mock('../../../../mobile/src/theme', () => ({ useTheme: () => ({ colors: { te
 // The iOS download path's file writes; this test drives no download.
 vi.mock('../../../../mobile/node_modules/expo-file-system', () => ({ Directory: class {}, File: class {}, Paths: {} }));
 vi.mock('../../../../mobile/src/diagnostics', () => ({ recordFailure: () => undefined }));
+vi.mock('../../../../mobile/src/haptics', () => ({ playHaptic: () => undefined }));
 const native = vi.hoisted(() => ({
   openURL: vi.fn(),
   callbacks: null as null | {

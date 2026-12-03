@@ -100,6 +100,9 @@ export const MobileSnapshotSchema = z.object({
   title: z.string(),
   artifactId: z.string().nullable(),
   artifactPicker: z.boolean(),
+  /** The canvas's artifacts, when it has more than one and the shell declares
+   * {@link CANVAS_ARTIFACT_PICKER_CAPABILITY}: the shell draws the picker. */
+  artifacts: z.array(z.lazy(() => PreparedArtifactSchema)).optional(),
   inlineChat: z.boolean().optional(),
   /** The Google product the sidebar offers to connect (`connect-google`), and
    * whether a sign-in holds it. Absent from an older host, and null when there
@@ -154,8 +157,12 @@ export const SETTINGS_CAPABILITY = 'settings';
 export const OPEN_EXTERNAL_CAPABILITY = 'open-external';
 /** The shell runs connector sign-in in an auth session and hands its callback back as `connector-complete`. */
 export const CONNECTOR_AUTH_SESSION_CAPABILITY = 'connector-auth-session';
+/** The shell draws the artifact picker over every canvas, not only a pin, and
+ * presents a canvas's own artifact tapped in chat. An older shell gets the page's
+ * own picker and the chat's side panel. */
+export const CANVAS_ARTIFACT_PICKER_CAPABILITY = 'canvas-artifact-picker';
 /** What this shell declares to the browser host. */
-export const MOBILE_CAPABILITIES = [ARTIFACT_PICKER_CAPABILITY, SETTINGS_CAPABILITY, OPEN_EXTERNAL_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY];
+export const MOBILE_CAPABILITIES = [ARTIFACT_PICKER_CAPABILITY, CANVAS_ARTIFACT_PICKER_CAPABILITY, SETTINGS_CAPABILITY, OPEN_EXTERNAL_CAPABILITY, CONNECTOR_AUTH_SESSION_CAPABILITY];
 export const MOBILE_CAPABILITIES_GLOBAL = '__RALLY_MOBILE_CAPABILITIES__';
 export type PreparedCanvas = z.infer<typeof PreparedCanvasSchema>;
 
@@ -177,13 +184,17 @@ export const MobileEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('prepared-artifact'), requestId: z.string(), artifact: NativeArtifactSchema.nullable() }),
   z.object({ type: z.literal('artifact'), artifact: NativeArtifactSchema }),
   z.object({ type: z.literal('artifact-unavailable'), canvasId: z.string(), resourceId: z.string() }),
-  z.object({ type: z.literal('open-canvas'), id: z.string().min(1) }),
+  /** Present a canvas, at one of its artifacts when `artifactId` names one. Every
+   * place the page opens a canvas sends this, so the shell routes them alike. */
+  z.object({ type: z.literal('open-canvas'), id: z.string().min(1), artifactId: z.string().min(1).optional() }),
   /** A link the page would open in a new tab (checkout, a connector's sign-in). */
   z.object({ type: z.literal('open-external'), url: HttpUrlSchema }),
   /** A connector's sign-in page, which returns to the app's connector callback. */
   z.object({ type: z.literal('connector-authorize'), url: HttpUrlSchema }),
   z.object({ type: z.literal('signed-out') }),
   z.object({ type: z.literal('snapshot'), snapshot: MobileSnapshotSchema }),
+  /** A tap felt in the hand (`haptics.ts` in the shared renderer). An older shell drops it. */
+  z.object({ type: z.literal('haptic'), kind: z.enum(['light', 'medium', 'success', 'error']) }),
 ]);
 export type MobileEvent = z.infer<typeof MobileEventSchema>;
 
@@ -201,7 +212,7 @@ export const MobileCommandSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('close-chat') }),
   /** Show a shared Settings page in Home; `home` leaves it. */
   z.object({ type: z.literal('settings'), section: MobileSettingsSectionSchema }),
-  z.object({ type: z.literal('open'), id: z.string().min(1), pinned: z.boolean() }),
+  z.object({ type: z.literal('open'), id: z.string().min(1), pinned: z.boolean(), artifactId: z.string().min(1).optional() }),
   /** Open a Canvas in another of this person's Organizations, switching to it. */
   z.object({ type: z.literal('open-elsewhere'), region: z.string().min(1), workspaceId: z.string().min(1), canvasId: z.string().min(1) }),
   z.object({ type: z.literal('pin'), id: z.string().min(1), pinned: z.boolean(), beforeId: z.string().min(1).optional() }),

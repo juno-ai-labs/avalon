@@ -108,6 +108,7 @@ import type { ElicitationData, HarnessRunMetadata, HarnessStatus, Message, Parti
 import { AgentCompactionIndicator, AgentWorkTiming, RunStopAcknowledgement, type AgentWorkTimingProps } from '../components/agent-work-timing';
 import { ConnectingCard, ConnectingCardSlot } from '../components/connecting-card';
 import { InspectorRail } from '../components/inspector-rail';
+import { presentArtifact } from '../lib/artifact-presenter';
 import { AttachmentPanel } from '../components/attachment-panel';
 import { PanelHost, RailSurface, type PanelSide } from '../components/rail-surface';
 import type { IconGroupAction } from '@rally/ui/components/icon-group';
@@ -1218,8 +1219,10 @@ function ConversationSurfaceContent({
   const setAnnotationPreviewOpener = annotationDraft?.setPreviewOpener;
   useEffect(()=>{setAnnotationPreviewOpener?.(openAttachment);return()=>setAnnotationPreviewOpener?.(null);},[openAttachment,setAnnotationPreviewOpener]);
   const openResourceDetails = useCallback((resourceId: string): void => {
+    // A host that shows a canvas's artifacts as screens of their own takes it.
+    if (parentKind === 'canvas' && presentArtifact(id, resourceId)) return;
     openPanel({ kind: 'resource', resourceId });
-  }, [openPanel]);
+  }, [openPanel, parentKind, id]);
   const revealAttachedArtifact = useCallback((resourceId: string): void => {
     openPanel({ kind: 'resource', resourceId, focusOnOpen: false });
   }, [openPanel]);
