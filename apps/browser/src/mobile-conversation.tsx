@@ -76,7 +76,15 @@ export function MobileConversation({ id, active, describe }: { id: string; activ
  * the template catalog. A template's prompt is sent as the Canvas's first
  * message exactly as typed text is, through the same reservation and receipts.
  */
-export function CreateCanvas({ created, marketplace = false }: { created: (id: string) => void; marketplace?: boolean }) {
+export function CreateCanvas({ created, marketplace = false, onBegin, onFailed, writeOwn }: {
+  created: (id: string) => void; marketplace?: boolean;
+  /** Opens the typed-prompt form; Home passes it, as it has no other way there. */
+  writeOwn?: () => void;
+  /** Called as a template starts, before its Canvas is listed. */
+  onBegin?: () => void;
+  /** Called when a template's create or first message fails. */
+  onFailed?: () => void;
+}) {
   const { api, session } = useAppSession();
   const [sending, setSending] = useState(false);
   const guest = session?.workspace?.accessClass === 'guest';
@@ -110,10 +118,10 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
     // A guest makes no Canvas (`canvas_create_member_required`), as desktop's Marketplace knows.
     if (guest) return <div className="mobile-marketplace"><h1>Marketplace</h1><p>Only members of this organization can start a Canvas.</p></div>;
     // A template mentions no one, so it needs no roster: only a send in flight holds it.
-    return <MobileMarketplace disabled={sending} failed={failed} onStart={async (prompt) => {
+    return <MobileMarketplace disabled={sending} failed={failed} writeOwn={writeOwn} onStart={async (prompt) => {
       if (sending) return;
-      setSending(true); setFailed(false);
-      try { await begin(prompt, [], [], []); } catch { setFailed(true); haptic('error'); } finally { setSending(false); }
+      setSending(true); setFailed(false); onBegin?.();
+      try { await begin(prompt, [], [], []); } catch { setFailed(true); haptic('error'); onFailed?.(); } finally { setSending(false); }
     }} />;
   }
   return <div className="mobile-create"><Sparkles size={36} strokeWidth={1.2} /><h1>What would you<br />like to make?</h1><p>A plan, a tiny tool, a space for something you love. Start with an idea.</p>
@@ -141,9 +149,10 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
 }
 
 /** The Marketplace on a phone: desktop's catalog under the mobile page's own heading. */
-function MobileMarketplace({ disabled, failed, onStart }: { disabled: boolean; failed: boolean; onStart: (prompt: string) => void }) {
+function MobileMarketplace({ disabled, failed, onStart, writeOwn }: { disabled: boolean; failed: boolean; onStart: (prompt: string) => void; writeOwn?: () => void }) {
   return <div className="mobile-marketplace">
     <h1>Marketplace</h1><p>Templates to start a Canvas from. Pick one and Rally builds it with you.</p>
+    {writeOwn && <button type="button" className="mobile-marketplace-own" disabled={disabled} onClick={writeOwn}><Sparkles size={16} />Describe your own</button>}
     {failed && <ErrorNotice title="Your canvas couldn’t be created">Check your connection and pick the template again.</ErrorNotice>}
     <CanvasMarketplace disabled={disabled} onStart={onStart} />
   </div>;

@@ -78,16 +78,22 @@ every client. A host that sends no facts gets no filter row.
 through the create form's own receipts. An older host drops the flag and opens
 the prompt form.
 
-A member whose Canvas list arrives empty starts on the Marketplace: Home opens
-it once per page (`opensFirstRunMarketplace`, `apps/browser/src/mobile-first-run.ts`),
-as desktop's Canvases home does. Home then reports `view: 'create'`, so the
-native shell hides its dashboard with no change of its own. Leaving returns to
-the empty dashboard without reopening it. Canvases shared from other
-Organizations arrive after this Organization's list, through a queue, and may
-never arrive (a support session asks for none), so the Marketplace does not
-wait for them; if they land while the Marketplace Home opened is still
-showing, Home goes back to the dashboard (`leavesFirstRunMarketplace`). A guest, and a device not yet signed
-in (whose empty dashboard holds the sign-in link), stay on the dashboard.
+While a member has no Canvases, Home is the Marketplace
+(`homeShowsMarketplace`, `apps/browser/src/mobile-home-marketplace.ts`), as
+desktop's Canvases home is: there is no empty dashboard to go back to, so the
+Home tab shows it again. Home reports `view: 'create'`, so the native shell
+hides its dashboard. Before the page answers, and while its list is still
+loading, the shell draws its saved dashboard only when that list has Canvases
+or belongs to a device not yet signed in (`dashboard-visibility.ts`), so a
+member with no Canvases never sees an empty dashboard before the Marketplace.
+Canvases shared from other Organizations arrive after this Organization's
+list, through a queue, and may never arrive (a support session asks for none),
+so they are not waited for: once any Canvas is listed, Home is the dashboard.
+Home stays the Marketplace while a template it started is being created, and
+its **Describe your own** button opens the typed-prompt form. A guest, and a
+device not yet signed in (whose empty dashboard holds the sign-in link), keep
+the empty dashboard. On Expo a guest sees the loading cover until the page
+answers, as the saved list cannot tell a guest from a member.
 
 Canvases shared with the person as a guest in their other Organizations
 ([`canvas-share-federation.md`](canvas-share-federation.md)), which the server
@@ -723,6 +729,17 @@ retention remain unmeasured. The full method, before/after table and limitations
 are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 
 ## Changelog
+
+### 2026-12-04 — Home is the Marketplace while there are no Canvases
+
+**What changed:** Home renders the Marketplace for as long as a member has no
+Canvases, replacing the one-time jump into it. The native shell no longer
+draws a saved dashboard that lists no Canvases.
+
+**Why:** On the device, the Home tab led back to an empty dashboard, which the
+first-run Marketplace was meant to replace. Making Home itself the Marketplace
+also drops the once-per-page latch and the rule for leaving when shared
+Canvases land: Home follows the list.
 
 ### 2026-12-03 — A member with no Canvases starts on the Marketplace
 
