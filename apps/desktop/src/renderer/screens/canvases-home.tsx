@@ -58,7 +58,10 @@ export function CanvasesHomeScreen(): React.JSX.Element {
     : [...rows.map((row): HomeCard => ({ kind: 'own', row })), ...elsewhere.map((item): HomeCard => ({ kind: 'shared', item }))]
       .sort((a, b) => cardDate(b).localeCompare(cardDate(a)));
   const hasCanvases = cards.length > 0;
-  // Only once the list has arrived, so a member with Canvases never sees it flash.
+  // Only once this Organization's list has arrived, so its own Canvases never
+  // flash the Marketplace. Canvases shared from other Organizations come later
+  // and may never come, so they are not waited for: if they land, the list
+  // replaces the Marketplace. Archiving the last Canvas lands here too.
   const firstRun = rows !== undefined && !hasCanvases;
   const showMarketplace = !guest && (marketplaceOpen || firstRun);
   useDocumentTitle(showMarketplace ? 'Marketplace' : 'Canvases');

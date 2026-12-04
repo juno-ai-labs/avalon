@@ -115,13 +115,14 @@ function MobileContent(): React.JSX.Element {
   useEffect(() => { if (location.pathname === '/') void navigate(CANVASES_ROUTE, { replace: true }); }, [location.pathname, navigate]);
   // A member with no Canvases starts on the Marketplace. Home reports it as the
   // create view, so a native shell hides its own dashboard and shows it too.
+  const unclaimed = Boolean(session && 'unclaimed' in session && session.unclaimed);
   const firstRunMarketplace = useRef(false);
   const autoMarketplace = useRef(false);
   const firstRun = !firstRunMarketplace.current && opensFirstRunMarketplace({
     onDashboard: !params.has('tab') && location.pathname === CANVASES_ROUTE && !creating,
     canvasCount: directory === undefined ? undefined : directory.length + elsewhere.length,
     guest: session?.workspace?.accessClass === 'guest',
-    unclaimed: Boolean(session && 'unclaimed' in session && session.unclaimed),
+    unclaimed,
   });
   useEffect(() => {
     if (!firstRun) return;
@@ -228,7 +229,7 @@ function MobileContent(): React.JSX.Element {
       case 'refresh': socket.replace(); void queryClient.invalidateQueries({ queryKey: ['canvas'] }); break;
       case 'connect-google':
         // Connecting another service needs a real identity (docs/unclaimed-accounts.md).
-        if (session && 'unclaimed' in session && session.unclaimed) postMobileEvent({ type: 'sign-in-required', message: 'Sign in to connect your Google account. Your Canvases stay with you.' });
+        if (unclaimed) postMobileEvent({ type: 'sign-in-required', message: 'Sign in to connect your Google account. Your Canvases stay with you.' });
         else startGoogleConnect.current?.();
         break;
       case 'sign-out':
@@ -326,7 +327,7 @@ function MobileContent(): React.JSX.Element {
       title: settingsSection ? MOBILE_SETTINGS_TITLES[settingsSection] : marketplace ? 'Marketplace' : creating ? 'New canvas' : canvasId ? descriptor?.title ?? rows.find((row) => row.id === canvasId)?.title ?? 'Canvas' : 'Your canvases',
       artifactId: descriptor?.artifactId ?? null, artifactPicker: descriptor?.artifactPicker ?? false,
       ...(descriptor?.artifacts ? { artifacts: descriptor.artifacts } : {}),
-      settingsSections, googleConnect, unclaimed: Boolean(session && 'unclaimed' in session && session.unclaimed),
+      settingsSections, googleConnect, unclaimed,
     } });
   }, [session, rows, summaries, sharedElsewhere, pinnedIds, directory, directoryError, pinBusy, pinNotice, canvasId, tabId, creating, marketplace, conversation, descriptors, settingsSection, settingsSections, googleConnect]);
   return <main className="mobile-canvas-app">
@@ -334,7 +335,7 @@ function MobileContent(): React.JSX.Element {
     {!params.has('tab') && <GoogleConnectOffer>{(offer) => <ReportGoogleConnect offer={offer} report={setGoogleConnect} start={startGoogleConnect} />}</GoogleConnectOffer>}
     {Reflect.get(window, 'ReactNativeWebView') && preparePins && pinnedIds.slice(0, VISIBLE_PIN_COUNT).map((id) => <PrepareCanvas key={id} id={id} />)}
     <section hidden={Boolean(canvasId || creating || settingsSection)} className="mobile-page"><Dashboard rows={rows} elsewhere={elsewhere} openElsewhere={(item) => { const region = ConfiguredRegionSchema.safeParse(item.organization.region); if (region.success) openElsewhere({ region: region.data, workspaceId: item.organization.id, canvasId: item.canvas.id }); }} loading={directory === undefined} failed={directoryError} retry={socket.retry} hasMore={false} more={() => undefined} open={(id) => { if (Reflect.get(window, 'ReactNativeWebView')) postMobileEvent({ type: 'open-canvas', id }); else open(id); }} create={() => create()} openMarketplace={session?.workspace?.accessClass === 'guest' ? undefined : () => create(true)} userId={session?.user.id}
-      signIn={session && 'unclaimed' in session && session.unclaimed ? () => postMobileEvent({ type: 'sign-in' }) : undefined} /></section>
+      signIn={unclaimed ? () => postMobileEvent({ type: 'sign-in' }) : undefined} /></section>
     {visited.map((id) => <section key={id} hidden={id !== canvasId || conversation || creating} className="mobile-page mobile-artifact"><Canvas id={id} active={id === canvasId && !conversation} describe={describe} /></section>)}
     {(conversation ? canvasId : lastConversation) && <section hidden={!conversation} className="mobile-page mobile-conversation"><AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><MobileConversation key={conversation ? canvasId : lastConversation} id={(conversation ? canvasId : lastConversation)!} active={conversation} describe={describe} /></Suspense></AppErrorBoundary></section>}
     {settingsSection && <section key={location.key} className="mobile-page mobile-settings"><AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><MobileSettings /></Suspense></AppErrorBoundary></section>}

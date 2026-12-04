@@ -309,7 +309,7 @@ describe('CanvasesHomeScreen', () => {
     expect(createCanvas).not.toHaveBeenCalled();
   });
 
-  it('opens a Canvas immediately with the selected template as its first message, even on an empty dashboard', () => {
+  it('opens a Canvas immediately with the selected template as its first message from the first-run Marketplace', () => {
     createCanvas.mockReturnValue(new Promise(() => undefined));
     renderHome(clientWith([]));
     fireEvent.click(screen.getByRole('button', { name: 'Recruiters' }));

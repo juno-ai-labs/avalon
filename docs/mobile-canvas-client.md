@@ -727,16 +727,14 @@ are in [PR #1601](https://github.com/juno-ai-labs/avalon/pull/1601).
 ### 2026-12-03 — A member with no Canvases starts on the Marketplace
 
 **What changed:** Home opens its Marketplace by itself when a member's Canvas
-list arrives empty, once per page, matching desktop and web.
+list arrives empty, matching desktop and web.
 
 **Why:** A first-time member does better picking a template than facing an
-empty list. The page decides, not the native shell: the page knows who is a
-guest, and reporting `view: 'create'` already hides the native dashboard, so
-the change reaches existing builds over the air. A device not yet signed in is
-left out so an existing user keeps the sign-in link on the empty dashboard.
-Opening only once per page keeps Back from looping into the Marketplace.
-Shared Canvases from other Organizations are not waited for, because their
-push can be late or absent; Home leaves the Marketplace if they arrive instead.
+empty list. The page decides rather than the native shell because it knows
+who is a guest, and its existing `view: 'create'` report reaches existing
+builds over the air. Devices not yet signed in are left out to keep the
+sign-in link in reach. Shared Canvases are not waited for because their push
+can be absent.
 
 ### 2026-12-03 — Open without signing in, and claim the account later
 
