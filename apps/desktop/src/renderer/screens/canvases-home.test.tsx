@@ -259,23 +259,13 @@ describe('CanvasesHomeScreen', () => {
     expect(screen.queryByRole('link', { name: 'Mine' })).toBeNull();
   });
 
-  it('starts a first Canvas from a prompt, which becomes its first message', async () => {
+  it('lands a member with no Canvases on the Marketplace, with nothing to go back to', () => {
     renderHome(clientWith([]));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Marketplace');
+    expect(screen.getByRole('region', { name: 'Canvas templates' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'New Canvas' })).toBeInTheDocument();
-    const card = screen.getByRole('region', { name: 'Start from a prompt' });
-    fireEvent.change(within(card).getByRole('textbox', { name: 'Prompt' }), { target: { value: 'A tracker for our Q1 hiring plan' } });
-    fireEvent.click(within(card).getByRole('button', { name: 'Start' }));
-    expect(await screen.findByText('Opened canvas')).toBeInTheDocument();
-    expect(createCanvas).toHaveBeenCalledWith({ canvasId: expect.any(String), prompt: { text: 'A tracker for our Q1 hiring plan', clientMessageId: expect.any(String) } });
-  });
-
-  it('keeps an unsent prompt when returning from the Marketplace', () => {
-    renderHome(clientWith([]));
-    fireEvent.change(screen.getByRole('textbox', { name: 'Prompt' }), { target: { value: 'My draft prompt' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Marketplace' }));
-    expect(screen.queryByRole('textbox', { name: 'Prompt' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Canvases' }));
-    expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue('My draft prompt');
+    expect(screen.queryByRole('button', { name: 'Canvases' })).toBeNull();
+    expect(screen.queryByText('No Canvases yet')).toBeNull();
   });
 
   it('opens the Marketplace in place of the Canvas list, with its categories as the only row, and comes back to the same filter', () => {
@@ -319,10 +309,9 @@ describe('CanvasesHomeScreen', () => {
     expect(createCanvas).not.toHaveBeenCalled();
   });
 
-  it('opens a Canvas immediately with the selected template as its first message, even on an empty dashboard', () => {
+  it('opens a Canvas immediately with the selected template as its first message from the first-run Marketplace', () => {
     createCanvas.mockReturnValue(new Promise(() => undefined));
     renderHome(clientWith([]));
-    fireEvent.click(screen.getByRole('button', { name: 'Marketplace' }));
     fireEvent.click(screen.getByRole('button', { name: 'Recruiters' }));
     const cards = within(screen.getByRole('region', { name: 'Canvas templates' })).getByRole('list');
     const template = within(cards).getByRole('button', { name: /^Recruiting market map/u });
@@ -355,6 +344,6 @@ describe('CanvasesHomeScreen', () => {
   it('waits for the list rather than claiming there is none', () => {
     renderHome(clientWith(null));
     expect(screen.getByText('Loading Canvases…')).toBeInTheDocument();
-    expect(screen.queryByRole('region', { name: 'Start from a prompt' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Canvas templates' })).toBeNull();
   });
 });

@@ -34,7 +34,7 @@ The product decisions are in the [Canvases and Sidekicks PRD](PRDs/2026-11-06_ca
 | `apps/api/src/services/terminal/authority.ts` | `resolveTerminalPublicationHome` (a Sidekick run publishes into a Canvas) and `canvasArtifactNoter` (a publish tells its Canvas). |
 | `apps/api/src/services/conversation-service.ts`, `socket-service.ts` | Opening a Canvas's Chat: admission by the Canvas, the reader seated, and a ticket whose `pk` is `canvas`. |
 | `apps/api/src/services/authorization-service.ts` | A Canvas conversation's and its artifacts' canonical read decision, from `hostedConversationAuthorizationFacts`. |
-| `apps/desktop/src/renderer/screens/canvases-home.tsx` | `/canvases`: the home page — New Canvas, search, the Reactive, Data and authorship filters, the Recent list, and the first-run "Start from a prompt" card. |
+| `apps/desktop/src/renderer/screens/canvases-home.tsx` | `/canvases`: the home page — New Canvas, search, the Reactive, Data and authorship filters, and the Recent list; a member with no Canvases lands on the Marketplace instead. |
 | `apps/desktop/src/renderer/screens/canvas.tsx` | `/canvases/:id`: the Chat as a `canvas` conversation in `ConversationSurface`, its header (pill, people present, Share, menu), and opening the newest artifact in the Canvas's panel, beside the sidebar. |
 | `apps/desktop/src/renderer/components/canvas-share-dialog.tsx` | Share: who can open it, for a manager; the same audience read-only for anyone else; guests invited by email on Save. |
 | `apps/desktop/src/renderer/components/canvas-mark.tsx` | `CanvasMark` and `canvasMark`: the chosen icon and colour, else the unchosen glyph (`PanelsTopLeft`) and `canvasHue`, field by field. |
@@ -233,7 +233,7 @@ options and grant routes went with the Channel share code.
 `POST /canvases` (`CanvasService.create`, `createCanvas`) writes the directory
 row, then bootstraps and provisions the Chat with its creator seated, and
 answers with the Canvas id; the Canvas has no artifacts, which the client shows
-as the PRD's empty state. With `prompt`, the "Start from a prompt" card's first
+as the PRD's empty state. With `prompt`, a Marketplace template's first
 message is sent to the Chat as the creator's, through the ordinary message
 admission, and the answer names its turn. A guest makes no Canvas
 (`canvas_create_member_required`). The client mints the Canvas id and the
@@ -984,8 +984,8 @@ becomes ([`reactive-web-artifacts.md`](reactive-web-artifacts.md)).
 - `apps/desktop/src/renderer/screens/canvases-home.test.tsx` — the home page
   from a socket-fed list: activity order and the Data filter, facepiles
   independent of Data badges, the filters and search, the
-  prompt card and New Canvas, no create for a guest, and no empty state before
-  the list arrives.
+  Marketplace as the first-run page and New Canvas, no create for a guest, and
+  no Marketplace before the list arrives.
 - `apps/desktop/src/renderer/screens/canvas.test.tsx` — the open Canvas: a
   `canvas` conversation under its header; the newest artifact opened when
   nothing is saved, the saved panel left to the surface's restore, the rail
@@ -1130,6 +1130,18 @@ changelog is the record of why a proposal is repaired before it is judged and
 why the refresh lease shares the owning object's transaction.
 
 ## Changelog
+
+### 2026-12-03 — A member with no Canvases lands on the Marketplace
+
+**What changed.** Once the Canvas list arrives empty, the Canvases home shows
+the Marketplace in place of the "Start from a prompt" card, with no back button
+since there is no list to return to. The prompt card is gone. A guest still
+sees "No Canvases yet".
+
+**Why.** A first-time member does better picking a worked template than
+facing a blank box. New Canvas still covers starting from nothing. The switch
+waits for the list so a member who has Canvases never sees the Marketplace
+flash on load.
 
 ### 2026-11-19 — One definition of a Canvas, a publish is never storage, and prompts match the product
 

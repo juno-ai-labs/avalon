@@ -86,7 +86,8 @@ Joining an organization, as its creator or an added member, seats the person
 nowhere: General and the Personal Channel went with Channels. The journey ends
 on the first Canvas or the Canvases home. Creating an Organization seeds no
 Canvas today ([`canvas-seeds.md`](canvas-seeds.md)), so someone who skips the
-first-page step meets the home's empty state, **Start from a prompt**.
+first-page step lands on the Marketplace, which the home shows while they have
+no Canvas.
 
 Creating an organization prefills its name. `GET /onboarding/organization-suggestion`
 takes the domain of the signed-in person's email and fetches `https://<domain>/`,
