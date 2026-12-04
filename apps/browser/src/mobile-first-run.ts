@@ -15,3 +15,12 @@ export function opensFirstRunMarketplace({ onDashboard, canvasCount, guest, uncl
 }): boolean {
   return onDashboard && canvasCount === 0 && !guest && !unclaimed;
 }
+
+/**
+ * Whether Home leaves a Marketplace it opened on its own, still showing it,
+ * because Canvases shared from another Organization arrived. That list comes
+ * after this Organization's, so it can land once the Marketplace is up.
+ */
+export function leavesFirstRunMarketplace({ autoOpened, sharedCount }: { autoOpened: boolean; sharedCount: number }): boolean {
+  return autoOpened && sharedCount > 0;
+}

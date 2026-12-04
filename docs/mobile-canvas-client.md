@@ -82,7 +82,11 @@ A member whose Canvas list arrives empty starts on the Marketplace: Home opens
 it once per page (`opensFirstRunMarketplace`, `apps/browser/src/mobile-first-run.ts`),
 as desktop's Canvases home does. Home then reports `view: 'create'`, so the
 native shell hides its dashboard with no change of its own. Leaving returns to
-the empty dashboard without reopening it. A guest, and a device not yet signed
+the empty dashboard without reopening it. Canvases shared from other
+Organizations arrive after this Organization's list, through a queue, and may
+never arrive (a support session asks for none), so the Marketplace does not
+wait for them; if they land while the Marketplace Home opened is still
+showing, Home goes back to the dashboard (`leavesFirstRunMarketplace`). A guest, and a device not yet signed
 in (whose empty dashboard holds the sign-in link), stay on the dashboard.
 
 Canvases shared with the person as a guest in their other Organizations
@@ -731,6 +735,8 @@ guest, and reporting `view: 'create'` already hides the native dashboard, so
 the change reaches existing builds over the air. A device not yet signed in is
 left out so an existing user keeps the sign-in link on the empty dashboard.
 Opening only once per page keeps Back from looping into the Marketplace.
+Shared Canvases from other Organizations are not waited for, because their
+push can be late or absent; Home leaves the Marketplace if they arrive instead.
 
 ### 2026-12-03 — Open without signing in, and claim the account later
 

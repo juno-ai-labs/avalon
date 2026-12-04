@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { opensFirstRunMarketplace } from '../src/mobile-first-run';
+import { leavesFirstRunMarketplace, opensFirstRunMarketplace } from '../src/mobile-first-run';
 
 describe('first-run Marketplace on mobile', () => {
   const member = { onDashboard: true, canvasCount: 0, guest: false, unclaimed: false };
@@ -14,5 +14,11 @@ describe('first-run Marketplace on mobile', () => {
     expect(opensFirstRunMarketplace({ ...member, onDashboard: false })).toBe(false);
     expect(opensFirstRunMarketplace({ ...member, guest: true })).toBe(false);
     expect(opensFirstRunMarketplace({ ...member, unclaimed: true })).toBe(false);
+  });
+  it('gives way to the dashboard when shared Canvases land on the Marketplace it opened', () => {
+    expect(leavesFirstRunMarketplace({ autoOpened: true, sharedCount: 1 })).toBe(true);
+    expect(leavesFirstRunMarketplace({ autoOpened: true, sharedCount: 0 })).toBe(false);
+    // One the person opened, or has already left, stays theirs.
+    expect(leavesFirstRunMarketplace({ autoOpened: false, sharedCount: 1 })).toBe(false);
   });
 });

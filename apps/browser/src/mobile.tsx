@@ -21,7 +21,7 @@ import { LocalCacheScopeProvider } from '../../desktop/src/renderer/lib/local-ca
 import { localCacheScope } from '../../desktop/src/renderer/lib/local-cache';
 import { WorkspaceSocketProvider, useWorkspaceSocket } from '../../desktop/src/renderer/lib/workspace-socket';
 import { CANVASES_ROUTE, canvasRoute, openCanvasId, useCanvasList } from '../../desktop/src/renderer/lib/canvases';
-import { opensFirstRunMarketplace } from './mobile-first-run';
+import { leavesFirstRunMarketplace, opensFirstRunMarketplace } from './mobile-first-run';
 import { SpeechPlaybackProvider } from '../../desktop/src/renderer/components/speech-playback';
 import { canvasMark } from '../../desktop/src/renderer/components/canvas-mark';
 import { useOtherOrganizationCanvases, type OtherOrganizationCanvas } from '../../desktop/src/renderer/lib/shared-canvases';
@@ -116,6 +116,7 @@ function MobileContent(): React.JSX.Element {
   // A member with no Canvases starts on the Marketplace. Home reports it as the
   // create view, so a native shell hides its own dashboard and shows it too.
   const firstRunMarketplace = useRef(false);
+  const autoMarketplace = useRef(false);
   const firstRun = !firstRunMarketplace.current && opensFirstRunMarketplace({
     onDashboard: !params.has('tab') && location.pathname === CANVASES_ROUTE && !creating,
     canvasCount: directory === undefined ? undefined : directory.length + elsewhere.length,
@@ -125,9 +126,21 @@ function MobileContent(): React.JSX.Element {
   useEffect(() => {
     if (!firstRun) return;
     firstRunMarketplace.current = true;
+    autoMarketplace.current = true;
     create(true);
   // `create` is rebuilt each render; it only navigates.
   }, [firstRun]);
+  // Canvases shared from other Organizations arrive after this one's list, and
+  // may never arrive, so the Marketplace does not wait for them: it gives way
+  // to the dashboard if they land while it is still the page it opened.
+  if (!marketplace) autoMarketplace.current = false;
+  const leaveFirstRun = leavesFirstRunMarketplace({ autoOpened: autoMarketplace.current, sharedCount: elsewhere.length });
+  useEffect(() => {
+    if (!leaveFirstRun) return;
+    autoMarketplace.current = false;
+    returnLocation.current = null;
+    void navigate(CANVASES_ROUTE, { replace: true });
+  }, [leaveFirstRun, navigate]);
   useEffect(() => { if (creating) setCreationSession(true); }, [creating]);
   // A shared Settings page, which reads its section from the route once, so
   // each request mounts it afresh (keyed by the navigation) on the section asked for.
