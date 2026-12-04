@@ -76,10 +76,12 @@ export function MobileConversation({ id, active, describe }: { id: string; activ
  * the template catalog. A template's prompt is sent as the Canvas's first
  * message exactly as typed text is, through the same reservation and receipts.
  */
-export function CreateCanvas({ created, marketplace = false, onBegin }: {
+export function CreateCanvas({ created, marketplace = false, onBegin, onFailed }: {
   created: (id: string) => void; marketplace?: boolean;
   /** Called as a template starts, before its Canvas is listed. */
   onBegin?: () => void;
+  /** Called when a template's create or first message fails. */
+  onFailed?: () => void;
 }) {
   const { api, session } = useAppSession();
   const [sending, setSending] = useState(false);
@@ -117,7 +119,7 @@ export function CreateCanvas({ created, marketplace = false, onBegin }: {
     return <MobileMarketplace disabled={sending} failed={failed} onStart={async (prompt) => {
       if (sending) return;
       setSending(true); setFailed(false); onBegin?.();
-      try { await begin(prompt, [], [], []); } catch { setFailed(true); haptic('error'); } finally { setSending(false); }
+      try { await begin(prompt, [], [], []); } catch { setFailed(true); haptic('error'); onFailed?.(); } finally { setSending(false); }
     }} />;
   }
   return <div className="mobile-create"><Sparkles size={36} strokeWidth={1.2} /><h1>What would you<br />like to make?</h1><p>A plan, a tiny tool, a space for something you love. Start with an idea.</p>

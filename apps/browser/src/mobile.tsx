@@ -130,6 +130,9 @@ function MobileContent(): React.JSX.Element {
   const [homeCreating, setHomeCreating] = useState(false);
   useEffect(() => { if (location.pathname !== CANVASES_ROUTE) setHomeCreating(false); }, [location.pathname]);
   const showHomeMarketplace = homeMarketplace || (homeCreating && location.pathname === CANVASES_ROUTE && !creating);
+  // A create finishing after the person left Home must not take them back to it.
+  const homeCreatingNow = useRef(false);
+  homeCreatingNow.current = homeCreating && location.pathname === CANVASES_ROUTE && !creating;
   useEffect(() => { if (creating) setCreationSession(true); }, [creating]);
   // A shared Settings page, which reads its section from the route once, so
   // each request mounts it afresh (keyed by the navigation) on the section asked for.
@@ -323,7 +326,7 @@ function MobileContent(): React.JSX.Element {
     {!params.has('tab') && <GoogleConnectOffer>{(offer) => <ReportGoogleConnect offer={offer} report={setGoogleConnect} start={startGoogleConnect} />}</GoogleConnectOffer>}
     {Reflect.get(window, 'ReactNativeWebView') && preparePins && pinnedIds.slice(0, VISIBLE_PIN_COUNT).map((id) => <PrepareCanvas key={id} id={id} />)}
     <section hidden={Boolean(canvasId || creating || settingsSection)} className="mobile-page">{showHomeMarketplace
-      ? <AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><CreateCanvas marketplace onBegin={() => setHomeCreating(true)} created={(id) => { socket.retry(); void navigate(`${canvasRoute(id)}?view=chat`); }} /></Suspense></AppErrorBoundary>
+      ? <AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><CreateCanvas marketplace onBegin={() => setHomeCreating(true)} onFailed={() => setHomeCreating(false)} created={(id) => { socket.retry(); if (homeCreatingNow.current) void navigate(`${canvasRoute(id)}?view=chat`); }} /></Suspense></AppErrorBoundary>
       : <Dashboard rows={rows} elsewhere={elsewhere} openElsewhere={(item) => { const region = ConfiguredRegionSchema.safeParse(item.organization.region); if (region.success) openElsewhere({ region: region.data, workspaceId: item.organization.id, canvasId: item.canvas.id }); }} loading={directory === undefined} failed={directoryError} retry={socket.retry} hasMore={false} more={() => undefined} open={(id) => { if (Reflect.get(window, 'ReactNativeWebView')) postMobileEvent({ type: 'open-canvas', id }); else open(id); }} create={() => create()} openMarketplace={session?.workspace?.accessClass === 'guest' ? undefined : () => create(true)} userId={session?.user.id}
       signIn={unclaimed ? () => postMobileEvent({ type: 'sign-in' }) : undefined} />}</section>
     {visited.map((id) => <section key={id} hidden={id !== canvasId || conversation || creating} className="mobile-page mobile-artifact"><Canvas id={id} active={id === canvasId && !conversation} describe={describe} /></section>)}
