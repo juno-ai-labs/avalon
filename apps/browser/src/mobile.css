@@ -17,6 +17,7 @@ html[data-mobile-host],html[data-mobile-host] body,html[data-mobile-host] #root 
 .mobile-marketplace>p{font-size: var(--av-sys-type-subheadline);line-height:1.6;color:var(--mobile-muted);margin:0 0 24px}
 /* Desktop's catalog (`CanvasMarketplace`), with its categories in the dashboard's sideways filter row. */
 .mobile-marketplace .canvas-marketplace{margin:0}
+.mobile-marketplace-own{display:inline-flex;align-items:center;gap:8px;min-height:var(--av-sys-size-touch-target);margin:0 0 24px;padding:8px 16px;border:1px solid var(--mobile-line);border-radius:22px;background:var(--mobile-surface);color:var(--mobile-ink);font-size: var(--av-sys-type-subheadline);font-weight:500}
 .mobile-marketplace .canvas-template-categories{flex-wrap:nowrap;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -24px 24px;padding:0 24px}
 .mobile-marketplace .canvas-template-categories button{flex-shrink:0;border-radius:22px;min-height:var(--av-sys-size-touch-target);padding:8px 14px;background:var(--mobile-surface);color:var(--mobile-muted);font-size: var(--av-sys-type-footnote)}
 .mobile-marketplace .canvas-template-categories button[aria-pressed=true]{background:var(--mobile-ink);color:var(--mobile-bg)}

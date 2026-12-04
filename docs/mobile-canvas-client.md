@@ -87,10 +87,11 @@ dashboard only when that list has Canvases (`dashboard-visibility.ts`).
 Canvases shared from other Organizations arrive after this Organization's
 list, through a queue, and may never arrive (a support session asks for none),
 so they are not waited for: once any Canvas is listed, Home is the dashboard.
-A template started from Home lists its Canvas before the create returns, so
-Home stays the Marketplace until the Canvas opens. A guest, and a device not
-yet signed in (whose empty dashboard holds the sign-in link), keep the empty
-dashboard.
+Home stays the Marketplace while a template it started is being created, and
+its **Describe your own** button opens the typed-prompt form. A guest, and a
+device not yet signed in (whose empty dashboard holds the sign-in link), keep
+the empty dashboard; on Expo they see the loading cover until the page answers,
+as the saved list has no Canvases to draw.
 
 Canvases shared with the person as a guest in their other Organizations
 ([`canvas-share-federation.md`](canvas-share-federation.md)), which the server

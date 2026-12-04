@@ -113,12 +113,7 @@ function MobileContent(): React.JSX.Element {
   currentCreating.current = creating;
   const create = (fromMarketplace = false) => { returnLocation.current = null; void navigate(CANVASES_ROUTE, { state: { createCanvas: true, marketplace: fromMarketplace } }); };
   useEffect(() => { if (location.pathname === '/') void navigate(CANVASES_ROUTE, { replace: true }); }, [location.pathname, navigate]);
-  // Home is the Marketplace while a member has no Canvases, as desktop's
-  // Canvases home is: there is no empty dashboard to go back to. It reports
-  // the create view, so a native shell hides its own dashboard and shows it.
-  // Canvases shared from other Organizations arrive later, and may never
-  // arrive, so they are not waited for: once any Canvas is listed, Home is
-  // the dashboard again.
+  // Home is the Marketplace while a member has no Canvases; docs/mobile-canvas-client.md says why.
   const unclaimed = Boolean(session && 'unclaimed' in session && session.unclaimed);
   const homeMarketplace = !params.has('tab') && location.pathname === CANVASES_ROUTE && !creating && homeShowsMarketplace({
     canvasCount: directory === undefined ? undefined : directory.length + elsewhere.length,
@@ -128,7 +123,8 @@ function MobileContent(): React.JSX.Element {
   // A template started from Home lists its Canvas before the create returns;
   // Home stays the Marketplace until that create opens the Canvas or fails.
   const [homeCreating, setHomeCreating] = useState(false);
-  useEffect(() => { if (location.pathname !== CANVASES_ROUTE) setHomeCreating(false); }, [location.pathname]);
+  // Any navigation, a same-path Home command included, releases the hold.
+  useEffect(() => setHomeCreating(false), [location.key]);
   const showHomeMarketplace = homeMarketplace || (homeCreating && location.pathname === CANVASES_ROUTE && !creating);
   // A create finishing after the person left Home must not take them back to it.
   const homeCreatingNow = useRef(false);
@@ -326,7 +322,7 @@ function MobileContent(): React.JSX.Element {
     {!params.has('tab') && <GoogleConnectOffer>{(offer) => <ReportGoogleConnect offer={offer} report={setGoogleConnect} start={startGoogleConnect} />}</GoogleConnectOffer>}
     {Reflect.get(window, 'ReactNativeWebView') && preparePins && pinnedIds.slice(0, VISIBLE_PIN_COUNT).map((id) => <PrepareCanvas key={id} id={id} />)}
     <section hidden={Boolean(canvasId || creating || settingsSection)} className="mobile-page">{showHomeMarketplace
-      ? <AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><CreateCanvas marketplace onBegin={() => setHomeCreating(true)} onFailed={() => setHomeCreating(false)} created={(id) => { socket.retry(); if (homeCreatingNow.current) void navigate(`${canvasRoute(id)}?view=chat`); }} /></Suspense></AppErrorBoundary>
+      ? <AppErrorBoundary onError={mobileScreenReady}><Suspense fallback={opening}><CreateCanvas marketplace onBegin={() => setHomeCreating(true)} onFailed={() => setHomeCreating(false)} writeOwn={() => create()} created={(id) => { socket.retry(); if (homeCreatingNow.current) void navigate(`${canvasRoute(id)}?view=chat`); }} /></Suspense></AppErrorBoundary>
       : <Dashboard rows={rows} elsewhere={elsewhere} openElsewhere={(item) => { const region = ConfiguredRegionSchema.safeParse(item.organization.region); if (region.success) openElsewhere({ region: region.data, workspaceId: item.organization.id, canvasId: item.canvas.id }); }} loading={directory === undefined} failed={directoryError} retry={socket.retry} hasMore={false} more={() => undefined} open={(id) => { if (Reflect.get(window, 'ReactNativeWebView')) postMobileEvent({ type: 'open-canvas', id }); else open(id); }} create={() => create()} openMarketplace={session?.workspace?.accessClass === 'guest' ? undefined : () => create(true)} userId={session?.user.id}
       signIn={unclaimed ? () => postMobileEvent({ type: 'sign-in' }) : undefined} />}</section>
     {visited.map((id) => <section key={id} hidden={id !== canvasId || conversation || creating} className="mobile-page mobile-artifact"><Canvas id={id} active={id === canvasId && !conversation} describe={describe} /></section>)}
