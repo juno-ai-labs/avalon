@@ -71,6 +71,7 @@ import {
 import { conversationParentStub } from "../services/conversation-parent-client";
 import { withWorkspaceRuntimeDatabase } from "../services/workspace-runtime-database";
 import { hostedParentStub } from "../services/conversation-parent-client";
+import { resolveResourceSearchBodies } from "../services/resource-search-text";
 
 /**
  * The shape of a message whose handler is gone, kept only to recognize one.
@@ -202,7 +203,7 @@ async function loadSearchSource(env: Env, reference: SearchSourceReference, capt
   if (reference.type === 'resource_search_projection_v1') {
     const stub = await durableObjectStubForWorkspace(env, env.WORKSPACE_DOS, reference.workspaceId,
       workspaceDOName(reference.region, reference.workspaceId));
-    return stub.prepareResourceSearchDocument(reference, documentId);
+    return resolveResourceSearchBodies(env.PAYLOADS, await stub.prepareResourceSearchDocument(reference, documentId, 'deferred'));
   }
   // A Channel message's job published before Channels were retired: nothing to index.
   if (reference.type === 'channel_message_search_projection_v1') return { documents: [], retry: false };
@@ -366,7 +367,7 @@ async function consumeOne(message: Message<unknown>, env: Env,
     // workspace's size those reads were what overloaded it (docs/text-search.md).
     const stub = await durableObjectStubForWorkspace(env, env.WORKSPACE_DOS, resource.workspaceId,
       workspaceDOName(resource.region, resource.workspaceId));
-    await indexSearch(resource, () => stub.prepareResourceSearch(resource));
+    await indexSearch(resource, async () => resolveResourceSearchBodies(env.PAYLOADS, await stub.prepareResourceSearch(resource, 'deferred')));
     message.ack();
     return;
   }

@@ -152,6 +152,7 @@ import { flushAuthorizationDeliveries, type AuthorizationProjectionJob } from '.
 import { AuthorizationStorage, AUTHORIZATION_STORAGE_TABLES, AuthorizationLocationSchema } from './authorization-storage';
 import { OnboardingJourneyStore, type OnboardingJourneyRefusal } from './onboarding-journey';
 import { ResourceSearchProjectionSchema, ResourceSearchRevisionRequestSchema, resourceSearchRevision, nextResourceSearchDueAt, publishResourceSearch, prepareResourceSearch, type ResourceSearchPace } from './resource-search-projection';
+import { resolveResourceSearchBodies } from '../services/resource-search-text';
 import { isDraftUpload, requiresAttachment, resourceCanvasState } from '../services/resource-read-rules';
 import { searchAudienceGroup, searchAudienceGroupIds } from '../services/search-audience';
 
@@ -3386,21 +3387,28 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
     return resourceSearchRevision(this.state.storage.sql, request.resourceId);
   }
 
-  async prepareResourceSearch(input: unknown) {
-    return this.prepareResourceSearchSource(input);
+  /**
+   * `bodies: 'deferred'` returns each live document's body as a ref for the
+   * caller to read (`resolveResourceSearchBodies`), which is what the current
+   * Queue consumer asks for. Without it the body is read here, as before:
+   * only a consumer still on the previous build during a deploy calls that way.
+   */
+  async prepareResourceSearch(input: unknown, bodies?: unknown) {
+    return this.prepareResourceSearchSource(input, undefined, bodies);
   }
 
   /** Fail/retry on an old instance instead of silently reading every category. */
-  async prepareResourceSearchDocument(input: unknown, documentId: unknown) {
-    return this.prepareResourceSearchSource(input, z.string().min(1).parse(documentId));
+  async prepareResourceSearchDocument(input: unknown, documentId: unknown, bodies?: unknown) {
+    return this.prepareResourceSearchSource(input, z.string().min(1).parse(documentId), bodies);
   }
 
-  private async prepareResourceSearchSource(input: unknown, documentId?: string) {
+  private async prepareResourceSearchSource(input: unknown, documentId: string | undefined, bodies: unknown) {
     await this.initialized;
     const request = ResourceSearchProjectionSchema.parse(input);
     this.assertWorkspace(request.workspaceId);
     if (request.region !== this.env.AVALON_REGION) throw new Error("search_projection_region_mismatch");
-    return prepareResourceSearch(this.state.storage.sql, this.env, request.workspaceId, request.resourceId, documentId);
+    const batch = await prepareResourceSearch(this.state.storage.sql, request.workspaceId, request.resourceId, documentId);
+    return bodies === 'deferred' ? batch : resolveResourceSearchBodies(this.env.PAYLOADS, batch);
   }
 
   /** Trusted Worker compatibility port for WorkspaceDO-owned relational state. */

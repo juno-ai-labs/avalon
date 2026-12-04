@@ -5,6 +5,7 @@ import { beforeEach, expect, it } from 'vitest';
 import { workspaceDOName } from '../src/durable-objects/names';
 import { AuthorizationStorage } from '../src/durable-objects/authorization-storage';
 import { prepareResourceSearch } from '../src/durable-objects/resource-search-projection';
+import { resolveResourceSearchBodies } from '../src/services/resource-search-text';
 
 // A resource's search rows carry who may read it (docs/PRDs/2026-09-26_search-audience-filtering),
 // so every input to that audience must rewrite them, and nothing else may.
@@ -70,7 +71,7 @@ it('gives each kind of resource the groups the canonical resource check admits',
     const sql = state.storage.sql;
     seed(sql);
     new AuthorizationStorage(state.storage).replaceLocations(inventory(1, [resourceId]));
-    const audience = async () => (await prepareResourceSearch(sql, env, workspaceId, resourceId)).documents
+    const audience = async () => (await prepareResourceSearch(sql, workspaceId, resourceId)).documents
       .find((document) => document.text !== null)?.audience;
     // An attached upload: its uploader, and whoever may read the conversation it is attached in.
     expect(await audience()).toEqual([`user:${uploaderId}`, `conversation:${parentId}/0`]);
@@ -95,12 +96,33 @@ it('withdraws an archived Canvas artifact from search and refreshes its indexed 
       parentId, workspaceId, uploaderId);
     sql.exec('UPDATE resources SET publication_parent_id = ? WHERE id = ?', parentId, resourceId);
     new AuthorizationStorage(state.storage).replaceLocations({ ...inventory(1, [resourceId]), parentKind: 'canvas' });
-    const batch = await prepareResourceSearch(sql, env, workspaceId, resourceId);
+    const batch = await prepareResourceSearch(sql, workspaceId, resourceId);
     expect(batch.documents.find((document) => document.text !== null)?.audience).toEqual([`artifacts:${parentId}`]);
     sql.exec('UPDATE resource_search_versions SET revision = 10, pending = 0 WHERE resource_id = ?', resourceId);
     await instance.canvasArchive({ workspaceId, canvasId: parentId, actor: { userId: asUserId(uploaderId), actorRole: 'owner' } });
     expect(revision(sql)).toBe(11);
-    expect((await prepareResourceSearch(sql, env, workspaceId, resourceId)).documents.map((document) => document.text))
+    expect((await prepareResourceSearch(sql, workspaceId, resourceId)).documents.map((document) => document.text))
       .toEqual([null, null, null]);
   });
+});
+
+it('hands a live resource body back over RPC as its R2 key, for the caller to read outside the object', async () => {
+  const bodyRef = 'search-audience/plan-body';
+  await env.PAYLOADS.put(bodyRef, 'the body of the plan');
+  try {
+    await runInDurableObject(workspace(), (_instance, state) => {
+      seed(state.storage.sql);
+      state.storage.sql.exec("UPDATE resources SET mime_type = 'text/plain', content_ref = ? WHERE id = ?", bodyRef, resourceId);
+    });
+    const message = { type: 'resource_search_projection_v1' as const, region: 'global' as const, workspaceId, resourceId };
+    const live = (batch: { documents: Array<{ text: string | null; textBodyRef?: string }> }) =>
+      batch.documents.filter((document) => document.text !== null).map(({ text, textBodyRef }) => ({ text, textBodyRef }));
+    const deferred = await workspace().prepareResourceSearch(message, 'deferred');
+    expect(live(deferred)).toEqual([{ text: 'Plan', textBodyRef: bodyRef }]);
+    expect(live(await resolveResourceSearchBodies(env.PAYLOADS, deferred))).toEqual([{ text: 'Plan\nthe body of the plan', textBodyRef: undefined }]);
+    // A consumer still on the previous build asks without the flag and gets the whole text, as before.
+    expect(live(await workspace().prepareResourceSearch(message))).toEqual([{ text: 'Plan\nthe body of the plan', textBodyRef: undefined }]);
+  } finally {
+    await env.PAYLOADS.delete(bodyRef);
+  }
 });
