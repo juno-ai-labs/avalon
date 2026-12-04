@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { WORKSPACE_DO_SCHEMA_MIGRATIONS } from '../src/durable-objects/workspace-do';
 import { applyDurableObjectSqliteMigrations } from '../src/durable-objects/sqlite-migrations';
 import { workspaceDOName } from '../src/durable-objects/names';
-import { resourceSearchText } from '../src/services/resource-search-text';
+import { resourceSearchText, resourceSearchTextSource } from '../src/services/resource-search-text';
 
 const workspaceId = asWorkspaceId('00000000-0000-7000-8000-00000000a711');
 const resourceId = '00000000-0000-7000-8000-00000000a712';
@@ -26,7 +26,7 @@ it('requires reviewing the immutable migration when canonical extraction reads a
   const row = new Proxy<Record<string, unknown>>({ model_mime_type: 'text/plain', mime_type: 'text/plain' }, {
     get(target, key: string) { fields.add(key); return target[key]; },
   });
-  await resourceSearchText(env, row);
+  await resourceSearchText(env.PAYLOADS, resourceSearchTextSource(row));
   // Do not generate shipped migration SQL from a mutable extractor field list:
   // that would change its recorded hash. A new field must prompt a forward migration.
   expect([...fields].sort()).toEqual([
@@ -170,7 +170,7 @@ it('uses the final duplicate description exactly as canonical text extraction do
     ]) {
       sql.exec('UPDATE resource_search_versions SET pending = 0');
       sql.exec('UPDATE resources SET metadata_json = ? WHERE id = ?', metadata, resourceId);
-      expect(await resourceSearchText(env, sql.exec('SELECT * FROM resources WHERE id = ?', resourceId).one()))
+      expect(await resourceSearchText(env.PAYLOADS, resourceSearchTextSource(sql.exec('SELECT * FROM resources WHERE id = ?', resourceId).one())))
         .toBe(['Plan', description].filter(Boolean).join('\n'));
       expect(watermark(sql)).toEqual({ revision: ++revision, pending: 1, not_before: 0 });
     }

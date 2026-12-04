@@ -3,10 +3,9 @@ import { searchIndexingConfigured } from '../services/search-embedding';
 import { z } from 'zod';
 import { IdSchema, WorkspaceIdSchema } from '@rally/contracts';
 import type { Env } from '../env';
-import { resourceSearchCategory, resourceSearchText } from '../services/resource-search-text';
+import { resourceSearchCategory, resourceSearchTextSource, type DeferredResourceSearchBatch, type DeferredResourceSearchDocument } from '../services/resource-search-text';
 import { isUnlistedResourceMetadata } from '../services/resource-listing';
 import { searchDocumentId } from '../services/text-search';
-import type { SearchDocumentBatch, SearchDocument } from '../services/search-document';
 import { resourceCanvasState } from '../services/resource-read-rules';
 import { resourceSearchAudience } from '../services/search-audience';
 import { authorizationLocations } from './authorization-storage';
@@ -177,8 +176,15 @@ export async function publishResourceSearch(sql: SqlStorage, env: Env, workspace
     throw error;
   }
 }
-/** Extraction only: the Queue Worker owns all indexing and chunking. */
-export async function prepareResourceSearch(sql: SqlStorage, env: Env, workspaceId: string, resourceId: string, documentId?: string): Promise<SearchDocumentBatch> {
+/**
+ * Extraction only: the Queue Worker owns all indexing and chunking, and reads
+ * each live document's body itself from the `textBodyRef` this returns
+ * (`resolveResourceSearchBodies`) rather than this object holding it. A body
+ * ref names an object written once per content change, and every such change
+ * bumps the revision the pipeline checks again after indexing, so reading the
+ * body later reads this revision's body or is retried as stale.
+ */
+export async function prepareResourceSearch(sql: SqlStorage, workspaceId: string, resourceId: string, documentId?: string): Promise<DeferredResourceSearchBatch> {
   const revision = resourceSearchRevision(sql, resourceId);
   if (revision === null) return { documents: [], retry: false };
   const row = sql.exec('SELECT * FROM resources WHERE id = ?', resourceId).toArray()[0];
@@ -192,7 +198,7 @@ export async function prepareResourceSearch(sql: SqlStorage, env: Env, workspace
     ? resourceSearchCategory(row.provider, row.canonical_url)
     : null;
   const categoryId = category ? await searchDocumentId(category, workspaceId, resourceId) : null;
-  const text = row && category && (documentId === undefined || documentId === categoryId) ? await resourceSearchText(env, row) : null;
+  const text = row && category && (documentId === undefined || documentId === categoryId) ? resourceSearchTextSource(row) : null;
   if (resourceSearchRevision(sql, resourceId) !== revision) throw new Error('search_source_changed');
   // Read after the revision check, with no await between: a location change
   // bumps the revision (migration 76), so these are the locations of this revision.
@@ -202,7 +208,7 @@ export async function prepareResourceSearch(sql: SqlStorage, env: Env, workspace
     attachment_status: typeof row.attachment_status === 'string' ? row.attachment_status : null,
     connection_id: typeof row.connection_id === 'string' ? row.connection_id : null,
   }, authorizationLocations(sql, resourceId), canvas.ownedByCanvas, canvas.ownerCanvasId ?? undefined) : [];
-  const documents: SearchDocument[] = [];
+  const documents: DeferredResourceSearchDocument[] = [];
   for (const source of ['files', 'artifacts', 'links'] as const) {
     const id = await searchDocumentId(source, workspaceId, resourceId);
     if (documentId !== undefined && documentId !== id) continue;
@@ -212,7 +218,8 @@ export async function prepareResourceSearch(sql: SqlStorage, env: Env, workspace
       // A connector resource is admitted by its connection's projected decision.
       ...(live && typeof row.connection_id === 'string' ? { connectionId: row.connection_id } : {}),
       ...(live ? { audience } : {}),
-      text: live ? text : null,
+      text: live ? text.fields.join('\n') : null,
+      ...(live && text.bodyRef !== null ? { textBodyRef: text.bodyRef } : {}),
       // The row is the canonical metadata the result used to reload; the index
       // now carries it so a hit renders without touching this object again.
       ...(live ? { display: {

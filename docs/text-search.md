@@ -150,6 +150,11 @@ reference-only jobs through their transactional outboxes to the existing regiona
 `ACTIVITY_QUEUE`. The regional API Worker consumes these jobs. Its source adapters
 load the latest canonical text through trusted RPC and return `SearchDocumentBatch`:
 source, source ID, scope, stable document ID, revision, and text (null for deletion).
+A resource's adapter is the one exception to "load the text through RPC": the
+WorkspaceDO returns the row's own fields and the R2 key of the body
+(`textBodyRef`, asked for with `bodies: 'deferred'`), and the Queue Worker reads
+the body itself through `resolveResourceSearchBodies` before the pipeline sees
+the batch. The object never holds a file's body; see the 2026-12-04 changelog entry.
 Adapters extract text and preserve authority; they cannot choose chunk sizes,
 embedding models, normalization, or indexing behavior. No adapter writes Turbopuffer.
 
@@ -170,7 +175,7 @@ and hashes, or the string description in metadata. WorkspaceDO migration 43
 replaces only the update trigger; insert/delete watermarks and pending retries
 survive unchanged. Bookkeeping, hydration status, slug, and unrelated metadata
 edits do not publish indexing work. Keep the trigger aligned with
-`resourceSearchCategory` and `resourceSearchText` when extending extraction.
+`resourceSearchCategory` and `resourceSearchTextSource` when extending extraction.
 
 **An unlisted resource has no category, and so is not indexed.**
 `metadata_json.listing` decides whether a resource is *advertised* — see
@@ -748,6 +753,36 @@ with `--class=WorkspaceDO`. Constructors still apply migrations on ordinary
 wakeups; the CLI provides the eager fleet pass without the retired tracker.
 
 ## Changelog
+
+### 2026-12-04 — Read a resource's body in the Queue Worker, not the WorkspaceDO
+
+**What changed:** `prepareResourceSearch` no longer reads a resource's R2 body.
+It returns the live document's row fields as `text` and the body's key as
+`textBodyRef`, and the activity consumer reads the body with
+`resolveResourceSearchBodies` before indexing. The two WorkspaceDO RPCs take
+`bodies: 'deferred'` to ask for that; without it they still read the body in the
+object.
+
+**Why:** Every embedding batch of a resource reloads its source document
+(`indexSemanticBatch`), so a large file's batches each read its whole body, and
+with one message per invocation they run concurrently. Inside the object those
+reads share the workspace's single isolate. On 2026-12-03 16:04 UTC about 150
+`prepareResourceSearchDocument` calls were in flight on one WorkspaceDO when it
+exceeded its memory limit, and the reset failed 93 RPCs at once, including
+unrelated `canvasDetail` reads. In the Queue Worker the same reads spread across
+stateless isolates, and the body is no longer copied back over the RPC.
+
+**Considered and rejected:** Capping the activity Queue's `max_concurrency`.
+That number is the team's to set, and it would slow every control effect that
+shares the Queue. Capping the size of the body that gets read: that drops text
+from search, and it still leaves the reads in the object.
+
+**Consequences:** The body is read after the object's revision check, not before
+it. That is safe because a body ref names an object written once per content
+change, and any such change bumps the revision, which the pipeline checks again
+after indexing. A writer that overwrote a body in place under the same ref and
+hash would break that. The undeferred RPC form exists only for a consumer still
+on the previous build during a deploy, and can be removed in a later change.
 
 ### 2026-11-20 — Settle a link Browser Run cannot render instead of dead-lettering it
 

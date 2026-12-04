@@ -14,7 +14,7 @@ import { workspaceDOName } from '../src/durable-objects/names';
 import { prepareConversationLinks, readConversationSearchLink } from '../src/durable-objects/conversation-link-search';
 import { createCloudflareTestBinding } from '../test/helpers/cloudflare-test';
 import type { Env } from '../src/env';
-import { resourceSearchText } from '../src/services/resource-search-text';
+import { resourceSearchText, resourceSearchTextSource } from '../src/services/resource-search-text';
 
 const workspaceId = asWorkspaceId('00000000-0000-7000-8000-000000009e01');
 const resourceId = '00000000-0000-7000-8000-000000009e02';
@@ -28,13 +28,13 @@ describe('resource searchable contents', () => {
     await env.PAYLOADS.put(derivativeRef, 'unique extracted body');
     try {
       for (const mimeType of ['application/json', 'application/javascript', 'application/xml']) {
-        expect(await resourceSearchText(env, { title: 'Source', mime_type: mimeType, content_ref: originalRef, metadata_json: '{broken' }))
+        expect(await resourceSearchText(env.PAYLOADS, resourceSearchTextSource({ title: 'Source', mime_type: mimeType, content_ref: originalRef, metadata_json: '{broken' })))
           .toContain('unique structured body');
       }
-      expect(await resourceSearchText(env, { title: 'misleading.txt', mime_type: 'image/png', content_ref: originalRef }))
+      expect(await resourceSearchText(env.PAYLOADS, resourceSearchTextSource({ title: 'misleading.txt', mime_type: 'image/png', content_ref: originalRef })))
         .toBe('misleading.txt');
-      expect(await resourceSearchText(env, { title: 'Document', mime_type: 'application/pdf', content_ref: originalRef,
-        model_mime_type: 'text/plain', model_content_ref: derivativeRef }))
+      expect(await resourceSearchText(env.PAYLOADS, resourceSearchTextSource({ title: 'Document', mime_type: 'application/pdf', content_ref: originalRef,
+        model_mime_type: 'text/plain', model_content_ref: derivativeRef })))
         .toBe('Document\nunique extracted body');
     } finally {
       await env.PAYLOADS.delete([originalRef, derivativeRef]);
