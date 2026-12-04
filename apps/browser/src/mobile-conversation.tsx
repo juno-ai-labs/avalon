@@ -76,7 +76,11 @@ export function MobileConversation({ id, active, describe }: { id: string; activ
  * the template catalog. A template's prompt is sent as the Canvas's first
  * message exactly as typed text is, through the same reservation and receipts.
  */
-export function CreateCanvas({ created, marketplace = false }: { created: (id: string) => void; marketplace?: boolean }) {
+export function CreateCanvas({ created, marketplace = false, onBegin }: {
+  created: (id: string) => void; marketplace?: boolean;
+  /** Called as a template starts, before its Canvas is listed. */
+  onBegin?: () => void;
+}) {
   const { api, session } = useAppSession();
   const [sending, setSending] = useState(false);
   const guest = session?.workspace?.accessClass === 'guest';
@@ -112,7 +116,7 @@ export function CreateCanvas({ created, marketplace = false }: { created: (id: s
     // A template mentions no one, so it needs no roster: only a send in flight holds it.
     return <MobileMarketplace disabled={sending} failed={failed} onStart={async (prompt) => {
       if (sending) return;
-      setSending(true); setFailed(false);
+      setSending(true); setFailed(false); onBegin?.();
       try { await begin(prompt, [], [], []); } catch { setFailed(true); haptic('error'); } finally { setSending(false); }
     }} />;
   }

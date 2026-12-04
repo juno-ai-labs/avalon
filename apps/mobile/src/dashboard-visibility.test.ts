@@ -1,11 +1,12 @@
 import { expect, it } from 'vitest';
 import { dashboardVisible } from './dashboard-visibility';
 
-const base = { home: true, chatOpen: false, opening: false, snapshot: null, hasDirectory: true, pageScreen: false };
+const base = { home: true, chatOpen: false, opening: false, snapshot: null, savedCanvases: true, pageScreen: false };
 
-it('draws the saved dashboard before Home answers, and nothing without a directory', () => {
+it('draws the saved dashboard before Home answers, and nothing without saved Canvases', () => {
   expect(dashboardVisible(base)).toBe(true);
-  expect(dashboardVisible({ ...base, hasDirectory: false })).toBe(false);
+  // No directory, or one with no Canvases: Home may be the Marketplace, which only the page draws.
+  expect(dashboardVisible({ ...base, savedCanvases: false })).toBe(false);
 });
 
 it('follows the page once it answers', () => {
