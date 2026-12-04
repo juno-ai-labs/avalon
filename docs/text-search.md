@@ -154,7 +154,7 @@ A resource's adapter is the one exception to "load the text through RPC": the
 WorkspaceDO returns the row's own fields and the R2 key of the body
 (`textBodyRef`, asked for with `bodies: 'deferred'`), and the Queue Worker reads
 the body itself through `resolveResourceSearchBodies` before the pipeline sees
-the batch. The object never holds a file's body; see the 2026-12-04 changelog entry.
+the batch. The object never holds a file's body.
 Adapters extract text and preserve authority; they cannot choose chunk sizes,
 embedding models, normalization, or indexing behavior. No adapter writes Turbopuffer.
 
@@ -769,8 +769,9 @@ with one message per invocation they run concurrently. Inside the object those
 reads share the workspace's single isolate. On 2026-12-03 16:04 UTC about 150
 `prepareResourceSearchDocument` calls were in flight on one WorkspaceDO when it
 exceeded its memory limit, and the reset failed 93 RPCs at once, including
-unrelated `canvasDetail` reads. In the Queue Worker the same reads spread across
-stateless isolates, and the body is no longer copied back over the RPC.
+unrelated `canvasDetail` reads. In the Queue Worker the reads land on whichever
+isolates run the deliveries rather than on one object, and the body is no longer
+copied back over the RPC.
 
 **Considered and rejected:** Capping the activity Queue's `max_concurrency`.
 That number is the team's to set, and it would slow every control effect that
@@ -783,6 +784,10 @@ change, and any such change bumps the revision, which the pipeline checks again
 after indexing. A writer that overwrote a body in place under the same ref and
 hash would break that. The undeferred RPC form exists only for a consumer still
 on the previous build during a deploy, and can be removed in a later change.
+The per-batch reload itself is unchanged: a large file still costs one full body
+read per unwritten embedding batch, now in the regional API Worker, whose
+isolates also serve user traffic. If `exceededMemory` appears on that Worker,
+that reload is the multiplier to remove.
 
 ### 2026-11-20 — Settle a link Browser Run cannot render instead of dead-lettering it
 

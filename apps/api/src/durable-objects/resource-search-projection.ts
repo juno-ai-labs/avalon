@@ -218,7 +218,7 @@ export async function prepareResourceSearch(sql: SqlStorage, workspaceId: string
       // A connector resource is admitted by its connection's projected decision.
       ...(live && typeof row.connection_id === 'string' ? { connectionId: row.connection_id } : {}),
       ...(live ? { audience } : {}),
-      text: live ? text.fields.join('\n') : null,
+      text: live ? text.text : null,
       ...(live && text.bodyRef !== null ? { textBodyRef: text.bodyRef } : {}),
       // The row is the canonical metadata the result used to reload; the index
       // now carries it so a hit renders without touching this object again.

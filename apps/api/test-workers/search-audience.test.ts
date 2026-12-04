@@ -106,22 +106,22 @@ it('withdraws an archived Canvas artifact from search and refreshes its indexed 
   });
 });
 
-it('hands a live resource body back as its R2 key, for the Queue Worker to read outside the object', async () => {
+it('hands a live resource body back over RPC as its R2 key, for the caller to read outside the object', async () => {
   const bodyRef = 'search-audience/plan-body';
   await env.PAYLOADS.put(bodyRef, 'the body of the plan');
   try {
-    await runInDurableObject(workspace(), async (instance, state) => {
+    await runInDurableObject(workspace(), (_instance, state) => {
       seed(state.storage.sql);
       state.storage.sql.exec("UPDATE resources SET mime_type = 'text/plain', content_ref = ? WHERE id = ?", bodyRef, resourceId);
-      const message = { type: 'resource_search_projection_v1' as const, region: 'global' as const, workspaceId, resourceId };
-      const live = (batch: { documents: Array<{ text: string | null; textBodyRef?: string }> }) =>
-        batch.documents.filter((document) => document.text !== null).map(({ text, textBodyRef }) => ({ text, textBodyRef }));
-      const deferred = await instance.prepareResourceSearch(message, 'deferred');
-      expect(live(deferred)).toEqual([{ text: 'Plan', textBodyRef: bodyRef }]);
-      expect(live(await resolveResourceSearchBodies(env.PAYLOADS, deferred))).toEqual([{ text: 'Plan\nthe body of the plan', textBodyRef: undefined }]);
-      // A consumer still on the previous build asks without the flag and gets the whole text, as before.
-      expect(live(await instance.prepareResourceSearch(message))).toEqual([{ text: 'Plan\nthe body of the plan', textBodyRef: undefined }]);
     });
+    const message = { type: 'resource_search_projection_v1' as const, region: 'global' as const, workspaceId, resourceId };
+    const live = (batch: { documents: Array<{ text: string | null; textBodyRef?: string }> }) =>
+      batch.documents.filter((document) => document.text !== null).map(({ text, textBodyRef }) => ({ text, textBodyRef }));
+    const deferred = await workspace().prepareResourceSearch(message, 'deferred');
+    expect(live(deferred)).toEqual([{ text: 'Plan', textBodyRef: bodyRef }]);
+    expect(live(await resolveResourceSearchBodies(env.PAYLOADS, deferred))).toEqual([{ text: 'Plan\nthe body of the plan', textBodyRef: undefined }]);
+    // A consumer still on the previous build asks without the flag and gets the whole text, as before.
+    expect(live(await workspace().prepareResourceSearch(message))).toEqual([{ text: 'Plan\nthe body of the plan', textBodyRef: undefined }]);
   } finally {
     await env.PAYLOADS.delete(bodyRef);
   }

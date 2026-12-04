@@ -16,17 +16,8 @@ export function resourceSearchCategory(provider: unknown, canonicalUrl: unknown)
   return typeof canonicalUrl === 'string' && /^https?:\/\//iu.test(canonicalUrl) ? 'links' : null;
 }
 
-/**
- * A resource's search text before its body is read: the row's own fields, in
- * order, and the R2 key of the body that follows them. The WorkspaceDO returns
- * this rather than the text, and the Queue Worker reads the body
- * (`resolveResourceSearchBodies`). Reading it inside the object put every
- * file's whole body in the one isolate the workspace has: a large file's
- * embedding batches each reload their source, and on 2026-12-03 about 150 such
- * reloads in flight at once took a WorkspaceDO past its memory limit, failing
- * 93 unrelated RPCs with it (docs/text-search.md).
- */
-export interface ResourceSearchTextSource { fields: string[]; bodyRef: string | null }
+/** The row's fields, already joined, and the body's R2 key; the caller reads the body (`resolveResourceSearchBodies`). */
+export interface ResourceSearchTextSource { text: string; bodyRef: string | null }
 
 export function resourceSearchTextSource(row: Record<string, unknown>): ResourceSearchTextSource {
   let description = '';
@@ -40,8 +31,8 @@ export function resourceSearchTextSource(row: Record<string, unknown>): Resource
   const original = isSearchableText(row.title, row.mime_type);
   const ref = derivative ? row.model_content_ref : original ? row.content_ref : null;
   return {
-    fields: [row.title, description, row.canonical_url]
-      .filter((part): part is string => typeof part === 'string' && part.length > 0),
+    text: [row.title, description, row.canonical_url]
+      .filter((part): part is string => typeof part === 'string' && part.length > 0).join('\n'),
     bodyRef: typeof ref === 'string' ? ref : null,
   };
 }
@@ -50,7 +41,7 @@ export function resourceSearchTextSource(row: Record<string, unknown>): Resource
 export async function resourceSearchText(payloads: Pick<R2Bucket, 'get'>, source: ResourceSearchTextSource): Promise<string> {
   const body = source.bodyRef === null ? null : await payloads.get(source.bodyRef);
   const text = body ? await body.text() : '';
-  return (text ? [...source.fields, text] : source.fields).join('\n');
+  return [source.text, text].filter((part) => part.length > 0).join('\n');
 }
 
 /** A resource document whose live text still lacks the body named by `textBodyRef`. */
@@ -70,7 +61,7 @@ export async function resolveResourceSearchBodies(payloads: Pick<R2Bucket, 'get'
     documents: await Promise.all(batch.documents.map(async ({ textBodyRef, ...document }) =>
       textBodyRef === undefined || document.text === null ? document : {
         ...document,
-        text: await resourceSearchText(payloads, { fields: document.text ? [document.text] : [], bodyRef: textBodyRef }),
+        text: await resourceSearchText(payloads, { text: document.text, bodyRef: textBodyRef }),
       })),
   };
 }
