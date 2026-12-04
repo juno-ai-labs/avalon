@@ -1084,7 +1084,7 @@ function CanvasScreenBody({ route, navigation, header, focused, headerHeight, bo
   // answers, and whenever the page is on its own dashboard. The page stays
   // mounted behind it for the socket, chat, create and canvases it opens.
   const showDashboard = dashboardVisible({ home, chatOpen: Boolean(chatReturn), opening: opening !== null || optimistic !== null, snapshot,
-    savedCanvases: Boolean(shownDirectory && shownDirectory.canvases.length + (shownDirectory.sharedElsewhere?.length ?? 0) > 0), pageScreen });
+    savedDashboard: Boolean(shownDirectory && (shownDirectory.unclaimed || shownDirectory.canvases.length + (shownDirectory.sharedElsewhere?.length ?? 0) > 0)), pageScreen });
   useEffect(() => home ? navigation.addListener('tabPress', () => { setOpening(null); setOptimistic(null); }) : undefined, [home, navigation]);
   // The dashboard is native, so launch is timed to its first draw with canvases.
   useEffect(() => {

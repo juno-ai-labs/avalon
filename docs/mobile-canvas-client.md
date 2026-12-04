@@ -82,16 +82,18 @@ While a member has no Canvases, Home is the Marketplace
 (`homeShowsMarketplace`, `apps/browser/src/mobile-home-marketplace.ts`), as
 desktop's Canvases home is: there is no empty dashboard to go back to, so the
 Home tab shows it again. Home reports `view: 'create'`, so the native shell
-hides its dashboard, and before the page answers the shell draws its saved
-dashboard only when that list has Canvases (`dashboard-visibility.ts`).
+hides its dashboard. Before the page answers, and while its list is still
+loading, the shell draws its saved dashboard only when that list has Canvases
+or belongs to a device not yet signed in (`dashboard-visibility.ts`), so a
+member with no Canvases never sees an empty dashboard before the Marketplace.
 Canvases shared from other Organizations arrive after this Organization's
 list, through a queue, and may never arrive (a support session asks for none),
 so they are not waited for: once any Canvas is listed, Home is the dashboard.
 Home stays the Marketplace while a template it started is being created, and
 its **Describe your own** button opens the typed-prompt form. A guest, and a
 device not yet signed in (whose empty dashboard holds the sign-in link), keep
-the empty dashboard; on Expo they see the loading cover until the page answers,
-as the saved list has no Canvases to draw.
+the empty dashboard. On Expo a guest sees the loading cover until the page
+answers, as the saved list cannot tell a guest from a member.
 
 Canvases shared with the person as a guest in their other Organizations
 ([`canvas-share-federation.md`](canvas-share-federation.md)), which the server
