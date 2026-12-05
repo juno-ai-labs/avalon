@@ -4,7 +4,7 @@ description: "One page for an event: every vendor’s state and what is due befo
 icon: "calendar-days"
 color: "pink"
 tags:
-  - event-planners
+  - work
 connectors:
   - google-mail-and-calendar
 ---

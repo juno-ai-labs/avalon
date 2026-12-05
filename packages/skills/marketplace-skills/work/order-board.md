@@ -4,7 +4,7 @@ description: "Turn order emails into a board of what is new, quoted, confirmed a
 icon: "kanban"
 color: "emerald"
 tags:
-  - wholesalers
+  - work
 connectors:
   - google-mail-and-calendar
 ---

@@ -4,7 +4,7 @@ description: "Keep shared appointments in sync with Apple Calendar or Google Cal
 icon: "calendar-days"
 color: "rose"
 tags:
-  - parents
+  - family
 connectors:
   - google-mail-and-calendar
 ---

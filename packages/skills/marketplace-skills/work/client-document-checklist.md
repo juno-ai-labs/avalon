@@ -4,7 +4,7 @@ description: "Tick off the documents each client owes you as they arrive by emai
 icon: "clipboard-check"
 color: "cyan"
 tags:
-  - accountants
+  - work
 connectors:
   - google-mail-and-calendar
 ---

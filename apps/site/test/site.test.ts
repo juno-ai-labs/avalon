@@ -368,12 +368,12 @@ describe('public Rally site', () => {
       .toEqual(['https://rallywith.ai/blog/', ...blogPosts.map(({ slug }) => `https://rallywith.ai/blog/${slug}/`)]);
     expect(blogPosts.map(({ slug }) => slug)).toContain('blastoff');
   });
-  it('gives each template a page with its audience, connectors, the prompt it sends and a way to start it', () => {
+  it('gives each template a page with its category, connectors, the prompt it sends and a way to start it', () => {
     const template = (slug: string) => marketplaceTemplates().find((candidate) => candidate.slug === slug)!;
     const page = renderSiteChrome(renderTemplatePage(template('pr-dashboard')));
     expect(page).toContain('<title>PR dashboard · Rally Marketplace</title>');
     expect(page).toContain('<link rel="canonical" href="https://rallywith.ai/marketplace/pr-dashboard/" />');
-    expect(page).toContain('<p class="eyebrow">For developers</p>');
+    expect(page).toContain('<p class="eyebrow">Work</p>');
     expect(page).toContain('<h1 id="template-title">PR dashboard</h1>');
     // The breadcrumb names the page; the header marks only the section.
     expect(page.match(/aria-current="page"/gu)).toHaveLength(1);
@@ -388,7 +388,7 @@ describe('public Rally site', () => {
     expect(renderSiteChrome(renderTemplatePage(template('recruiting-market-map'))))
       .toMatch(/<p>Built into Rally, so there is nothing to set up:<\/p><ul [^>]*aria-label="Rally plugins it uses"><li><a href="\/help\/working-with-rally\/research-and-the-web\/"><span class="connector-mark" aria-hidden="true"><svg [\s\S]*?<\/svg><\/span>Web search<\/a><\/li><\/ul>/u);
     expect([...renderMarketplaceSitemap().matchAll(/<loc>([^<]+)<\/loc>/gu)].map(([, loc]) => loc).slice(0, 2))
-      .toEqual(['https://rallywith.ai/marketplace/order-board/', 'https://rallywith.ai/marketplace/client-wall/']);
+      .toEqual(['https://rallywith.ai/marketplace/school-notifications-and-calendar/', 'https://rallywith.ai/marketplace/family-calendar-feed/']);
   });
   it("draws every connector a template may recommend with the app's own mark, as static SVG", () => {
     for (const { mark, name } of TEMPLATE_CONNECTORS) {
@@ -401,23 +401,23 @@ describe('public Rally site', () => {
     }
   });
   it('draws a link preview for a template at the size social sites ask for', async () => {
-    const png = await renderTemplateCard({ slug: 'pr-dashboard', name: 'PR dashboard', description: 'See open pull requests.', audience: 'For developers', connectors: ['GitHub'] });
+    const png = await renderTemplateCard({ slug: 'pr-dashboard', name: 'PR dashboard', description: 'See open pull requests.', category: 'Work', connectors: ['GitHub'] });
     expect(await sharp(png).metadata()).toMatchObject({ format: 'png', width: 1200, height: 630 });
   });
   it('refuses a template that recommends a connector Rally does not offer, naming the field', () => {
-    const source = '---\nname: "X"\ndescription: "Y"\nicon: "map"\ncolor: "blue"\ntags:\n  - developers\nconnectors:\n  - jira\n---\n\nBuild it.\n';
-    expect(() => parseCanvasTemplate(source, 'developers/x.md')).toThrow(/developers\/x\.md: invalid template frontmatter \(.*connectors\.0/u);
+    const source = '---\nname: "X"\ndescription: "Y"\nicon: "map"\ncolor: "blue"\ntags:\n  - work\nconnectors:\n  - jira\n---\n\nBuild it.\n';
+    expect(() => parseCanvasTemplate(source, 'work/x.md')).toThrow(/work\/x\.md: invalid template frontmatter \(.*connectors\.0/u);
   });
   it('builds the marketplace from the app Marketplace templates, in catalog order', () => {
     const cards = renderSiteChrome('<!-- rally:marketplace-cards -->');
     expect([...cards.matchAll(/<h3>([^<]+)<\/h3>/gu)].map(([, name]) => name)).toEqual([
+      'School notifications and calendar', 'Family calendar feed', 'Shared grocery list',
       'Order board', 'Client wall', 'Legal docket', 'Client document checklist',
       'Recruiting desk', 'Recruiting market map', 'Today’s follow-ups', 'Event countdown',
       'PR dashboard', 'Email notification screener', 'Repository changes podcast',
       'Granola feature requests', 'Competitor change monitor',
-      'School notifications and calendar', 'Shared grocery list', 'Family calendar feed',
     ]);
-    expect(cards).toContain('<li class="market-card" data-categories="developers"><div class="market-card-body"><p class="market-kind">For developers</p><h3>PR dashboard</h3>');
+    expect(cards).toContain('<li class="market-card" data-categories="work"><div class="market-card-body"><p class="market-kind">Work</p><h3>PR dashboard</h3>');
     // Each card's links: its recommended connectors' help pages, Start from this, then More info.
     // A link's text without its markup: a connector's mark and an arrow are inline SVG.
     const links = (card: string) => [...card.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gu)]
@@ -444,6 +444,6 @@ describe('public Rally site', () => {
       ['/marketplace/shared-grocery-list/', 'More info'],
     ]);
     expect([...renderSiteChrome('<!-- rally:marketplace-filters -->').matchAll(/data-filter="([^"]+)"/gu)].map(([, tag]) => tag))
-      .toEqual(['all', 'wholesalers', 'agencies', 'legal', 'accountants', 'recruiters', 'brokers', 'event-planners', 'developers', 'product-managers', 'parents']);
+      .toEqual(['all', 'family', 'food', 'work']);
   });
 });

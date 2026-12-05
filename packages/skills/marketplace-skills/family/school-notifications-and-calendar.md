@@ -4,7 +4,7 @@ description: "Turn school email into a notification list and calendar."
 icon: "school"
 color: "amber"
 tags:
-  - parents
+  - family
 connectors:
   - google-mail-and-calendar
 plugins:

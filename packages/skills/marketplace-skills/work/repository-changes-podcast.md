@@ -4,7 +4,7 @@ description: "Get a morning audio rundown of the most important changes in your 
 icon: "podcast"
 color: "indigo"
 tags:
-  - developers
+  - work
 connectors:
   - github
 plugins:

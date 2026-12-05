@@ -4,7 +4,7 @@ description: "A list of who is waiting on you today, new leads first."
 icon: "phone-call"
 color: "red"
 tags:
-  - brokers
+  - work
 connectors:
   - google-mail-and-calendar
 plugins:

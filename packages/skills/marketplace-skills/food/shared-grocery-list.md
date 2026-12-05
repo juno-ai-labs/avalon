@@ -4,7 +4,7 @@ description: "Add groceries together and see them grouped by store section."
 icon: "shopping-cart"
 color: "lime"
 tags:
-  - parents
+  - food
 ---
 
 Build a shared grocery list in this Canvas that anyone with access can update. Start with an empty list and a prominent add field that works well on a phone. Let people enter plain language such as “2 avocados” and add it in one step. Ask no setup questions.

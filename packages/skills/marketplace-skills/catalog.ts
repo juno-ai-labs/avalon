@@ -21,26 +21,27 @@ import { CANVAS_TEMPLATE_CATEGORIES } from './categories';
 import { TEMPLATE_CONNECTORS, TEMPLATE_PLUGINS } from './connectors';
 
 /**
- * The catalog in order, relative to `marketplace-skills/`. The first template
- * of each category is what an empty Canvas shows under Popular.
+ * The catalog in order, relative to `marketplace-skills/`. A template lives in
+ * the directory of its first tag. The first template of each category is what
+ * an empty Canvas shows under Popular.
  */
 export const CANVAS_TEMPLATE_FILES = [
-  'wholesalers/order-board.md',
-  'agencies/client-wall.md',
-  'legal/legal-docket.md',
-  'accountants/client-document-checklist.md',
-  'recruiters/recruiting-desk.md',
-  'recruiters/recruiting-market-map.md',
-  'brokers/todays-follow-ups.md',
-  'event-planners/event-countdown.md',
-  'developers/pr-dashboard.md',
-  'developers/email-notification-screener.md',
-  'developers/repository-changes-podcast.md',
-  'product-managers/granola-feature-requests.md',
-  'product-managers/competitor-change-monitor.md',
-  'parents/school-notifications-and-calendar.md',
-  'parents/shared-grocery-list.md',
-  'parents/family-calendar-feed.md',
+  'family/school-notifications-and-calendar.md',
+  'family/family-calendar-feed.md',
+  'food/shared-grocery-list.md',
+  'work/order-board.md',
+  'work/client-wall.md',
+  'work/legal-docket.md',
+  'work/client-document-checklist.md',
+  'work/recruiting-desk.md',
+  'work/recruiting-market-map.md',
+  'work/todays-follow-ups.md',
+  'work/event-countdown.md',
+  'work/pr-dashboard.md',
+  'work/email-notification-screener.md',
+  'work/repository-changes-podcast.md',
+  'work/granola-feature-requests.md',
+  'work/competitor-change-monitor.md',
 ] as const;
 
 export const CANVAS_TEMPLATE_ROOT = new URL('./', import.meta.url);

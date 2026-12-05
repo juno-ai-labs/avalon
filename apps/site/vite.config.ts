@@ -1,7 +1,7 @@
 import { addPageCard, pageCardFile, pageCardFor, pageCards, renderPageCard } from './src/page-cards';
 import { helpCenter } from './build/help/plugin';
 import { renderBlogCard, renderBlogIndex, renderBlogPost } from './src/blog-pages';
-import { audience, connectorNames, marketplaceTemplates, renderMarketplaceSitemap, renderTemplateCard, renderTemplatePage, templatePagePath } from './src/marketplace-catalog';
+import { categoryNames, connectorNames, marketplaceTemplates, renderMarketplaceSitemap, renderTemplateCard, renderTemplatePage, templatePagePath } from './src/marketplace-catalog';
 import { audiencePath, audiences, renderAudienceSitemap } from './src/audiences';
 import { blogPosts, renderBlogSitemap, renderLlmsTxt, renderSiteChrome } from './src/site-chrome';
 import { defineConfig, type Plugin } from 'vite';
@@ -30,7 +30,7 @@ const generatedFiles = new Map<string, { type: string; render: () => string | Pr
   ['blog/sitemap.xml', { type: 'application/xml', render: renderBlogSitemap }],
   ...marketplaceTemplates().map(({ slug, name, description, tags, connectors }) => [
     `marketplace/${slug}/social.png`,
-    { type: 'image/png', render: () => renderTemplateCard({ slug, name, description, audience: audience(tags), connectors: connectorNames(connectors) }) },
+    { type: 'image/png', render: () => renderTemplateCard({ slug, name, description, category: categoryNames(tags), connectors: connectorNames(connectors) }) },
   ] as const),
   ['marketplace/sitemap.xml', { type: 'application/xml', render: renderMarketplaceSitemap }],
   ['for/sitemap.xml', { type: 'application/xml', render: renderAudienceSitemap }],

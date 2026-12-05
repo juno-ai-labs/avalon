@@ -4,7 +4,7 @@ description: "Get a brief when competitor pricing, product, or hiring pages chan
 icon: "telescope"
 color: "cyan"
 tags:
-  - product-managers
+  - work
 plugins:
   - web
   - push-notifications

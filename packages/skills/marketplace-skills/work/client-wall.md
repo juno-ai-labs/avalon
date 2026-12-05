@@ -4,7 +4,7 @@ description: "See which clients are waiting on you, and for how long."
 icon: "messages-square"
 color: "rose"
 tags:
-  - agencies
+  - work
 connectors:
   - google-mail-and-calendar
 ---

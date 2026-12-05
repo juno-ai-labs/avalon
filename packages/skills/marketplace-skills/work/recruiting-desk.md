@@ -4,7 +4,7 @@ description: "See every intro between a candidate and a client, and whose reply 
 icon: "handshake"
 color: "violet"
 tags:
-  - recruiters
+  - work
 connectors:
   - google-mail-and-calendar
 ---

@@ -9,7 +9,7 @@ import { marked } from 'marked';
 // loads a bare package import unbundled and cannot resolve its extensionless
 // imports.
 import { loadCanvasTemplates, type CanvasTemplateData } from '../../../packages/skills/marketplace-skills/catalog';
-import { CANVAS_TEMPLATE_CATEGORIES } from '../../../packages/skills/marketplace-skills/categories';
+import { CANVAS_TEMPLATE_CATEGORIES, categoriesInUse } from '../../../packages/skills/marketplace-skills/categories';
 import { TEMPLATE_CONNECTORS, TEMPLATE_PLUGINS, templateConnectorHelpPath, type TemplateConnectorId, type TemplatePluginId } from '../../../packages/skills/marketplace-skills/connectors';
 import { arrow } from './site-icons';
 import { escapeHtml as escape } from './html';
@@ -33,8 +33,9 @@ export const connectorNames = (connectors: readonly TemplateConnectorId[]): stri
 /** A template's page on the site. */
 export const templatePagePath = (slug: string): string => `/marketplace/${slug}/`;
 
-export const audience = (tags: readonly string[]): string =>
-  `For ${tags.map((tag) => CATEGORY_LABELS.get(tag) ?? tag).join(', ').toLocaleLowerCase()}`;
+/** A template's categories by name, its own first: the line above its name on a card and on its page. */
+export const categoryNames = (tags: readonly string[]): string =>
+  tags.map((tag) => CATEGORY_LABELS.get(tag) ?? tag).join(', ');
 
 /** "Start from this": the template's link on the web app, which signs the person in or up and starts it. */
 const startLink = (className: string, link: string): string =>
@@ -66,12 +67,12 @@ export function renderMarketHeader(current: 'page' | 'true' = 'page'): string {
   return renderHomeHeader({ link: 'marketplace', as: current });
 }
 
-/** One filter per category, in the app's order, after All. */
+/** One filter per category that has a template, in the app's order, after All. */
 export function renderMarketplaceFilters(): string {
   const button = (filter: string, label: string, pressed: boolean): string =>
     `<button type="button" data-filter="${filter}" aria-pressed="${pressed}">${escape(label)}</button>`;
-  return `<div class="market-filters" role="group" aria-label="Filter by who it is for">${button('all', 'All', true)}`
-    + `${CANVAS_TEMPLATE_CATEGORIES.map(({ tag, label }) => button(tag, label, false)).join('')}</div>`;
+  return `<div class="market-filters" role="group" aria-label="Filter by category">${button('all', 'All', true)}`
+    + `${categoriesInUse(marketplaceTemplates()).map(({ tag, label }) => button(tag, label, false)).join('')}</div>`;
 }
 
 /**
@@ -82,7 +83,7 @@ export function renderMarketplaceFilters(): string {
 export function renderMarketplaceCards(): string {
   const cards = marketplaceTemplates().map(({ name, description, tags, connectors, plugins, link, slug }) =>
     `<li class="market-card" data-categories="${tags.join(' ')}"><div class="market-card-body">`
-    + `<p class="market-kind">${escape(audience(tags))}</p>`
+    + `<p class="market-kind">${escape(categoryNames(tags))}</p>`
     + `<h3>${escape(name)}</h3><p>${escape(description)}</p>`
     + chipList([...connectorChips(connectors), ...pluginChips(plugins)], 'market-connectors', 'What it works with')
     + `<div class="market-card-actions">${startLink('text-link', link)}`
@@ -92,7 +93,7 @@ export function renderMarketplaceCards(): string {
 }
 
 /**
- * A template's own page: who it is for, what it does, the connectors it works
+ * A template's own page: its category, what it does, the connectors it works
  * best with, and the prompt Rally starts from, which is the template itself.
  */
 export function renderTemplatePage(template: CanvasTemplateData): string {
@@ -138,7 +139,7 @@ export function renderTemplatePage(template: CanvasTemplateData): string {
     <main id="content">
       <article class="market-template wrap" aria-labelledby="template-title">
         <nav class="market-breadcrumbs" aria-label="Breadcrumb"><a href="/marketplace/">Marketplace</a> <span aria-hidden="true">/</span> <span aria-current="page">${escape(name)}</span></nav>
-        <p class="eyebrow">${escape(audience(tags))}</p>
+        <p class="eyebrow">${escape(categoryNames(tags))}</p>
         <h1 id="template-title">${escape(name)}</h1>
         <p class="market-lede">${escape(description)}</p>
         <div class="market-template-actions">${startLink('button primary', link)}</div>
@@ -164,14 +165,14 @@ export function renderMarketplaceSitemap(): string {
 
 /**
  * The card for one marketplace template, in the marketplace's pencil style:
- * who it is for and the connectors it works with above its name and
+ * its category and the connectors it works with above its name and
  * description, beside the Canvas drawing, since starting one makes a Canvas.
  */
-export function renderTemplateCard({ slug, name, description, audience, connectors }: {
-  slug: string; name: string; description: string; audience: string; connectors: readonly string[];
+export function renderTemplateCard({ slug, name, description, category, connectors }: {
+  slug: string; name: string; description: string; category: string; connectors: readonly string[];
 }): Promise<Buffer> {
   return renderReadingCard({
-    eyebrow: ['Rally Marketplace', audience, ...(connectors.length ? [`Works with ${connectors.join(', ')}`] : [])].join(' · '),
+    eyebrow: ['Rally Marketplace', category, ...(connectors.length ? [`Works with ${connectors.join(', ')}`] : [])].join(' · '),
     title: name,
     description,
     address: `rallywith.ai/marketplace/${slug}`,

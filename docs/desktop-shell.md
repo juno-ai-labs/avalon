@@ -62,10 +62,13 @@ On the Canvases dashboard, members open **Marketplace** from the header,
 beside **New Canvas**, including before they have made a Canvas. It replaces
 the page rather than filtering it: the heading becomes **Marketplace** with a
 **Canvases** button back, the search and filter row go, and the one row left
-picks a category, starting on the first. The categories are the audiences the
-public site has a page for (**Wholesalers**, **Agencies**, **Legal teams**,
-**Accountants**, **Recruiters**, **Brokers**, **Event planners**), then
-**Developers**, **Product managers** and **Parents**; the row wraps. Going back restores the previous
+picks a category, starting on the first. The categories are parts of a
+person's life, one set for the app and the public site, in
+`marketplace-skills/categories.ts`: **Family**, **Home**, **Food**, **Money**,
+**Shopping**, **Travel**, **Health**, **Learning**, **Fun** and **Work**. A row
+draws only the categories that have a template (`categoriesInUse`), so an empty
+one is never offered and a category appears when its first template is added.
+Everything built for a job is under **Work**. Going back restores the previous
 filter and any unsent **Start from a prompt** text. At phone width, where the
 sheet's bar carries the title and New Canvas, the header still shows the
 Marketplace button, and the Marketplace's own title and way back.
@@ -76,7 +79,8 @@ Markdown file in `packages/skills/marketplace-skills/` supplies its card's `name
 `description`, `icon` and `color` (its card's mark, from the Canvas appearance
 catalog; it never becomes the started Canvas's mark), and category `tags`;
 [`writing-skills.md`](writing-skills.md) lists every field. The builds check tags against
-`marketplace-skills/categories.ts`. Each starter is tagged with its own directory.
+`marketplace-skills/categories.ts`. A starter's first tag is its own category and
+names its directory; a second tag lists it under another category as well.
 Selecting a template creates and opens a Canvas with the Markdown body sent
 as the creator's first Chat message through the **Start from a prompt** flow.
 An empty Canvas offers the same templates under its composer
@@ -596,6 +600,42 @@ it. It does not own:
   [`dev-environment.md`](dev-environment.md#driving-and-screenshotting-it).
 
 ## Changelog
+
+### 2026-12-05 — Categories are parts of life, and one set
+
+**What changed:** The Marketplace's ten categories were job roles (Wholesalers,
+Agencies, Legal teams, Accountants, Recruiters, Brokers, Event planners,
+Developers, Product managers, Parents). They are now ten parts of a person's
+life: Family, Home, Food, Money, Shopping, Travel, Health, Learning, Fun and
+Work. The thirteen templates built for a job moved under Work; the three
+Parents templates went to Family and Food. A row of categories now draws only
+those with a template (`categoriesInUse`), and a card names its category
+plainly ("Work") where it said "For developers".
+
+**Why:** Rally is moving to sell direct to consumers, with the mobile app as
+its main surface, against general assistants such as Meta's Muse that offer a
+chat box and suggestions but no catalog. A role names a buyer at work; a person
+at home is a parent, a renter and a traveler at once and looks for "Food" or
+"Travel". The product owner chose life areas over the alternatives and asked
+for a single set of tags.
+
+**Considered and rejected:** Grouping by outcome ("Save money", "Save time"),
+which separates nothing because most templates do both. By problem ("Too much
+email"), which makes good advertising and poor navigation. By kind of artifact
+(trackers, lists), which is how a builder thinks. By life moment (moving, a
+wedding), which is seasonal and never complete; if those come back, they are
+hand-picked lists of templates and not a second set of tags. Drawing all ten
+categories from the start was also rejected: seven have no template yet, and a
+row of empty categories reads as a broken catalog.
+
+**Consequences:** Only Family, Food and Work show today, and Work holds
+thirteen of sixteen templates; the other seven categories appear as templates
+are written for them. Popular is one template per category in use, so three
+cards. The public site's audience pages (`/for/<slug>/`) stay and still start
+their Work templates by slug ([`site-audience-pages.md`](site-audience-pages.md));
+`apps/site/src/audiences.ts` is a list of landing pages and no longer a list of
+categories. A template's slug is its file name, so moving a file between
+category directories does not change its link.
 
 ### 2026-11-25 — The rail offers Gmail, then Drive
 

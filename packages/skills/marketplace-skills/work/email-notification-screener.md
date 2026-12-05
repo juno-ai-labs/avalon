@@ -4,7 +4,7 @@ description: "Turn repeated email alerts into a ranked dashboard of issues."
 icon: "inbox"
 color: "orange"
 tags:
-  - developers
+  - work
 connectors:
   - google-mail-and-calendar
 plugins:

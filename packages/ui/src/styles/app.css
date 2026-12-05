@@ -7050,7 +7050,7 @@ button.dashboard-card-link { background: none; border: 0; cursor: pointer; font:
 .canvas-template-card:disabled { cursor: default; opacity: .65; }
 .canvas-template-card:focus-visible { outline: 2px solid var(--av-sys-color-focus-default); outline-offset: 2px; }
 .canvas-template-description { color: var(--av-sys-color-text-muted); font-size: var(--av-sys-type-body); grid-column: 1 / -1; }
-.canvas-template-audience { color: var(--av-sys-color-text-subtle); font-size: var(--av-sys-type-footnote); grid-column: 1 / -1; }
+.canvas-template-category { color: var(--av-sys-color-text-subtle); font-size: var(--av-sys-type-footnote); grid-column: 1 / -1; }
 /* A long name wraps; its mark and the send circle stay level with its first line. */
 .canvas-template-title { align-items: flex-start; display: flex; font-weight: 600; gap: 10px; }
 .canvas-template-title > .identity-tile { flex: none; margin-block: -2px; }

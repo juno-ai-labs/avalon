@@ -4,7 +4,7 @@ description: "Research a hiring company and map relevant employers and teams."
 icon: "map"
 color: "blue"
 tags:
-  - recruiters
+  - work
 plugins:
   - web
 ---

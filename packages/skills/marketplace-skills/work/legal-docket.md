@@ -4,7 +4,7 @@ description: "Track every legal request by whose turn it is, and for how many da
 icon: "scale"
 color: "indigo"
 tags:
-  - legal
+  - work
 connectors:
   - google-mail-and-calendar
 ---

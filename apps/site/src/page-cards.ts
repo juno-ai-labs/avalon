@@ -68,7 +68,7 @@ export const pageCards: readonly PageCard[] = [
     path: '/marketplace/',
     eyebrow: 'Rally Marketplace',
     title: 'Start from something\nalready reactive.',
-    description: 'Templates for the work you run from email, and for developers, product managers and parents. Pick one, and Rally builds it with you and keeps it current.',
+    description: 'Templates for family, food, work and the rest of your life. Pick one, and Rally builds it with you and keeps it current.',
     scene: 'canvas',
   },
   {

@@ -383,11 +383,11 @@ test('a classified-away change gets a distinct Ubuntu skip reason', () => {
 
 test('a Marketplace prompt edit is a desktop release input', async () => {
   const releaseInputs = await desktopReleaseInputPaths([
-    'packages/skills/marketplace-skills/developers/pr-dashboard.md',
+    'packages/skills/marketplace-skills/work/pr-dashboard.md',
     'packages/skills/task-skills/deep-research/skill.ts',
   ]);
 
-  assert.deepEqual(releaseInputs, ['packages/skills/marketplace-skills/developers/pr-dashboard.md']);
+  assert.deepEqual(releaseInputs, ['packages/skills/marketplace-skills/work/pr-dashboard.md']);
 });
 
 test('a classifier error fails open instead of retiring a desktop release', async () => {
