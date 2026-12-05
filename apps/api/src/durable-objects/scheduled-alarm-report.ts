@@ -61,6 +61,22 @@ export function scheduledAlarmErrorCode(error: unknown): string {
   return error instanceof Error && /^[A-Za-z]{1,60}$/u.test(error.name) ? `handler_error:${error.name}` : "handler_error";
 }
 
+/**
+ * The thrown text for the log row's `detail`, with its `cause`'s text after it.
+ *
+ * A wrapper that keeps a platform's sentence out of its code puts that
+ * sentence in `cause` (`createConnectorPollWorkflow`). The cause is read one
+ * level deep, as `platformErrorCode` reads it, and skipped when the message
+ * already quotes it (`workspace_runtime_statement_failed: <reason> :: <sql>`).
+ */
+export function failureDetail(error: unknown): string {
+  if (!(error instanceof Error)) return "";
+  const own = error.message.trim();
+  const caused = error.cause instanceof Error ? error.cause.message.trim() : "";
+  if (!caused || own.includes(caused)) return own;
+  return own ? `${own}: ${caused}` : caused;
+}
+
 export function reportScheduledAlarmAttempt(
   env: Env,
   waitUntil: (promise: Promise<unknown>) => void,
@@ -70,7 +86,7 @@ export function reportScheduledAlarmAttempt(
   // One code for both; the row alone keeps the thrown text, in `detail`
   // (docs/runbook.md, "Log shape"). Only a failure carries an error at all.
   const code = error === undefined ? null : scheduledAlarmErrorCode(error);
-  const detail = error instanceof Error ? error.message.trim() : "";
+  const detail = failureDetail(error);
   const failure = code === null ? {} : { code, ...(detail && detail !== code ? { detail } : {}) };
   const logged = { ...rest.fields, attempt: rest.attempt, ...failure };
   const noticed = { ...rest.fields, attempt: rest.attempt, ...(code === null ? {} : { code }) };
