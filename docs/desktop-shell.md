@@ -610,7 +610,8 @@ life: Family, Home, Food, Money, Shopping, Travel, Health, Learning, Fun and
 Work. The thirteen templates built for a job moved under Work; the three
 Parents templates went to Family and Food. A row of categories now draws only
 those with a template (`categoriesInUse`), and a card names its category
-plainly ("Work") where it said "For developers".
+plainly ("Work") where it said "For developers". Twenty-one consumer templates
+were added, three for each category that had none, so all ten show.
 
 **Why:** Rally is moving to sell direct to consumers, with the mobile app as
 its main surface, against general assistants such as Meta's Muse that offer a
@@ -625,13 +626,18 @@ email"), which makes good advertising and poor navigation. By kind of artifact
 (trackers, lists), which is how a builder thinks. By life moment (moving, a
 wedding), which is seasonal and never complete; if those come back, they are
 hand-picked lists of templates and not a second set of tags. Drawing all ten
-categories from the start was also rejected: seven have no template yet, and a
-row of empty categories reads as a broken catalog.
+categories whether or not they hold a template was also rejected: a row with
+empty categories reads as a broken catalog, so a category with no template is
+not offered.
 
-**Consequences:** Only Family, Food and Work show today, and Work holds
-thirteen of sixteen templates; the other seven categories appear as templates
-are written for them. Popular is one template per category in use, so three
-cards. The public site's audience pages (`/for/<slug>/`) stay and still start
+**Consequences:** Ten categories, so the category row wraps as the ten roles
+did, and Popular, one template per category, is ten cards. Family has two
+templates and Food one; the rest have three, and Work thirteen. The new
+templates were written to the shape of the existing ones and were not run
+against a model before they shipped, because a local run needs provider keys
+this change did not have; expect to tune their wording from real use. The
+first-page step of onboarding lists every template that reads Gmail in catalog
+order, so the consumer ones now lead it. The public site's audience pages (`/for/<slug>/`) stay and still start
 their Work templates by slug ([`site-audience-pages.md`](site-audience-pages.md));
 `apps/site/src/audiences.ts` is a list of landing pages and no longer a list of
 categories. A template's slug is its file name, so moving a file between

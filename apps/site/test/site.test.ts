@@ -15,6 +15,7 @@ import { renderConnectorMark, renderPluginGlyph } from '../src/connector-marks';
 import { TEMPLATE_CONNECTORS, TEMPLATE_PLUGINS } from '../../../packages/skills/marketplace-skills/connectors';
 import { marketplaceTemplates, renderMarketplaceSitemap, renderTemplateCard, renderTemplatePage } from '../src/marketplace-catalog';
 import { parseCanvasTemplate } from '../../../packages/skills/marketplace-skills/catalog';
+import { categoriesInUse } from '../../../packages/skills/marketplace-skills/categories';
 import sharp from 'sharp';
 import { normalizedTelemetryPathname, SITE_ACTION_LINKS, siteActionForLink, sitePageForPath } from '../src/telemetry';
 
@@ -411,7 +412,15 @@ describe('public Rally site', () => {
   it('builds the marketplace from the app Marketplace templates, in catalog order', () => {
     const cards = renderSiteChrome('<!-- rally:marketplace-cards -->');
     expect([...cards.matchAll(/<h3>([^<]+)<\/h3>/gu)].map(([, name]) => name)).toEqual([
-      'School notifications and calendar', 'Family calendar feed', 'Shared grocery list',
+      'School notifications and calendar', 'Family calendar feed',
+      'Home upkeep calendar', 'Moving checklist', 'Warranties and manuals',
+      'Shared grocery list',
+      'Subscription tracker', 'Bills due', 'Shared budget',
+      'Price watch', 'Gift list', 'Orders and returns',
+      'Trip itinerary', 'Packing list', 'Group trip planner',
+      'Habit tracker', 'Workout plan', 'Appointments and refills',
+      'Study planner', 'Flashcards', 'Daily audio lesson',
+      'Morning briefing', 'Team tracker', 'Watchlist',
       'Order board', 'Client wall', 'Legal docket', 'Client document checklist',
       'Recruiting desk', 'Recruiting market map', 'Today’s follow-ups', 'Event countdown',
       'PR dashboard', 'Email notification screener', 'Repository changes podcast',
@@ -444,6 +453,11 @@ describe('public Rally site', () => {
       ['/marketplace/shared-grocery-list/', 'More info'],
     ]);
     expect([...renderSiteChrome('<!-- rally:marketplace-filters -->').matchAll(/data-filter="([^"]+)"/gu)].map(([, tag]) => tag))
-      .toEqual(['all', 'family', 'food', 'work']);
+      .toEqual(['all', 'family', 'home', 'food', 'money', 'shopping', 'travel', 'health', 'learning', 'fun', 'work']);
+  });
+  it('offers only the categories that have a template, in category order', () => {
+    expect(categoriesInUse([{ tags: ['work'] }, { tags: ['food', 'family'] }]).map(({ label }) => label))
+      .toEqual(['Family', 'Food', 'Work']);
+    expect(categoriesInUse([])).toEqual([]);
   });
 });

@@ -103,16 +103,23 @@ describe("an empty Canvas's templates", () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('opens on Popular, one template from each category that has one and naming it, with only those categories in view', async () => {
+  it('opens on Popular, one template from each category and naming it, with every category in view', async () => {
     renderCanvas();
     const starters = await screen.findByRole('region', { name: 'Start from a template' });
     const groups = within(starters).getByRole('group', { name: 'Template group' });
     expect(within(groups).getAllByRole('button').map((button) => button.textContent))
-      .toEqual(['Popular', 'Family', 'Food', 'Work']);
+      .toEqual(['Popular', 'Family', 'Home', 'Food', 'Money', 'Shopping', 'Travel', 'Health', 'Learning', 'Fun', 'Work']);
     expect(within(groups).getByRole('button', { name: 'Popular', pressed: true })).toBeInTheDocument();
     expect(within(starters).getAllByRole('listitem').map((card) => card.textContent)).toEqual([
       'School notifications and calendarTurn school email into a notification list and calendar.Family',
+      'Home upkeep calendarSeasonal jobs for your home, with a reminder before each one is due.Home',
       'Shared grocery listAdd groceries together and see them grouped by store section.Food',
+      'Subscription trackerFind every subscription in your email and see what renews next.Money',
+      'Price watchTrack prices on things you want and hear when one drops.Shopping',
+      'Trip itineraryTurn booking emails into one day-by-day plan for a trip.Travel',
+      'Habit trackerTick off daily habits and see your streaks.Health',
+      'Study plannerBreak an exam or course into daily sessions and keep the plan on track.Learning',
+      'Morning briefingA short audio rundown each morning of the news and topics you follow.Fun',
       'Order boardTurn order emails into a board of what is new, quoted, confirmed and shipped.Work',
     ]);
 
