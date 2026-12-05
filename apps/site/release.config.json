@@ -1,41 +1,41 @@
 {
   "published": true,
-  "version": "1.795.0",
-  "commit": "2eeb3917f1397fac7f51abb555a3c178df01e2ba",
+  "version": "1.796.0",
+  "commit": "9ed4f0145cf1f33190724271d37d99de6852924e",
   "platform": "macOS",
   "architecture": "Apple silicon",
   "downloadBaseUrl": "https://downloads.rallywith.ai",
   "bucket": "avalon-desktop-releases",
   "prefix": "stable/darwin/arm64",
   "files": {
-    "dmg": "Rally-1.795.0-mac-arm64.dmg",
+    "dmg": "Rally-1.796.0-mac-arm64.dmg",
     "canonicalDmg": "Rally.dmg",
-    "zip": "Rally-1.795.0-mac-arm64.zip",
+    "zip": "Rally-1.796.0-mac-arm64.zip",
     "blockmaps": [
-      "Rally-1.795.0-mac-arm64.dmg.blockmap",
-      "Rally-1.795.0-mac-arm64.zip.blockmap"
+      "Rally-1.796.0-mac-arm64.dmg.blockmap",
+      "Rally-1.796.0-mac-arm64.zip.blockmap"
     ],
     "checksums": "SHA256SUMS",
     "latest": "latest-mac.yml"
   },
   "objects": {
-    "dmg": "stable/darwin/arm64/Rally-1.795.0-mac-arm64.dmg",
+    "dmg": "stable/darwin/arm64/Rally-1.796.0-mac-arm64.dmg",
     "canonicalDmg": "stable/darwin/arm64/Rally.dmg",
-    "zip": "stable/darwin/arm64/Rally-1.795.0-mac-arm64.zip",
+    "zip": "stable/darwin/arm64/Rally-1.796.0-mac-arm64.zip",
     "blockmaps": [
-      "stable/darwin/arm64/Rally-1.795.0-mac-arm64.dmg.blockmap",
-      "stable/darwin/arm64/Rally-1.795.0-mac-arm64.zip.blockmap"
+      "stable/darwin/arm64/Rally-1.796.0-mac-arm64.dmg.blockmap",
+      "stable/darwin/arm64/Rally-1.796.0-mac-arm64.zip.blockmap"
     ],
-    "checksums": "stable/darwin/arm64/1.795.0/SHA256SUMS",
+    "checksums": "stable/darwin/arm64/1.796.0/SHA256SUMS",
     "latest": "stable/darwin/arm64/latest-mac.yml"
   },
   "sha256": {
-    "Rally-1.795.0-mac-arm64.dmg": "0b4438187c801f82f750fd65884beb6ed83fbf321faaca1842fd4657e6877c53",
-    "Rally-1.795.0-mac-arm64.dmg.blockmap": "bff3dbedae94487e7b777cd6fe382e98009e56fa8cbb2ba34f19a1cfe98a0533",
-    "Rally-1.795.0-mac-arm64.zip": "5f40732f6a6d181b18028923750be2d7749b779e8b38cc617d810141058b2ee7",
-    "Rally-1.795.0-mac-arm64.zip.blockmap": "a0dcc34f645e96a025d4a6372ef746c572b6fb445b90f9c127a1afbe177fa61f",
-    "SHA256SUMS": "0c01acddaf365e0fe82341aec014c02b29dab3462ce98361a7171a53cc2fb58e",
-    "Rally.dmg": "0b4438187c801f82f750fd65884beb6ed83fbf321faaca1842fd4657e6877c53"
+    "Rally-1.796.0-mac-arm64.dmg": "9bf1ff5820d2db39e662162435acf69d309efa27fd276911d9be6ae0a4227a8f",
+    "Rally-1.796.0-mac-arm64.dmg.blockmap": "7dae24d0c5b96302298f292cba16952021d412a0f2e4cd244cd7c1869db0b9c1",
+    "Rally-1.796.0-mac-arm64.zip": "53962019d97de4591f1c00be88b4094d63a2cc90090aa28e6fc59c2d3c4ce995",
+    "Rally-1.796.0-mac-arm64.zip.blockmap": "2fbfdd30fb4e8e617b334c7dcccec92dec19357ad7234a9fc7dbcc5109e05e8a",
+    "SHA256SUMS": "e4296e0d706e49f2eeb1c9bdd0ee5634b492d374756ab9cf8abce5b1f79d8616",
+    "Rally.dmg": "9bf1ff5820d2db39e662162435acf69d309efa27fd276911d9be6ae0a4227a8f"
   },
-  "publishedAt": "2026-12-04T03:34:48.479Z"
+  "publishedAt": "2026-12-05T02:48:27.628Z"
 }
