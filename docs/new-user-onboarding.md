@@ -1,9 +1,9 @@
 # New-user onboarding
 
-Rally guides each person through personal appearance and connecting Gmail and
-Google Drive, then helps organization creators add teammates. When Gmail is
-connected, a last step asks what Rally should show from the person's mail and
-starts that page as their first Canvas. Existing accounts are exempted when the migration runs. This
+Rally guides each person through personal appearance, then helps organization
+creators add teammates. Setup asks for no connection and starts no Canvas: it
+ends on the Canvases home, which shows the Marketplace to someone with no
+Canvas. Existing accounts are exempted when the migration runs. This
 ships directly for newly created accounts, with no feature flag.
 
 ## Where the code lives
@@ -23,7 +23,7 @@ ships directly for newly created accounts, with no feature flag.
 | `packages/db/migrations/0123_organization_name_suggestions.sql` | The per-domain suggestion cache. |
 | `apps/api/src/lib/html-metadata.ts` | Reading `<title>` and `<meta>` out of page source; shared with site social previews. |
 | `apps/desktop/src/renderer/screens/create-organization.tsx` | The create-organization card, shared by the Mac app and the browser. |
-| `apps/desktop/src/renderer/screens/guided-onboarding.tsx` | Recording the introduction, personal setup, connecting Gmail and Google Drive, and adding teammates. |
+| `apps/desktop/src/renderer/screens/guided-onboarding.tsx` | Recording the introduction, personal setup, and adding teammates. |
 | `apps/desktop/src/renderer/components/invite-emails.tsx` | The email-chip field, its validation, and adding a list as members; shared with the account menu's **Add new member** dialog (`add-members-dialog.tsx`). |
 | `apps/desktop/src/renderer/components/personal-avatar.tsx`, `styles/onboarding.css` | Appearance and reference-derived motion. |
 
@@ -36,58 +36,47 @@ completion waits on it, so an eligible account that has not recorded it shows
 account gate optionally notifies its host when account-read or introduction-save
 recovery is actionable, so a native loading cover cannot hide Retry.
 Existing [workspace discovery and invitation acceptance](multiple-workspaces.md)
-choose the regional workspace. Everyone starts at personal setup, then
-connects Gmail and Google Drive. Every other connector lives in Settings →
-Connections. The Google step and the step that adds teammates can both be
-skipped.
+choose the regional workspace. Everyone starts at personal setup. A creator
+then adds teammates, a step that can be skipped. Connectors are not part of
+setup: a template that needs one shows its connection card in its own Canvas,
+the rail offers Google to a member who has not connected it
+([`desktop-shell.md`](desktop-shell.md)), and every connector lives in
+Settings → Connections.
 
 WorkspaceDO migration 34 adds `onboarding_journeys`, keyed by regional user ID.
 This migration includes the persisted scoped connector selection. Deploy the identity migration
 and API before releasing the desktop client or the browser; existing accounts are exempted by
 the identity migration, with no feature flag.
 The journey owns setup stage and revision. Creators proceed through personal
-appearance, connecting Google, then adding teammates; members finish after
-connecting Google. The Google step (stage `connectors`) shows the same
-`ConnectorConnectionCard` a conversation shows, for the personal
-`google-mail-calendar` and `google-drive` connections, so connecting,
-reconnecting and the OAuth return behave as they do there; the workspace socket
-refreshes `['connections']` when an authorization lands. Once one account is
-connected, each card lists its accounts and offers **Add another account**, so
-one person can connect several inboxes here
-([`connectors.md`](connectors.md#changelog), 2026-11-25). The journey reads
-`['connections']` and `['connector-catalog']` while personal setup is open, so
-the step opens on known state; it shows a loading line until the connections
-arrive and a notice with Retry if they cannot be read. Only one sign-in is
-tracked at a time, so while one card waits the other's Connect is held, as in
-Settings. A deployment whose catalog has no Google client skips the step.
-The browser deploys on its own and can be live before the API: when the API
-refuses `connectors` with `onboarding_revision_conflict`, the code an API from
-before this step gives, personal setup moves to the stage after it instead.
+appearance, then adding teammates; members finish after personal appearance.
 The store names its two refusals apart, and the API reports them as
 `onboarding_revision_conflict` (another session moved first) and
 `onboarding_stage_not_allowed` (the stage cannot follow the current one).
 
-The last stored step (`people` for a creator, `connectors` for a member) leads
-to the **first-page step**, held in client state, when one personal Google
-connection is healthy and grants `gmail.read` (the combined Mail + Calendar
-status can be healthy from calendar alone) and the route under the journey is
-not one it keeps (below). Picking a Gmail template or sending a sentence
-finishes the journey and starts that Canvas as a template link does. Skip
-finishes as below.
+The stage `connectors` is retired on the client. It was the step that offered
+the personal Gmail and Google Drive connections, between personal setup and
+the step after it. The store still accepts it, because desktop builds from
+before this change draw that step and ask for it. A current client never asks
+for it, and has no screen for it: a journey an older build left at
+`connectors` moves on by itself, as that step's Skip did, to `people` for a
+creator and to the end for a member. While that save runs the person sees
+"Opening Rally", with Retry if it fails.
 
 Finishing saves `complete` and then leaves for the Canvases home through
 `useOpenLanding`, replacing the journey's entry, unless the route under the
 journey opens one Canvas or one Sidekick by its id (a shared link, or a
 template that started a Canvas) or is a template's `/marketplace/<slug>`, which
-starts its Canvas once it mounts: the person stays there. Apart from the
-first-page step, onboarding creates no Canvas, conversation or agent run. The unshipped starter columns and removed first-task stages are not part of the schema.
+starts its Canvas once it mounts: the person stays there. Onboarding creates
+no Canvas, conversation or agent run, and starts no connector authorization.
+The unshipped starter columns and removed first-task stages are not part of the schema.
 
 Joining an organization, as its creator or an added member, seats the person
 nowhere: General and the Personal Channel went with Channels. The journey ends
 on the first Canvas or the Canvases home. Creating an Organization seeds no
-Canvas today ([`canvas-seeds.md`](canvas-seeds.md)), so someone who skips the
-first-page step lands on the Marketplace, which the home shows while they have
-no Canvas.
+Canvas today ([`canvas-seeds.md`](canvas-seeds.md)), so a new person lands on
+the Marketplace, which the home shows while they have no Canvas. That is where
+they pick their first page: its catalog order puts what a household or a group
+shares first ([`desktop-shell.md`](desktop-shell.md)).
 
 Creating an organization prefills its name. `GET /onboarding/organization-suggestion`
 takes the domain of the signed-in person's email and fetches `https://<domain>/`,
@@ -143,21 +132,23 @@ the same notice for anyone whose email could not be sent.
   create sets it again, so a write that failed the first time is repaired.
 - The workspace object owns progress. Generic SQL cannot address its typed-only
   onboarding table.
-- Finishing onboarding saves completion before it opens anything. Only the first-page step creates a Canvas, and only with a prompt the person chose: a template's or their own sentence.
-- The first-page step offers only templates that read Gmail, and appears only once Gmail is connected; a page from mail is the promise, and without mail there is nothing to build it from.
+- Finishing onboarding saves completion before it opens anything, and creates nothing: the first Canvas is the person's to start, from the Marketplace or a link.
+- Onboarding asks for no connection. A connection is asked for where it is used, by the template or conversation that needs it, so no one is asked for their mailbox before they have seen what it is for.
 - The visible email list and Add action authorize adding through the existing workspace service.
-- `connectors` means the Google step after personal setup. Before WorkspaceDO
+- `connectors` is a stage only older builds stop at: the Google step that
+  followed personal setup from 2026-11-24 to 2026-12-05. Before WorkspaceDO
   migration 155 it meant the retired picker before personal setup; that
   migration moved rows still parked there to `profile`. `connectorIds` stays on
   the journey only because old rows hold it, and nothing writes it. Reads of a
   stored selection drop ids the catalog no longer has, so an old row stays
   readable.
-- Personal setup may go to `connectors` or straight to the stage after it,
-  because desktop builds from before the Google step ask for the latter.
-- A build from before the Google step has no screen for `connectors` and
-  admits the app. Someone who reaches the step on the web and then opens an
-  older desktop build gets the full app there, and lands back on the step after
-  that build updates. Nothing is lost.
+- Personal setup may go to `connectors` or straight to the stage after it.
+  Current clients go straight past; desktop builds that draw the Google step
+  ask for `connectors`. The store must keep accepting both until no such build
+  is in use.
+- A current client moves a journey it finds at `connectors` on without asking
+  the person anything. It must not admit the app at that stage: an unfinished
+  journey would then never be completed.
 
 ## Boundary
 
@@ -168,8 +159,6 @@ regional workspace credentials can update only their own eligible journey.
 
 ## Failure modes and limits
 
-The first-page step is not stored: closing the app on it returns to the step
-before, whose Continue or Add later leads back to it.
 Failed saves preserve the current screen and offer retry. Competing revisions
 refresh the appearance draft before another save. A failed identity lookup does
 not lock out a valid regional workspace session. A restored workspace opens
@@ -213,12 +202,54 @@ cover existing authentication and activation behavior.
 
 Visual verification uses the isolated local Electron window. The reference
 inventory is [the PRD motion audit](PRDs/2026-09-05_new-user-onboarding/motion-reference.md).
-Onboarding starts an agent run only when the person picks a page or sends a
-sentence at the first-page step; the Google step starts a connector
-authorization only when the person presses Connect. A local stack without a
-Google OAuth client shows both cards as Unavailable.
+Onboarding starts no agent run and no connector authorization, so a local
+stack needs no provider key and no Google OAuth client to walk the journey.
 
 ## Changelog
+
+### 2026-12-05 — Setup asks for no connection and ends on the Marketplace
+
+**What changed:** The step that offered Gmail and Google Drive is gone, and so
+is the last step that asked "What should Rally show you from your mail?".
+Setup is personal appearance, then adding teammates for a creator, then the
+Canvases home, which shows the Marketplace to someone with no Canvas. A
+journey an older build left at `connectors` moves on by itself. Nothing
+changed in the API, the store or the schema.
+
+**Why:** The owner asked that onboarding stop leading with Gmail. Rally is
+moving to consumers, with the phone app first, and the Marketplace was
+reordered in the same pull request to lead with what a household or a group
+shares; seven of its thirty-seven consumer templates read a mailbox
+([`desktop-shell.md`](desktop-shell.md#changelog)). The second screen a new
+person saw asked for their inbox before they had seen anything Rally makes,
+and the first page offered came only from mail. This reverses the 2026-11-24
+and 2026-11-30 entries below, which were built for the marketing of that
+month.
+
+**Considered and rejected:** Keeping a first-page step for everyone with
+general templates. The Canvases home already shows the whole Marketplace to a
+person with no Canvas, on the phone as well, so the step would be a shorter
+copy of the screen behind it and one more screen before it. Moving the Google
+step later in the journey, which the store's transitions do not allow without
+an API change that older builds would then disagree with, for a step whose
+job the connection card in a Canvas and the rail's Google offer already do.
+A WorkspaceDO migration to move rows off `connectors`, which older desktop
+builds would keep refilling, so the client has to handle the stage anyway.
+Removing `connectors` from the store and its `CHECK`, for the rebuild the
+2026-11-24 entry describes and because those builds still ask for it.
+
+**Consequences:** A new person connects Gmail only when a template or a
+conversation asks, or from the rail's offer or Settings. If fewer people
+connect it, that is the trade this change makes, and the place to win it back
+is the moment a template needs mail, not a setup screen. The first Canvas is
+no longer made for the person, so what the Marketplace shows first matters
+more: that order is `CANVAS_TEMPLATE_FILES`. The public help book's Getting
+started chapter and the site's home page still tell the page-from-mail story
+around the corrected setup steps; they are marketing's to rewrite. The
+teammates step keeps its wording, which was written for a team at work.
+Once no desktop build that draws the Google step is in use, the client's
+handling of `connectors` and the store's `profile → connectors` transition
+can both go.
 
 ### 2026-11-30 — A first page from mail ends the journey
 

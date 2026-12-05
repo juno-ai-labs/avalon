@@ -1,11 +1,11 @@
 ---
 title: Getting started
-description: Sign in, connect Gmail, and get a page built from your mail that keeps itself up to date.
+description: Sign in, say what you want to see, and get a page that keeps itself up to date.
 ---
 
 If your orders, clients or deals arrive as email, where each one stands probably lives in your head. Rally reads the email you already get and turns it into one page you can check at a glance: a board of orders, a list of who is waiting on you, a checklist that ticks itself off. The page updates itself as new mail arrives. Nobody has to fill it in.
 
-Getting there takes about five minutes. Sign in, connect Gmail, and say what you want to see. This chapter walks you through exactly that, and by the end of it you will have your first page.
+Getting there takes about five minutes. Sign in, pick a page or say what you want to see, and connect Gmail when Rally asks for it. This chapter walks you through exactly that, and by the end of it you will have your first page.
 
 Rally runs in your web browser, at [app.rallywith.ai](https://app.rallywith.ai), on a computer or a phone. There is nothing to install. There is also a desktop app for the Mac and Linux, which adds a few extras, but this book assumes the browser, and [The desktop app](../08-rally-everywhere/04-the-desktop-app.md) says what the app adds.
 
@@ -29,6 +29,6 @@ Your first page from your mail is both at once. The page lives in a Canvas, and 
 
 ## What this chapter covers
 
-This chapter has five short pages. You will open Rally and sign in, create or join an Organization, and go through the guided setup, which connects Gmail and ends by asking what you want to see from your mail. Then a tour of the window, and a closer look at the first Canvas Rally made for you. Allow about five minutes for the setup, and a few more while Rally reads your mail.
+This chapter has five short pages. You will open Rally and sign in, create or join an Organization, and go through the guided setup, which sets how you look and brings in your team. Then a tour of the window, and a closer look at your first Canvas. Allow a minute or two for the setup, and a few more while Rally builds your first page.
 
 Start with [Open Rally and sign in](01-open-rally-and-sign-in.md).

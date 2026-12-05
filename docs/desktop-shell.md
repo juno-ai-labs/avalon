@@ -656,9 +656,10 @@ and a company mark have to be understood on sight; the site's chips spell
 them out. The label says "others" and not "groups" because a pair counts. The new
 templates were written to the shape of the existing ones and were not run
 against a model before they shipped, because a local run needs provider keys
-this change did not have; expect to tune their wording from real use. The
-first-page step of onboarding lists every template that reads Gmail in catalog
-order, so the consumer ones now lead it. The public site's audience pages (`/for/<slug>/`) stay and still start
+this change did not have; expect to tune their wording from real use.
+Onboarding no longer asks for Gmail or starts a page from mail, so the
+Marketplace on the Canvases home is where a new person picks their first page
+([`new-user-onboarding.md`](new-user-onboarding.md#changelog)). The public site's audience pages (`/for/<slug>/`) stay and still start
 their Work templates by slug ([`site-audience-pages.md`](site-audience-pages.md));
 `apps/site/src/audiences.ts` is a list of landing pages and no longer a list of
 categories. A template's slug is its file name, so moving a file between

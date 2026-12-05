@@ -67,4 +67,4 @@ As a guest you see the Canvases shared with you and little else, which is the po
 
 ## What comes next
 
-Rally now walks you through a short [guided setup](03-guided-setup.md): choosing how you look, connecting Gmail, and saying what you want to see from your mail. If you created the Organization, it also asks you to add your team.
+Rally now walks you through a short [guided setup](03-guided-setup.md): choosing how you look. If you created the Organization, it also asks you to add your team. Then it takes you to the Marketplace to pick your first page.

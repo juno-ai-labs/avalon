@@ -97,7 +97,7 @@ export const OnboardingJourneySchema = z.object({
 export const StoredOnboardingConnectorSelectionsSchema = deferredZodSchema(() => z.array(z.unknown()).transform((values) =>
   values.filter((value): value is z.infer<typeof OnboardingConnectorSelectionSchema> =>
     OnboardingConnectorSelectionSchema.safeParse(value).success)));
-/** Connector selections are read from old rows only; nothing writes them since the connector picker was retired. The `connectors` stage is now the Gmail and Google Drive step. */
+/** Connector selections are read from old rows only; nothing writes them since the connector picker was retired. The `connectors` stage was the Gmail and Google Drive step: current clients skip it, and builds from before that still ask for it. */
 export const UpdateOnboardingJourneySchema = deferredZodSchema(() => z.strictObject({
   expectedRevision: z.number().int().nonnegative(),
   stage: OnboardingJourneySchema.shape.stage,
