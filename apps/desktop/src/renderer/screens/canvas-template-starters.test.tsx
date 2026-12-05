@@ -110,7 +110,10 @@ describe("an empty Canvas's templates", () => {
     expect(within(groups).getAllByRole('button').map((button) => button.textContent))
       .toEqual(['Popular', 'Family', 'Home', 'Food', 'Money', 'Shopping', 'Travel', 'Health', 'Learning', 'Fun', 'Work']);
     expect(within(groups).getByRole('button', { name: 'Popular', pressed: true })).toBeInTheDocument();
-    expect(within(starters).getAllByRole('listitem').map((card) => card.textContent)).toEqual([
+    // By part, not `textContent`: a company mark's SVG carries its name as a `<title>`.
+    const parts = (card: HTMLElement) => ['title', 'description', 'category']
+      .map((part) => card.querySelector(`.canvas-template-${part}`)?.textContent).join('');
+    expect(within(starters).getAllByRole('listitem').map(parts)).toEqual([
       'Chore chartShare out chores, tick them off and let kids earn points or pocket money.Family',
       'Home upkeep calendarSeasonal jobs for your home, with a reminder before each one is due.Home',
       'Shared grocery listAdd groceries together and see them grouped by store section.Food',
@@ -126,6 +129,24 @@ describe("an empty Canvas's templates", () => {
     fireEvent.click(within(groups).getByRole('button', { name: 'Family' }));
     expect(within(starters).getAllByRole('listitem').map((card) => card.querySelector('.canvas-template-title')?.textContent))
       .toEqual(['Chore chart', 'Carpool rota', 'School notifications and calendar', 'Family calendar feed']);
+  });
+
+  it('marks a card with the connectors it works best with, then with two people when it is made for more than one', async () => {
+    renderCanvas();
+    const starters = await screen.findByRole('region', { name: 'Start from a template' });
+    const marks = (name: RegExp) => [...within(starters).getByRole('button', { name }).querySelectorAll('.canvas-template-marks > [role=img]')]
+      .map((mark) => mark.getAttribute('title'));
+    expect(marks(/^Chore chart/u)).toEqual(['Best with others']);
+    expect(marks(/^Order board/u)).toEqual(['Works with Google Mail and Calendar']);
+    expect(marks(/^Habit tracker/u)).toEqual([]);
+    expect(within(starters).getByRole('button', { name: /^Habit tracker/u }).querySelector('.canvas-template-footer')).toHaveTextContent('Health');
+
+    fireEvent.click(within(starters).getByRole('button', { name: 'Family' }));
+    expect(marks(/^Family calendar feed/u)).toEqual(['Works with Google Mail and Calendar', 'Best with others']);
+    // Outside Popular a card names no category, so one with no marks has no last row at all.
+    fireEvent.click(within(starters).getByRole('button', { name: 'Health' }));
+    expect(within(starters).getByRole('button', { name: /^Habit tracker/u }).querySelector('.canvas-template-footer')).toBeNull();
+    expect(marks(/^Fitness challenge/u)).toEqual(['Best with others']);
   });
 
   it("sends a picked template's prompt as the Chat's first message, and puts the templates away", async () => {

@@ -7,6 +7,7 @@ tags:
   - health
 plugins:
   - push-notifications
+group: true
 ---
 
 Build a fitness challenge in this Canvas that anyone with access can join. Ask me three things at most. “What is the challenge: steps, minutes of exercise, workouts, distance, something else?”, “How long does it run, and is there a daily or weekly target?” and “Who is taking part?”

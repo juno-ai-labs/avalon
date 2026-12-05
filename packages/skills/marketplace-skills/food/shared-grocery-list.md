@@ -5,6 +5,7 @@ icon: "shopping-cart"
 color: "lime"
 tags:
   - food
+group: true
 ---
 
 Build a shared grocery list in this Canvas that anyone with access can update. Start with an empty list and a prominent add field that works well on a phone. Let people enter plain language such as “2 avocados” and add it in one step. Ask no setup questions.

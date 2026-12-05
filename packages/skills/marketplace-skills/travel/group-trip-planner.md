@@ -5,6 +5,7 @@ icon: "compass"
 color: "fuchsia"
 tags:
   - travel
+group: true
 ---
 
 Build a planner for a group trip in this Canvas that anyone with access can update. Ask me two questions. “Who is going?” and “What is settled already: the place, the dates, the budget, or nothing yet?”

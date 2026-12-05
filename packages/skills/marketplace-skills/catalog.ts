@@ -100,6 +100,11 @@ const templateMetadata = z.object({
   // Rally's own plugins the template leans on, by `connectors.ts` id: built
   // in, so listed apart from what a person connects.
   plugins: z.array(z.enum(TEMPLATE_PLUGINS.map(({ id }) => id))).default([]),
+  // Whether the template is made for more than one person: a couple, a
+  // household, a group of friends. Its card says so (`TEMPLATE_GROUP_LABEL`).
+  // A mark on the card and not a category: who uses a template cuts across
+  // every part of life.
+  group: z.boolean().default(false),
 });
 
 /**

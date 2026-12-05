@@ -96,7 +96,8 @@
   list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px;
 }
 
-.market-connectors a {
+/* A chip: a link to the help page of what it names, or a plain `.market-chip` that links nowhere. */
+.market-connectors :is(a, .market-chip) {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line);
   border-radius: 20px; padding: 3px 10px; font-size: 11px; color: var(--green);
   background: var(--sage); text-decoration: none;
@@ -125,7 +126,7 @@
   text-decoration: underline;
 }
 
-.market-connectors-large a {
+.market-connectors-large :is(a, .market-chip) {
   font-size: 13px; padding: 5px 14px;
 }
 

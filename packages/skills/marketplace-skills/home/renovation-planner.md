@@ -5,6 +5,7 @@ icon: "hammer"
 color: "amber"
 tags:
   - home
+group: true
 ---
 
 Build a planner for a home project in this Canvas that anyone with access can update. Ask me three things at most. “What is the project: a room, a repair, a whole renovation?”, “What is the budget, and is there a date it has to be done by?” and “Who is deciding with you?”

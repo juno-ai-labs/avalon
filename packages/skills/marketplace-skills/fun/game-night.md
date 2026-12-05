@@ -5,6 +5,7 @@ icon: "dices"
 color: "violet"
 tags:
   - fun
+group: true
 ---
 
 Build a game night scoreboard in this Canvas that anyone with access can update. Ask only “Who plays, and which games do you play most?”

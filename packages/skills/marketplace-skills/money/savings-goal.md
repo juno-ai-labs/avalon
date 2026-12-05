@@ -5,6 +5,7 @@ icon: "target"
 color: "cyan"
 tags:
   - money
+group: true
 ---
 
 Build a savings goal tracker in this Canvas that anyone with access can update. Ask me three things at most. “What are you saving for, and how much does it cost?”, “When do you want to have it by?” and “Who is saving, and does each person put in the same amount?” Use the currency I answer in.

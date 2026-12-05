@@ -36,3 +36,10 @@ export const TEMPLATE_PLUGINS = [
 ] as const;
 
 export type TemplatePluginId = (typeof TEMPLATE_PLUGINS)[number]['id'];
+
+/**
+ * What a card says of a template made for more than one person (`group: true`
+ * in its front matter), beside a mark of two people. "Others" and not "groups",
+ * because a pair counts: a couple's budget is used by two.
+ */
+export const TEMPLATE_GROUP_LABEL = 'Best with others';

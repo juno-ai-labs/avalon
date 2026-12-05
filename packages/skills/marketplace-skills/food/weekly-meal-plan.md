@@ -5,6 +5,7 @@ icon: "utensils"
 color: "orange"
 tags:
   - food
+group: true
 ---
 
 Build a weekly meal plan in this Canvas that anyone with access can update. Ask me two questions. “Who are you cooking for, and is there anything any of them cannot or will not eat?” and “Which meals do you want to plan: dinners only, or lunches and breakfasts too?”

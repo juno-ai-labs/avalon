@@ -8,6 +8,7 @@ tags:
 plugins:
   - web
   - push-notifications
+group: true
 ---
 
 Build a page for a book club in this Canvas that anyone with access can update. Ask me two questions. “Who is in the club, and how often do you meet?” and “Are you reading something now? If so, which book, and when is the next meeting?”

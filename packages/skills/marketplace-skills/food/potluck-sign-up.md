@@ -5,6 +5,7 @@ icon: "pizza"
 color: "red"
 tags:
   - food
+group: true
 ---
 
 Build a potluck sign-up in this Canvas that anyone with access can update. Ask me two questions. “What is the occasion, and when and where is it?” and “Roughly how many people are coming, and is there anything guests cannot eat?”

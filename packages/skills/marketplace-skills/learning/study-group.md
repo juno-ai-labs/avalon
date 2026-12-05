@@ -5,6 +5,7 @@ icon: "users-round"
 color: "indigo"
 tags:
   - learning
+group: true
 ---
 
 Build a page for a study group in this Canvas that anyone with access can update. Ask me three things at most. “What are you studying for, and when is the exam or deadline?”, “What are the topics? Paste a syllabus or list them.” and “Who is in the group, and when do you meet?”

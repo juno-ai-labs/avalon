@@ -7,6 +7,7 @@ tags:
   - family
 plugins:
   - push-notifications
+group: true
 ---
 
 Build a carpool rota in this Canvas that anyone with access can update. Ask me three things at most. “Which runs are we sharing: school, a club, a team? Give the days and times.”, “Which families or drivers are taking part, and how many seats does each have?” and “Is there a day any of them cannot drive?”

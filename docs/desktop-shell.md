@@ -77,10 +77,18 @@ mobile dashboard ([`mobile-canvas-client.md`](mobile-canvas-client.md)).
 `packages/skills/marketplace-skills/catalog.ts` lists and orders the catalog and parses it; the app's builds read it as the `virtual:rally-canvas-templates` module, and the public site's `/marketplace/` page renders from the same loader. Each
 Markdown file in `packages/skills/marketplace-skills/` supplies its card's `name`,
 `description`, `icon` and `color` (its card's mark, from the Canvas appearance
-catalog; it never becomes the started Canvas's mark), and category `tags`;
+catalog; it never becomes the started Canvas's mark), category `tags`, the
+`connectors` it works best with and whether it is made for more than one
+person (`group`);
 [`writing-skills.md`](writing-skills.md) lists every field. The builds check tags against
 `marketplace-skills/categories.ts`. A starter's first tag is its own category and
 names its directory; a second tag lists it under another category as well.
+A card's last row draws small marks, as the public marketplace draws chips: the
+company mark of each recommended connector (`ConnectorMark`), then two people
+(Tabler's `IconUsers`) on a `group` template. Each carries its meaning as a
+tooltip and in the card's accessible name ("Works with Google Mail and
+Calendar", "Best with others"); the label is `TEMPLATE_GROUP_LABEL` in
+`marketplace-skills/connectors.ts`, shared with the site's chip.
 Selecting a template creates and opens a Canvas with the Markdown body sent
 as the creator's first Chat message through the **Start from a prompt** flow.
 An empty Canvas offers the same templates under its composer
@@ -630,9 +638,10 @@ email"), which makes good advertising and poor navigation. By kind of artifact
 (trackers, lists), which is how a builder thinks. By life moment (moving, a
 wedding), which is seasonal and never complete; if those come back, they are
 hand-picked lists of templates and not a second set of tags. A "for groups" or
-"for couples" tag was rejected for the same reason: who uses a template is
-said in its name and description, and by its place in the catalog's order.
-Drawing all ten
+"for couples" category was rejected for the same reason: who uses a template
+cuts across every part of life. It is a mark on the card instead (`group` in
+the front matter, two people and "Best with others"), beside the marks of the
+connectors a template works best with, and it filters nothing. Drawing all ten
 categories whether or not they hold a template was also rejected: a row with
 empty categories reads as a broken catalog, so a category with no template is
 not offered.
@@ -641,7 +650,10 @@ not offered.
 did, and Popular, one template per category, is ten cards. Popular shows each
 category's first template, so the order in `catalog.ts` decides what a new
 person sees: today nine of those ten read no mailbox, and Work's does. Seven
-of the thirty-seven consumer templates read Gmail. The new
+of the thirty-seven consumer templates read Gmail. The app's card marks are
+icons with no visible words, so on a phone, where nothing hovers, two people
+and a company mark have to be understood on sight; the site's chips spell
+them out. The label says "others" and not "groups" because a pair counts. The new
 templates were written to the shape of the existing ones and were not run
 against a model before they shipped, because a local run needs provider keys
 this change did not have; expect to tune their wording from real use. The

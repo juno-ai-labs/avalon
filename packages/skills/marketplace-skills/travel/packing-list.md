@@ -7,6 +7,7 @@ tags:
   - travel
 plugins:
   - web
+group: true
 ---
 
 Build a packing list in this Canvas that anyone with access can update. Ask me three things at most. “Where are you going, and when?”, “Who is going: adults, children, a baby, a pet?” and “What will you do there: beach, hiking, skiing, a wedding, work?”

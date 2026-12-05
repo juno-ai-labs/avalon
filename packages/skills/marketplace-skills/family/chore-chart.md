@@ -5,6 +5,7 @@ icon: "list-checks"
 color: "green"
 tags:
   - family
+group: true
 ---
 
 Build a family chore chart in this Canvas that anyone with access can update. Ask me three things at most. “Who is in the family, which of you are the parents, and how old are the children?”, “Which chores do you want on it, and how often for each?” and “Should chores earn points, pocket money, or nothing?”

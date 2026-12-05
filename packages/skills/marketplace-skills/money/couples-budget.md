@@ -5,6 +5,7 @@ icon: "piggy-bank"
 color: "emerald"
 tags:
   - money
+group: true
 ---
 
 Build a monthly budget for two people in this Canvas that both of us can update. Ask me three things at most. “Who are the two of you?”, “How do you want to share joint costs: half each, or in proportion to what each of you earns? If in proportion, what does each of you bring in each month?” and “Which joint categories do you want, and how much for each? I can suggest a split if you would rather.” If I ask for a suggestion, propose categories and amounts and let us change them. Use the currency I answer in.

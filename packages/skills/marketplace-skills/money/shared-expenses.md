@@ -7,6 +7,7 @@ tags:
   - money
 plugins:
   - push-notifications
+group: true
 ---
 
 Build a shared expenses page in this Canvas that anyone with access can update. Ask me two questions. “Who is sharing costs?” and “Do you split everything evenly, or do some people pay a different share?” Use the currency I answer in.

@@ -7,6 +7,7 @@ tags:
   - fun
 plugins:
   - web
+group: true
 ---
 
 Build a date night page for two people in this Canvas that both of us can update. Ask me two questions. “Roughly where do you live, so ideas can be nearby?” and “What do you both enjoy, and what is a usual budget for a night out?”

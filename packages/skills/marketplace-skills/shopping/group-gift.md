@@ -7,6 +7,7 @@ tags:
   - shopping
 plugins:
   - push-notifications
+group: true
 ---
 
 Build a page for a group gift in this Canvas that anyone with access can update. Ask me three things at most. “Who is the gift for, and what is the occasion and its date?”, “Who is chipping in?” and “Is there a budget, or an amount per person?”

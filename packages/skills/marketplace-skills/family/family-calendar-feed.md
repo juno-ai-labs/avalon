@@ -7,6 +7,7 @@ tags:
   - family
 connectors:
   - google-mail-and-calendar
+group: true
 ---
 
 Create a shared family calendar in this Canvas and give me an iCalendar subscription I can add to Apple Calendar or Google Calendar. Ask only which shared calendars or other sources to sync. When an event doesn't specify a timezone, use mine.

@@ -1,10 +1,13 @@
 import { IdentityTile } from '@rally/ui/components/identity-tile';
+import { ConnectorMark } from '@rally/ui/components/primitives';
 import { WORKSTREAM_ICON_COMPONENTS } from '@rally/ui/components/workstream-glyph';
 import { markColors } from '@rally/ui/lib/project-palette';
+import { IconUsers } from '@tabler/icons-react';
 import { ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 
 import { categoriesInUse } from '../../../../../packages/skills/marketplace-skills/categories';
+import { TEMPLATE_CONNECTORS, TEMPLATE_GROUP_LABEL } from '../../../../../packages/skills/marketplace-skills/connectors';
 import { CANVAS_TEMPLATES, type CanvasTemplate } from '../lib/canvas-templates';
 
 /** The categories that have a template: the only ones a row offers. */
@@ -22,6 +25,22 @@ const POPULAR: readonly CanvasTemplate[] = CATEGORIES.flatMap(({ tag }) =>
   CANVAS_TEMPLATES.find((template) => template.tags.includes(tag)) ?? []);
 
 const CATEGORY_LABELS = new Map<string, string>(CATEGORIES.map(({ tag, label }) => [tag, label]));
+const CONNECTORS = new Map<string, (typeof TEMPLATE_CONNECTORS)[number]>(TEMPLATE_CONNECTORS.map((connector) => [connector.id, connector]));
+
+/**
+ * What a card says of its template in small marks, as the public marketplace
+ * says in chips: the company mark of each connector it works best with, then
+ * two people when it is made for more than one. Each mark carries its meaning
+ * as a tooltip and in the card's accessible name; nothing when there is none.
+ */
+function CanvasTemplateMarks({ template }: { template: CanvasTemplate }): React.JSX.Element | null {
+  const connectors = template.connectors.flatMap((id) => CONNECTORS.get(id) ?? []);
+  if (connectors.length === 0 && !template.group) return null;
+  return <span className="canvas-template-marks">
+    {connectors.map(({ id, name, mark }) => <span aria-label={`Works with ${name}`} key={id} role="img" title={`Works with ${name}`}><ConnectorMark mark={mark} /></span>)}
+    {template.group && <span aria-label={TEMPLATE_GROUP_LABEL} role="img" title={TEMPLATE_GROUP_LABEL}><IconUsers aria-hidden="true" size={14} stroke={1.8} /></span>}
+  </span>;
+}
 
 /** A template's own icon and hue, as its front matter names them, drawn the way a Canvas mark is. */
 export function CanvasTemplateMark({ template, size = 24 }: { template: CanvasTemplate; size?: number }): React.JSX.Element {
@@ -32,7 +51,8 @@ export function CanvasTemplateMark({ template, size = 24 }: { template: CanvasTe
 /**
  * One template as a card that starts it: its mark, name and description, and
  * either the composer's Send arrow (the Marketplace page) or, compact, its
- * category (under an empty Canvas's composer). One card so a change to how a
+ * category (under an empty Canvas's composer). Under those, its marks: the
+ * connectors it works best with and whether it is made for more than one person. One card so a change to how a
  * template is drawn lands in both places.
  */
 export function CanvasTemplateCard({ category, compact = false, disabled = false, onStart, template }: {
@@ -46,7 +66,10 @@ export function CanvasTemplateCard({ category, compact = false, disabled = false
     <span className="canvas-template-title"><CanvasTemplateMark size={compact ? 22 : 24} template={template} />{template.name}</span>
     {!compact && <span aria-hidden="true" className="canvas-template-send"><ArrowUp size={15} /></span>}
     <span className="canvas-template-description">{template.description}</span>
-    {category && <span className="canvas-template-category">{category}</span>}
+    {(category !== undefined || template.connectors.length > 0 || template.group) && <span className="canvas-template-footer">
+      {category && <span className="canvas-template-category">{category}</span>}
+      <CanvasTemplateMarks template={template} />
+    </span>}
   </button>;
 }
 

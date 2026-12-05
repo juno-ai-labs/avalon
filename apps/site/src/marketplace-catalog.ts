@@ -10,10 +10,10 @@ import { marked } from 'marked';
 // imports.
 import { loadCanvasTemplates, type CanvasTemplateData } from '../../../packages/skills/marketplace-skills/catalog';
 import { CANVAS_TEMPLATE_CATEGORIES, categoriesInUse } from '../../../packages/skills/marketplace-skills/categories';
-import { TEMPLATE_CONNECTORS, TEMPLATE_PLUGINS, templateConnectorHelpPath, type TemplateConnectorId, type TemplatePluginId } from '../../../packages/skills/marketplace-skills/connectors';
+import { TEMPLATE_CONNECTORS, TEMPLATE_GROUP_LABEL, TEMPLATE_PLUGINS, templateConnectorHelpPath, type TemplateConnectorId, type TemplatePluginId } from '../../../packages/skills/marketplace-skills/connectors';
 import { arrow } from './site-icons';
 import { escapeHtml as escape } from './html';
-import { renderConnectorMark, renderPluginGlyph } from './connector-marks';
+import { renderConnectorMark, renderGroupGlyph, renderPluginGlyph } from './connector-marks';
 import { renderReadingCard } from './reading-card';
 import { renderHomeHeader } from './home-header';
 
@@ -54,6 +54,10 @@ const pluginChips = (plugins: readonly TemplatePluginId[]): string[] => plugins.
   return chip(helpPath, renderPluginGlyph(glyph), name);
 });
 
+/** The chip of a template made for more than one person, or none. It says a thing about the template and links nowhere. */
+const groupChips = (group: boolean): string[] =>
+  group ? [`<li><span class="market-chip">${renderGroupGlyph()}${escape(TEMPLATE_GROUP_LABEL)}</span></li>`] : [];
+
 /** A row of chips, or nothing when there are none. */
 const chipList = (chips: readonly string[], className: string, label: string): string =>
   chips.length ? `<ul class="${className}" aria-label="${label}">${chips.join('')}</ul>` : '';
@@ -77,15 +81,15 @@ export function renderMarketplaceFilters(): string {
 
 /**
  * A card per template, in catalog order; each card lists its categories for
- * the filter, its recommended connectors, "Start from this" and "More info",
+ * the filter, its recommended connectors, whether it is best with others, "Start from this" and "More info",
  * which opens the template's own page.
  */
 export function renderMarketplaceCards(): string {
-  const cards = marketplaceTemplates().map(({ name, description, tags, connectors, plugins, link, slug }) =>
+  const cards = marketplaceTemplates().map(({ name, description, tags, connectors, plugins, group, link, slug }) =>
     `<li class="market-card" data-categories="${tags.join(' ')}"><div class="market-card-body">`
     + `<p class="market-kind">${escape(categoryNames(tags))}</p>`
     + `<h3>${escape(name)}</h3><p>${escape(description)}</p>`
-    + chipList([...connectorChips(connectors), ...pluginChips(plugins)], 'market-connectors', 'What it works with')
+    + chipList([...connectorChips(connectors), ...pluginChips(plugins), ...groupChips(group)], 'market-connectors', 'What it works with')
     + `<div class="market-card-actions">${startLink('text-link', link)}`
     + `<a class="text-link market-more" href="${templatePagePath(slug)}" aria-label="More info about ${escape(name)}">More info</a></div>`
     + `</div></li>`);
@@ -97,7 +101,7 @@ export function renderMarketplaceCards(): string {
  * best with, and the prompt Rally starts from, which is the template itself.
  */
 export function renderTemplatePage(template: CanvasTemplateData): string {
-  const { name, description, tags, connectors, plugins, link, slug, prompt } = template;
+  const { name, description, tags, connectors, plugins, group, link, slug, prompt } = template;
   const path = templatePagePath(slug);
   const title = `${name} · Rally Marketplace`;
   const connectorSection = connectors.length
@@ -105,6 +109,9 @@ export function renderTemplatePage(template: CanvasTemplateData): string {
     : plugins.length ? '<p>Nothing to connect.</p>' : '<p>Nothing to connect. Rally builds it from what you tell it.</p>';
   const pluginSection = plugins.length
     ? `<p>Built into Rally, so there is nothing to set up:</p>${chipList(pluginChips(plugins), 'market-connectors market-connectors-large', 'Rally plugins it uses')}`
+    : '';
+  const groupSection = group
+    ? `<p>Made for more than one person. Share the Canvas with the people who will use it with you:</p>${chipList(groupChips(group), 'market-connectors market-connectors-large', 'Who it suits')}`
     : '';
   return `<!doctype html>
 <html lang="en">
@@ -143,7 +150,7 @@ export function renderTemplatePage(template: CanvasTemplateData): string {
         <h1 id="template-title">${escape(name)}</h1>
         <p class="market-lede">${escape(description)}</p>
         <div class="market-template-actions">${startLink('button primary', link)}</div>
-        <section class="market-template-section" aria-labelledby="template-connectors"><h2 id="template-connectors">Works best with</h2>${connectorSection}${pluginSection}</section>
+        <section class="market-template-section" aria-labelledby="template-connectors"><h2 id="template-connectors">Works best with</h2>${connectorSection}${pluginSection}${groupSection}</section>
         <section class="market-template-section" aria-labelledby="template-prompt"><h2 id="template-prompt">What Rally builds</h2>
           <p>Starting this sends Rally these instructions as the Canvas’s first message. Rally asks for anything it needs, then builds it with you.</p>
           <blockquote class="market-prompt">${marked.parse(prompt, { async: false })}</blockquote>

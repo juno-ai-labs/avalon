@@ -7,6 +7,7 @@ tags:
   - fun
 plugins:
   - web
+group: true
 ---
 
 Build a shared watchlist in this Canvas that anyone with access can update. Ask no setup questions. Start with an empty list and a prominent add field that works well on a phone.

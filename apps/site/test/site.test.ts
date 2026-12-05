@@ -385,7 +385,8 @@ describe('public Rally site', () => {
     expect(page).toContain('<a class="button primary" data-site-action="web-app-template" href="https://app.rallywith.ai/app/templates/pr-dashboard">Start from this');
     expect(page).not.toContain('Built into Rally');
     expect(renderSiteChrome(renderTemplatePage(template('shared-grocery-list'))))
-      .toContain('<p>Nothing to connect. Rally builds it from what you tell it.</p>');
+      .toMatch(/<p>Nothing to connect\. Rally builds it from what you tell it\.<\/p><p>Made for more than one person\. Share the Canvas with the people who will use it with you:<\/p><ul [^>]*aria-label="Who it suits"><li><span class="market-chip">[\s\S]*?Best with others<\/span><\/li><\/ul>/u);
+    expect(page).not.toContain('Made for more than one person');
     expect(renderSiteChrome(renderTemplatePage(template('recruiting-market-map'))))
       .toMatch(/<p>Built into Rally, so there is nothing to set up:<\/p><ul [^>]*aria-label="Rally plugins it uses"><li><a href="\/help\/working-with-rally\/research-and-the-web\/"><span class="connector-mark" aria-hidden="true"><svg [\s\S]*?<\/svg><\/span>Web search<\/a><\/li><\/ul>/u);
     expect([...renderMarketplaceSitemap().matchAll(/<loc>([^<]+)<\/loc>/gu)].map(([, loc]) => loc).slice(0, 2))
@@ -452,6 +453,10 @@ describe('public Rally site', () => {
       ['https://app.rallywith.ai/app/templates/shared-grocery-list', 'Start from this'],
       ['/marketplace/shared-grocery-list/', 'More info'],
     ]);
+    // A template made for more than one person says so in a chip that links nowhere.
+    expect(cardOf('Shared grocery list'))
+      .toMatch(/<ul class="market-connectors" aria-label="What it works with"><li><span class="market-chip"><span class="connector-mark" aria-hidden="true"><svg [\s\S]*?<\/svg><\/span>Best with others<\/span><\/li><\/ul>/u);
+    expect(cardOf('PR dashboard')).not.toContain('Best with others');
     expect([...renderSiteChrome('<!-- rally:marketplace-filters -->').matchAll(/data-filter="([^"]+)"/gu)].map(([, tag]) => tag))
       .toEqual(['all', 'family', 'home', 'food', 'money', 'shopping', 'travel', 'health', 'learning', 'fun', 'work']);
   });

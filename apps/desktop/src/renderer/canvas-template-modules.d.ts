@@ -9,6 +9,7 @@ declare module 'virtual:rally-canvas-templates' {
     tags: string[];
     connectors: string[];
     plugins: string[];
+    group: boolean;
     slug: string;
     link: string;
     prompt: string;
