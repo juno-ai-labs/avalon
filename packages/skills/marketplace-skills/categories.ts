@@ -21,11 +21,3 @@ export const CANVAS_TEMPLATE_CATEGORIES = [
 ] as const;
 
 export type CanvasTemplateCategory = (typeof CANVAS_TEMPLATE_CATEGORIES)[number];
-
-/**
- * The categories that have a template, in category order. Every surface draws
- * these and not the whole set, so a category shows up when its first template
- * is added and an empty one is never offered.
- */
-export const categoriesInUse = (templates: ReadonlyArray<{ readonly tags: readonly string[] }>): CanvasTemplateCategory[] =>
-  CANVAS_TEMPLATE_CATEGORIES.filter(({ tag }) => templates.some(({ tags }) => tags.includes(tag)));

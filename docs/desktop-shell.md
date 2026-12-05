@@ -65,9 +65,7 @@ the page rather than filtering it: the heading becomes **Marketplace** with a
 picks a category, starting on the first. The categories are parts of a
 person's life, one set for the app and the public site, in
 `marketplace-skills/categories.ts`: **Family**, **Home**, **Food**, **Money**,
-**Shopping**, **Travel**, **Health**, **Learning**, **Fun** and **Work**. A row
-draws only the categories that have a template (`categoriesInUse`), so an empty
-one is never offered and a category appears when its first template is added.
+**Shopping**, **Travel**, **Health**, **Learning**, **Fun** and **Work**.
 Everything built for a job is under **Work**. Going back restores the previous
 filter and any unsent **Start from a prompt** text. At phone width, where the
 sheet's bar carries the title and New Canvas, the header still shows the
@@ -83,11 +81,8 @@ person (`group`);
 [`writing-skills.md`](writing-skills.md) lists every field. The builds check tags against
 `marketplace-skills/categories.ts`. A starter's first tag is its own category and
 names its directory; a second tag lists it under another category as well.
-A card's last row draws small marks, as the public marketplace draws chips: the
-company mark of each recommended connector (`ConnectorMark`), then two people
-(Tabler's `IconUsers`) on a `group` template. Each carries its meaning as a
-tooltip and in the card's accessible name ("Works with Google Mail and
-Calendar", "Best with others"); the label is `TEMPLATE_GROUP_LABEL` in
+A card's last row marks its recommended connectors and a `group` template
+(`CanvasTemplateMarks`); the group label is `TEMPLATE_GROUP_LABEL` in
 `marketplace-skills/connectors.ts`, shared with the site's chip.
 Selecting a template creates and opens a Canvas with the Markdown body sent
 as the creator's first Chat message through the **Start from a prompt** flow.
@@ -616,16 +611,16 @@ Agencies, Legal teams, Accountants, Recruiters, Brokers, Event planners,
 Developers, Product managers, Parents). They are now ten parts of a person's
 life: Family, Home, Food, Money, Shopping, Travel, Health, Learning, Fun and
 Work. The thirteen templates built for a job moved under Work; the three
-Parents templates went to Family and Food. A row of categories now draws only
-those with a template (`categoriesInUse`), and a card names its category
+Parents templates went to Family and Food. A card names its category
 plainly ("Work") where it said "For developers". Thirty-four consumer templates
-were added, so all ten categories show. Within a category the catalog lists
+were added, so every category has some. Within a category the catalog lists
 templates that people use together first (a couple's budget, shared expenses, a
-chore chart, a group trip) and those that read a mailbox last.
+chore chart, a group trip) and those that read a mailbox last; Work keeps the
+order it had. A card marks its recommended connectors and, with two people,
+a template made for more than one.
 
 **Why:** Rally is moving to sell direct to consumers, with the mobile app as
-its main surface, against general assistants such as Meta's Muse that offer a
-chat box and suggestions but no catalog. A role names a buyer at work; a person
+its main surface. A role names a buyer at work; a person
 at home is a parent, a renter and a traveler at once and looks for "Food" or
 "Travel". The product owner chose life areas over the alternatives and asked
 for a single set of tags. They also asked for templates a pair or a group
@@ -640,30 +635,22 @@ wedding), which is seasonal and never complete; if those come back, they are
 hand-picked lists of templates and not a second set of tags. A "for groups" or
 "for couples" category was rejected for the same reason: who uses a template
 cuts across every part of life. It is a mark on the card instead (`group` in
-the front matter, two people and "Best with others"), beside the marks of the
-connectors a template works best with, and it filters nothing. Drawing all ten
-categories whether or not they hold a template was also rejected: a row with
-empty categories reads as a broken catalog, so a category with no template is
-not offered.
+the front matter), and it filters nothing.
 
-**Consequences:** Ten categories, so the category row wraps as the ten roles
-did, and Popular, one template per category, is ten cards. Popular shows each
-category's first template, so the order in `catalog.ts` decides what a new
-person sees: today nine of those ten read no mailbox, and Work's does. Seven
-of the thirty-seven consumer templates read Gmail. The app's card marks are
-icons with no visible words, so on a phone, where nothing hovers, two people
-and a company mark have to be understood on sight; the site's chips spell
-them out. The label says "others" and not "groups" because a pair counts. The new
-templates were written to the shape of the existing ones and were not run
-against a model before they shipped, because a local run needs provider keys
-this change did not have; expect to tune their wording from real use.
-Onboarding no longer asks for Gmail or starts a page from mail, so the
-Marketplace on the Canvases home is where a new person picks their first page
-([`new-user-onboarding.md`](new-user-onboarding.md#changelog)). The public site's audience pages (`/for/<slug>/`) stay and still start
-their Work templates by slug ([`site-audience-pages.md`](site-audience-pages.md));
-`apps/site/src/audiences.ts` is a list of landing pages and no longer a list of
-categories. A template's slug is its file name, so moving a file between
-category directories does not change its link.
+**Consequences:** Popular shows each category's first template, so the order
+in `catalog.ts` decides what a new person sees. A template's first tag names
+its directory, and its slug is its file name, so moving a file between
+category directories does not change its link. The public site's audience
+pages (`/for/<slug>/`) stay and start their Work templates by slug
+([`site-audience-pages.md`](site-audience-pages.md)), so
+`apps/site/src/audiences.ts` is a list of landing pages and no longer a list
+of categories. The app's card marks are icons with no visible words, so on a
+phone, where nothing hovers, they have to be understood on sight. The new
+templates were not run against a model before they shipped, because a local
+run needs provider keys this change did not have; expect to tune their wording
+from real use. Onboarding no longer asks for Gmail or starts a page from mail,
+so the Marketplace on the Canvases home is where a new person picks their
+first page ([`new-user-onboarding.md`](new-user-onboarding.md#changelog)).
 
 ### 2026-11-25 — The rail offers Gmail, then Drive
 

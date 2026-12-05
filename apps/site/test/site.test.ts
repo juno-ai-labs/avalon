@@ -15,7 +15,6 @@ import { renderConnectorMark, renderPluginGlyph } from '../src/connector-marks';
 import { TEMPLATE_CONNECTORS, TEMPLATE_PLUGINS } from '../../../packages/skills/marketplace-skills/connectors';
 import { marketplaceTemplates, renderMarketplaceSitemap, renderTemplateCard, renderTemplatePage } from '../src/marketplace-catalog';
 import { parseCanvasTemplate } from '../../../packages/skills/marketplace-skills/catalog';
-import { categoriesInUse } from '../../../packages/skills/marketplace-skills/categories';
 import sharp from 'sharp';
 import { normalizedTelemetryPathname, SITE_ACTION_LINKS, siteActionForLink, sitePageForPath } from '../src/telemetry';
 
@@ -385,7 +384,7 @@ describe('public Rally site', () => {
     expect(page).toContain('<a class="button primary" data-site-action="web-app-template" href="https://app.rallywith.ai/app/templates/pr-dashboard">Start from this');
     expect(page).not.toContain('Built into Rally');
     expect(renderSiteChrome(renderTemplatePage(template('shared-grocery-list'))))
-      .toMatch(/<p>Nothing to connect\. Rally builds it from what you tell it\.<\/p><p>Made for more than one person\. Share the Canvas with the people who will use it with you:<\/p><ul [^>]*aria-label="Who it suits"><li><span class="market-chip">[\s\S]*?Best with others<\/span><\/li><\/ul>/u);
+      .toMatch(/<p>Nothing to connect\. Rally builds it from what you tell it\.<\/p><p>Made for more than one person\. Share the Canvas with the people who will use it with you\.<\/p><\/section>/u);
     expect(page).not.toContain('Made for more than one person');
     expect(renderSiteChrome(renderTemplatePage(template('recruiting-market-map'))))
       .toMatch(/<p>Built into Rally, so there is nothing to set up:<\/p><ul [^>]*aria-label="Rally plugins it uses"><li><a href="\/help\/working-with-rally\/research-and-the-web\/"><span class="connector-mark" aria-hidden="true"><svg [\s\S]*?<\/svg><\/span>Web search<\/a><\/li><\/ul>/u);
@@ -414,13 +413,13 @@ describe('public Rally site', () => {
     const cards = renderSiteChrome('<!-- rally:marketplace-cards -->');
     expect([...cards.matchAll(/<h3>([^<]+)<\/h3>/gu)].map(([, name]) => name)).toEqual([
       'Chore chart', 'Carpool rota', 'School notifications and calendar', 'Family calendar feed',
-      'Home upkeep calendar', 'Renovation planner', 'Moving checklist', 'Warranties and manuals',
+      'Renovation planner', 'Home upkeep calendar', 'Moving checklist', 'Warranties and manuals',
       'Shared grocery list', 'Weekly meal plan', 'Potluck sign-up',
       'Couple’s budget', 'Shared expenses', 'Savings goal', 'Subscription tracker', 'Bills due',
-      'Gift list', 'Group gift', 'Price watch', 'Orders and returns',
+      'Group gift', 'Gift list', 'Price watch', 'Orders and returns',
       'Group trip planner', 'Packing list', 'Trip itinerary',
-      'Habit tracker', 'Fitness challenge', 'Workout plan', 'Appointments and refills',
-      'Study planner', 'Study group', 'Flashcards', 'Daily audio lesson',
+      'Fitness challenge', 'Habit tracker', 'Workout plan', 'Appointments and refills',
+      'Study group', 'Study planner', 'Flashcards', 'Daily audio lesson',
       'Watchlist', 'Game night', 'Date night', 'Book club', 'Morning briefing', 'Team tracker',
       'Order board', 'Client wall', 'Legal docket', 'Client document checklist',
       'Recruiting desk', 'Recruiting market map', 'Today’s follow-ups', 'Event countdown',
@@ -459,10 +458,5 @@ describe('public Rally site', () => {
     expect(cardOf('PR dashboard')).not.toContain('Best with others');
     expect([...renderSiteChrome('<!-- rally:marketplace-filters -->').matchAll(/data-filter="([^"]+)"/gu)].map(([, tag]) => tag))
       .toEqual(['all', 'family', 'home', 'food', 'money', 'shopping', 'travel', 'health', 'learning', 'fun', 'work']);
-  });
-  it('offers only the categories that have a template, in category order', () => {
-    expect(categoriesInUse([{ tags: ['work'] }, { tags: ['food', 'family'] }]).map(({ label }) => label))
-      .toEqual(['Family', 'Food', 'Work']);
-    expect(categoriesInUse([])).toEqual([]);
   });
 });

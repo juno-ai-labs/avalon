@@ -28,14 +28,16 @@ import { TEMPLATE_CONNECTORS, TEMPLATE_PLUGINS } from './connectors';
  * Within a category, templates that more than one person uses together come
  * first, and those that read a mailbox come last: the Marketplace is sold on
  * what a household or a group shares, and email is one source among several.
+ * Work is the exception: it keeps the order it had when its templates were
+ * the whole catalog.
  */
 export const CANVAS_TEMPLATE_FILES = [
   'family/chore-chart.md',
   'family/carpool-rota.md',
   'family/school-notifications-and-calendar.md',
   'family/family-calendar-feed.md',
-  'home/home-upkeep-calendar.md',
   'home/renovation-planner.md',
+  'home/home-upkeep-calendar.md',
   'home/moving-checklist.md',
   'home/warranties-and-manuals.md',
   'food/shared-grocery-list.md',
@@ -46,19 +48,19 @@ export const CANVAS_TEMPLATE_FILES = [
   'money/savings-goal.md',
   'money/subscription-tracker.md',
   'money/bills-due.md',
-  'shopping/gift-list.md',
   'shopping/group-gift.md',
+  'shopping/gift-list.md',
   'shopping/price-watch.md',
   'shopping/orders-and-returns.md',
   'travel/group-trip-planner.md',
   'travel/packing-list.md',
   'travel/trip-itinerary.md',
-  'health/habit-tracker.md',
   'health/fitness-challenge.md',
+  'health/habit-tracker.md',
   'health/workout-plan.md',
   'health/appointments-and-refills.md',
-  'learning/study-planner.md',
   'learning/study-group.md',
+  'learning/study-planner.md',
   'learning/flashcards.md',
   'learning/daily-audio-lesson.md',
   'fun/watchlist.md',

@@ -6,12 +6,9 @@ import { IconUsers } from '@tabler/icons-react';
 import { ArrowUp } from 'lucide-react';
 import { useState } from 'react';
 
-import { categoriesInUse } from '../../../../../packages/skills/marketplace-skills/categories';
+import { CANVAS_TEMPLATE_CATEGORIES as CATEGORIES } from '../../../../../packages/skills/marketplace-skills/categories';
 import { TEMPLATE_CONNECTORS, TEMPLATE_GROUP_LABEL } from '../../../../../packages/skills/marketplace-skills/connectors';
 import { CANVAS_TEMPLATES, type CanvasTemplate } from '../lib/canvas-templates';
-
-/** The categories that have a template: the only ones a row offers. */
-const CATEGORIES = categoriesInUse(CANVAS_TEMPLATES);
 
 type CategoryTag = (typeof CATEGORIES)[number]['tag'];
 type TemplateGroup = 'popular' | CategoryTag;
@@ -31,11 +28,11 @@ const CONNECTORS = new Map<string, (typeof TEMPLATE_CONNECTORS)[number]>(TEMPLAT
  * What a card says of its template in small marks, as the public marketplace
  * says in chips: the company mark of each connector it works best with, then
  * two people when it is made for more than one. Each mark carries its meaning
- * as a tooltip and in the card's accessible name; nothing when there is none.
+ * as a tooltip and in the card's accessible name. The card draws this only when
+ * there is one to show.
  */
-function CanvasTemplateMarks({ template }: { template: CanvasTemplate }): React.JSX.Element | null {
+function CanvasTemplateMarks({ template }: { template: CanvasTemplate }): React.JSX.Element {
   const connectors = template.connectors.flatMap((id) => CONNECTORS.get(id) ?? []);
-  if (connectors.length === 0 && !template.group) return null;
   return <span className="canvas-template-marks">
     {connectors.map(({ id, name, mark }) => <span aria-label={`Works with ${name}`} key={id} role="img" title={`Works with ${name}`}><ConnectorMark mark={mark} /></span>)}
     {template.group && <span aria-label={TEMPLATE_GROUP_LABEL} role="img" title={TEMPLATE_GROUP_LABEL}><IconUsers aria-hidden="true" size={14} stroke={1.8} /></span>}
@@ -66,7 +63,7 @@ export function CanvasTemplateCard({ category, compact = false, disabled = false
     <span className="canvas-template-title"><CanvasTemplateMark size={compact ? 22 : 24} template={template} />{template.name}</span>
     {!compact && <span aria-hidden="true" className="canvas-template-send"><ArrowUp size={15} /></span>}
     <span className="canvas-template-description">{template.description}</span>
-    {(category !== undefined || template.connectors.length > 0 || template.group) && <span className="canvas-template-footer">
+    {(category || template.connectors.length > 0 || template.group) && <span className="canvas-template-footer">
       {category && <span className="canvas-template-category">{category}</span>}
       <CanvasTemplateMarks template={template} />
     </span>}
@@ -79,8 +76,8 @@ export function CanvasTemplateCard({ category, compact = false, disabled = false
  * host's create flow both draw it, each with its own heading around it.
  */
 export function CanvasMarketplace({ disabled = false, onStart }: { disabled?: boolean; onStart: (prompt: string) => void }): React.JSX.Element {
-  const [category, setCategory] = useState<CategoryTag | undefined>(CATEGORIES[0]?.tag);
-  const templates = CANVAS_TEMPLATES.filter((template) => category !== undefined && template.tags.includes(category));
+  const [category, setCategory] = useState<CategoryTag>(CATEGORIES[0].tag);
+  const templates = CANVAS_TEMPLATES.filter((template) => template.tags.includes(category));
   return <section aria-label="Canvas templates" className="canvas-marketplace">
     <div aria-label="Template category" className="sidekick-filters canvas-template-categories" role="group">
       {CATEGORIES.map(({ tag, label }) => <button aria-pressed={category === tag} key={tag} onClick={() => setCategory(tag)} type="button">{label}</button>)}

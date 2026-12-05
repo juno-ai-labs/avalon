@@ -35,12 +35,12 @@ const PLUGIN_GLYPHS: Record<(typeof TEMPLATE_PLUGINS)[number]['glyph'], TablerIc
   'image-generation': IconImageGeneration,
 };
 
-/** A Rally plugin's glyph, in the same box a company mark takes. */
-export function renderPluginGlyph(glyph: keyof typeof PLUGIN_GLYPHS): string {
-  return `<span class="connector-mark" aria-hidden="true">${renderToStaticMarkup(createElement(PLUGIN_GLYPHS[glyph], { size: 24, stroke: 1.8 }))}</span>`;
-}
+/** A Tabler icon in the box a company mark takes. */
+const renderGlyph = (icon: TablerIcon): string =>
+  `<span class="connector-mark" aria-hidden="true">${renderToStaticMarkup(createElement(icon, { size: 24, stroke: 1.8 }))}</span>`;
+
+/** A Rally plugin's glyph. */
+export const renderPluginGlyph = (glyph: keyof typeof PLUGIN_GLYPHS): string => renderGlyph(PLUGIN_GLYPHS[glyph]);
 
 /** Two people, for a template made for more than one: the glyph the app's card wears for the same thing. */
-export function renderGroupGlyph(): string {
-  return `<span class="connector-mark" aria-hidden="true">${renderToStaticMarkup(createElement(IconUsers, { size: 24, stroke: 1.8 }))}</span>`;
-}
+export const renderGroupGlyph = (): string => renderGlyph(IconUsers);

@@ -9,7 +9,7 @@ import { marked } from 'marked';
 // loads a bare package import unbundled and cannot resolve its extensionless
 // imports.
 import { loadCanvasTemplates, type CanvasTemplateData } from '../../../packages/skills/marketplace-skills/catalog';
-import { CANVAS_TEMPLATE_CATEGORIES, categoriesInUse } from '../../../packages/skills/marketplace-skills/categories';
+import { CANVAS_TEMPLATE_CATEGORIES } from '../../../packages/skills/marketplace-skills/categories';
 import { TEMPLATE_CONNECTORS, TEMPLATE_GROUP_LABEL, TEMPLATE_PLUGINS, templateConnectorHelpPath, type TemplateConnectorId, type TemplatePluginId } from '../../../packages/skills/marketplace-skills/connectors';
 import { arrow } from './site-icons';
 import { escapeHtml as escape } from './html';
@@ -71,12 +71,12 @@ export function renderMarketHeader(current: 'page' | 'true' = 'page'): string {
   return renderHomeHeader({ link: 'marketplace', as: current });
 }
 
-/** One filter per category that has a template, in the app's order, after All. */
+/** One filter per category, in the app's order, after All. */
 export function renderMarketplaceFilters(): string {
   const button = (filter: string, label: string, pressed: boolean): string =>
     `<button type="button" data-filter="${filter}" aria-pressed="${pressed}">${escape(label)}</button>`;
   return `<div class="market-filters" role="group" aria-label="Filter by category">${button('all', 'All', true)}`
-    + `${categoriesInUse(marketplaceTemplates()).map(({ tag, label }) => button(tag, label, false)).join('')}</div>`;
+    + `${CANVAS_TEMPLATE_CATEGORIES.map(({ tag, label }) => button(tag, label, false)).join('')}</div>`;
 }
 
 /**
@@ -110,9 +110,7 @@ export function renderTemplatePage(template: CanvasTemplateData): string {
   const pluginSection = plugins.length
     ? `<p>Built into Rally, so there is nothing to set up:</p>${chipList(pluginChips(plugins), 'market-connectors market-connectors-large', 'Rally plugins it uses')}`
     : '';
-  const groupSection = group
-    ? `<p>Made for more than one person. Share the Canvas with the people who will use it with you:</p>${chipList(groupChips(group), 'market-connectors market-connectors-large', 'Who it suits')}`
-    : '';
+  const groupSection = group ? '<p>Made for more than one person. Share the Canvas with the people who will use it with you.</p>' : '';
   return `<!doctype html>
 <html lang="en">
   <head>

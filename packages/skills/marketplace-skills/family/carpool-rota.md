@@ -10,7 +10,7 @@ plugins:
 group: true
 ---
 
-Build a carpool rota in this Canvas that anyone with access can update. Ask me three things at most. “Which runs are we sharing: school, a club, a team? Give the days and times.”, “Which families or drivers are taking part, and how many seats does each have?” and “Is there a day any of them cannot drive?”
+Build a carpool rota in this Canvas that anyone with access can update. Ask me three things at most. “Which runs are we sharing: school, a club, a team? Give the days, times and pick-up places.”, “Which families are taking part? For each, tell me who drives, how many seats they have, and which children ride on which runs.” and “Is there a day any of them cannot drive?”
 
 Lay out the next four weeks with a driver for every run. Share the driving evenly, keep to the days people cannot drive, and give a driver only as many children as they have seats. Show today's and tomorrow's runs at the top with who is driving, who is riding, and the pick-up time and place.
 

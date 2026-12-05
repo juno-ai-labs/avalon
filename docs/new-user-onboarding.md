@@ -219,7 +219,7 @@ changed in the API, the store or the schema.
 **Why:** The owner asked that onboarding stop leading with Gmail. Rally is
 moving to consumers, with the phone app first, and the Marketplace was
 reordered in the same pull request to lead with what a household or a group
-shares; seven of its thirty-seven consumer templates read a mailbox
+shares, with few templates that read a mailbox
 ([`desktop-shell.md`](desktop-shell.md#changelog)). The second screen a new
 person saw asked for their inbox before they had seen anything Rally makes,
 and the first page offered came only from mail. This reverses the 2026-11-24
