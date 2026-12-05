@@ -389,7 +389,7 @@ describe('public Rally site', () => {
     expect(renderSiteChrome(renderTemplatePage(template('recruiting-market-map'))))
       .toMatch(/<p>Built into Rally, so there is nothing to set up:<\/p><ul [^>]*aria-label="Rally plugins it uses"><li><a href="\/help\/working-with-rally\/research-and-the-web\/"><span class="connector-mark" aria-hidden="true"><svg [\s\S]*?<\/svg><\/span>Web search<\/a><\/li><\/ul>/u);
     expect([...renderMarketplaceSitemap().matchAll(/<loc>([^<]+)<\/loc>/gu)].map(([, loc]) => loc).slice(0, 2))
-      .toEqual(['https://rallywith.ai/marketplace/school-notifications-and-calendar/', 'https://rallywith.ai/marketplace/family-calendar-feed/']);
+      .toEqual(['https://rallywith.ai/marketplace/chore-chart/', 'https://rallywith.ai/marketplace/carpool-rota/']);
   });
   it("draws every connector a template may recommend with the app's own mark, as static SVG", () => {
     for (const { mark, name } of TEMPLATE_CONNECTORS) {
@@ -412,15 +412,15 @@ describe('public Rally site', () => {
   it('builds the marketplace from the app Marketplace templates, in catalog order', () => {
     const cards = renderSiteChrome('<!-- rally:marketplace-cards -->');
     expect([...cards.matchAll(/<h3>([^<]+)<\/h3>/gu)].map(([, name]) => name)).toEqual([
-      'School notifications and calendar', 'Family calendar feed',
-      'Home upkeep calendar', 'Moving checklist', 'Warranties and manuals',
-      'Shared grocery list',
-      'Subscription tracker', 'Bills due', 'Shared budget',
-      'Price watch', 'Gift list', 'Orders and returns',
-      'Trip itinerary', 'Packing list', 'Group trip planner',
-      'Habit tracker', 'Workout plan', 'Appointments and refills',
-      'Study planner', 'Flashcards', 'Daily audio lesson',
-      'Morning briefing', 'Team tracker', 'Watchlist',
+      'Chore chart', 'Carpool rota', 'School notifications and calendar', 'Family calendar feed',
+      'Home upkeep calendar', 'Renovation planner', 'Moving checklist', 'Warranties and manuals',
+      'Shared grocery list', 'Weekly meal plan', 'Potluck sign-up',
+      'Couple’s budget', 'Shared expenses', 'Savings goal', 'Subscription tracker', 'Bills due',
+      'Gift list', 'Group gift', 'Price watch', 'Orders and returns',
+      'Group trip planner', 'Packing list', 'Trip itinerary',
+      'Habit tracker', 'Fitness challenge', 'Workout plan', 'Appointments and refills',
+      'Study planner', 'Study group', 'Flashcards', 'Daily audio lesson',
+      'Watchlist', 'Game night', 'Date night', 'Book club', 'Morning briefing', 'Team tracker',
       'Order board', 'Client wall', 'Legal docket', 'Client document checklist',
       'Recruiting desk', 'Recruiting market map', 'Today’s follow-ups', 'Event countdown',
       'PR dashboard', 'Email notification screener', 'Repository changes podcast',

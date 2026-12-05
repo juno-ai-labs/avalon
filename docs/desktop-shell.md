@@ -610,29 +610,38 @@ life: Family, Home, Food, Money, Shopping, Travel, Health, Learning, Fun and
 Work. The thirteen templates built for a job moved under Work; the three
 Parents templates went to Family and Food. A row of categories now draws only
 those with a template (`categoriesInUse`), and a card names its category
-plainly ("Work") where it said "For developers". Twenty-one consumer templates
-were added, three for each category that had none, so all ten show.
+plainly ("Work") where it said "For developers". Thirty-four consumer templates
+were added, so all ten categories show. Within a category the catalog lists
+templates that people use together first (a couple's budget, shared expenses, a
+chore chart, a group trip) and those that read a mailbox last.
 
 **Why:** Rally is moving to sell direct to consumers, with the mobile app as
 its main surface, against general assistants such as Meta's Muse that offer a
 chat box and suggestions but no catalog. A role names a buyer at work; a person
 at home is a parent, a renter and a traveler at once and looks for "Food" or
 "Travel". The product owner chose life areas over the alternatives and asked
-for a single set of tags.
+for a single set of tags. They also asked for templates a pair or a group
+shares to be stressed, and for Gmail to carry less of the catalog than it did
+when Rally sold to businesses, while keeping some templates built from email.
 
 **Considered and rejected:** Grouping by outcome ("Save money", "Save time"),
 which separates nothing because most templates do both. By problem ("Too much
 email"), which makes good advertising and poor navigation. By kind of artifact
 (trackers, lists), which is how a builder thinks. By life moment (moving, a
 wedding), which is seasonal and never complete; if those come back, they are
-hand-picked lists of templates and not a second set of tags. Drawing all ten
+hand-picked lists of templates and not a second set of tags. A "for groups" or
+"for couples" tag was rejected for the same reason: who uses a template is
+said in its name and description, and by its place in the catalog's order.
+Drawing all ten
 categories whether or not they hold a template was also rejected: a row with
 empty categories reads as a broken catalog, so a category with no template is
 not offered.
 
 **Consequences:** Ten categories, so the category row wraps as the ten roles
-did, and Popular, one template per category, is ten cards. Family has two
-templates and Food one; the rest have three, and Work thirteen. The new
+did, and Popular, one template per category, is ten cards. Popular shows each
+category's first template, so the order in `catalog.ts` decides what a new
+person sees: today nine of those ten read no mailbox, and Work's does. Seven
+of the thirty-seven consumer templates read Gmail. The new
 templates were written to the shape of the existing ones and were not run
 against a model before they shipped, because a local run needs provider keys
 this change did not have; expect to tune their wording from real use. The

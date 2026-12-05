@@ -279,15 +279,15 @@ describe('CanvasesHomeScreen', () => {
     const categories = within(templates).getByRole('group', { name: 'Template category' });
     expect(within(categories).getByRole('button', { name: 'Family', pressed: true })).toBeInTheDocument();
     const countByCategory = [
-      ['Family', 2],
-      ['Home', 3],
-      ['Food', 1],
-      ['Money', 3],
-      ['Shopping', 3],
+      ['Family', 4],
+      ['Home', 4],
+      ['Food', 3],
+      ['Money', 5],
+      ['Shopping', 4],
       ['Travel', 3],
-      ['Health', 3],
-      ['Learning', 3],
-      ['Fun', 3],
+      ['Health', 4],
+      ['Learning', 4],
+      ['Fun', 6],
       ['Work', 13],
     ] as const;
     expect(within(categories).getAllByRole('button').map((button) => button.textContent))

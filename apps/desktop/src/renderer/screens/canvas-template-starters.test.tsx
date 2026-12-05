@@ -111,23 +111,21 @@ describe("an empty Canvas's templates", () => {
       .toEqual(['Popular', 'Family', 'Home', 'Food', 'Money', 'Shopping', 'Travel', 'Health', 'Learning', 'Fun', 'Work']);
     expect(within(groups).getByRole('button', { name: 'Popular', pressed: true })).toBeInTheDocument();
     expect(within(starters).getAllByRole('listitem').map((card) => card.textContent)).toEqual([
-      'School notifications and calendarTurn school email into a notification list and calendar.Family',
+      'Chore chartShare out chores, tick them off and let kids earn points or pocket money.Family',
       'Home upkeep calendarSeasonal jobs for your home, with a reminder before each one is due.Home',
       'Shared grocery listAdd groceries together and see them grouped by store section.Food',
-      'Subscription trackerFind every subscription in your email and see what renews next.Money',
-      'Price watchTrack prices on things you want and hear when one drops.Shopping',
-      'Trip itineraryTurn booking emails into one day-by-day plan for a trip.Travel',
+      'Couple’s budgetRun one budget for two: shared costs, your own spending and who paid what.Money',
+      'Gift listKeep gift ideas for everyone, with budgets and what you have bought.Shopping',
+      'Group trip plannerSettle dates, collect ideas and split costs for a trip with friends.Travel',
       'Habit trackerTick off daily habits and see your streaks.Health',
       'Study plannerBreak an exam or course into daily sessions and keep the plan on track.Learning',
-      'Morning briefingA short audio rundown each morning of the news and topics you follow.Fun',
+      'WatchlistKeep a shared list of films and shows to watch, and what you thought of them.Fun',
       'Order boardTurn order emails into a board of what is new, quoted, confirmed and shipped.Work',
     ]);
 
     fireEvent.click(within(groups).getByRole('button', { name: 'Family' }));
-    expect(within(starters).getAllByRole('listitem').map((card) => card.textContent)).toEqual([
-      'School notifications and calendarTurn school email into a notification list and calendar.',
-      'Family calendar feedKeep shared appointments in sync with Apple Calendar or Google Calendar.',
-    ]);
+    expect(within(starters).getAllByRole('listitem').map((card) => card.querySelector('.canvas-template-title')?.textContent))
+      .toEqual(['Chore chart', 'Carpool rota', 'School notifications and calendar', 'Family calendar feed']);
   });
 
   it("sends a picked template's prompt as the Chat's first message, and puts the templates away", async () => {
