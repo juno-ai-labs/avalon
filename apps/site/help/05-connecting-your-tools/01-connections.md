@@ -6,7 +6,7 @@ nav_title: Connections
 
 Every connection in Rally, whatever the tool, is added, checked and removed in one place. Learn this screen once and every page after it in this chapter gets shorter.
 
-If you went through [the guided setup](../01-getting-started/03-guided-setup.md) when you created your Organization, you have already met the same connectors there. Anything you connected then shows up here, and anything you skipped is waiting for you.
+[The guided setup](../01-getting-started/03-guided-setup.md) does not ask you to connect anything. Rally asks when a page you start needs a tool, and anything you connect that way shows up here.
 
 ## Opening it
 

@@ -103,39 +103,58 @@ describe("an empty Canvas's templates", () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); });
 
-  it('opens on Popular, one template from each group and naming who it is for, with every group in view', async () => {
+  it('opens on Popular, one template from each category and naming it, with every category in view', async () => {
     renderCanvas();
     const starters = await screen.findByRole('region', { name: 'Start from a template' });
     const groups = within(starters).getByRole('group', { name: 'Template group' });
     expect(within(groups).getAllByRole('button').map((button) => button.textContent))
-      .toEqual([
-        'Popular', 'Wholesalers', 'Agencies', 'Legal teams', 'Accountants', 'Recruiters', 'Brokers', 'Event planners',
-        'Developers', 'Product managers', 'Parents',
-      ]);
+      .toEqual(['Popular', 'Family', 'Home', 'Food', 'Money', 'Shopping', 'Travel', 'Health', 'Learning', 'Fun', 'Work']);
     expect(within(groups).getByRole('button', { name: 'Popular', pressed: true })).toBeInTheDocument();
-    expect(within(starters).getAllByRole('listitem').map((card) => card.textContent)).toEqual([
-      'Order boardTurn order emails into a board of what is new, quoted, confirmed and shipped.For wholesalers',
-      'Client wallSee which clients are waiting on you, and for how long.For agencies',
-      'Legal docketTrack every legal request by whose turn it is, and for how many days.For legal teams',
-      'Client document checklistTick off the documents each client owes you as they arrive by email.For accountants',
-      'Recruiting deskSee every intro between a candidate and a client, and whose reply it is waiting on.For recruiters',
-      'Today’s follow-upsA list of who is waiting on you today, new leads first.For brokers',
-      'Event countdownOne page for an event: every vendor’s state and what is due before the date.For event planners',
-      'PR dashboardSee open pull requests and highlight the ones that have gone stale.For developers',
-      'Granola feature requestsCollect requests from customer interviews and let your team vote.For product managers',
-      'School notifications and calendarTurn school email into a notification list and calendar.For parents',
+    // By part, not `textContent`: a company mark's SVG carries its name as a `<title>`.
+    const parts = (card: HTMLElement) => ['title', 'description', 'category']
+      .map((part) => card.querySelector(`.canvas-template-${part}`)?.textContent).join('');
+    expect(within(starters).getAllByRole('listitem').map(parts)).toEqual([
+      'Chore chartShare out chores, tick them off and let kids earn points or pocket money.Family',
+      'Renovation plannerPlan a home project together: jobs, quotes, costs and the decisions still open.Home',
+      'Shared grocery listAdd groceries together and see them grouped by store section.Food',
+      'Couple’s budgetRun one budget for two: shared costs, your own spending and who paid what.Money',
+      'Group giftPool money for one present: pick it together and see who has chipped in.Shopping',
+      'Group trip plannerSettle dates, collect ideas and split costs for a trip with friends.Travel',
+      'Fitness challengeSet a challenge with friends or family, log your days and see who is ahead.Health',
+      'Study groupSplit the topics, share notes and quiz each other before the exam.Learning',
+      'WatchlistKeep a shared list of films and shows to watch, and what you thought of them.Fun',
+      'Order boardTurn order emails into a board of what is new, quoted, confirmed and shipped.Work',
     ]);
 
-    fireEvent.click(within(groups).getByRole('button', { name: 'Parents' }));
-    expect(within(starters).getAllByRole('button', { name: /calendar|grocery/u }).map((card) => card.querySelector('.canvas-template-title')?.textContent))
-      .toEqual(['School notifications and calendar', 'Shared grocery list', 'Family calendar feed']);
+    fireEvent.click(within(groups).getByRole('button', { name: 'Family' }));
+    expect(within(starters).getAllByRole('listitem').map((card) => card.querySelector('.canvas-template-title')?.textContent))
+      .toEqual(['Chore chart', 'Carpool rota', 'School notifications and calendar', 'Family calendar feed']);
+  });
+
+  it('marks a card with the connectors it works best with, then with two people when it is made for more than one', async () => {
+    renderCanvas();
+    const starters = await screen.findByRole('region', { name: 'Start from a template' });
+    const marks = (name: RegExp) => [...within(starters).getByRole('button', { name }).querySelectorAll('.canvas-template-marks > [role=img]')]
+      .map((mark) => mark.getAttribute('title'));
+    expect(marks(/^Chore chart/u)).toEqual(['Best with others']);
+    expect(marks(/^Order board/u)).toEqual(['Works with Google Mail and Calendar']);
+    // Under Popular a card's last row names its category beside its marks.
+    expect(within(starters).getByRole('button', { name: /^Fitness challenge/u }).querySelector('.canvas-template-footer')).toHaveTextContent('Health');
+
+    fireEvent.click(within(starters).getByRole('button', { name: 'Family' }));
+    expect(marks(/^Family calendar feed/u)).toEqual(['Works with Google Mail and Calendar', 'Best with others']);
+    // Outside Popular a card names no category, so one with no marks has no last row at all.
+    fireEvent.click(within(starters).getByRole('button', { name: 'Health' }));
+    expect(marks(/^Habit tracker/u)).toEqual([]);
+    expect(within(starters).getByRole('button', { name: /^Habit tracker/u }).querySelector('.canvas-template-footer')).toBeNull();
+    expect(marks(/^Fitness challenge/u)).toEqual(['Best with others']);
   });
 
   it("sends a picked template's prompt as the Chat's first message, and puts the templates away", async () => {
     renderCanvas();
     const starters = await screen.findByRole('region', { name: 'Start from a template' });
     // Popular shows each group's first template; this one is its group's second.
-    fireEvent.click(within(starters).getByRole('button', { name: 'Recruiters' }));
+    fireEvent.click(within(starters).getByRole('button', { name: 'Work' }));
     fireEvent.click(within(starters).getByRole('button', { name: /^Recruiting market map/u }));
 
     await waitFor(() => expect(createMessage).toHaveBeenCalledTimes(1));

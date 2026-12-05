@@ -1,11 +1,11 @@
 ---
 title: Your first Canvas
-description: Watch Rally build a page from your mail, keep it up to date, and change it when you ask.
+description: Start a page, watch Rally build it, keep it up to date, and change it when you ask.
 ---
 
-If you picked a page at the end of the [guided setup](03-guided-setup.md), your first Canvas is already open and Rally is already at work on it. This page explains what you are looking at. If you skipped that step, start one now as described below.
+The [guided setup](03-guided-setup.md) ends on the Marketplace, where you pick your first page. This page explains how to start one and what you are looking at once Rally is at work. If you came from a link for one particular page, your first Canvas is already open.
 
-A Canvas is one piece of work: a conversation with Rally on one side and the thing Rally makes on the other. Your first one is probably a page built from your mail, but a Canvas can hold anything. "A packing list for the team offsite" is a Canvas. So is "a one-page budget for the March launch".
+A Canvas is one piece of work: a conversation with Rally on one side and the thing Rally makes on the other. Your first one might be a chore chart, a shared grocery list or a page built from your mail, but a Canvas can hold anything. "A packing list for the team offsite" is a Canvas. So is "a one-page budget for the March launch".
 
 ## Start a Canvas
 
@@ -26,9 +26,9 @@ Write to Rally the way you would write to a capable colleague: say what you want
 
 > Show me every order in my inbox on a board, with a column for each stage.
 
-Rally reads your mail, builds the page, and keeps it up to date (see [A page that keeps itself up to date](#a-page-that-keeps-itself-up-to-date) below). Under the message box, a new Canvas also offers ready-made requests for common jobs. Click one to send it.
+If you have not connected Gmail yet, Rally puts a card in the conversation with a **Connect** button; [When Rally asks you to connect](../05-connecting-your-tools/01-connections.md#when-rally-asks-you-to-connect) explains it. Then Rally reads your mail, builds the page, and keeps it up to date (see [A page that keeps itself up to date](#a-page-that-keeps-itself-up-to-date) below). Under the message box, a new Canvas also offers ready-made requests for common jobs. Click one to send it.
 
-If you have not connected Gmail, try something that needs only the web:
+Or try something that needs only the web:
 
 > Find out what the three most popular project management apps charge for a team of ten, and make me a one-page comparison as a document.
 

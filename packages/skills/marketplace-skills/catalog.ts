@@ -21,26 +21,67 @@ import { CANVAS_TEMPLATE_CATEGORIES } from './categories';
 import { TEMPLATE_CONNECTORS, TEMPLATE_PLUGINS } from './connectors';
 
 /**
- * The catalog in order, relative to `marketplace-skills/`. The first template
- * of each category is what an empty Canvas shows under Popular.
+ * The catalog in order, relative to `marketplace-skills/`. A template lives in
+ * the directory of its first tag. The first template of each category is what
+ * an empty Canvas shows under Popular.
+ *
+ * Within a category, templates that more than one person uses together come
+ * first, and those that read a mailbox come last: the Marketplace is sold on
+ * what a household or a group shares, and email is one source among several.
+ * Work is the exception: it keeps the order it had when its templates were
+ * the whole catalog.
  */
 export const CANVAS_TEMPLATE_FILES = [
-  'wholesalers/order-board.md',
-  'agencies/client-wall.md',
-  'legal/legal-docket.md',
-  'accountants/client-document-checklist.md',
-  'recruiters/recruiting-desk.md',
-  'recruiters/recruiting-market-map.md',
-  'brokers/todays-follow-ups.md',
-  'event-planners/event-countdown.md',
-  'developers/pr-dashboard.md',
-  'developers/email-notification-screener.md',
-  'developers/repository-changes-podcast.md',
-  'product-managers/granola-feature-requests.md',
-  'product-managers/competitor-change-monitor.md',
-  'parents/school-notifications-and-calendar.md',
-  'parents/shared-grocery-list.md',
-  'parents/family-calendar-feed.md',
+  'family/chore-chart.md',
+  'family/carpool-rota.md',
+  'family/school-notifications-and-calendar.md',
+  'family/family-calendar-feed.md',
+  'home/renovation-planner.md',
+  'home/home-upkeep-calendar.md',
+  'home/moving-checklist.md',
+  'home/warranties-and-manuals.md',
+  'food/shared-grocery-list.md',
+  'food/weekly-meal-plan.md',
+  'food/potluck-sign-up.md',
+  'money/couples-budget.md',
+  'money/shared-expenses.md',
+  'money/savings-goal.md',
+  'money/subscription-tracker.md',
+  'money/bills-due.md',
+  'shopping/group-gift.md',
+  'shopping/gift-list.md',
+  'shopping/price-watch.md',
+  'shopping/orders-and-returns.md',
+  'travel/group-trip-planner.md',
+  'travel/packing-list.md',
+  'travel/trip-itinerary.md',
+  'health/fitness-challenge.md',
+  'health/habit-tracker.md',
+  'health/workout-plan.md',
+  'health/appointments-and-refills.md',
+  'learning/study-group.md',
+  'learning/study-planner.md',
+  'learning/flashcards.md',
+  'learning/daily-audio-lesson.md',
+  'fun/watchlist.md',
+  'fun/game-night.md',
+  'fun/date-night.md',
+  'fun/book-club.md',
+  'fun/morning-briefing.md',
+  'fun/team-tracker.md',
+  'work/order-board.md',
+  'work/client-wall.md',
+  'work/legal-docket.md',
+  'work/client-document-checklist.md',
+  'work/recruiting-desk.md',
+  'work/recruiting-market-map.md',
+  'work/todays-follow-ups.md',
+  'work/event-countdown.md',
+  'work/pr-dashboard.md',
+  'work/email-notification-screener.md',
+  'work/repository-changes-podcast.md',
+  'work/granola-feature-requests.md',
+  'work/competitor-change-monitor.md',
 ] as const;
 
 export const CANVAS_TEMPLATE_ROOT = new URL('./', import.meta.url);
@@ -61,6 +102,11 @@ const templateMetadata = z.object({
   // Rally's own plugins the template leans on, by `connectors.ts` id: built
   // in, so listed apart from what a person connects.
   plugins: z.array(z.enum(TEMPLATE_PLUGINS.map(({ id }) => id))).default([]),
+  // Whether the template is made for more than one person: a couple, a
+  // household, a group of friends. Its card says so (`TEMPLATE_GROUP_LABEL`).
+  // A mark on the card and not a category: who uses a template cuts across
+  // every part of life.
+  group: z.boolean().default(false),
 });
 
 /**

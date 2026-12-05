@@ -62,10 +62,11 @@ On the Canvases dashboard, members open **Marketplace** from the header,
 beside **New Canvas**, including before they have made a Canvas. It replaces
 the page rather than filtering it: the heading becomes **Marketplace** with a
 **Canvases** button back, the search and filter row go, and the one row left
-picks a category, starting on the first. The categories are the audiences the
-public site has a page for (**Wholesalers**, **Agencies**, **Legal teams**,
-**Accountants**, **Recruiters**, **Brokers**, **Event planners**), then
-**Developers**, **Product managers** and **Parents**; the row wraps. Going back restores the previous
+picks a category, starting on the first. The categories are parts of a
+person's life, one set for the app and the public site, in
+`marketplace-skills/categories.ts`: **Family**, **Home**, **Food**, **Money**,
+**Shopping**, **Travel**, **Health**, **Learning**, **Fun** and **Work**.
+Everything built for a job is under **Work**. Going back restores the previous
 filter and any unsent **Start from a prompt** text. At phone width, where the
 sheet's bar carries the title and New Canvas, the header still shows the
 Marketplace button, and the Marketplace's own title and way back.
@@ -74,9 +75,15 @@ mobile dashboard ([`mobile-canvas-client.md`](mobile-canvas-client.md)).
 `packages/skills/marketplace-skills/catalog.ts` lists and orders the catalog and parses it; the app's builds read it as the `virtual:rally-canvas-templates` module, and the public site's `/marketplace/` page renders from the same loader. Each
 Markdown file in `packages/skills/marketplace-skills/` supplies its card's `name`,
 `description`, `icon` and `color` (its card's mark, from the Canvas appearance
-catalog; it never becomes the started Canvas's mark), and category `tags`;
+catalog; it never becomes the started Canvas's mark), category `tags`, the
+`connectors` it works best with and whether it is made for more than one
+person (`group`);
 [`writing-skills.md`](writing-skills.md) lists every field. The builds check tags against
-`marketplace-skills/categories.ts`. Each starter is tagged with its own directory.
+`marketplace-skills/categories.ts`. A starter's first tag is its own category and
+names its directory; a second tag lists it under another category as well.
+A card's last row marks its recommended connectors and a `group` template
+(`CanvasTemplateMarks`); the group label is `TEMPLATE_GROUP_LABEL` in
+`marketplace-skills/connectors.ts`, shared with the site's chip.
 Selecting a template creates and opens a Canvas with the Markdown body sent
 as the creator's first Chat message through the **Start from a prompt** flow.
 An empty Canvas offers the same templates under its composer
@@ -596,6 +603,54 @@ it. It does not own:
   [`dev-environment.md`](dev-environment.md#driving-and-screenshotting-it).
 
 ## Changelog
+
+### 2026-12-05 — Categories are parts of life, and one set
+
+**What changed:** The Marketplace's ten categories were job roles (Wholesalers,
+Agencies, Legal teams, Accountants, Recruiters, Brokers, Event planners,
+Developers, Product managers, Parents). They are now ten parts of a person's
+life: Family, Home, Food, Money, Shopping, Travel, Health, Learning, Fun and
+Work. The thirteen templates built for a job moved under Work; the three
+Parents templates went to Family and Food. A card names its category
+plainly ("Work") where it said "For developers". Thirty-four consumer templates
+were added, so every category has some. Within a category the catalog lists
+templates that people use together first (a couple's budget, shared expenses, a
+chore chart, a group trip) and those that read a mailbox last; Work keeps the
+order it had. A card marks its recommended connectors and, with two people,
+a template made for more than one.
+
+**Why:** Rally is moving to sell direct to consumers, with the mobile app as
+its main surface. A role names a buyer at work; a person
+at home is a parent, a renter and a traveler at once and looks for "Food" or
+"Travel". The product owner chose life areas over the alternatives and asked
+for a single set of tags. They also asked for templates a pair or a group
+shares to be stressed, and for Gmail to carry less of the catalog than it did
+when Rally sold to businesses, while keeping some templates built from email.
+
+**Considered and rejected:** Grouping by outcome ("Save money", "Save time"),
+which separates nothing because most templates do both. By problem ("Too much
+email"), which makes good advertising and poor navigation. By kind of artifact
+(trackers, lists), which is how a builder thinks. By life moment (moving, a
+wedding), which is seasonal and never complete; if those come back, they are
+hand-picked lists of templates and not a second set of tags. A "for groups" or
+"for couples" category was rejected for the same reason: who uses a template
+cuts across every part of life. It is a mark on the card instead (`group` in
+the front matter), and it filters nothing.
+
+**Consequences:** Popular shows each category's first template, so the order
+in `catalog.ts` decides what a new person sees. A template's first tag names
+its directory, and its slug is its file name, so moving a file between
+category directories does not change its link. The public site's audience
+pages (`/for/<slug>/`) stay and start their Work templates by slug
+([`site-audience-pages.md`](site-audience-pages.md)), so
+`apps/site/src/audiences.ts` is a list of landing pages and no longer a list
+of categories. The app's card marks are icons with no visible words, so on a
+phone, where nothing hovers, they have to be understood on sight. The new
+templates were not run against a model before they shipped, because a local
+run needs provider keys this change did not have; expect to tune their wording
+from real use. Onboarding no longer asks for Gmail or starts a page from mail,
+so the Marketplace on the Canvases home is where a new person picks their
+first page ([`new-user-onboarding.md`](new-user-onboarding.md#changelog)).
 
 ### 2026-11-25 — The rail offers Gmail, then Drive
 

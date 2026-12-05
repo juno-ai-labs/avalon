@@ -35,9 +35,10 @@ export class OnboardingJourneyStore {
     const current = this.get(userId, path);
     if (current.stage === input.stage) return current;
     if (current.revision !== input.expectedRevision) return 'revision_conflict';
-    // Personal setup leads to connecting Gmail and Google Drive, and that to
-    // adding teammates (a creator) or to the end (a member). Personal setup may
-    // also skip straight past it: desktop builds from before the step do.
+    // Personal setup leads to adding teammates (a creator) or to the end (a
+    // member). `connectors` was the Gmail and Google Drive step between them:
+    // current clients go straight past it, and desktop builds that still draw
+    // it ask for it, so it stays a stage a journey may pass through.
     const after = path === 'creator' ? 'people' : 'complete';
     const next: Record<OnboardingJourney['stage'], OnboardingJourney['stage'][]> = {
       profile: ['connectors', after], connectors: [after], people: path === 'creator' ? ['complete'] : [],

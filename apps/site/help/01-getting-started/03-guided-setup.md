@@ -1,20 +1,20 @@
 ---
 title: The guided setup
-description: Choose your look, connect Gmail, bring in your team, and say what you want to see from your mail.
+description: Choose your look and bring in your team. Then pick your first page.
 ---
 
-A new Organization is an empty house. Rally's guided setup gets the essentials done in a few minutes and ends with your first page built from your mail.
+A new Organization is an empty house. Rally's guided setup gets the essentials done in a minute or two and then takes you to the Marketplace to pick your first page.
 
 If you created the Organization, you see these steps, in this order:
 
 1. **This is you in Rally**
-2. **Connect Gmail and Google Drive**
-3. **Add your teammates**
-4. **What should Rally show you from your mail?**
+2. **Add your teammates**
 
-If you joined an existing Organization, you skip step 3.
+If you joined an existing Organization, you see only the first.
 
-Every step but the first is optional, and everything here can be done again later. If you close Rally partway through, even by closing the tab, your choices so far are saved and it picks up where you left off. The one exception is the last step: closing Rally there takes you back to the step before it.
+The second step is optional, and everything here can be done again later. If you close Rally partway through, even by closing the tab, your choices so far are saved and it picks up where you left off.
+
+Setup does not ask you to connect Gmail or any other tool. Rally asks for a connection when a page you start needs one; see [Connecting Gmail and other tools](#connecting-gmail-and-other-tools) below.
 
 ## This is you in Rally
 
@@ -28,20 +28,6 @@ This screen sets how you appear to your teammates.
 The button stays greyed out until both the name and the initials are filled in.
 
 Your look belongs to your account, not to this browser, so it follows you to your other devices and to every Organization you belong to. To change it later, open **Settings → Account**, where changes save as you make them. [Light, dark and your own colour](../09-settings-and-shortcuts/02-appearance-and-icon.md) has more.
-
-## Connect Gmail and Google Drive
-
-This is the step that makes the rest work. Rally can only build a page from your mail once it can read your mail.
-
-1. On the **Google Mail + Calendar** card, click **Connect**. Google asks you to choose an account and approve access once.
-2. If you want Rally to work with your files too, click **Connect** on the **Google Drive + Docs + Sheets** card and do the same.
-3. Click **Continue**.
-
-Once an account is connected, its card lists it and offers **Add another account**, so you can connect a second inbox here too.
-
-Nobody's mail is read until they connect it themselves. Connecting your Gmail gives Rally your inbox, not your teammates'.
-
-If you would rather not connect now, click **Skip for now**. Everything else in Rally still works, and you can connect later in [Settings → Connections](../05-connecting-your-tools/01-connections.md). Skipping also skips the last step, since there is no mail to build a page from.
 
 ## Add your teammates
 
@@ -59,18 +45,18 @@ If you are not ready, click **Add later**. (Once you have added some, the same b
 
 When your teammates connect their own Gmail, every inbox can feed the same page, and the page can show whose inbox each item came from.
 
-## What should Rally show you from your mail?
-
-The last step is where Rally starts working for you. It shows a set of pages it can build from your mail, such as an **Order board**, a **Client wall** or **Today’s follow-ups**. You can:
-
-- **Pick one.** Click its card and Rally starts on it straight away.
-- **Say it in your own words.** Type one sentence into **In your own words**, like "Show me every order in my inbox on a board.", and click **Build my page** or press <kbd>Return</kbd>.
-- **Skip it.** Click **Skip for now** and Rally takes you to the Canvases home instead. You can ask for the same page from there whenever you like.
-
-You only see this step if you connected Gmail. If you came to Rally from a link for one particular page, such as one on [rallywith.ai](https://rallywith.ai), you skip it too: Rally starts that page for you.
-
 ## When setup is done
 
-If you picked a page or wrote a sentence, Rally opens a new Canvas with your request as its first message and gets to work. It may ask one or two questions it cannot answer from your mail, such as which senders send you orders. Then it reads your recent mail and builds the page. A page you picked also gets a Sidekick that updates it as new mail arrives. For a page in your own words, ask Rally to keep it up to date.
+Rally takes you to the Canvases home. Until you have a Canvas, it shows the **Marketplace**: ready-made pages sorted by part of life, such as **Family**, **Food**, **Money** and **Work**. Pick one and Rally starts on it, or click **New Canvas** and say what you want in your own words. [Your first Canvas](05-your-first-canvas.md) explains what happens next.
 
-If you skipped the last step, Rally takes you to the Canvases home instead. [Your first Canvas](05-your-first-canvas.md) explains what you are looking at. If you want to know where everything is first, take [a tour of the window](04-a-tour-of-the-window.md).
+If you came to Rally from a link for one particular page, such as one on [rallywith.ai](https://rallywith.ai), Rally starts that page for you instead.
+
+If you want to know where everything is first, take [a tour of the window](04-a-tour-of-the-window.md).
+
+## Connecting Gmail and other tools
+
+Some pages are built from your mail, your calendar or another tool. When you start one, Rally puts a card in the conversation with a **Connect** button. Click it, approve access once, and Rally carries on.
+
+You can also connect ahead of time. The sidebar offers Gmail, and then Google Drive, until you have connected them, and every tool is in [Settings → Connections](../05-connecting-your-tools/01-connections.md).
+
+Nobody's mail is read until they connect it themselves. Connecting your Gmail gives Rally your inbox, not your teammates'.

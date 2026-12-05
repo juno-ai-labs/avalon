@@ -277,18 +277,18 @@ describe('CanvasesHomeScreen', () => {
     expect(screen.queryByRole('button', { name: 'Marketplace' })).toBeNull();
     const templates = screen.getByRole('region', { name: 'Canvas templates' });
     const categories = within(templates).getByRole('group', { name: 'Template category' });
-    expect(within(categories).getByRole('button', { name: 'Wholesalers', pressed: true })).toBeInTheDocument();
+    expect(within(categories).getByRole('button', { name: 'Family', pressed: true })).toBeInTheDocument();
     const countByCategory = [
-      ['Wholesalers', 1],
-      ['Agencies', 1],
-      ['Legal teams', 1],
-      ['Accountants', 1],
-      ['Recruiters', 2],
-      ['Brokers', 1],
-      ['Event planners', 1],
-      ['Developers', 3],
-      ['Product managers', 2],
-      ['Parents', 3],
+      ['Family', 4],
+      ['Home', 4],
+      ['Food', 3],
+      ['Money', 5],
+      ['Shopping', 4],
+      ['Travel', 3],
+      ['Health', 4],
+      ['Learning', 4],
+      ['Fun', 6],
+      ['Work', 13],
     ] as const;
     expect(within(categories).getAllByRole('button').map((button) => button.textContent))
       .toEqual(countByCategory.map(([label]) => label));
@@ -312,7 +312,7 @@ describe('CanvasesHomeScreen', () => {
   it('opens a Canvas immediately with the selected template as its first message from the first-run Marketplace', () => {
     createCanvas.mockReturnValue(new Promise(() => undefined));
     renderHome(clientWith([]));
-    fireEvent.click(screen.getByRole('button', { name: 'Recruiters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Work' }));
     const cards = within(screen.getByRole('region', { name: 'Canvas templates' })).getByRole('list');
     const template = within(cards).getByRole('button', { name: /^Recruiting market map/u });
     fireEvent.click(template);

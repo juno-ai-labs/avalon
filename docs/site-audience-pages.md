@@ -27,7 +27,7 @@ stories are drawn with. The look of the pencil pages belongs to
 | `apps/site/src/home-story.html` | The homepage's hero story: one slide per audience, each a different kind of page. |
 | `apps/site/src/word-swap.ts`, `apps/site/src/home.ts` | The homepage headline's two words, which follow the hero story's slide. `home.ts` loads it before the player. |
 | `apps/site/src/home-header.ts` | The header of every pencil page. |
-| `packages/skills/marketplace-skills/<category>/` | Each audience's template: the request its page's buttons start a new person on ([`desktop-shell.md`](desktop-shell.md)). |
+| `packages/skills/marketplace-skills/work/` | Each audience's template: the request its page's buttons start a new person on. The Marketplace lists them all under Work; an audience is a landing page here, not a Marketplace category ([`desktop-shell.md`](desktop-shell.md#section-dashboards)). |
 | `apps/site/developer-mode/index.html` | The page for everything that is not an inbox: the general-purpose pitch and the three-example Canvas, played by `src/canvas-example.ts`. |
 
 ## How it works
