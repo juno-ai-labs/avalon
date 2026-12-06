@@ -50,6 +50,26 @@ const TERMINAL_HELD_SANDBOX_RECHECK_MS = 60_000;
  */
 export const TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK = 10;
 
+/**
+ * How many expiry passes in a row have failed, from the lifecycle entry's own
+ * count.
+ *
+ * The entry counts failures against the instant it is armed at, and that
+ * instant moves only when the row's next deadline does. A row left `stopped`
+ * behind an archive Daytona never confirms keeps the entry at its old archive
+ * deadline, counting archive passes, right through expiry. Those are not
+ * failed captures, so they are counted toward
+ * `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK` only when the entry is armed
+ * at the expiry deadline itself. Otherwise expiry starts from none, and a
+ * sandbox whose archive never settled keeps insisting on its full diff.
+ */
+export function failedExpiryAttempts(
+  entry: { dueAt: number; attempt: number },
+  expireDueAt: number | null,
+): number {
+  return expireDueAt !== null && entry.dueAt === expireDueAt ? entry.attempt : 0;
+}
+
 export interface ConversationTerminalLifecycleInput {
   /** Logs and telemetry. */
   env: Env;
@@ -63,7 +83,7 @@ export interface ConversationTerminalLifecycleInput {
   workstreamId: string;
   substreamId: string;
   now: Date;
-  /** How many passes on this entry have failed in a row (the alarm's `attempt`). */
+  /** How many expiry passes have failed in a row; see {@link failedExpiryAttempts}. */
   failedAttempts: number;
 }
 

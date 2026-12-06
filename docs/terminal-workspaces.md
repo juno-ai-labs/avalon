@@ -1589,7 +1589,12 @@ is now counted under its own code rather than swallowed as `deferred`; on the
 expiry path that counts toward `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK`.
 An accepted archive Daytona still reads back as `stopped` counts as a failed
 pass, so a request Daytona never takes up cannot loop uncounted. An archive
-still in transit at the third pass alerts operators once.
+still in transit at the third pass alerts operators once. Because those passes
+now count, `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK` reads only the
+entry's failures while it is armed at the expiry deadline
+(`failedExpiryAttempts`); a row still armed at an unsettled archive deadline
+reaches expiry with none counted. Such a sandbox never takes the fallback and
+keeps insisting on its full diff, which errs on keeping work.
 
 PR: [#1738](https://github.com/juno-ai-labs/avalon/pull/1738).
 

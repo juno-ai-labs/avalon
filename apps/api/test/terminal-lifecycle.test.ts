@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TerminalSandboxProvider } from "../src/services/terminal/daytona-provider";
 import { PUBLICATION_BUILD_HOLDER, terminalSandboxStableName } from "../src/services/terminal/coordinator";
 import { reconcileDueTerminalSandbox } from "../src/services/terminal/lifecycle";
+import { failedExpiryAttempts } from "../src/services/terminal/lifecycle-alarm";
 import { preRetirementProductSqliteDatabase } from "./helpers/sqlite-d1";
 import {
   seedWorkstreamObjectRoot,
@@ -989,5 +990,21 @@ describe("Terminal scheduled lifecycle", () => {
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
       .resolves.toEqual({ transition: "stopped" });
     expect(provider.stopSandbox).toHaveBeenCalledOnce();
+  });
+});
+
+describe("failed expiry passes, as the lifecycle entry counts them", () => {
+  const EXPIRE = Date.parse("2026-09-12T12:00:00.000Z");
+
+  it("are the entry's failures while it is armed at the expiry deadline", () => {
+    expect(failedExpiryAttempts({ dueAt: EXPIRE, attempt: 12 }, EXPIRE)).toBe(12);
+  });
+
+  it("are none while it is still armed at an earlier deadline, however many archive passes failed there", () => {
+    expect(failedExpiryAttempts({ dueAt: Date.parse("2026-08-13T11:59:00.000Z"), attempt: 300 }, EXPIRE)).toBe(0);
+  });
+
+  it("are none for a sandbox with no expiry deadline", () => {
+    expect(failedExpiryAttempts({ dueAt: EXPIRE, attempt: 12 }, null)).toBe(0);
   });
 });

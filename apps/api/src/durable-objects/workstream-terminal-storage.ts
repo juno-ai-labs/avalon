@@ -105,6 +105,14 @@ export function terminalLifecycleDueAt(sql: SqlStorage): number | null {
   return lifecycleDueAt(sql, true);
 }
 
+/** The sandbox's expiry deadline, or null when it holds none. */
+export function terminalExpireDueAt(sql: SqlStorage): number | null {
+  const row = sql.exec<{ expire_due_at: number | null }>(
+    `SELECT expire_due_at FROM terminal_workspace WHERE id = 1`,
+  ).toArray()[0];
+  return row?.expire_due_at ?? null;
+}
+
 function lifecycleDueAt(sql: SqlStorage, warmWindow: boolean): number | null {
   const row = first<{
     lifecycle_state: string;
