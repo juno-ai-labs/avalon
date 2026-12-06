@@ -237,7 +237,7 @@ describe("Terminal scheduled lifecycle", () => {
       .toEqual({ lifecycle_state: "archived", sandbox_id: "provider-1" });
   });
 
-  it.each(["starting", "stopped"] as const)("waits for accepted archival while metadata reports %s", async (state) => {
+  it.each(["starting", "stopped"] as const)("retries accepted archival on the entry's backoff while metadata reports %s", async (state) => {
     const { objectStore, provider } = fixture("stopped", {
       warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
     });
@@ -245,7 +245,7 @@ describe("Terminal scheduled lifecycle", () => {
       vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state, domainAllowList: [] });
     });
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
-      .resolves.toEqual({ transition: "deferred" });
+      .rejects.toThrow("terminal_lifecycle_archive_pending");
     expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, sandbox_id, archive_due_at, failure_code FROM terminal_workspace WHERE id = 1"))
       .toEqual({ lifecycle_state: "stopped", sandbox_id: "provider-1", archive_due_at: Date.parse("2026-08-13T11:59:00.000Z"), failure_code: null });
     vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state: "archived", domainAllowList: [] });
@@ -375,6 +375,18 @@ describe("Terminal scheduled lifecycle", () => {
     });
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(stopped.objectStore), testTerminalPortFactory(stopped.objectStore), stopped.provider, W, S, NOW)).resolves.toEqual({ transition: "archived" });
     expect(stopped.provider.archiveSandbox).toHaveBeenCalledWith("provider-1");
+  });
+
+  it("retries a sandbox Daytona holds in transit as a failed pass rather than an uncounted wait", async () => {
+    const { objectStore, provider } = fixture("stopped", {
+      warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
+    });
+    vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state: "starting", domainAllowList: [] });
+    await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
+      .rejects.toThrow("terminal_lifecycle_provider_transition_pending");
+    expect(provider.archiveSandbox).not.toHaveBeenCalled();
+    expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, lifecycle_claim_id, failure_code FROM terminal_workspace WHERE id = 1"))
+      .toEqual({ lifecycle_state: "stopped", lifecycle_claim_id: null, failure_code: null });
   });
 
   it("restores an archive no warm stop saved, and saves its diff before expiry deletes it", async () => {

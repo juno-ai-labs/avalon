@@ -361,7 +361,14 @@ export async function reconcileDueTerminalSandbox(
         claimId,
         now: now.getTime(),
       });
-      if (pending) return { transition: "deferred" };
+      // A transition still in flight at Daytona is not a provider failure,
+      // so it records no failure code, but it is not "deferred" either: that
+      // answer holds the entry for a flat minute without counting an attempt,
+      // so a sandbox Daytona leaves in transit woke its object every minute,
+      // for good, with nothing reported (production, 2026-12-06: two read
+      // back in transit 26 and 48 hours past their archive deadline). Thrown,
+      // the pending code earns the entry's backoff and its alert, which is
+      // what retrying an unconfirmed archive always meant.
       throw error;
     }
   }
