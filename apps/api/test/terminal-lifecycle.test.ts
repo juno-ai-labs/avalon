@@ -389,7 +389,7 @@ describe("Terminal scheduled lifecycle", () => {
     expect(stopped.provider.archiveSandbox).toHaveBeenCalledWith("provider-1");
   });
 
-  it("retries a sandbox Daytona holds in transit as a failed pass rather than an uncounted wait", async () => {
+  it("throws the pending code instead of deferring when Daytona holds the sandbox in transit at the start of a pass", async () => {
     const { objectStore, provider } = fixture("stopped", {
       warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
     });
@@ -397,8 +397,22 @@ describe("Terminal scheduled lifecycle", () => {
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
       .rejects.toThrow("terminal_lifecycle_provider_transition_pending");
     expect(provider.archiveSandbox).not.toHaveBeenCalled();
-    expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, lifecycle_claim_id, failure_code FROM terminal_workspace WHERE id = 1"))
-      .toEqual({ lifecycle_state: "stopped", lifecycle_claim_id: null, failure_code: null });
+    expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, lifecycle_claim_id, failure_code, archive_due_at FROM terminal_workspace WHERE id = 1"))
+      .toEqual({ lifecycle_state: "stopped", lifecycle_claim_id: null, failure_code: null, archive_due_at: Date.parse("2026-08-13T11:59:00.000Z") });
+  });
+
+  it("rethrows a refused archive request, with no failure code, when Daytona then reads the sandbox in transit", async () => {
+    const { objectStore, provider } = fixture("stopped", {
+      warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
+    });
+    vi.mocked(provider.archiveSandbox).mockImplementation(async () => {
+      vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state: "starting", domainAllowList: [] });
+      throw new Error("daytona_archive_503");
+    });
+    await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
+      .rejects.toThrow("daytona_archive_503");
+    expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, lifecycle_claim_id, failure_code, archive_due_at FROM terminal_workspace WHERE id = 1"))
+      .toEqual({ lifecycle_state: "stopped", lifecycle_claim_id: null, failure_code: null, archive_due_at: Date.parse("2026-08-13T11:59:00.000Z") });
   });
 
   it("restores an archive no warm stop saved, and saves its diff before expiry deletes it", async () => {

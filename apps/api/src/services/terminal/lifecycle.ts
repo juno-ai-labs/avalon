@@ -361,10 +361,11 @@ export async function reconcileDueTerminalSandbox(
         claimId,
         now: now.getTime(),
       });
-      // Pending is no provider failure (no failure code), but it is thrown so
-      // the entry backs off and alerts: "deferred" never counts an attempt.
-      // The one exception is the read-back just after this pass's own archive
-      // request showing Daytona under way, since archive() does not wait.
+      // In flight at Daytona is no provider failure, so no failure code, but
+      // the pass's error is still rethrown: a transition Daytona never finishes
+      // takes the entry's backoff and alert, not an uncounted hold. The one
+      // exception is the read-back just after this pass's own archive request
+      // showing Daytona under way, since archive() does not wait.
       if (archiveRequested && observed?.state === "starting") return { transition: "deferred" };
       throw error;
     }

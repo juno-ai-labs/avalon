@@ -671,7 +671,12 @@ If Daytona already archived the sandbox, Rally records `archived` without
 attempting a toolbox command. Daytona SDK `archive()` only accepts the operation;
 Rally retains the due archive deadline on its last stable `stopped` intent
 and uses the existing scheduled retry until metadata confirms completion, even
-when an accepted archive request still reads back as stopped. **Expiry never
+when an accepted archive request still reads back as stopped. A sandbox
+Daytona still reports in transit is a counted failure of the pass, not a wait:
+it logs `substream_scheduled_alarm_failed` at warn and alerts operators on the
+third attempt. Only the read-back right after the pass's own archive request,
+when Daytona already reports the archive under way, waits once uncounted.
+**Expiry never
 deletes a sandbox whose diff was not taken.** A taken diff is recorded even when
 empty (`final_diff_captured_at`). When none was taken (Daytona stopped or
 archived the sandbox first), expiry starts it, restoring an archive, or
@@ -1566,8 +1571,9 @@ update lag before changing the default.
 ### 2026-12-06 — A transition Daytona has not finished is retried on the entry's backoff
 
 **What changed:** A lifecycle pass whose sandbox Daytona still reports in
-transit now throws its pending code (`terminal_lifecycle_provider_transition_pending`
-or `terminal_lifecycle_archive_pending`) instead of answering `deferred`. The
+transit now rethrows the pass's error (usually
+`terminal_lifecycle_provider_transition_pending` or
+`terminal_lifecycle_archive_pending`) instead of answering `deferred`. The
 row keeps its stable intent with no failure code, and the `terminal_lifecycle`
 entry takes the scheduled-alarm backoff and its attempt-3 alert. The one
 `deferred` left is the read-back right after the pass's own archive request,
@@ -1585,9 +1591,8 @@ surface it. Throwing on the immediate post-archive read-back too, which would
 log a warn for every ordinary archive.
 
 **Consequences:** Any failure in the pass whose re-observation reads in transit
-is now counted under its own code rather than swallowed as `deferred`; on the
-expiry path that counts toward `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK`.
-An accepted archive Daytona still reads back as `stopped` counts as a failed
+is now counted under its own code rather than swallowed as `deferred`. An archive
+whose read-back right after the request still says `stopped` logs one warn. An accepted archive Daytona still reads back as `stopped` counts as a failed
 pass, so a request Daytona never takes up cannot loop uncounted. An archive
 still in transit at the third pass alerts operators once. Because those passes
 now count, `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK` reads only the
