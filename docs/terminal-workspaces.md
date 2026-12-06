@@ -1565,37 +1565,31 @@ update lag before changing the default.
 
 ### 2026-12-06 — A transition Daytona has not finished is retried on the entry's backoff
 
-**What changed:** A lifecycle pass that finds the sandbox still in transit at
-Daytona (`terminal_lifecycle_provider_transition_pending`), or whose accepted
-archive still reads back as stopped (`terminal_lifecycle_archive_pending`),
-still restores the stable intent with no failure code, but now throws its code
-instead of returning `deferred`. The `terminal_lifecycle` entry takes the
-scheduled-alarm backoff (equal-jitter, from one minute doubling to thirty) and
-its third failed attempt in a row reports `substream_scheduled_alarm_failed` to
-operators.
+**What changed:** A lifecycle pass whose sandbox Daytona still reports in
+transit now throws its pending code (`terminal_lifecycle_provider_transition_pending`
+or `terminal_lifecycle_archive_pending`) instead of answering `deferred`. The
+row keeps its stable intent with no failure code, and the `terminal_lifecycle`
+entry takes the scheduled-alarm backoff and its attempt-3 alert. The one
+`deferred` left is the read-back right after the pass's own archive request,
+when Daytona already reports the archive under way.
 
-**Why:** `deferred` becomes a flat sixty-second hold that never counts as an
-attempt. That is right for a live run's lease, which ends, but not for a
-provider state that may never settle. The scheduled log review of 2026-12-06
-found two Canvas conversations whose sandboxes had read back in transit for
-26 and 48 hours past their archive deadline. Each woke its `AgentLoopDO` every
-minute, cold-started it, called the Terminal provider Worker, and bumped the
-row's version (to 5,945 and 7,498), with no warn, no error and no alert. The
-section above already said an unconfirmed archive "uses the existing scheduled
-retry"; the code did not.
+**Why:** `deferred` is an uncounted sixty-second hold. That fits a run's lease,
+which ends, but not a provider state that may never settle. The 2026-12-06 log
+review found two sandboxes in transit 26 and 48 hours past their archive
+deadline, each waking its `AgentLoopDO` every minute with nothing logged. The
+section above already said an unconfirmed archive uses the scheduled retry.
 
-**Considered and rejected:** A new cap on how long a sandbox may stay in
-transit before Rally gives up on it. That is a new limit whose number is the
-team's, and the existing backoff and alert already bound the cost and surface
-the stuck sandbox without one.
+**Considered and rejected:** A cap on time in transit, which would be a new
+limit for the team to number, when the backoff and alert already bound and
+surface it. Throwing on the immediate post-archive read-back too, which would
+log a warn for every ordinary archive.
 
-**Consequences:** A normal archive that takes longer than the first retry logs
-`substream_scheduled_alarm_failed` at warn with the pending code. An archive
-still unconfirmed at the third pass, roughly two to three minutes after it was
-requested, alerts operators once per entry. If ordinary Daytona archives
-routinely take that long, the alert is noise and the remedy is a hold on the
-first passes, not a return to `deferred`. Only the live-lease, warm-window,
-live-task and refused-claim holds still answer `deferred`.
+**Consequences:** Any failure in the pass whose re-observation reads in transit
+is now counted under its own code rather than swallowed as `deferred`; on the
+expiry path that counts toward `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK`.
+An accepted archive Daytona still reads back as `stopped` counts as a failed
+pass, so a request Daytona never takes up cannot loop uncounted. An archive
+still in transit at the third pass alerts operators once.
 
 PR: [#1738](https://github.com/juno-ai-labs/avalon/pull/1738).
 

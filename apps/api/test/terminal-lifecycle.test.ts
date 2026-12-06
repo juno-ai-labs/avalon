@@ -237,21 +237,32 @@ describe("Terminal scheduled lifecycle", () => {
       .toEqual({ lifecycle_state: "archived", sandbox_id: "provider-1" });
   });
 
-  it.each(["starting", "stopped"] as const)("retries accepted archival on the entry's backoff while metadata reports %s", async (state) => {
+  it("waits once, uncounted, for an accepted archive Daytona reports under way", async () => {
     const { objectStore, provider } = fixture("stopped", {
       warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
     });
     vi.mocked(provider.archiveSandbox).mockImplementation(async () => {
-      vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state, domainAllowList: [] });
+      vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state: "starting", domainAllowList: [] });
     });
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
-      .rejects.toThrow("terminal_lifecycle_archive_pending");
+      .resolves.toEqual({ transition: "deferred" });
     expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, sandbox_id, archive_due_at, failure_code FROM terminal_workspace WHERE id = 1"))
       .toEqual({ lifecycle_state: "stopped", sandbox_id: "provider-1", archive_due_at: Date.parse("2026-08-13T11:59:00.000Z"), failure_code: null });
     vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state: "archived", domainAllowList: [] });
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, new Date(NOW.getTime() + 60_000)))
       .resolves.toEqual({ transition: "archived" });
     expect(provider.archiveSandbox).toHaveBeenCalledOnce();
+  });
+
+  it("counts an accepted archive that Daytona still reads back as stopped as a failed pass", async () => {
+    const { objectStore, provider } = fixture("stopped", {
+      warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
+    });
+    vi.mocked(provider.archiveSandbox).mockResolvedValue(undefined);
+    await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
+      .rejects.toThrow("terminal_lifecycle_archive_pending");
+    expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, sandbox_id, archive_due_at, failure_code FROM terminal_workspace WHERE id = 1"))
+      .toEqual({ lifecycle_state: "stopped", sandbox_id: "provider-1", archive_due_at: Date.parse("2026-08-13T11:59:00.000Z"), failure_code: null });
   });
 
   it("recovers a failed sandbox before preserving files and expiring it", async () => {
