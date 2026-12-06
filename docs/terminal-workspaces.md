@@ -1594,8 +1594,10 @@ the stuck sandbox without one.
 still unconfirmed at the third pass, roughly two to three minutes after it was
 requested, alerts operators once per entry. If ordinary Daytona archives
 routinely take that long, the alert is noise and the remedy is a hold on the
-first passes, not a return to `deferred`. Only the live-lease, warm-window, live-task and refused-claim
-holds still answer `deferred`.
+first passes, not a return to `deferred`. Only the live-lease, warm-window,
+live-task and refused-claim holds still answer `deferred`.
+
+PR: [#1738](https://github.com/juno-ai-labs/avalon/pull/1738).
 
 ### 2026-11-30 — Each conversation runs its own sandbox's lifecycle
 
