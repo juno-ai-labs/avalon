@@ -673,8 +673,8 @@ Rally retains the due archive deadline on its last stable `stopped` intent
 and uses the existing scheduled retry until metadata confirms completion, even
 when an accepted archive request still reads back as stopped. A sandbox
 Daytona still reports in transit is a counted failure of the pass, not a wait:
-it logs `substream_scheduled_alarm_failed` at warn and alerts operators on the
-third attempt. Its code names the state Daytona reported, in Daytona's own
+it logs `substream_scheduled_alarm_failed` at warn, then at error from the
+third attempt, which also alerts operators once. Its code names the state Daytona reported, in Daytona's own
 words (`terminal_lifecycle_provider_transition_pending:archiving`,
 `terminal_lifecycle_archive_pending:stopped`), because Rally's `starting`
 stands for every state in transit. Only the read-back right after the pass's
