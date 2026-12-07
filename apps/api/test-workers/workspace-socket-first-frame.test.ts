@@ -46,6 +46,13 @@ function watch(instance: WorkspaceDO): WatchSurface {
   return instance as unknown as WatchSurface;
 }
 
+/** Each is one client: a second device, say, signed in as the same person. */
+const SESSIONS = [0, 1, 2, 3] as const;
+
+function sessionId(session: number): string {
+  return `first-frame-session-${session}-${WORKSPACE_ID}`;
+}
+
 async function establishWorkspace(): Promise<void> {
   await env.DB.batch([
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS workspaces (
@@ -72,16 +79,19 @@ async function establishWorkspace(): Promise<void> {
     env.DB.prepare(`INSERT OR REPLACE INTO workspaces(id, region) VALUES (?, 'global')`).bind(WORKSPACE_ID),
     env.DB.prepare(`INSERT OR REPLACE INTO workspace_members
       (workspace_id, user_id, status, role) VALUES (?, ?, 'active', 'owner')`).bind(WORKSPACE_ID, OWNER),
-    env.DB.prepare(`INSERT OR REPLACE INTO sessions
+    ...SESSIONS.map((session) => env.DB.prepare(`INSERT OR REPLACE INTO sessions
       (id, user_id, workspace_id, region, revoked_at, expires_at)
       VALUES (?, ?, ?, 'global', NULL, '2099-01-01T00:00:00.000Z')`)
-      .bind(`first-frame-session-${WORKSPACE_ID}`, OWNER, WORKSPACE_ID),
+      .bind(sessionId(session), OWNER, WORKSPACE_ID)),
   ]);
   await workspace().initializeWorkspace(WORKSPACE_ID, "wnam");
 }
 
-/** Open a socket and, like a client that died right after open, send nothing. */
-async function openSilentSocket(): Promise<WebSocket> {
+/**
+ * Open a socket and, like a client that died right after open, send nothing.
+ * One session is one client; a desktop opens two sockets under it.
+ */
+async function openSilentSocket(session = 0): Promise<WebSocket> {
   ticketSeq += 1;
   const response = await workspace().fetch("https://workspace.test/socket", {
     headers: {
@@ -89,7 +99,7 @@ async function openSilentSocket(): Promise<WebSocket> {
       "x-rally-workspace-id": WORKSPACE_ID,
       "x-rally-placement-affinity": "wnam",
       "x-rally-user-id": OWNER,
-      "x-rally-session-id": `first-frame-session-${WORKSPACE_ID}`,
+      "x-rally-session-id": sessionId(session),
       "x-rally-socket-ticket-id": `00000000-0000-7000-8000-${String(ticketSeq).padStart(9, "0")}fa0`,
       "x-rally-socket-ticket-expires-at": String(Math.floor(Date.now() / 1_000) + 60),
     },
@@ -383,17 +393,17 @@ describe("WorkspaceDO first-frame reset threshold", () => {
   // while the deadline is shortened to zero is due at once, and the runtime's
   // own alarm can judge it before the test does. Every socket after the first
   // is opened under the real deadline.
-  async function openUnderRealDeadline(): Promise<WebSocket> {
+  async function openUnderRealDeadline(session = 0): Promise<WebSocket> {
     await setWatch(WORKSPACE_SOCKET_FIRST_FRAME_DEADLINE_MS, WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET);
-    return openSilentSocket();
+    return openSilentSocket(session);
   }
 
-  // Every false reset seen in production had one missed socket: a lone
+  // Every false reset seen in production had one missed client: a lone
   // member whose client went away between the upgrade and `subscribe`.
-  it("holds silent sockets below the threshold and resets on the one that reaches it", async () => {
+  it("holds silent clients below the threshold and resets on the one that reaches it", async () => {
     const before = await currentInstance();
     for (let held = 1; held < WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET; held += 1) {
-      await openUnderRealDeadline();
+      await openUnderRealDeadline(SESSIONS[held - 1]);
       await setWatch(0, WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET);
 
       await runDurableObjectAlarm(workspace());
@@ -409,7 +419,7 @@ describe("WorkspaceDO first-frame reset threshold", () => {
       // Kept, so the next silent socket counts with it.
       expect(await unheardIds()).toHaveLength(held);
     }
-    const last = await openUnderRealDeadline();
+    const last = await openUnderRealDeadline(SESSIONS[WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET - 1]);
     const lastClosed = closed(last);
     await setWatch(0, WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET);
 
@@ -422,6 +432,23 @@ describe("WorkspaceDO first-frame reset threshold", () => {
       event: "workspace_socket_first_frame_missed",
       missed_sockets: WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET,
     }));
+  });
+
+  // The 2026-12-05 false resets: a desktop dials the window's and the menu
+  // bar's sockets on one resume, under one session, and a laptop that sleeps
+  // again before `subscribe` leaves both open and silent.
+  it("counts one client's silent open sockets once", async () => {
+    const before = await currentInstance();
+    await openUnderRealDeadline(SESSIONS[0]);
+    await openUnderRealDeadline(SESSIONS[0]);
+    await setWatch(0, 2);
+
+    await runDurableObjectAlarm(workspace());
+
+    expect(await currentInstance()).toBe(before);
+    expect(resetLogged()).toBe(false);
+    expect(heldLogs().at(-1)).toMatchObject({ missed_sockets: 2, missed_clients: 1, open_sockets: 2 });
+    expect(await unheardIds()).toHaveLength(2);
   });
 
   it("does not hold the alarm on a held socket's past deadline", async () => {

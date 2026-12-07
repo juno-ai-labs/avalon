@@ -793,10 +793,19 @@ which in practice means nobody else is connected; then the reset interrupts
 only background work
 (alarms retry, and Queue-delivered RPC redelivers). A member who is the only
 one connected can cause the same on purpose. Either shows up with few `open_sockets` and a
-`missed_sockets` of one; a wedge with people retrying shows several missed
+`missed_clients` of one; a wedge with people retrying shows several missed
 sockets, most of them in `missed_closed_sockets`.
 
-**One missed socket is held, not reset.** Below
+A desktop holds two workspace sockets under one session, the window's and the
+menu bar's (`docs/menu-bar.md`), and dials both on the same resume. A laptop
+that sleeps again before `subscribe` therefore leaves two silent sockets that
+the server still sees as open: `missed_sockets: 2`, `missed_closed_sockets: 0`,
+`open_sockets: 2`, on an instance the alarm has just woken.
+
+**One missed client is held, not reset.** The threshold counts clients, not
+sockets: missed sockets still open count once per session, and a missed
+socket already gone counts on its own, because a wedge shows as one client's
+successive retries, each abandoned before the next is dialled. Below
 `WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET` (two, set by the team), the
 watch logs `workspace_socket_first_frame_held` at warn level, once per
 instance, and keeps the ledger row so that the next silent socket counts with
@@ -832,7 +841,7 @@ receipt.
 | `apps/api/test/workstream-socket-warm.test.ts` | `pnpm --filter @rally/api test` | `ConversationService.socketTicket`: the parent's viewer decision gating the ticket, the parent kind and archive decision on it, and the deferred main-substream warm-up. |
 | `apps/api/test-workers/socket-subprotocol-runtime.test.ts` | `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts` | The runtime constraint, on real workerd. |
 | `apps/api/test-workers/durable-object-runtime.test.ts` | `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts` | Hibernating WorkspaceDO and AgentLoopDO attachments/snapshots; resource queries; eviction; native-RPC envelopes; workspace protocol/session/access close-code separation and payload-free diagnostics; truthful bounded transcript ranges; indivisible-turn payload-free envelopes; revocation; compaction recovery; queued-run coalescing; and ticket replay on real workerd. |
-| `apps/api/test-workers/workspace-socket-first-frame.test.ts`, `apps/api/test/socket-first-frame-watch.test.ts` | `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts`; `pnpm --filter @rally/api test` | The first-frame watch, through the real accept and alarm paths: silent sockets below the reset threshold are held, logged at warn, and kept without holding the alarm, and the one that reaches it resets; a held socket is let go once a later socket speaks; with the threshold at one, a silent socket on a silent object resets it, logs, and is dropped, also while the region is closed for maintenance and after its client has already closed it; each of the three "still hearing sockets" signals alone prevents a reset, including after a hibernation wake; the ledger forgets a socket once it speaks, lets go of a judged row, and does not reset a fresh instance after a reset or an eviction; accepting pulls the alarm in. |
+| `apps/api/test-workers/workspace-socket-first-frame.test.ts`, `apps/api/test/socket-first-frame-watch.test.ts` | `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts`; `pnpm --filter @rally/api test` | The first-frame watch, through the real accept and alarm paths: silent clients below the reset threshold are held, and one session's two open silent sockets count once, logged at warn, and kept without holding the alarm, and the one that reaches it resets; a held socket is let go once a later socket speaks; with the threshold at one, a silent socket on a silent object resets it, logs, and is dropped, also while the region is closed for maintenance and after its client has already closed it; each of the three "still hearing sockets" signals alone prevents a reset, including after a hibernation wake; the ledger forgets a socket once it speaks, lets go of a judged row, and does not reset a fresh instance after a reset or an eviction; accepting pulls the alarm in. |
 | `apps/api/test-workers/message-to-output-pipeline.test.ts` | `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts` | Fresh message admission and its private receipt on the authenticated AgentLoopDO socket of a Canvas's Chat, stable turn identity after hibernation/resend, and the message-to-provider pipeline on real workerd. |
 | `apps/desktop/src/renderer/lib/workspace-socket.test.tsx`, `sidebar-list-store.test.ts` | `pnpm --filter @rally/desktop test` | One persistent workspace connection, truthful terminal errors for access/session/protocol closes, waterline resume, the lists ordered by their own waterlines, the local cache, and the relay between windows. |
 | `apps/api/test-workers/workspace-socket-subscribe.test.ts` | `pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts test-workers/workspace-socket-subscribe.test.ts` | A Canvas created while a `subscribe` is still answering (held inside the flag evaluation) reaches the new socket, in the answer or the push after it. |
@@ -876,6 +885,35 @@ what that leaves exposed.
 Child archive admission uses the same `parent_archived` ticket field as parent archive; there is no per-command parent RPC. See [the conversation objects](workstream-durable-object.md) for lifecycle delivery.
 
 ## Changelog
+
+### 2026-12-07 — The reset threshold counts clients, not sockets
+
+**What changed:** The first-frame watch counts missed sockets that are still
+open once per session (`missedClientCount`) before comparing with
+`WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET`; a missed socket already gone
+still counts on its own. Both log lines carry `missed_clients`.
+
+**Why:** From 2026-12-05 one Organization reset itself several times a day
+(six in two days), each time with two missed sockets, none closed, both open,
+on an instance only milliseconds old. Both sockets came from one desktop
+session, its window's and its menu bar's, dialled within half a second, and
+both upgrades ended as `responseStreamDisconnected`: one laptop dropping right
+after a resume. The menu bar's socket made every desktop two sockets, so the
+threshold of two, meant to hold one client that went away, no longer did. Each
+reset interrupted that Organization's background work and logged at error
+level for nothing.
+
+**Considered and rejected:** Counting distinct sessions for every missed
+socket would hide the 2026-09-24 wedge, where one client's successive retries
+were the evidence. Raising the threshold to three moves a team-set number and
+costs a real wedge one more retry; the number is unchanged here. Settling open
+sockets accepted by an earlier instance was rejected in the 2026-09-24 entry
+and is not revisited.
+
+**Consequences:** A real wedge with one desktop retrying still resets once
+its first abandoned sockets are gone from `getWebSockets()`. Two people (or
+two devices) whose clients both go silent still reset at two. A client with no
+session counts per socket.
 
 ### 2026-11-16 — One pushed list is ordered by the server, not by a waterline
 
