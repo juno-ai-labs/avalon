@@ -269,6 +269,7 @@ describe("Daytona Terminal provider", () => {
       id: "sandbox-1",
       name: "avalon-ws-stream",
       state: "running",
+      providerState: "started",
       domainAllowList: ["github.com", "*.npmjs.org"],
     });
     await expect(provider.prepareSandbox!(createdSnapshot.id, ["github.com", "*.npmjs.org"]))
@@ -666,7 +667,7 @@ describe("Daytona Terminal provider", () => {
 
     for (const [daytonaState, expected] of observed) {
       await expect(provider.getSandbox(daytonaState), daytonaState)
-        .resolves.toMatchObject({ state: expected });
+        .resolves.toMatchObject({ state: expected, providerState: daytonaState });
     }
   });
 

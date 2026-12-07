@@ -18,6 +18,7 @@ import {
   isTerminalSandboxLost,
   observeTerminalSandbox,
   stopTerminalSandbox,
+  terminalSandboxStateCode,
   type TerminalSandboxProvider,
 } from "./provider-contract";
 import { isLegacyTerminalAliasRow, PUBLICATION_BUILD_HOLDER } from "./coordinator";
@@ -273,7 +274,7 @@ export async function reconcileDueTerminalSandbox(
     }
     let providerStopped = observed.state === "stopped" || observed.state === "archived";
     if (desired !== "expired" && !providerStopped && observed.state !== "running") {
-      throw new Error("terminal_lifecycle_provider_transition_pending");
+      throw new Error(`terminal_lifecycle_provider_transition_pending:${terminalSandboxStateCode(observed)}`);
     }
     if (desired !== "expired" && observed.state === "archived") {
       // Daytona's backstop already advanced further than Rally's deadline.
@@ -303,7 +304,9 @@ export async function reconcileDueTerminalSandbox(
       // archive() accepts the request; unlike start()/stop() it does not wait.
       const archived = await observeTerminalSandbox(provider, claimedSandboxId);
       if (!archived || archived.state === "expired") return await settleMissingSandbox(archived?.state === "expired");
-      if (archived.state !== "archived") throw new Error("terminal_lifecycle_archive_pending");
+      if (archived.state !== "archived") {
+        throw new Error(`terminal_lifecycle_archive_pending:${terminalSandboxStateCode(archived)}`);
+      }
     } else {
       // Expiry deletes the sandbox, so its diff is taken first unless a warm
       // stop already took it. An archive runs no command, so it is restored
