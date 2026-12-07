@@ -146,7 +146,7 @@ import {
 } from "../runtime/local-authorities";
 import { createTerminalObjectPort, TerminalObjectPortError } from "../services/terminal/object-port";
 import { parseTerminalRegionConfiguration } from "../services/terminal/contract";
-import { advanceConversationTerminalSandbox } from "../services/terminal/lifecycle-alarm";
+import { advanceConversationTerminalSandbox, failedExpiryAttempts } from "../services/terminal/lifecycle-alarm";
 import { withWorkspaceRuntimeDatabase } from "../services/workspace-runtime-database";
 import { refreshTerminalProviderObservation } from "../services/terminal/observation";
 import { createTerminalProviderRpcClient } from "../services/terminal/provider-rpc-client";
@@ -168,7 +168,7 @@ import {
 import { conversationObjectName, substreamLoopId } from "./names";
 import { HostedConversationParentKindSchema, WorkstreamObjectStore } from "./workstream-object-storage";
 import type { SequencedSemanticRealtimeReference } from "./workstream-semantic-realtime-outbox";
-import { terminalLifecycleDueAt, WorkstreamTerminalStorage } from "./workstream-terminal-storage";
+import { terminalExpireDueAt, terminalLifecycleDueAt, WorkstreamTerminalStorage } from "./workstream-terminal-storage";
 import { WorkstreamToolReceiptStorage } from "./workstream-tool-receipt-storage";
 import {
   type ToolReceiptOperationRequest,
@@ -7342,7 +7342,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
       // pass reads the row again itself and acts only on what it finds due.
       const outcome = terminalLifecycleDueAt(this.state.storage.sql) === null
         ? undefined
-        : await this.advanceDueTerminalSandbox(alarm.attempt);
+        : await this.advanceDueTerminalSandbox(failedExpiryAttempts(alarm, terminalExpireDueAt(this.state.storage.sql)));
       this.state.storage.transactionSync(() => this.syncTerminalAlarms());
       return outcome;
     }

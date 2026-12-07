@@ -671,7 +671,12 @@ If Daytona already archived the sandbox, Rally records `archived` without
 attempting a toolbox command. Daytona SDK `archive()` only accepts the operation;
 Rally retains the due archive deadline on its last stable `stopped` intent
 and uses the existing scheduled retry until metadata confirms completion, even
-when an accepted archive request still reads back as stopped. **Expiry never
+when an accepted archive request still reads back as stopped. A sandbox
+Daytona still reports in transit is a counted failure of the pass, not a wait:
+it logs `substream_scheduled_alarm_failed` at warn and alerts operators on the
+third attempt. Only the read-back right after the pass's own archive request,
+when Daytona already reports the archive under way, waits once uncounted.
+**Expiry never
 deletes a sandbox whose diff was not taken.** A taken diff is recorded even when
 empty (`final_diff_captured_at`). When none was taken (Daytona stopped or
 archived the sandbox first), expiry starts it, restoring an archive, or
@@ -1562,6 +1567,41 @@ warm, restore, failure-rate, snapshot-build/activation maintenance, and managed
 update lag before changing the default.
 
 ## Changelog
+
+### 2026-12-06 — A transition Daytona has not finished is retried on the entry's backoff
+
+**What changed:** A lifecycle pass whose sandbox Daytona still reports in
+transit now rethrows the pass's error (usually
+`terminal_lifecycle_provider_transition_pending` or
+`terminal_lifecycle_archive_pending`) instead of answering `deferred`. The
+row keeps its stable intent with no failure code, and the `terminal_lifecycle`
+entry takes the scheduled-alarm backoff and its attempt-3 alert. The one
+`deferred` left is the read-back right after the pass's own archive request,
+when Daytona already reports the archive under way.
+
+**Why:** `deferred` is an uncounted sixty-second hold. That fits a run's lease,
+which ends, but not a provider state that may never settle. The 2026-12-06 log
+review found two sandboxes in transit 26 and 48 hours past their archive
+deadline, each waking its `AgentLoopDO` every minute with nothing logged. The
+section above already said an unconfirmed archive uses the scheduled retry.
+
+**Considered and rejected:** A cap on time in transit, which would be a new
+limit for the team to number, when the backoff and alert already bound and
+surface it. Throwing on the immediate post-archive read-back too, which would
+log a warn for every ordinary archive.
+
+**Consequences:** Any failure in the pass whose re-observation reads in transit
+is now counted under its own code rather than swallowed as `deferred`. An archive
+whose read-back right after the request still says `stopped` logs one warn. An accepted archive Daytona still reads back as `stopped` counts as a failed
+pass, so a request Daytona never takes up cannot loop uncounted. An archive
+still in transit at the third pass alerts operators once. Because those passes
+now count, `TERMINAL_FINAL_DIFF_ATTEMPTS_BEFORE_FALLBACK` reads only the
+entry's failures while it is armed at the expiry deadline
+(`failedExpiryAttempts`); a row still armed at an unsettled archive deadline
+reaches expiry with none counted. Such a sandbox never takes the fallback and
+keeps insisting on its full diff, which errs on keeping work.
+
+PR: [#1738](https://github.com/juno-ai-labs/avalon/pull/1738).
 
 ### 2026-11-30 — Each conversation runs its own sandbox's lifecycle
 

@@ -113,6 +113,16 @@ describe("Daytona webhook reconciliation", () => {
     expect(await f.terminal.providerObservation()).toBeNull();
   });
 
+  it("a lifecycle pass lets a sandbox Daytona holds in transit fail, so the entry counts it, instead of answering a wait", async () => {
+    const f = fixture();
+    f.store.exec("UPDATE terminal_workspace SET lifecycle_state = 'stopped', archive_due_at = 1 WHERE id = 1");
+    f.getSandbox.mockResolvedValue({ ok: true, value: { ...f.snapshot, state: "starting" } });
+    await expect(advanceConversationTerminalSandbox({ env: f.env, executionEnv: f.env, workspaceId: W,
+      workstreamId: S, substreamId: "0", now: new Date(), failedAttempts: 0 }))
+      .rejects.toThrow("terminal_lifecycle_provider_transition_pending");
+    expect(await f.terminal.sandbox()).toMatchObject({ lifecycleState: "stopped", archiveDueAt: 1, failureCode: null });
+  });
+
   it("a conversation's lifecycle pass advances its own sandbox, whichever conversation of the Canvas it is", async () => {
     const f = fixture();
     const thread = "00000000-0000-4000-8000-000000000077";
