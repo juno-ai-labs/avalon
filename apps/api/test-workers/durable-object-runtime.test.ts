@@ -1282,31 +1282,37 @@ describe("Durable Objects in the Workers runtime", () => {
     });
   });
 
-  it("reaps a processed connector event on the alarm that fires in its own due millisecond", async () => {
-    await seedOpenAuthority();
-    const stub = env.WORKSPACE_DOS.get(env.WORKSPACE_DOS.idFromName(
-      workspaceDOName("global", WORKSPACE_ID),
-    ));
-    await stub.initializeWorkspace(WORKSPACE_ID, "wnam");
-    const eventId = "00000000-0000-7000-8000-000000000318";
-    await stub.ingestConnectorEvent({
-      workspaceId: WORKSPACE_ID,
-      ingressEventId: eventId,
-      payloadHash: `sha256:${"f".repeat(64)}`,
-      event: connectorEvent(eventId),
+  describe("with a faked Date", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
     });
-    // The lane is due at `received_at + 90 days`, and that is the instant the
-    // alarm is armed for; the pass must take the row its own due time names.
-    const dueAt = Date.now() + 60 * 60_000;
-    await runInDurableObject(stub, async (_instance, state) => {
-      state.storage.sql.exec(
-        "UPDATE workspace_connector_events SET processing_status = 'processed', received_at = ? WHERE event_id = ?",
-        dueAt - 90 * 24 * 60 * 60_000, eventId,
-      );
-      await state.storage.setAlarm(dueAt);
+    afterEach(() => {
+      vi.useRealTimers();
     });
-    vi.useFakeTimers({ toFake: ["Date"] });
-    try {
+
+    it("reaps a processed connector event on the alarm that fires in its own due millisecond", async () => {
+      await seedOpenAuthority();
+      const stub = env.WORKSPACE_DOS.get(env.WORKSPACE_DOS.idFromName(
+        workspaceDOName("global", WORKSPACE_ID),
+      ));
+      await stub.initializeWorkspace(WORKSPACE_ID, "wnam");
+      const eventId = "00000000-0000-7000-8000-000000000318";
+      await stub.ingestConnectorEvent({
+        workspaceId: WORKSPACE_ID,
+        ingressEventId: eventId,
+        payloadHash: `sha256:${"f".repeat(64)}`,
+        event: connectorEvent(eventId),
+      });
+      // The lane is due at `received_at + 90 days`, and that is the instant the
+      // alarm is armed for; the pass must take the row its own due time names.
+      const dueAt = Date.now() + 60 * 60_000;
+      await runInDurableObject(stub, async (_instance, state) => {
+        state.storage.sql.exec(
+          "UPDATE workspace_connector_events SET processing_status = 'processed', received_at = ? WHERE event_id = ?",
+          dueAt - 90 * 24 * 60 * 60_000, eventId,
+        );
+        await state.storage.setAlarm(dueAt);
+      });
       vi.setSystemTime(dueAt);
       expect(await runDurableObjectAlarm(stub)).toBe(true);
       await runInDurableObject(stub, (_instance, state) => {
@@ -1314,9 +1320,7 @@ describe("Durable Objects in the Workers runtime", () => {
           "SELECT event_id FROM workspace_connector_events WHERE event_id = ?", eventId,
         ).toArray()).toEqual([]);
       });
-    } finally {
-      vi.useRealTimers();
-    }
+    });
   });
 
   it("arms the alarm for a connector event's expiry when it settles as processed", async () => {

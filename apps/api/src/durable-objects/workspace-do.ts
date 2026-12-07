@@ -8657,12 +8657,8 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
    * the alarm rather than inside each ingest, so ingest stays short and an
    * Organization that stops receiving events still ages its old ones out.
    * Pending, processing and failed rows are never deleted.
-   *
-   * Inclusive, matching the `connector_event_reap` lane: that lane is due when
-   * `received_at + retention <= now`, and the alarm is armed for exactly that
-   * instant. A strict `<` here left the row an alarm firing in its own due
-   * millisecond had woken for, so the pass wrote nothing, re-armed for the next
-   * millisecond, and was held as `workspace_alarm_idle_held`.
+   * Inclusive, to match the `connector_event_reap` lane
+   * (`received_at + retention <= now`).
    */
   private reapExpiredConnectorEvents(now: number): void {
     this.state.storage.sql.exec(
