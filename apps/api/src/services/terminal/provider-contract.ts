@@ -35,9 +35,9 @@ export interface TerminalSandboxSnapshot {
   /** Undefined means the provider has not established recoverability. */
   recoverable?: boolean | undefined;
   /**
-   * The provider's own state name, reduced to a code, before `state` collapsed
-   * it. `starting` alone stands for fourteen Daytona states in transit, so a
-   * pass that waits on one can only name which through this.
+   * The provider's own state name, before `state` collapsed it. `starting`
+   * stands for every Daytona state in transit, so a pass that waits on one can
+   * only name which through this.
    */
   providerState?: string | undefined;
 }
@@ -240,14 +240,6 @@ export async function observeTerminalSandbox(
 export function isTerminalSandboxLost(snapshot: TerminalSandboxSnapshot | null): boolean {
   return snapshot !== null && (snapshot.state === "expired"
     || (snapshot.state === "failed" && snapshot.recoverable === false));
-}
-
-/**
- * The state to name in a code about this snapshot: the provider's own when it
- * reported one, otherwise Rally's.
- */
-export function terminalSandboxStateCode(snapshot: TerminalSandboxSnapshot): string {
-  return snapshot.providerState ?? snapshot.state;
 }
 
 /** A failed operation is reconciled through metadata, never its HTTP status. */

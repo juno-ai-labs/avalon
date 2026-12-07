@@ -1,6 +1,5 @@
 import { Daytona } from "@daytona/sdk";
 import { Buffer } from "node:buffer";
-import { codeShaped } from "@rally/contracts/zod-diagnostics";
 import { createDeadline } from "../../lib/deadline";
 
 import type { TerminalRegionConfiguration } from "./contract";
@@ -187,7 +186,7 @@ function snapshot(sandbox: DaytonaSandboxLike): TerminalSandboxSnapshot {
     name: sandbox.name,
     state: sandboxState(sandbox.state),
     recoverable: sandbox.recoverable,
-    ...(sandbox.state ? { providerState: codeShaped(sandbox.state) } : {}),
+    providerState: sandbox.state,
     labels: sandbox.labels,
     domainAllowList: domainList(sandbox.domainAllowList),
   };

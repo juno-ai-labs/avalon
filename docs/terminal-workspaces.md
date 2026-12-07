@@ -1574,19 +1574,17 @@ update lag before changing the default.
 
 ### 2026-12-07 — A transition still pending names the state Daytona reported
 
-**What changed:** A Daytona sandbox snapshot keeps Daytona's own state name,
-reduced to a code, as `providerState`. The lifecycle pass's
+**What changed:** A Daytona sandbox snapshot keeps Daytona's own state name as
+`providerState`. The lifecycle pass's
 `terminal_lifecycle_provider_transition_pending` and
 `terminal_lifecycle_archive_pending` now end in it, as
-`terminal_lifecycle_provider_transition_pending:archiving`.
+`terminal_lifecycle_provider_transition_pending:archiving`, shaped once by
+`codeShaped`.
 
-**Why:** Once #1738 counted a transition in flight as a failed pass, the
-2026-12-07 log review found two Canvases alerting every fifteen minutes with
-`terminal_lifecycle_provider_transition_pending`, attempt 16 by 21:00 UTC, each
-sandbox past its archive deadline since 2026-12-04 or 2026-12-05. Both rows read
-`stopped` and both observations read `starting`, which is fourteen Daytona
-states. Whether Daytona was stuck archiving, stopping or restoring decides what
-an operator does next, and the pass had that name in hand and dropped it.
+**Why:** Once a transition in flight counted as a failed pass, the alert fired
+for sandboxes stuck past their archive deadline, but a collapsed `starting`
+hid which transition was stuck, though the pass held the name. Whether Daytona
+is archiving, stopping or restoring decides what an operator does next.
 
 **Considered and rejected:** Storing the raw state on the observation row as
 well, which is a migration for a reading the alert already carries. Mapping
@@ -1594,8 +1592,10 @@ the in-transit states to more Rally states, which would widen a union every
 caller decides on, to answer a question only the operator asks.
 
 **Consequences:** Anything matching these two codes must match the prefix. The
-suffix is provider schema, not member data, and goes through `codeShaped`; a
-state a later SDK adds arrives under its own name rather than as `unknown`.
+suffix is provider schema, not member data; a state a later SDK adds arrives
+under its own name rather than as `unknown`.
+
+PR: [#1741](https://github.com/juno-ai-labs/avalon/pull/1741).
 
 ### 2026-12-06 — A transition Daytona has not finished is retried on the entry's backoff
 
