@@ -22,6 +22,7 @@ function open(
 ): FirstFrameWatchedSocket {
   return {
     connectionId,
+    userId: "member",
     sessionId: connectionId,
     connectedAt: `2026-09-24T${connectedAt}Z`,
     subscribed: false,
@@ -115,6 +116,13 @@ describe("socket first-frame watch", () => {
         open("menu-bar", "06:00:10.000", { sessionId: "laptop" }),
         open("other-device", "06:00:10.000", { sessionId: "phone" }),
       ])).toBe(3);
+    });
+
+    it("never merges two people who share a session id", () => {
+      expect(missedClientCount(missed.slice(0, 2), [
+        open("window", "06:00:10.000", { userId: "a", sessionId: "development" }),
+        open("menu-bar", "06:00:10.000", { userId: "b", sessionId: "development" }),
+      ])).toBe(2);
     });
   });
 });

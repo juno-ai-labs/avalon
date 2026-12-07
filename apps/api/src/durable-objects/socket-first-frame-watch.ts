@@ -19,7 +19,8 @@ export interface UnheardSocket {
 /** What the watch reads about one socket that is still open. */
 export interface FirstFrameWatchedSocket {
   connectionId: string;
-  /** The session the socket was admitted for; one client's sockets share it. */
+  /** The person and session the socket was admitted for; one client's sockets share both. */
+  userId: string;
   sessionId: string;
   connectedAt: string;
   subscribed: boolean;
@@ -91,14 +92,15 @@ export function judgeUnheardSockets<T extends UnheardSocket>(
 }
 
 /**
- * How many clients the missed sockets stand for: open ones once per session,
+ * How many clients the missed sockets stand for: open ones once per person and session,
  * gone ones each. docs/realtime-sockets.md, "One missed client is held".
  */
 export function missedClientCount(
   missed: readonly UnheardSocket[],
   open: readonly FirstFrameWatchedSocket[],
 ): number {
-  const sessionOf = new Map(open.map((socket) => [socket.connectionId, socket.sessionId]));
+  // Keyed by person too: local development auth gives every member one session.
+  const sessionOf = new Map(open.map((socket) => [socket.connectionId, `${socket.userId}:${socket.sessionId}`]));
   const sessions = new Set<string>();
   let count = 0;
   for (const socket of missed) {

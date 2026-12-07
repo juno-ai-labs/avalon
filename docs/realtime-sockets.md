@@ -914,7 +914,10 @@ client and its abandoned retries stay listed as open, as both sockets did in
 the incident above, every one groups under its session and the object is held
 (warn), not reset. Counting each burst of dials per session would close that
 gap; it was left for the team to decide. Two people (or two devices) whose
-clients both go silent still reset at two.
+clients both go silent still reset at two. Sockets are grouped by person and
+session, since local development auth gives every member the same session.
+
+Shipped in #1739.
 
 ### 2026-11-16 — One pushed list is ordered by the server, not by a waterline
 
