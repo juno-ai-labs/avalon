@@ -20,7 +20,7 @@ export interface UnheardSocket {
 export interface FirstFrameWatchedSocket {
   connectionId: string;
   /** The session the socket was admitted for; one client's sockets share it. */
-  sessionId?: string | null;
+  sessionId: string;
   connectedAt: string;
   subscribed: boolean;
   firstFrameReported: boolean;
@@ -91,25 +91,19 @@ export function judgeUnheardSockets<T extends UnheardSocket>(
 }
 
 /**
- * How many clients the missed sockets stand for, which is what the reset
- * threshold counts. A desktop holds two workspace sockets at once, the
- * window's and the menu bar's, under one session, and dials both on the same
- * resume: a laptop that sleeps again before `subscribe` leaves both silent and
- * still open, which is one client gone, not two pieces of evidence. Open
- * missed sockets therefore count once per session. A missed socket that is
- * gone counts on its own, because a wedge shows as one client's successive
- * retries, each abandoned before the next is dialled.
+ * How many clients the missed sockets stand for: open ones once per session,
+ * gone ones each. docs/realtime-sockets.md, "One missed client is held".
  */
 export function missedClientCount(
   missed: readonly UnheardSocket[],
   open: readonly FirstFrameWatchedSocket[],
 ): number {
-  const sessionOf = new Map(open.map((socket) => [socket.connectionId, socket.sessionId ?? null]));
+  const sessionOf = new Map(open.map((socket) => [socket.connectionId, socket.sessionId]));
   const sessions = new Set<string>();
   let count = 0;
   for (const socket of missed) {
     const session = sessionOf.get(socket.connectionId);
-    if (!session) count += 1;
+    if (session === undefined) count += 1;
     else if (!sessions.has(session)) {
       sessions.add(session);
       count += 1;

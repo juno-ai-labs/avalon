@@ -47,7 +47,7 @@ function watch(instance: WorkspaceDO): WatchSurface {
 }
 
 /** Each is one client: a second device, say, signed in as the same person. */
-const SESSIONS = [0, 1, 2, 3] as const;
+const SESSIONS = Array.from({ length: WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET }, (_, index) => index);
 
 function sessionId(session: number): string {
   return `first-frame-session-${session}-${WORKSPACE_ID}`;
@@ -403,7 +403,7 @@ describe("WorkspaceDO first-frame reset threshold", () => {
   it("holds silent clients below the threshold and resets on the one that reaches it", async () => {
     const before = await currentInstance();
     for (let held = 1; held < WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET; held += 1) {
-      await openUnderRealDeadline(SESSIONS[held - 1]);
+      await openUnderRealDeadline(SESSIONS[held - 1]!);
       await setWatch(0, WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET);
 
       await runDurableObjectAlarm(workspace());
@@ -419,7 +419,7 @@ describe("WorkspaceDO first-frame reset threshold", () => {
       // Kept, so the next silent socket counts with it.
       expect(await unheardIds()).toHaveLength(held);
     }
-    const last = await openUnderRealDeadline(SESSIONS[WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET - 1]);
+    const last = await openUnderRealDeadline(SESSIONS[WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET - 1]!);
     const lastClosed = closed(last);
     await setWatch(0, WORKSPACE_SOCKET_MISSED_SOCKETS_BEFORE_RESET);
 
@@ -439,8 +439,8 @@ describe("WorkspaceDO first-frame reset threshold", () => {
   // again before `subscribe` leaves both open and silent.
   it("counts one client's silent open sockets once", async () => {
     const before = await currentInstance();
-    await openUnderRealDeadline(SESSIONS[0]);
-    await openUnderRealDeadline(SESSIONS[0]);
+    await openUnderRealDeadline(SESSIONS[0]!);
+    await openUnderRealDeadline(SESSIONS[0]!);
     await setWatch(0, 2);
 
     await runDurableObjectAlarm(workspace());

@@ -796,11 +796,9 @@ one connected can cause the same on purpose. Either shows up with few `open_sock
 `missed_clients` of one; a wedge with people retrying shows several missed
 sockets, most of them in `missed_closed_sockets`.
 
-A desktop holds two workspace sockets under one session, the window's and the
-menu bar's (`docs/menu-bar.md`), and dials both on the same resume. A laptop
-that sleeps again before `subscribe` therefore leaves two silent sockets that
-the server still sees as open: `missed_sockets: 2`, `missed_closed_sockets: 0`,
-`open_sockets: 2`, on an instance the alarm has just woken.
+One desktop that went silent, its window's and menu bar's sockets both
+(`docs/menu-bar.md`), shows as `missed_sockets: 2`, `missed_closed_sockets: 0`,
+`open_sockets: 2`, `missed_clients: 1`.
 
 **One missed client is held, not reset.** The threshold counts clients, not
 sockets: missed sockets still open count once per session, and a missed
@@ -910,10 +908,13 @@ costs a real wedge one more retry; the number is unchanged here. Settling open
 sockets accepted by an earlier instance was rejected in the 2026-09-24 entry
 and is not revisited.
 
-**Consequences:** A real wedge with one desktop retrying still resets once
-its first abandoned sockets are gone from `getWebSockets()`. Two people (or
-two devices) whose clients both go silent still reset at two. A client with no
-session counts per socket.
+**Consequences:** A real wedge with one desktop retrying resets once its
+abandoned sockets are gone from `getWebSockets()`. If that desktop is the only
+client and its abandoned retries stay listed as open, as both sockets did in
+the incident above, every one groups under its session and the object is held
+(warn), not reset. Counting each burst of dials per session would close that
+gap; it was left for the team to decide. Two people (or two devices) whose
+clients both go silent still reset at two.
 
 ### 2026-11-16 — One pushed list is ordered by the server, not by a waterline
 

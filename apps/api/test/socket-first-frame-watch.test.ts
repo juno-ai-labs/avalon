@@ -22,6 +22,7 @@ function open(
 ): FirstFrameWatchedSocket {
   return {
     connectionId,
+    sessionId: connectionId,
     connectedAt: `2026-09-24T${connectedAt}Z`,
     subscribed: false,
     firstFrameReported: false,
@@ -114,13 +115,6 @@ describe("socket first-frame watch", () => {
         open("menu-bar", "06:00:10.000", { sessionId: "laptop" }),
         open("other-device", "06:00:10.000", { sessionId: "phone" }),
       ])).toBe(3);
-    });
-
-    it("counts an open socket with no session on its own", () => {
-      expect(missedClientCount(missed.slice(0, 2), [
-        open("window", "06:00:10.000"),
-        open("menu-bar", "06:00:10.000"),
-      ])).toBe(2);
     });
   });
 });

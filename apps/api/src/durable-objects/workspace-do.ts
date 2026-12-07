@@ -3909,9 +3909,8 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
       instance_age_ms: this.instanceAgeMs(),
     };
     if (missedClients < this.missedSocketsBeforeReset) {
-      // One silent client is usually one that went away mid-handshake, with
-      // the window's and the menu bar's sockets both dialled on one resume.
-      // Its row stays, so a second silent socket counts with it.
+      // One silent client is usually one that went away mid-handshake.
+      // Its rows stay, so a second silent client counts with it.
       const newlyHeld = missed.filter((socket) => !this.heldUnheardSockets.has(socket.connectionId));
       for (const socket of newlyHeld) this.heldUnheardSockets.add(socket.connectionId);
       if (newlyHeld.length > 0) {
