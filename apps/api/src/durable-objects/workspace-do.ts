@@ -172,7 +172,7 @@ import {
   type WorkspacePlacementAffinity,
 } from "../lib/durable-object-namespace";
 import { withDurableObjectSelf } from "../lib/durable-object-self";
-import { judgeUnheardSockets, nextFirstFrameDeadline, type UnheardSocket } from "./socket-first-frame-watch";
+import { judgeUnheardSockets, missedClientCount, nextFirstFrameDeadline, type UnheardSocket } from "./socket-first-frame-watch";
 import { parseRpcInput } from "../lib/rpc-input";
 import { uuidV7 } from "../lib/uuid-v7";
 
@@ -908,12 +908,14 @@ const MAINTENANCE_RECHECK_MS = 5 * 60_000;
  */
 export const WORKSPACE_SOCKET_FIRST_FRAME_DEADLINE_MS = 2 * 60_000;
 /**
- * How many sockets must be missed at once before WorkspaceDO resets itself.
+ * How many sockets must be missed at once before WorkspaceDO resets itself,
+ * counted as clients: open missed sockets once per session, gone ones each
+ * (`missedClientCount`).
  *
  * Set 2026-09-30 by the team (two), not derived here; see
  * docs/adding-security-defensive-and-other-limits.md.
  *
- * Bounds: resets caused by one socket its client never spoke on.
+ * Bounds: resets caused by one client that never spoke on its sockets.
  * Without it: a lone member whose client goes away between the upgrade and
  *   `subscribe` resets an object that was never stuck, and pages
  *   #firehose-alert (docs/realtime-sockets.md, "What a false positive looks
@@ -3895,18 +3897,20 @@ export class WorkspaceDO extends ScheduledDurableObject<Env> {
     }
     if (missed.length === 0) return;
     const openIds = new Set(open.map((socket) => socket.connectionId));
+    const missedClients = missedClientCount(missed, open);
     const fields = {
       workspace_id: this.workspaceId(),
       missed_sockets: missed.length,
       missed_closed_sockets: missed.filter((socket) => !openIds.has(socket.connectionId)).length,
+      missed_clients: missedClients,
       open_sockets: open.length,
       oldest_silent_ms: now - Math.min(...missed.map((socket) => socket.acceptedAt)),
       last_socket_event_ms: this.lastSocketEventAt === null ? null : now - this.lastSocketEventAt,
       instance_age_ms: this.instanceAgeMs(),
     };
-    if (missed.length < this.missedSocketsBeforeReset) {
-      // One silent socket is usually a client that went away mid-handshake.
-      // Its row stays, so a second silent socket counts with it.
+    if (missedClients < this.missedSocketsBeforeReset) {
+      // One silent client is usually one that went away mid-handshake.
+      // Its rows stay, so a second silent client counts with it.
       const newlyHeld = missed.filter((socket) => !this.heldUnheardSockets.has(socket.connectionId));
       for (const socket of newlyHeld) this.heldUnheardSockets.add(socket.connectionId);
       if (newlyHeld.length > 0) {

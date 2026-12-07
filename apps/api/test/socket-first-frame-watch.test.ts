@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   judgeUnheardSockets,
+  missedClientCount,
   nextFirstFrameDeadline,
   type FirstFrameWatchedSocket,
   type UnheardSocket,
@@ -21,6 +22,8 @@ function open(
 ): FirstFrameWatchedSocket {
   return {
     connectionId,
+    userId: "member",
+    sessionId: connectionId,
     connectedAt: `2026-09-24T${connectedAt}Z`,
     subscribed: false,
     firstFrameReported: false,
@@ -96,6 +99,30 @@ describe("socket first-frame watch", () => {
     it("settles it once a socket accepted after it has spoken", () => {
       expect(judge([open("later", "06:00:30.000", { firstFrameReported: true })]).missed).toEqual([]);
       expect(judge([open("earlier", "06:00:05.000", { subscribed: true })]).missed).toEqual([silent]);
+    });
+  });
+
+  describe("counting missed clients", () => {
+    const missed = [
+      unheard("window", "06:00:10.000"),
+      unheard("menu-bar", "06:00:10.000"),
+      unheard("gone", "06:00:10.000"),
+      unheard("other-device", "06:00:10.000"),
+    ];
+
+    it("counts open sockets once per session and gone ones each", () => {
+      expect(missedClientCount(missed, [
+        open("window", "06:00:10.000", { sessionId: "laptop" }),
+        open("menu-bar", "06:00:10.000", { sessionId: "laptop" }),
+        open("other-device", "06:00:10.000", { sessionId: "phone" }),
+      ])).toBe(3);
+    });
+
+    it("never merges two people who share a session id", () => {
+      expect(missedClientCount(missed.slice(0, 2), [
+        open("window", "06:00:10.000", { userId: "a", sessionId: "development" }),
+        open("menu-bar", "06:00:10.000", { userId: "b", sessionId: "development" }),
+      ])).toBe(2);
     });
   });
 });
