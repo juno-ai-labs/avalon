@@ -642,6 +642,30 @@ Canvas's claimed share applies its grant in the claim's own transaction. See [sc
 
 ## Changelog
 
+### 2026-12-07 — The connector event reap takes the row its due time names
+
+**What changed:** `WorkspaceDO.reapExpiredConnectorEvents` deletes processed
+rows with `received_at <= now - retention`, not `<`, matching the
+`connector_event_reap` lane, which is due at `received_at + retention <= now`.
+
+**Why:** A log review on 2026-12-07 found about 740 `workspace_alarm_idle_held`
+warnings in 33 hours, all `attempt: 1` and all on one Organization holding
+about 170,000 processed connector events whose oldest sat at the 90-day
+boundary. A held pass's trace showed `connector_event_reap` as the only derived
+lane run, writing nothing. The lane arms the alarm for a row's exact due
+instant; when the alarm ran in that millisecond the strict delete missed the
+row, the pass re-armed for the next millisecond, and the idle hold caught it.
+The next pass reaped it, so the cost was one extra wake and a warning per
+occurrence, not a loop.
+
+**Considered and rejected:** Moving the lane to `<` instead would arm a
+millisecond past the due time and leave the two expressions agreeing only by
+convention; the rule above is that a due-time read counts exactly the work its
+pass takes, so the pass moved.
+
+**Consequences:** No new limit. Every derived lane's due expression and its
+pass's predicate must agree at the boundary, inclusive on both sides.
+
 ### 2026-11-03 — A stopped agent's queue is not a wake reason, and an idle pass is held
 
 **What changed:** `SubstreamAgent.nextLoopWorkAt` no longer reports a stopped
