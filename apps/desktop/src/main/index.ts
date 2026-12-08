@@ -167,6 +167,7 @@ import {
   artifactPageAnnotations,
 } from './artifact-viewers';
 import { CredentialRefreshRegistry } from './credential-refresh';
+import { sessionHeldForUpdate } from './update-pending-session';
 import { DebugSettingsController } from './debug-settings';
 import {
   acceptedDeepLink,
@@ -3135,9 +3136,16 @@ function coalescedRefreshSession(): Promise<DesktopSession> {
   if (updateInstallationPending) {
     return loadStoredSession().then((stored) => {
       if (!stored) throw new Error('No Rally session is available while installing the update');
-      return publicSession(stored);
+      // An install that never quit leaves this flag set; an expired token
+      // handed back here is one the service rejects on every request forever.
+      const held = sessionHeldForUpdate(stored, Date.now());
+      return held ? publicSession(held) : startRefresh();
     });
   }
+  return startRefresh();
+}
+
+function startRefresh(): Promise<DesktopSession> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = refreshSession().finally(() => {
     refreshInFlight = null;
