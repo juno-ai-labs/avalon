@@ -3135,9 +3135,17 @@ function coalescedRefreshSession(): Promise<DesktopSession> {
   if (updateInstallationPending) {
     return loadStoredSession().then((stored) => {
       if (!stored) throw new Error('No Rally session is available while installing the update');
-      return publicSession(stored);
+      if (Date.parse(stored.expiresAt) > Date.now()) return publicSession(stored);
+      // An expired token means the install never quit: release the hold so
+      // refresh, sign-out and terminal-failure cleanup all work again.
+      rollBackFailedUpdateInstall();
+      return startRefresh();
     });
   }
+  return startRefresh();
+}
+
+function startRefresh(): Promise<DesktopSession> {
   if (refreshInFlight) return refreshInFlight;
   refreshInFlight = refreshSession().finally(() => {
     refreshInFlight = null;
