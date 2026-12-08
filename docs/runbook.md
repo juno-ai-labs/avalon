@@ -877,13 +877,10 @@ then updates.
 
 **Restart Now** holds session refreshes (`updateInstallationPending` in the
 main process) so Squirrel cannot terminate the app halfway through rotating the
-refresh credential. The hold hands back the stored session only while its
-access token is still valid; once it has expired, main refreshes for real.
-`quitAndInstall` can return without quitting, and nothing clears the hold when
-it does: before this rule, such an app replayed its expired bearer on every
-request and reconnected its sockets on `invalid_session` without end, never
-reaching `/auth/refresh` (seen in production on 2026-12-07 as one client's
-steady 401 stream on `/workspace/socket` and `/feature-flags`).
+refresh credential. `quitAndInstall` can return without quitting, so the hold
+lasts only while the stored access token is valid: an expired one releases it
+and main refreshes for real. One client sending a steady `401 invalid_session`
+with no `/auth/refresh` points at a hold that is not being released.
 
 Desktop publication and landing-site deployment are independent. The release workflow advances the canonical `Rally.dmg`; `deploy-site.yml` is the only workflow that publishes the landing Worker, whose direct canonical link does not render or otherwise depend on a desktop version. This separation removes both directions of the old race: a site deploy cannot carry stale release metadata, and a long-running desktop release cannot overwrite a newer site. The latter happened during the 1.182.0 build on 2026-08-27, when the release redeployed its hour-old site checkout and reverted a live fix for twenty-five minutes. The intermediate mitigation rebuilt the site from the tip of `main`; once the homepage stopped rendering release state, removing the redundant release-time deployment eliminated the race instead.
 

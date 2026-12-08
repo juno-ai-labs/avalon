@@ -167,7 +167,6 @@ import {
   artifactPageAnnotations,
 } from './artifact-viewers';
 import { CredentialRefreshRegistry } from './credential-refresh';
-import { sessionHeldForUpdate } from './update-pending-session';
 import { DebugSettingsController } from './debug-settings';
 import {
   acceptedDeepLink,
@@ -3136,10 +3135,11 @@ function coalescedRefreshSession(): Promise<DesktopSession> {
   if (updateInstallationPending) {
     return loadStoredSession().then((stored) => {
       if (!stored) throw new Error('No Rally session is available while installing the update');
-      // An install that never quit leaves this flag set; an expired token
-      // handed back here is one the service rejects on every request forever.
-      const held = sessionHeldForUpdate(stored, Date.now());
-      return held ? publicSession(held) : startRefresh();
+      if (Date.parse(stored.expiresAt) > Date.now()) return publicSession(stored);
+      // An expired token means the install never quit: release the hold so
+      // refresh, sign-out and terminal-failure cleanup all work again.
+      rollBackFailedUpdateInstall();
+      return startRefresh();
     });
   }
   return startRefresh();
