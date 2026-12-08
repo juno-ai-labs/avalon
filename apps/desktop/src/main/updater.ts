@@ -482,6 +482,10 @@ export function initializeAutoUpdate(deps: AutoUpdateDependencies): AutoUpdateCo
       stagedVersion = previousStagedVersion;
       previousStagedVersion = null;
       setStatus(stagedVersion === null ? { kind: 'idle' } : { kind: 'downloaded', version: stagedVersion });
+      // MacUpdater's quitAndInstall returns before staging finishes, so a
+      // restart that was waiting on this staging failed too, after
+      // `invokingInstaller` had already cleared.
+      if (installInFlight) void installationFailed(error);
       return;
     }
     log.error('[rally] auto-update error', error);

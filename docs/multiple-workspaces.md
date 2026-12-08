@@ -132,6 +132,14 @@ session. An identity request whose presented credential has already been
 replaced adopts the stored one rather than rotating a token the service has
 retired, and refreshes it only if it has itself expired.
 
+**Restart Now** holds renewals (`updateInstallationPending`) while the update
+installs: main hands back the stored session rather than rotating, and sign-out
+and account-session cleanup wait. The hold ends in one of three ways. The app
+quits. The updater reports the install failed, including Squirrel failing to
+stage after `quitAndInstall` returned. Or the held access token expires, which
+proves the install never happened. In the last two cases the hold is released,
+and the renewal proceeds as usual.
+
 A renewal rewrites both stored files by merging the renewed session into the
 sets on disk, never into whatever this process happens to have read so far.
 The credential file is the durable boundary and the profile file beside it a
@@ -497,6 +505,35 @@ encrypts the complete account set, while sign-out erases it locally before
 best-effort remote revocation.
 
 ## Changelog
+
+### 2026-12-08 — A pending update install can no longer hold an expired session
+
+**What changed:** If Squirrel.Mac fails to stage an update after
+`quitAndInstall` has returned, the updater now runs the install-failed rollback,
+which clears `updateInstallationPending` and its own `installInFlight`. A
+renewal that finds the held access token already expired also releases the
+hold and refreshes for real.
+
+**Why:** Since 2026-12-07, one desktop client sent a steady `401
+invalid_session` stream on its socket tickets and feature-flag reads, and made
+no `/auth/refresh` call at all. `MacUpdater.quitAndInstall` returns before
+staging finishes, so a staging error arrived after the install call had
+returned and was handled only as a staging failure. The rollback never ran, the
+hold stayed set for the life of the process, and every renewal handed back the
+same expired session. Sign Out and terminal account cleanup, which check the
+same flag, did nothing. **Restart Now** stayed dead as well.
+
+**Considered and rejected:** A timeout on the hold, which would be a new number
+for the team to set when the token's own expiry already marks when the install
+has clearly not happened. Deleting the hold outright, because the server keeps a
+retired refresh token valid and the credential file is replaced atomically:
+the hold may well be unnecessary, but removing it is a separate decision from
+fixing the leak.
+
+**What a future change has to respect:** Every path that sets
+`updateInstallationPending` must have a path that clears it when the app does
+not quit. Any asynchronous updater error that arrives while `installInFlight` is
+set counts as an install failure.
 
 ### 2026-11-17 — A deployment links an account made by address to any sign-in
 

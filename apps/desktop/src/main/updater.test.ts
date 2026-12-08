@@ -401,6 +401,32 @@ describe('desktop auto-update runtime', () => {
     expect(beforeInstall).toHaveBeenCalledTimes(2);
   });
 
+  it('rolls back protected state when Squirrel fails to stage after quitAndInstall returned', async () => {
+    const beforeInstall = vi.fn(async () => undefined);
+    const onInstallFailed = vi.fn();
+    const { controller, updater, showMessageBox, statuses } = setup({ beforeInstall, onInstallFailed });
+    updater.emit('update-available', { version: '1.1.0' });
+    updater.emit('update-downloaded', { version: '1.1.0' });
+
+    controller.installDownloadedUpdate();
+    await vi.waitFor(() => expect(updater.quitAndInstall).toHaveBeenCalledOnce());
+    // MacUpdater returns from quitAndInstall at once and reports staging later.
+    updater.emit('error', new Error('Squirrel could not stage the archive'));
+
+    await vi.waitFor(() => expect(onInstallFailed).toHaveBeenCalledOnce());
+    await vi.waitFor(() => {
+      expect(showMessageBox).toHaveBeenCalledWith(expect.objectContaining({
+        message: 'Couldn’t restart to update',
+      }));
+    });
+    expect(statuses.at(-1)).toEqual({ kind: 'idle' });
+
+    updater.emit('update-available', { version: '1.1.0' });
+    updater.emit('update-downloaded', { version: '1.1.0' });
+    controller.installDownloadedUpdate();
+    await vi.waitFor(() => expect(updater.quitAndInstall).toHaveBeenCalledTimes(2));
+  });
+
   it('does not install an update downloaded before the channel changed', async () => {
     const { controller, updater, statuses } = setup();
     updater.emit('update-available', { version: '1.1.0' });
