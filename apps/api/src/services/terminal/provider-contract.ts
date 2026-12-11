@@ -34,6 +34,12 @@ export interface TerminalSandboxSnapshot {
   labels?: Record<string, string> | undefined;
   /** Undefined means the provider has not established recoverability. */
   recoverable?: boolean | undefined;
+  /**
+   * The provider's own state name, before `state` collapsed it. `starting`
+   * stands for every Daytona state in transit, so a pass that waits on one can
+   * only name which through this.
+   */
+  providerState?: string | undefined;
 }
 
 export type TerminalManagedBootstrapCapability = "sqlite3" | "gh" | "pnpm" | "tsx";

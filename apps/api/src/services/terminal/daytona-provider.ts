@@ -186,6 +186,7 @@ function snapshot(sandbox: DaytonaSandboxLike): TerminalSandboxSnapshot {
     name: sandbox.name,
     state: sandboxState(sandbox.state),
     recoverable: sandbox.recoverable,
+    providerState: sandbox.state,
     labels: sandbox.labels,
     domainAllowList: domainList(sandbox.domainAllowList),
   };

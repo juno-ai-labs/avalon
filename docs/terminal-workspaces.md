@@ -673,9 +673,13 @@ Rally retains the due archive deadline on its last stable `stopped` intent
 and uses the existing scheduled retry until metadata confirms completion, even
 when an accepted archive request still reads back as stopped. A sandbox
 Daytona still reports in transit is a counted failure of the pass, not a wait:
-it logs `substream_scheduled_alarm_failed` at warn and alerts operators on the
-third attempt. Only the read-back right after the pass's own archive request,
-when Daytona already reports the archive under way, waits once uncounted.
+it logs `substream_scheduled_alarm_failed` at warn, then at error from the
+third attempt, which also alerts operators once. Its code names the state Daytona reported, in Daytona's own
+words (`terminal_lifecycle_provider_transition_pending:archiving`,
+`terminal_lifecycle_archive_pending:stopped`), because Rally's `starting`
+stands for every state in transit. Only the read-back right after the pass's
+own archive request, when Daytona already reports the archive under way, waits
+once uncounted.
 **Expiry never
 deletes a sandbox whose diff was not taken.** A taken diff is recorded even when
 empty (`final_diff_captured_at`). When none was taken (Daytona stopped or
@@ -1567,6 +1571,31 @@ warm, restore, failure-rate, snapshot-build/activation maintenance, and managed
 update lag before changing the default.
 
 ## Changelog
+
+### 2026-12-07 — A transition still pending names the state Daytona reported
+
+**What changed:** A Daytona sandbox snapshot keeps Daytona's own state name as
+`providerState`. The lifecycle pass's
+`terminal_lifecycle_provider_transition_pending` and
+`terminal_lifecycle_archive_pending` now end in it, as
+`terminal_lifecycle_provider_transition_pending:archiving`, shaped once by
+`codeShaped`.
+
+**Why:** Once a transition in flight counted as a failed pass, the alert fired
+for sandboxes stuck past their archive deadline, but a collapsed `starting`
+hid which transition was stuck, though the pass held the name. Whether Daytona
+is archiving, stopping or restoring decides what an operator does next.
+
+**Considered and rejected:** Storing the raw state on the observation row as
+well, which is a migration for a reading the alert already carries. Mapping
+the in-transit states to more Rally states, which would widen a union every
+caller decides on, to answer a question only the operator asks.
+
+**Consequences:** Anything matching these two codes must match the prefix. The
+suffix is provider schema, not member data; a state a later SDK adds arrives
+under its own name rather than as `unknown`.
+
+PR: [#1741](https://github.com/juno-ai-labs/avalon/pull/1741).
 
 ### 2026-12-06 — A transition Daytona has not finished is retried on the entry's backoff
 

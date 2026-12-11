@@ -1,4 +1,5 @@
 import { newId } from "@rally/db";
+import { codeShaped } from "@rally/contracts/zod-diagnostics";
 import {
   createTerminalPortFactory,
   type TerminalPortFactory,
@@ -19,6 +20,7 @@ import {
   observeTerminalSandbox,
   stopTerminalSandbox,
   type TerminalSandboxProvider,
+  type TerminalSandboxSnapshot,
 } from "./provider-contract";
 import { isLegacyTerminalAliasRow, PUBLICATION_BUILD_HOLDER } from "./coordinator";
 import { TerminalToolError } from "./tools";
@@ -27,6 +29,14 @@ import { putStagedResourceObject } from "../resource-object-cleanup";
 import { unlistedResourceMetadata } from "../resource-listing";
 
 const MAX_WORKSPACE_BACKUP_BYTES = 50 * 1_048_576;
+
+/**
+ * A pending transition's code, naming the state the provider reported (or
+ * Rally's own when it reported none), shaped once as a finished message.
+ */
+function pendingCode(code: string, snapshot: TerminalSandboxSnapshot): string {
+  return codeShaped(`${code}:${snapshot.providerState ?? snapshot.state}`);
+}
 
 export interface TerminalWorkspaceBackup {
   resourceId: string;
@@ -273,7 +283,7 @@ export async function reconcileDueTerminalSandbox(
     }
     let providerStopped = observed.state === "stopped" || observed.state === "archived";
     if (desired !== "expired" && !providerStopped && observed.state !== "running") {
-      throw new Error("terminal_lifecycle_provider_transition_pending");
+      throw new Error(pendingCode("terminal_lifecycle_provider_transition_pending", observed));
     }
     if (desired !== "expired" && observed.state === "archived") {
       // Daytona's backstop already advanced further than Rally's deadline.
@@ -303,7 +313,9 @@ export async function reconcileDueTerminalSandbox(
       // archive() accepts the request; unlike start()/stop() it does not wait.
       const archived = await observeTerminalSandbox(provider, claimedSandboxId);
       if (!archived || archived.state === "expired") return await settleMissingSandbox(archived?.state === "expired");
-      if (archived.state !== "archived") throw new Error("terminal_lifecycle_archive_pending");
+      if (archived.state !== "archived") {
+        throw new Error(pendingCode("terminal_lifecycle_archive_pending", archived));
+      }
     } else {
       // Expiry deletes the sandbox, so its diff is taken first unless a warm
       // stop already took it. An archive runs no command, so it is restored
