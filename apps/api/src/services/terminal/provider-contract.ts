@@ -40,6 +40,12 @@ export interface TerminalSandboxSnapshot {
    * only name which through this.
    */
   providerState?: string | undefined;
+  /**
+   * The provider accepts a start from this state although `state` reads in
+   * transit. Daytona takes a start on an `archiving` sandbox: an archive that
+   * never finishes otherwise leaves the workspace unreachable until it does.
+   */
+  startable?: boolean | undefined;
 }
 
 export type TerminalManagedBootstrapCapability = "sqlite3" | "gh" | "pnpm" | "tsx";

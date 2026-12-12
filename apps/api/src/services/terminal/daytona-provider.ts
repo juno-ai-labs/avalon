@@ -187,6 +187,9 @@ function snapshot(sandbox: DaytonaSandboxLike): TerminalSandboxSnapshot {
     state: sandboxState(sandbox.state),
     recoverable: sandbox.recoverable,
     providerState: sandbox.state,
+    // Daytona's start accepts `archiving` alongside `stopped` and `archived`:
+    // it starts the sandbox on its runner, or restores it from the backup.
+    ...(sandbox.state === "archiving" ? { startable: true } : {}),
     labels: sandbox.labels,
     domainAllowList: domainList(sandbox.domainAllowList),
   };

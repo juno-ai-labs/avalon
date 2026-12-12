@@ -1384,7 +1384,10 @@ export class TerminalSandboxCoordinator {
       };
     }
     const recover = observed.state === "failed" && observed.recoverable === true;
-    if (!recover && observed.state !== "stopped" && observed.state !== "archived") {
+    // A start is also how a sandbox stuck mid-archive comes back: waiting for
+    // the archive to settle left two Canvases' Terminals unusable for a week.
+    const startable = observed.state === "stopped" || observed.state === "archived" || observed.startable === true;
+    if (!recover && !startable) {
       throw providerStateError(observed.state);
     }
     try {

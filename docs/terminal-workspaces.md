@@ -650,7 +650,9 @@ final diff was never taken; such a restore is not in the restore measurement.
 
 A start or recovery timeout does not establish loss. Acquisition reads metadata
 again and accepts a completed start, waits out a transition, or replaces only
-when the provider explicitly establishes loss. Failed deletion does not release
+when the provider explicitly establishes loss. A transition the provider accepts
+a start from is not waited out: a snapshot marked `startable` (Daytona's
+`archiving`) is started like a stopped or archived one. Failed deletion does not release
 the old generation while the sandbox still exists. A Canvas's files are shared
 by every participant: a different person acting is not a reason to replace,
 but a repository selection change, or an import the acting person can no longer
@@ -1571,6 +1573,33 @@ warm, restore, failure-rate, snapshot-build/activation maintenance, and managed
 update lag before changing the default.
 
 ## Changelog
+
+### 2026-12-12 — Acquisition starts a sandbox stuck mid-archive
+
+**What changed:** A provider snapshot can say `startable` while its state reads
+in transit. Daytona sets it for `archiving`, and `resumeProviderSandbox` starts
+such a sandbox as it would a stopped or archived one, instead of answering
+`sandbox_unavailable`.
+
+**Why:** Once #1741 named the state, the 2026-12-12 log review found the two
+sandboxes stuck since 2026-12-04 and 2026-12-05 were both in Daytona's
+`archiving`, past 300 lifecycle attempts. Every Terminal tool and plugin
+activation in those two Canvases failed with `sandbox_unavailable` ("retry
+after Daytona leaves its starting state"), which it never did. Daytona's own
+start accepts `archiving` (a sandbox whose desired state is archived), starting
+it on its runner or restoring it from the completed backup, so the wait Rally
+imposed was its own.
+
+**Considered and rejected:** Mapping `archiving` to Rally's `stopped`, which
+would also send the lifecycle pass to re-request an archive Daytona refuses
+while one is in flight, and change the pass's codes. A Daytona-specific state
+check in the coordinator, which would couple the provider-neutral path to one
+SDK's vocabulary.
+
+**Consequences:** The lifecycle pass still treats `archiving` as pending and
+alerts; a member's next Terminal use is what brings such a sandbox back, after
+which the ordinary warm stop and archive deadlines apply again. Another state a
+provider accepts a start from needs only its adapter to set `startable`.
 
 ### 2026-12-07 — A transition still pending names the state Daytona reported
 
