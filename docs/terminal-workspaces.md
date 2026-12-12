@@ -1601,6 +1601,8 @@ alerts; a member's next Terminal use is what brings such a sandbox back, after
 which the ordinary warm stop and archive deadlines apply again. Another state a
 provider accepts a start from needs only its adapter to set `startable`.
 
+PR: [#1744](https://github.com/juno-ai-labs/avalon/pull/1744).
+
 ### 2026-12-07 — A transition still pending names the state Daytona reported
 
 **What changed:** A Daytona sandbox snapshot keeps Daytona's own state name as
