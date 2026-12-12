@@ -125,7 +125,8 @@ Stripe transport remains outside the queue consumer and inference path.
 Then it sends the whole batch to the usage lakehouse and acks. If the ledger
 write or that send fails, each accepted message is retried with the shared queue
 backoff (5 s doubling, capped at 300 s) and `usage_batch_retry` names the
-failure: D1 skips what it already holds, and the batch is sent again, so R2 can
+failure — `usage_batch_failed:ledger` or `usage_batch_failed:lakehouse`, then the
+platform word when one is known — with the failed stage's `duration_ms`: D1 skips what it already holds, and the batch is sent again, so R2 can
 hold an event twice. The consumer computes no overage.
 
 ### Retention
@@ -374,6 +375,25 @@ An uncertain write may have committed: inspect before retrying.
 
 
 ## Changelog
+
+### 2026-12-12 — A failed usage batch names which write failed
+
+**What changed:** `usage_batch_retry` codes now carry the stage that failed,
+`usage_batch_failed:ledger` (the D1 write) or `usage_batch_failed:lakehouse`
+(the Pipelines send), ahead of any platform word, and log `duration_ms`.
+
+**Why:** On 2026-12-11 around 19:59 UTC two batches logged a bare
+`usage_batch_failed`. Only the trace showed that D1 had committed and the
+Pipelines `send` had hung for 15 s before failing with a sentence
+`platformErrorCode` does not know. The consumer knew which write it was in, and
+the code threw that away, so a D1 outage and a Pipelines one read the same.
+
+**Considered and rejected:** Copying the platform's sentence into the code: it
+may carry provider text, which `docs/naming-a-schema-failure.md` keeps out of
+logs. A pattern for the new sentence waits until someone sees its text.
+
+**What a future change has to respect:** Keep the stage in the fallback, so
+that an unrecognized failure still says which write it came from.
 
 ### 2026-11-19 — A failed usage batch backs off instead of throwing
 
