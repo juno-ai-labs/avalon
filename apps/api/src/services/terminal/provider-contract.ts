@@ -41,9 +41,8 @@ export interface TerminalSandboxSnapshot {
    */
   providerState?: string | undefined;
   /**
-   * The provider accepts a start from this state although `state` reads in
-   * transit. Daytona takes a start on an `archiving` sandbox: an archive that
-   * never finishes otherwise leaves the workspace unreachable until it does.
+   * The provider accepts a start from this in-transit `state` (e.g. Daytona's
+   * `archiving`). Stopped and archived are startable without it.
    */
   startable?: boolean | undefined;
 }
