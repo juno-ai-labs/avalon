@@ -56,6 +56,9 @@ export async function consumeUsageQueue(
   const receivedAt = new Date(now()).toISOString();
   const events = accepted.map((entry) => entry.event);
   let outcome: Awaited<ReturnType<typeof applyUsageBatch>>;
+  // Named in the retry code so a D1 and a Pipelines failure read differently.
+  let stage: "ledger" | "lakehouse" = "ledger";
+  let startedAt = now();
   try {
     outcome = await applyUsageBatch(env, events, receivedAt);
     // D1 first, so a Pipelines outage never stalls the meter. If this send
@@ -63,6 +66,8 @@ export async function consumeUsageQueue(
     // batch is sent again, so R2 can hold an event twice and readers
     // deduplicate by event_id. Local hosts without the binding skip it.
     if (env.USAGE_LAKEHOUSE && events.length > 0) {
+      stage = "lakehouse";
+      startedAt = now();
       await env.USAGE_LAKEHOUSE.send(events.map((event) => usageLakehouseRecord(event, receivedAt)));
     }
   } catch (error) {
@@ -70,7 +75,8 @@ export async function consumeUsageQueue(
       queue: batch.queue,
       messages: accepted.length,
       queue_attempts: accepted.reduce((most, entry) => Math.max(most, entry.message.attempts), 0),
-      code: diagnosticErrorCode(error, "usage_batch_failed"),
+      code: diagnosticErrorCode(error, `usage_batch_failed:${stage}`),
+      duration_ms: now() - startedAt,
     });
     for (const entry of accepted) {
       entry.message.retry({ delaySeconds: queueRetryDelaySeconds(entry.message.attempts) });
