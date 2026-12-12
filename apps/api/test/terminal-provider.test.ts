@@ -671,6 +671,19 @@ describe("Daytona Terminal provider", () => {
     }
   });
 
+  it("marks only an archiving sandbox startable while it reads in transit", async () => {
+    const get = vi.fn(async (daytonaState: string) => ({ id: "sandbox-1", name: "stable", state: daytonaState }));
+    const provider = createDaytonaTerminalProvider({
+      capability: "supported", apiKey: "secret", apiUrl: "https://app.daytona.io/api",
+      target: "us", snapshot: "snapshot", emergencyDisabled: false,
+    }, () => ({ create: vi.fn(), get }));
+
+    await expect(provider.getSandbox("archiving")).resolves.toMatchObject({ state: "starting", startable: true });
+    for (const daytonaState of ["stopping", "restoring", "starting", "destroying", "pulling_snapshot", "resizing"]) {
+      expect((await provider.getSandbox(daytonaState)).startable, daytonaState).not.toBe(true);
+    }
+  });
+
   it("evicts every alias after lifecycle changes", async () => {
     const first = {
       id: "sandbox-alias", name: "provider-stable-name", state: "started",

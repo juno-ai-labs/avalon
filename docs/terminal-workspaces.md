@@ -579,6 +579,7 @@ preserving the sandbox ID, generation, and filesystem.
 | --- | --- |
 | Running | Reuse and refresh Rally's retention deadlines. |
 | Stopped or archived | Start the same sandbox; Daytona restores archived files. |
+| In transit but marked `startable` (Daytona's `archiving`) | Start the same sandbox. |
 | Error with `recoverable: true` | Recover the same sandbox from Daytona's backup. |
 | Error with no recoverability verdict | Preserve the identity and return unavailable. |
 | Explicitly unrecoverable error or explicit deleted state | Confirm deletion, then replace the generation. |
@@ -1571,6 +1572,33 @@ warm, restore, failure-rate, snapshot-build/activation maintenance, and managed
 update lag before changing the default.
 
 ## Changelog
+
+### 2026-12-12 — Acquisition starts a sandbox stuck mid-archive
+
+**What changed:** A provider snapshot can say `startable` while its state reads
+in transit. Daytona sets it for `archiving`, and `resumeProviderSandbox` starts
+such a sandbox as it would a stopped or archived one, instead of answering
+`sandbox_unavailable`.
+
+**Why:** Once #1741 named the state, the 2026-12-12 log review found the two
+sandboxes stuck since early December were both in Daytona's `archiving`, and
+every Terminal tool in those Canvases failed with `sandbox_unavailable` for a
+week. Daytona's own start accepts `archiving` (a sandbox whose desired state is
+archived), so the wait Rally imposed was its own. A start that still fails now
+names the provider's state (`archiving`) rather than Rally's `starting`.
+
+**Considered and rejected:** Mapping `archiving` to Rally's `stopped`, which
+would also send the lifecycle pass to re-request an archive Daytona refuses
+while one is in flight, and change the pass's codes. A Daytona-specific state
+check in the coordinator, which would couple the provider-neutral path to one
+SDK's vocabulary.
+
+**Consequences:** The lifecycle pass still treats `archiving` as pending and
+alerts; a member's next Terminal use is what brings such a sandbox back, after
+which the ordinary warm stop and archive deadlines apply again. Another state a
+provider accepts a start from needs only its adapter to set `startable`.
+
+PR: [#1744](https://github.com/juno-ai-labs/avalon/pull/1744).
 
 ### 2026-12-07 — A transition still pending names the state Daytona reported
 

@@ -393,7 +393,7 @@ describe("Terminal scheduled lifecycle", () => {
     const { objectStore, provider } = fixture("stopped", {
       warm: "2026-08-13T11:00:00.000Z", archive: "2026-08-13T11:59:00.000Z", expire: "2026-09-12T12:00:00.000Z",
     });
-    vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state: "starting", providerState: "archiving", domainAllowList: [] });
+    vi.mocked(provider.getSandbox).mockResolvedValue({ id: "provider-1", name: "sandbox-lifecycle", state: "starting", providerState: "archiving", startable: true, domainAllowList: [] });
     await expect(reconcileDueTerminalSandbox(testHarnessRunPortFactory(objectStore), testTerminalPortFactory(objectStore), provider, W, S, NOW))
       .rejects.toThrow(/^terminal_lifecycle_provider_transition_pending:archiving$/u);
     expect(provider.archiveSandbox).not.toHaveBeenCalled();

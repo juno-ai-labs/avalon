@@ -40,6 +40,11 @@ export interface TerminalSandboxSnapshot {
    * only name which through this.
    */
   providerState?: string | undefined;
+  /**
+   * The provider accepts a start from this in-transit `state` (e.g. Daytona's
+   * `archiving`). Stopped and archived are startable without it.
+   */
+  startable?: boolean | undefined;
 }
 
 export type TerminalManagedBootstrapCapability = "sqlite3" | "gh" | "pnpm" | "tsx";
