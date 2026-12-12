@@ -56,11 +56,9 @@ export async function consumeUsageQueue(
   const receivedAt = new Date(now()).toISOString();
   const events = accepted.map((entry) => entry.event);
   let outcome: Awaited<ReturnType<typeof applyUsageBatch>>;
-  // Which write failed is named in the code: without it, an unrecognized
-  // platform sentence from either reads as a bare `usage_batch_failed`, and
-  // a D1 outage and a Pipelines one look alike.
+  // Named in the retry code so a D1 and a Pipelines failure read differently.
   let stage: "ledger" | "lakehouse" = "ledger";
-  const startedAt = now();
+  let startedAt = now();
   try {
     outcome = await applyUsageBatch(env, events, receivedAt);
     // D1 first, so a Pipelines outage never stalls the meter. If this send
@@ -69,6 +67,7 @@ export async function consumeUsageQueue(
     // deduplicate by event_id. Local hosts without the binding skip it.
     if (env.USAGE_LAKEHOUSE && events.length > 0) {
       stage = "lakehouse";
+      startedAt = now();
       await env.USAGE_LAKEHOUSE.send(events.map((event) => usageLakehouseRecord(event, receivedAt)));
     }
   } catch (error) {
