@@ -1572,6 +1572,34 @@ update lag before changing the default.
 
 ## Changelog
 
+### 2026-12-14 — Releasing a provider session closes the Daytona client's socket
+
+**What changed:** `DaytonaTerminalProvider` gains `close()`, which disposes the
+SDK client, and `TerminalProviderSessionTarget[Symbol.dispose]` calls it when
+the caller releases the session.
+
+**Why:** The Daytona SDK's constructor opens a Socket.IO connection to
+Daytona's event gateway unless polling mode is chosen. Every `Sandbox` it
+returns subscribes to that socket for five minutes (`SUBSCRIPTION_TTL`), and it
+closes only 30 seconds (`DISCONNECT_DELAY_MS`) after the last subscription
+ends. Nothing in Rally ever disposed the client, so that open socket outlived
+every session: 2,792 of the 4,352 `avalon-api-terminal-global`
+invocations in one day ran to exactly 30.1 seconds and ended with "waitUntil()
+tasks did not complete … and have been cancelled". The 2026-09-29 entry below
+named that warning as a side effect of undisposed sessions; it outlived that fix
+because the session was released and the socket was not.
+
+**Considered and rejected:** Setting `useDeprecatedPolling`, which never opens
+the socket but makes the SDK's own `start`/`stop`/`delete` waits poll instead of
+receiving the state change, and leans on an option the SDK has marked
+deprecated. Disposing the client after each call, which would drop the
+connection and the sandbox subscriptions the session shares across a run's
+waits.
+
+**Consequences:** A new owner of a `DaytonaTerminalProvider` closes it when
+done. The disposal's synchronous part closes the socket; its promise is not
+awaited, because the session's `Symbol.dispose` is synchronous.
+
 ### 2026-12-07 — A transition still pending names the state Daytona reported
 
 **What changed:** A Daytona sandbox snapshot keeps Daytona's own state name as

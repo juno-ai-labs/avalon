@@ -36,6 +36,11 @@ export type DaytonaTerminalProvider = TerminalSandboxProvider & {
   prepareSandbox: NonNullable<TerminalSandboxProvider["prepareSandbox"]>;
   cleanupCommand: NonNullable<TerminalSandboxProvider["cleanupCommand"]>;
   openFile: NonNullable<TerminalSandboxProvider["openFile"]>;
+  /**
+   * Close the Daytona client's background connection. The provider Worker's
+   * session calls this when its caller releases it; see `close` below.
+   */
+  close(): void;
 };
 
 interface DaytonaSandboxLike {
@@ -96,6 +101,8 @@ interface DaytonaSandboxLike {
 }
 
 interface DaytonaClientLike {
+  /** Present on the real SDK client; it closes the event-gateway socket. */
+  [Symbol.asyncDispose]?(): Promise<void>;
   create(params: Record<string, unknown>, options?: { timeout?: number }): Promise<DaytonaSandboxLike>;
   get(sandboxIdOrName: string): Promise<DaytonaSandboxLike>;
   secret?: {
@@ -1000,6 +1007,17 @@ export function createDaytonaTerminalProvider(
         if (isTerminalProviderNotFound(error)) return "missing";
         throw error;
       }
+    },
+
+    close() {
+      // The SDK's constructor opens a Socket.IO connection to Daytona's event
+      // gateway, every Sandbox it returns subscribes to it for five minutes,
+      // and it closes only 30 seconds after the last subscription ends. In the
+      // provider Worker that open socket outlived the session, so every session
+      // ran to the runtime's 30-second waitUntil grace and was cancelled.
+      // Disposal ends the subscriptions and closes it at once; its synchronous
+      // part is all that matters, so the promise is not awaited.
+      void client[Symbol.asyncDispose]?.().catch(() => undefined);
     },
   };
 }
