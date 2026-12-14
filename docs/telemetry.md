@@ -936,6 +936,15 @@ producers passed a Canvas id or a raw imported-run id, and neither is a UUIDv7.
 producer had to remember the projection, and these four forgot it. A non-UUID
 is left unprojected so its failure still names `context.operationId`.
 
+**Consequences:** A producer passes the id it holds; it must not project it
+first, and code that reads `context.operationId` must expect the projection,
+not the raw Canvas or run id. The identities themselves are unchanged: the run
+stays in `harnessRunId` and the Canvas in `workstreamId`. A producer that builds
+an envelope with `apiTelemetryEnvelope` directly bypasses the emitter and must
+call `telemetryOperationId` itself, as `tool-usage.ts` does.
+
+Shipped in #1745.
+
 ### 2026-11-25 — Authenticated ingest reuses the surrogates the session already read
 
 **What changed:** `acceptAuthenticatedTelemetry` takes the person and workspace
