@@ -73,11 +73,7 @@ export class TerminalProviderSessionTarget extends RpcTarget implements Terminal
     });
   }
 
-  /**
-   * Runs when the caller releases its last stub to this session. The Daytona
-   * client is closed here rather than per call because the session exists to
-   * share it, and its open socket is what kept the invocation alive.
-   */
+  // Closed per session, not per call, because the session shares the client.
   [Symbol.dispose](): void {
     this.provider.close();
     disposeRpcCallback(this.observe);

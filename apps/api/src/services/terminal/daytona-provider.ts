@@ -36,10 +36,7 @@ export type DaytonaTerminalProvider = TerminalSandboxProvider & {
   prepareSandbox: NonNullable<TerminalSandboxProvider["prepareSandbox"]>;
   cleanupCommand: NonNullable<TerminalSandboxProvider["cleanupCommand"]>;
   openFile: NonNullable<TerminalSandboxProvider["openFile"]>;
-  /**
-   * Close the Daytona client's background connection. The provider Worker's
-   * session calls this when its caller releases it; see `close` below.
-   */
+  /** Closes the Daytona client's event-gateway socket. */
   close(): void;
 };
 
@@ -1010,13 +1007,8 @@ export function createDaytonaTerminalProvider(
     },
 
     close() {
-      // The SDK's constructor opens a Socket.IO connection to Daytona's event
-      // gateway, every Sandbox it returns subscribes to it for five minutes,
-      // and it closes only 30 seconds after the last subscription ends. In the
-      // provider Worker that open socket outlived the session, so every session
-      // ran to the runtime's 30-second waitUntil grace and was cancelled.
-      // Disposal ends the subscriptions and closes it at once; its synchronous
-      // part is all that matters, so the promise is not awaited.
+      // Only disposal's synchronous part (closing the socket) matters; the rest
+      // is OTel, which Rally does not enable. See docs/terminal-workspaces.md.
       void client[Symbol.asyncDispose]?.().catch(() => undefined);
     },
   };

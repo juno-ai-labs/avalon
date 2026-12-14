@@ -138,11 +138,6 @@ describe("Terminal provider session target", () => {
     await expect(target.getSandbox("s")).resolves.toMatchObject({ ok: true });
   });
 
-  /**
-   * The Daytona client holds an event-gateway socket open for 30 seconds after
-   * its last use, and the provider Worker's invocation stays open with it. The
-   * session's disposal is the one moment the caller says it is finished.
-   */
   it("closes its provider when the caller releases the session", async () => {
     let closed = 0;
     const target = new TerminalProviderSessionTarget(

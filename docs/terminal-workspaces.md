@@ -1600,6 +1600,8 @@ waits.
 done. The disposal's synchronous part closes the socket; its promise is not
 awaited, because the session's `Symbol.dispose` is synchronous.
 
+PR: [#1746](https://github.com/juno-ai-labs/avalon/pull/1746).
+
 ### 2026-12-07 — A transition still pending names the state Daytona reported
 
 **What changed:** A Daytona sandbox snapshot keeps Daytona's own state name as

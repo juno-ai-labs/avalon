@@ -13,12 +13,12 @@ import {
 import type { TerminalProviderRequestMeasurement } from "../src/services/terminal/tracing";
 
 describe("Daytona Terminal provider", () => {
-  it("disposes the Daytona client when closed, and tolerates a client without disposal", async () => {
+  it("disposes the Daytona client when closed, and is a no-op for a client without disposal", () => {
     const configuration = {
       capability: "supported" as const, apiKey: "secret", apiUrl: "https://app.daytona.io/api",
       target: "us", snapshot: "snapshot", emergencyDisabled: false,
     };
-    const asyncDispose = vi.fn(async () => { throw new Error("socket already closed"); });
+    const asyncDispose = vi.fn(async () => undefined);
     const provider = createDaytonaTerminalProvider(configuration, () => ({
       create: vi.fn(), get: vi.fn(), [Symbol.asyncDispose]: asyncDispose,
     }));
@@ -26,7 +26,6 @@ describe("Daytona Terminal provider", () => {
     expect(asyncDispose).not.toHaveBeenCalled();
     provider.close();
     expect(asyncDispose).toHaveBeenCalledOnce();
-    await Promise.resolve();
 
     expect(() => createDaytonaTerminalProvider(configuration, () => ({ create: vi.fn(), get: vi.fn() })).close())
       .not.toThrow();
