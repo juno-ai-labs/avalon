@@ -140,6 +140,9 @@ producers keep that original ID in `harnessRunId` and derive a stable UUIDv7
 operation correlation through `runTelemetryOperationId`; native UUIDv7 runs
 retain their existing operation ID. This satisfies the context contract without
 rejecting the entire event or changing the actual run identity.
+`emitProductUsageTelemetry` applies the same projection to every operation id
+it is handed, so a producer may correlate on the id it holds — a Canvas id
+(UUIDv4 or deterministic UUIDv5) or an imported run — without converting it.
 
 A run's question (`elicitation_presented`) has a deterministic UUIDv5 id,
 derived from its tool call's receipt key so a replay converges on one
@@ -916,6 +919,25 @@ the dry-run evidence; change batching or sampling only after measuring those
 signals, never by weakening policy or deadline tests.
 
 ## Changelog
+
+### 2026-12-14 — Product usage telemetry projects any operation id to UUIDv7
+
+**What changed:** `emitProductUsageTelemetry` passes the caller's
+`operationId` through `runTelemetryOperationId` before building the envelope.
+A UUIDv7 passes unchanged; any other UUID gets its stable UUIDv7 projection.
+
+**Why:** A log review on 2026-12-14 found `terminal_workspace_terminal` events
+refused as `product_usage_telemetry_failed:context.operationId:custom`. The
+Terminal expiry alarm and "start fresh" correlate on the Canvas id, which is a
+UUIDv4 or a deterministic UUIDv5, and the Terminal coordinator and repository
+selection pass the raw run id, which is UUIDv8 for an imported run. The context
+schema accepts only UUIDv7, so each of these events was dropped whole.
+
+**Considered and rejected:** Fixing the four Terminal call sites one by one.
+The run-scoped producers already each remember to call
+`runTelemetryOperationId`, and these four did not; a fifth would forget too.
+Projecting in the one emitter covers every producer, and is idempotent for the
+callers that already project.
 
 ### 2026-11-25 — Authenticated ingest reuses the surrogates the session already read
 

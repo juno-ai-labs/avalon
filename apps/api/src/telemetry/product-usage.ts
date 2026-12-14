@@ -89,7 +89,10 @@ async function acceptProductUsageTelemetry<TName extends TelemetryEventName>(
     env,
     input.name,
     input.properties,
-    input.operationId,
+    // Callers correlate on the id they hold — a Canvas id (UUIDv4/v5) or an
+    // imported run (UUIDv8) — and the context accepts only UUIDv7. Project it
+    // here, once, rather than trusting every caller to remember.
+    runTelemetryOperationId(input.operationId),
     identityScope,
     env.AVALON_REGION,
     input.eventId,
