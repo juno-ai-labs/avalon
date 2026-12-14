@@ -68,8 +68,9 @@ export function resourceTelemetryEventId(resourceId: string, namespace: number):
 
 /**
  * The telemetry context accepts only a UUIDv7 `operationId`, but producers
- * correlate on the id they hold: a Canvas id (UUIDv4 or deterministic v5), or
- * an imported run (UUIDv8). Any UUID gets its stable v7 projection; anything
+ * correlate on the id they hold: a legacy (UUIDv4) or seeded (UUIDv8) Canvas,
+ * or a scheduled-activation (UUIDv5) or imported (UUIDv8) run. Any UUID gets
+ * its stable v7 projection; anything
  * else passes through so the envelope schema rejects it as
  * `context.operationId` rather than under a name that points elsewhere.
  */

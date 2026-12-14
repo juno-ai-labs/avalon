@@ -59,10 +59,10 @@ describe("product usage telemetry lifecycle", () => {
     const userId = asUserId("018f3f4e-7b5a-7cc1-9a6f-2aa0324b79e1");
     const workspaceId = asWorkspaceId("018f3f4e-7b5a-7cc1-9a6f-2aa0324b79e2");
     const eventId = "018f3f4e-7b5a-7cc1-9a6f-2aa0324b79e3";
-    // Canvas ids are deterministic UUIDv5s; the Terminal expiry alarm and
-    // "start fresh" correlate on one. Production refused every such event as
-    // `product_usage_telemetry_failed:context.operationId:custom`.
-    const canvasId = "018f3f4e-7b5a-57c1-9a6f-2aa0324b79e4";
+    // A seeded Canvas id is a deterministic UUIDv8; the Terminal expiry alarm
+    // and "start fresh" correlate on the Canvas id. Production refused such
+    // events as `product_usage_telemetry_failed:context.operationId:custom`.
+    const canvasId = "018f3f4e-7b5a-87c1-9a6f-2aa0324b79e4";
     const database = preRetirementProductSqliteDatabase();
     database.exec(`
       INSERT INTO users (id, google_subject, email, name, created_at, updated_at)
@@ -98,9 +98,13 @@ describe("product usage telemetry lifecycle", () => {
     }, (promise) => deferred.push(promise));
 
     await Promise.all(deferred);
-    expect(database.prepare(
-      "SELECT event_id FROM telemetry_accepted_events WHERE event_id = ?",
-    ).get(eventId)).toEqual({ event_id: eventId });
+    const row = database.prepare(
+      "SELECT envelope_json FROM telemetry_accepted_events WHERE event_id = ?",
+    ).get(eventId) as { envelope_json: string } | undefined;
+    // The version nibble becomes 7 and the last nibble is XORed with 15.
+    expect(JSON.parse(row!.envelope_json)).toMatchObject({
+      context: { operationId: "018f3f4e-7b5a-77c1-9a6f-2aa0324b79eb" },
+    });
     database.close();
   });
 });

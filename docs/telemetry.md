@@ -136,8 +136,9 @@ diagnostic preference/retention policy. Scripts, provider URLs, titles, file
 names, tool results and transcript contents are absent.
 
 The telemetry context accepts only a UUIDv7 `operationId`, but producers
-correlate on the id they hold: a run (UUIDv8 for a deterministic import), or a
-Canvas (UUIDv4 or deterministic UUIDv5). `emitProductUsageTelemetry` is the one
+correlate on the id they hold: a run (UUIDv5 for a scheduled activation, UUIDv8
+for an import), or a Canvas (UUIDv4 if legacy, UUIDv8 if seeded).
+`emitProductUsageTelemetry` is the one
 place that converts it, through `telemetryOperationId`: a UUIDv7 passes
 unchanged, any other UUID gets its stable UUIDv7 projection, and a non-UUID
 passes through so the envelope rejects it as `context.operationId`. Producers
@@ -930,7 +931,8 @@ own ids.
 
 **Why:** A log review found `terminal_workspace_terminal` events refused as
 `product_usage_telemetry_failed:context.operationId:custom`. Four Terminal
-producers passed a Canvas id or a raw imported-run id, and neither is a UUIDv7.
+producers passed a Canvas id (legacy UUIDv4 or seeded UUIDv8) or a raw run id
+(UUIDv5 scheduled activation or UUIDv8 import), and none is a UUIDv7.
 
 **Considered and rejected:** Fixing those four call sites. Every earlier run
 producer had to remember the projection, and these four forgot it. A non-UUID
