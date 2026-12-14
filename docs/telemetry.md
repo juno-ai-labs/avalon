@@ -135,21 +135,22 @@ acknowledgment. Collection uses the existing main-owned semantic intent and
 diagnostic preference/retention policy. Scripts, provider URLs, titles, file
 names, tool results and transcript contents are absent.
 
-Deterministic importer runs are UUIDv8. Tool-start, tool-terminal and run-terminal
-producers keep that original ID in `harnessRunId` and derive a stable UUIDv7
-operation correlation through `runTelemetryOperationId`; native UUIDv7 runs
-retain their existing operation ID. This satisfies the context contract without
-rejecting the entire event or changing the actual run identity.
-`emitProductUsageTelemetry` applies the same projection to every operation id
-it is handed, so a producer may correlate on the id it holds — a Canvas id
-(UUIDv4 or deterministic UUIDv5) or an imported run — without converting it.
+The telemetry context accepts only a UUIDv7 `operationId`, but producers
+correlate on the id they hold: a run (UUIDv8 for a deterministic import), or a
+Canvas (UUIDv4 or deterministic UUIDv5). `emitProductUsageTelemetry` is the one
+place that converts it, through `telemetryOperationId`: a UUIDv7 passes
+unchanged, any other UUID gets its stable UUIDv7 projection, and a non-UUID
+passes through so the envelope rejects it as `context.operationId`. Producers
+pass their id as they hold it. The run identity itself, in `harnessRunId`, is
+never rewritten. Only `tool-usage.ts`, which builds an envelope directly rather
+than through the emitter, calls `telemetryOperationId` itself.
 
 A run's question (`elicitation_presented`) has a deterministic UUIDv5 id,
 derived from its tool call's receipt key so a replay converges on one
 question; its event id is that id's UUIDv7 projection
 (`resourceTelemetryEventId(elicitationId, 1)`, in
-`apps/api/src/telemetry/elicitation.ts`) and its operation the run's through
-`runTelemetryOperationId`. Sent as the raw v5 id, every one was refused as
+`apps/api/src/telemetry/elicitation.ts`) and its operation the run's id, which
+the emitter projects. Sent as the raw v5 id, every one was refused as
 `product_usage_telemetry_failed:eventId:custom`.
 
 `TELEMETRY_EVENTS` is the only event registry. Each entry fixes its sources,
@@ -922,22 +923,18 @@ signals, never by weakening policy or deadline tests.
 
 ### 2026-12-14 — Product usage telemetry projects any operation id to UUIDv7
 
-**What changed:** `emitProductUsageTelemetry` passes the caller's
-`operationId` through `runTelemetryOperationId` before building the envelope.
-A UUIDv7 passes unchanged; any other UUID gets its stable UUIDv7 projection.
+**What changed:** `emitProductUsageTelemetry` projects the caller's
+`operationId` to UUIDv7 through `telemetryOperationId` (formerly
+`runTelemetryOperationId`). The run-scoped producers no longer project their
+own ids.
 
-**Why:** A log review on 2026-12-14 found `terminal_workspace_terminal` events
-refused as `product_usage_telemetry_failed:context.operationId:custom`. The
-Terminal expiry alarm and "start fresh" correlate on the Canvas id, which is a
-UUIDv4 or a deterministic UUIDv5, and the Terminal coordinator and repository
-selection pass the raw run id, which is UUIDv8 for an imported run. The context
-schema accepts only UUIDv7, so each of these events was dropped whole.
+**Why:** A log review found `terminal_workspace_terminal` events refused as
+`product_usage_telemetry_failed:context.operationId:custom`. Four Terminal
+producers passed a Canvas id or a raw imported-run id, and neither is a UUIDv7.
 
-**Considered and rejected:** Fixing the four Terminal call sites one by one.
-The run-scoped producers already each remember to call
-`runTelemetryOperationId`, and these four did not; a fifth would forget too.
-Projecting in the one emitter covers every producer, and is idempotent for the
-callers that already project.
+**Considered and rejected:** Fixing those four call sites. Every earlier run
+producer had to remember the projection, and these four forgot it. A non-UUID
+is left unprojected so its failure still names `context.operationId`.
 
 ### 2026-11-25 — Authenticated ingest reuses the surrogates the session already read
 

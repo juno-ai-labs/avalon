@@ -1,5 +1,5 @@
 import type { UserId, WorkspaceId } from '@rally/contracts';
-import { resourceTelemetryEventId, runTelemetryOperationId, telemetryCountBucket } from './product-usage';
+import { resourceTelemetryEventId, telemetryCountBucket } from './product-usage';
 
 /**
  * The `elicitation_presented` event for a question a run opened. The
@@ -7,8 +7,8 @@ import { resourceTelemetryEventId, runTelemetryOperationId, telemetryCountBucket
  * deterministic UUIDv5 the envelope's v7-only `eventId` refuses; the event id
  * is its stable UUIDv7 projection (`resourceTelemetryEventId`, the documented
  * choice for deterministic ids), so a replayed question is still one event.
- * The run's id is projected the same way for the operation correlation, since
- * an imported run's is UUIDv8.
+ * The run's id is the operation correlation; `emitProductUsageTelemetry`
+ * projects it to UUIDv7, since an imported run's is UUIDv8.
  */
 export function elicitationPresentedTelemetry(input: {
   workspaceId: WorkspaceId;
@@ -31,7 +31,7 @@ export function elicitationPresentedTelemetry(input: {
       optionCount: telemetryCountBucket(input.optionCount),
       surface: 'workstream' as const,
     },
-    operationId: runTelemetryOperationId(input.runId),
+    operationId: input.runId,
     eventId: resourceTelemetryEventId(input.elicitationId, 1),
   };
 }

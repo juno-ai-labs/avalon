@@ -66,9 +66,15 @@ export function resourceTelemetryEventId(resourceId: string, namespace: number):
   return `${normalized.slice(0, -1)}${final.toString(16)}`;
 }
 
-/** Deterministic import runs are UUIDv8; telemetry context requires UUIDv7. */
-export function runTelemetryOperationId(runId: string): string {
-  return runId[14] === '7' ? runId : resourceTelemetryEventId(runId, 15);
+/**
+ * The telemetry context accepts only a UUIDv7 `operationId`, but producers
+ * correlate on the id they hold: a Canvas id (UUIDv4 or deterministic v5), or
+ * an imported run (UUIDv8). Any UUID gets its stable v7 projection; anything
+ * else passes through so the envelope schema rejects it as
+ * `context.operationId` rather than under a name that points elsewhere.
+ */
+export function telemetryOperationId(id: string): string {
+  return id[14] === '7' || !UUID.test(id) ? id : resourceTelemetryEventId(id, 15);
 }
 
 interface ProductTelemetryInput<TName extends TelemetryEventName> {
@@ -89,10 +95,7 @@ async function acceptProductUsageTelemetry<TName extends TelemetryEventName>(
     env,
     input.name,
     input.properties,
-    // Callers correlate on the id they hold — a Canvas id (UUIDv4/v5) or an
-    // imported run (UUIDv8) — and the context accepts only UUIDv7. Project it
-    // here, once, rather than trusting every caller to remember.
-    runTelemetryOperationId(input.operationId),
+    telemetryOperationId(input.operationId),
     identityScope,
     env.AVALON_REGION,
     input.eventId,

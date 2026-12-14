@@ -5,7 +5,7 @@ import type { TelemetryEventProperties } from "@rally/contracts/telemetry";
 import type { Env } from "../env";
 import { runtimeDeferral, type WorkDeferral } from "../lib/defer";
 import { diagnosticErrorCode, logStructuredEvent } from "../observability/logger";
-import { emitProductUsageTelemetry, resourceTelemetryEventId, runTelemetryOperationId } from "./product-usage";
+import { emitProductUsageTelemetry, resourceTelemetryEventId } from "./product-usage";
 
 export interface CompletionRepromptObservation {
   decision: Awaited<ReturnType<typeof judgeCompletionStop>>;
@@ -48,7 +48,7 @@ export function emitCompletionRepromptTelemetry(
       workspaceId: input.workspaceId,
       ...(input.executionPrincipal.type === "user" ? { userId: input.executionPrincipal.userId } : {}),
       name: "agent_completion_reprompted", properties,
-      operationId: runTelemetryOperationId(input.harnessRunId),
+      operationId: input.harnessRunId,
       // Run terminal uses namespace 2; recovery is a separate observation.
       eventId: resourceTelemetryEventId(input.harnessRunId, 3),
     }, defer);

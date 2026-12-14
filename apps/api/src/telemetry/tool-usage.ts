@@ -10,7 +10,7 @@ import {
 import {
   emitProductUsageTelemetry,
   resourceTelemetryEventId,
-  runTelemetryOperationId,
+  telemetryOperationId,
   telemetryJourneyDuration,
 } from './product-usage';
 import { createHarnessRunObjectPort } from "../runtime/harness-run-port";
@@ -53,7 +53,7 @@ async function acceptAgentToolStartedTelemetry(
       runKind: input.runKind,
       executionScope: userOwned ? 'user' : 'workspace',
     },
-    runTelemetryOperationId(input.harnessRunId),
+    telemetryOperationId(input.harnessRunId),
     userOwned ? 'workspace-user' : 'workspace',
     env.AVALON_REGION,
     input.invocationId,
@@ -214,7 +214,7 @@ async function acceptAgentToolTerminalTelemetry(
         : 'unknown',
       replayed: input.replayed ?? false,
     },
-    operationId: runTelemetryOperationId(input.harnessRunId),
+    operationId: input.harnessRunId,
     eventId: resourceTelemetryEventId(input.invocationId, 1),
   }, defer);
 }
