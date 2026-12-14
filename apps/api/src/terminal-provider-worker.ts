@@ -75,8 +75,8 @@ export class TerminalProviderSessionTarget extends RpcTarget implements Terminal
 
   // Closed per session, not per call, because the session shares the client.
   [Symbol.dispose](): void {
-    this.provider.close();
     disposeRpcCallback(this.observe);
+    this.provider.close();
   }
 
   createSandbox(

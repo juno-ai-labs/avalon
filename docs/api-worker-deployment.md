@@ -107,8 +107,8 @@ harness run; the service stores nothing durably. The binding returns a typed
 `RpcTarget` session that owns one Daytona client and its sandbox-object cache,
 matching the provider lifetime the in-process implementation had. Cloudflare
 automatically disposes the session when the calling execution context ends.
-Instrumentation callbacks are duplicated into that session and released by its
-disposer; authority and cancellation callbacks live only for one method call.
+Instrumentation callbacks are duplicated into that session and released, with
+the Daytona client and its event socket, by its disposer; authority and cancellation callbacks live only for one method call.
 Cancellation is a typed long-lived callback: the
 provider Worker creates its own `AbortController`, observes the caller's signal,
 and closes the callback before returning. A pre-aborted input is carried

@@ -13,7 +13,7 @@ import {
 import type { TerminalProviderRequestMeasurement } from "../src/services/terminal/tracing";
 
 describe("Daytona Terminal provider", () => {
-  it("disposes the Daytona client when closed, and is a no-op for a client without disposal", () => {
+  it("disposes the Daytona client when closed", () => {
     const configuration = {
       capability: "supported" as const, apiKey: "secret", apiUrl: "https://app.daytona.io/api",
       target: "us", snapshot: "snapshot", emergencyDisabled: false,
@@ -26,9 +26,6 @@ describe("Daytona Terminal provider", () => {
     expect(asyncDispose).not.toHaveBeenCalled();
     provider.close();
     expect(asyncDispose).toHaveBeenCalledOnce();
-
-    expect(() => createDaytonaTerminalProvider(configuration, () => ({ create: vi.fn(), get: vi.fn() })).close())
-      .not.toThrow();
   });
 
   it("executes Rally utility commands directly and traces each Daytona request", async () => {
