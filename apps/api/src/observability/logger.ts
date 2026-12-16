@@ -98,11 +98,12 @@ export function stableCode(text: string): string {
  *
  * A `ConnectorError` is named the same way, by what the adapter recorded:
  * `connectorDiagnosticCode` (its code, the provider's HTTP status, a rate
- * limit or platform word) and the provider's own error code — the OAuth
- * `providerError`, or Slack's `error` — when it has the shape
- * `safeProviderError` admits:
+ * limit or platform word) and the provider's own error code
+ * (`details.providerError`, else Slack's `details.error`) when it has the
+ * shape `safeProviderError` admits:
  * `dynamic_connector_tools_unavailable:unauthorized:http_401:invalid_client`.
- * Its message is never read: it is the provider's text.
+ * Its message, the provider's text, is not read. Across an RPC hop the
+ * error arrives as a plain `Error` and the message rules below apply.
  *
  * Nothing wider. A message is not trusted because it is code-shaped: the
  * tree throws `memory_table_value_type:${column.name}:string`, an R2 key
