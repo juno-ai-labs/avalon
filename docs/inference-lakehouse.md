@@ -359,6 +359,26 @@ source, event type, and whether the row used the oversized fallback.
 
 ## Changelog
 
+### 2026-12-16 — The retired-meeting tombstone is read only when the payload is gone
+
+**What changed:** The consumer reads the archived payload first and checks the
+`retired-meeting-inference/` tombstone only when that payload is missing. It
+used to check the tombstone before every delivery.
+
+**Why:** Ordinary inference never has a tombstone, so the check missed on every
+delivery. Workers Observability records every R2 miss as an `r2_head` error
+span. On 2026-12-16 that was 2,662 a day, the loudest error-level line in the
+account, and it buried the errors worth reading. The fence still covers every
+case. A payload that is still present is a `meeting_notes` record, which gets a
+tombstone and is erased again. A replay after erasure finds no payload, finds
+the tombstone, and is acknowledged.
+
+**Rejected:** Deleting the fence. Meeting-note replays are rare, but erasing
+them is a privacy guarantee, not a cost optimisation.
+
+**Consequences:** Keep the tombstone check behind the missing-payload branch.
+Moving it back in front of the read brings back an R2 miss for every delivery.
+
 ### 2026-11-21 — A failed delivery backs off instead of redelivering at once
 
 **What changed:** Failed deliveries, here and in the analytics events consumer,

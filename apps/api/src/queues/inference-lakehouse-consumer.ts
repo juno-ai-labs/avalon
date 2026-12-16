@@ -61,12 +61,15 @@ export async function deliverInferenceLakehousePointer(
     throw new Error(`inference_lakehouse_pointer_misrouted:${pointer.region}:${env.AVALON_REGION}`);
   }
   if (!env.INFERENCE_LAKEHOUSE) throw new Error("inference_lakehouse_pipeline_binding_missing");
-  if (await env.PAYLOADS.head(retiredMeetingInferenceKey(pointer.eventId))) {
-    await env.PAYLOADS.delete(pointer.objectKey);
-    throw new RetiredMeetingInference();
-  }
   const object = await env.PAYLOADS.get(pointer.objectKey);
-  if (!object) throw new Error(`inference_lakehouse_payload_object_missing:${pointer.objectKey}`);
+  if (!object) {
+    // Only a replay of an erased meeting-note record reaches here with a
+    // tombstone. The tombstone is read on this miss alone: read before every
+    // delivery, it missed on each ordinary one and Workers Observability logged
+    // every miss as an `r2_head` error, the account's loudest error line.
+    if (await env.PAYLOADS.head(retiredMeetingInferenceKey(pointer.eventId))) throw new RetiredMeetingInference();
+    throw new Error(`inference_lakehouse_payload_object_missing:${pointer.objectKey}`);
+  }
   const serialized = await object.text();
   const actualBytes = new TextEncoder().encode(serialized).byteLength;
   const actualSha256 = await sha256(serialized);

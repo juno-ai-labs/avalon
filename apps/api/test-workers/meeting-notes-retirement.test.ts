@@ -109,6 +109,9 @@ describe('retired meeting inference delivery', () => {
     await env.PAYLOADS.put(pointer.objectKey, serialized);
     await expect(deliverInferenceLakehousePointer(deliveryEnv, pointer)).rejects.toThrow('meeting_notes_retired');
     expect(await env.PAYLOADS.get(pointer.objectKey)).toBeNull();
+    // A replay after erasure finds no payload and acknowledges on the tombstone
+    // instead of backing off on a missing object until the queue dead-letters it.
+    await expect(deliverInferenceLakehousePointer(deliveryEnv, pointer)).rejects.toThrow('meeting_notes_retired');
     expect(delivered).toEqual([]);
     const unrelated = JSON.stringify({ ...record, event_id: '00000000-0000-7000-8000-000000000102:request', source: 'workstream' });
     const unrelatedPointer = { ...pointer, eventId: '00000000-0000-7000-8000-000000000102:request',
