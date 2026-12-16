@@ -1421,6 +1421,7 @@ misrouted product statement now fails because the table or column is absent.
 - **Participant removal leaves an active reader.** Any authorized current reader may remove themself or another participant, but the target check, active count, and state change share one object-local transaction. A client-side disabled action is only presentation; without the authority check, two racing removals could leave a conversation nobody can open.
 - **A transcript turn id is an opaque key, not an entity id.** A participant turn carries the client message UUID, while an assistant turn's id is derived as `<loopId>:turn:<ordinal>`. Anything that reads a turn id out of `canonical_conversation_turn_details` and passes it on — the manual retry's `transcriptFenceMessageId` above all — validates it as `TranscriptTurnIdSchema`; typed as a UUID it accepts exactly the turns a person wrote and rejects every one the agent did.
 - **A host-written record is published the moment it is appended, so its caller commits what the record describes first.** `appendHostRecord` flushes it to open screens before it returns, and an alarm sends it otherwise; a caller that writes its own state after the record lets a screen that reads that state back on seeing the record find it missing. Guard: `test-workers/canvas-notices.test.ts`.
+- **Semantic realtime drains run one at a time per object, and nothing inside a drain awaits anything but a platform-bounded read.** A later drain waits for the running one, so a drain that hangs holds up every drain behind it. Nothing awaited inside `drainSemanticRealtimeOutboxOnce` may await `flushSemanticRealtimeOutboxBestEffort`, `publishAgentRuntimeEvent` or `broadcastPresence`: `semanticRealtimePending` is true during a drain, so each of those queues a drain behind the one waiting on it, a permanent deadlock for the object. Guard: the overlapping-drain and failed-drain tests in `test-workers/durable-object-runtime.test.ts`.
 - **Legacy D1 product rows do not exist and are never a fallback.** Fallback would silently split authority after an object failure.
 
 ## Boundary
@@ -1894,31 +1895,29 @@ of the creator-only rule went with the import suite and was never replaced.
 
 ### 2026-12-16 — Semantic realtime drains run one at a time
 
-**What changed:** `drainSemanticRealtimeOutbox` now chains each drain behind the
-one already running. A drain called while another runs waits for it, then
-drains what remains. The first drain still starts at once, without a queue hop.
+**What changed:** `drainSemanticRealtimeOutbox` chains each drain behind the one
+already running, so a drain called mid-drain waits, then drains what remains.
 
-**Why:** About 40 call sites run `flushSemanticRealtimeOutboxBestEffort`, and a
-drain yields while hydrating a `participant_changed` profile from D1. Every
-drain started during that yield read the same outbox rows and delivered the same
-frame. All but one then found the row already deleted and threw
-`semantic_realtime_acknowledgement_lost`. This was frequent in production,
-often several times in the same millisecond. Each losing drain cost a duplicate
-broadcast, a duplicate recent-event entry and a wasted D1 read. No row was lost,
-because the winning drain had delivered it, but the losing drain stopped before
-the rows after it and left them for the alarm.
+**Why:** 28 call sites run `flushSemanticRealtimeOutboxBestEffort`, and every
+`await` in the drain is a yield point. At the D1 hydration of a
+`participant_changed` profile, a separate request gets in through the input
+gate. Each drain it started read the same outbox rows and delivered the same
+frame, and all but one threw `semantic_realtime_acknowledgement_lost` when they
+found the row already deleted, stopping before the rows behind it and leaving
+them for the alarm. Production logged 427 of these in a day.
 
-**Considered and rejected:** Returning the running drain's promise to a second
-caller. That drain read its rows before the second caller's row existed, so
-`publishAgentRuntimeEvent` could then send an ephemeral frame ahead of a
-canonical predecessor. Treating a missing row on acknowledgement as success.
-That silences the warning but keeps the duplicate delivery and the D1 reads.
+**Considered and rejected:** Returning the running drain's promise to a later
+caller. That drain read its rows before the caller's row existed, so the
+caller's row waits for the alarm: `flushSemanticRealtimeOutboxBestEffort` sees
+it still due and returns `false`, and `publishAgentRuntimeEvent` drops its
+frame on `best_effort` or throws `canonical_realtime_pending` on `required`.
+Treating a missing row on acknowledgement as success silences the warning but
+keeps the duplicate delivery.
 
-**Consequences:** A drain that hangs holds up every later drain on this object,
-where before they ran past it. Every drain's await is a bounded D1 or local
-read, but a new await inside the drain must keep to that.
-`semantic_realtime_acknowledgement_lost` now means something other than a second
-drain deleted the row, and it should be investigated.
+**Consequences:** See the invariant on semantic realtime drains. A
+`semantic_realtime_acknowledgement_lost` is no longer explained by an overlap.
+
+Shipped in #1747.
 
 ### 2026-11-20 — A queue held by an open question is not reported as parked
 

@@ -288,7 +288,7 @@ type TestableSubstreamAgent = {
   publishAgentRuntimeEvent(event: Record<string, unknown>): Promise<void>;
   deliverCommittedRealtimeEvent(event: Record<string, unknown>): Promise<void>;
   drainSemanticRealtimeOutbox(): Promise<void>;
-  semanticRealtimeEvent(input: Record<string, unknown>): Promise<Record<string, unknown>>;
+  semanticRealtimeEvent(...args: unknown[]): Promise<Record<string, unknown>>;
   nextLoopWorkAt(): number | null;
   agentDrain: { resume(operation: () => Promise<void>, settled: () => void): Promise<void> };
   runtimeRecovery: Promise<void> | null;
@@ -3467,6 +3467,9 @@ describe("Durable Objects in the Workers runtime", () => {
     expect(response.status).toBe(101);
     const socket = response.webSocket!;
     socket.accept();
+    // The gate lives in the object: workerd refuses a promise from the test's
+    // context being awaited inside a Durable Object.
+    type Gated = { hydrationParked: boolean; openHydrationGate: () => void; deliveredSequences: number[] };
     const upserted: string[] = [];
     socket.addEventListener("message", (event: MessageEvent) => {
       const frame = JSON.parse(String(event.data)) as { type?: string; turn?: { turnId?: string } };
@@ -3479,12 +3482,25 @@ describe("Durable Objects in the Workers runtime", () => {
         subscribed: true,
       });
       // Production yields here while hydrating a participant's profile from
-      // D1; a timer yields the same way and lets the second append in.
+      // D1. The first drain parks on a gate the test opens, so the second
+      // append provably lands while that drain holds its batch.
       const testable = instance as unknown as TestableSubstreamAgent;
+      const gated = instance as unknown as Gated;
+      gated.hydrationParked = false;
+      gated.deliveredSequences = [];
+      const hydrationGate = new Promise<void>((resolve) => { gated.openHydrationGate = resolve; });
       const hydrate = testable.semanticRealtimeEvent.bind(testable);
-      vi.spyOn(testable, "semanticRealtimeEvent").mockImplementation(async (input) => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        return hydrate(input);
+      vi.spyOn(testable, "semanticRealtimeEvent").mockImplementation(async (...args) => {
+        if (!gated.hydrationParked) {
+          gated.hydrationParked = true;
+          await hydrationGate;
+        }
+        return hydrate(...args);
+      });
+      const deliver = testable.deliverCommittedRealtimeEvent.bind(testable);
+      vi.spyOn(testable, "deliverCommittedRealtimeEvent").mockImplementation(async (event) => {
+        gated.deliveredSequences.push(Number(event.sequence));
+        return deliver(event);
       });
     });
 
@@ -3512,9 +3528,15 @@ describe("Durable Objects in the Workers runtime", () => {
 
     try {
       const first = append("00000000-0000-7000-8000-00000000014c", "overlap-first");
-      // Start the second append while the first append's drain is hydrating.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await expect.poll(() => runInDurableObject(stub, (instance) =>
+        (instance as unknown as Gated).hydrationParked), { timeout: 2_000, interval: 10 }).toBe(true);
       const second = append("00000000-0000-7000-8000-00000000014e", "overlap-second");
+      // Both rows are committed, and the first drain still holds row 1.
+      await expect.poll(() => runInDurableObject(stub, (_instance, state) => Number(state.storage.sql.exec(
+        `SELECT COUNT(*) AS count FROM durable_outbox
+          WHERE channel = 'semantic_realtime_v1'`,
+      ).one().count)), { timeout: 2_000, interval: 10 }).toBe(2);
+      await runInDurableObject(stub, (instance) => (instance as unknown as Gated).openHydrationGate());
       expect((await Promise.all([first, second])).map((reply) => reply.status)).toEqual([200, 200]);
 
       // Each append returns only after its own row was delivered, so nothing
@@ -3523,8 +3545,9 @@ describe("Durable Objects in the Workers runtime", () => {
         `SELECT COUNT(*) AS count FROM durable_outbox
           WHERE channel = 'semantic_realtime_v1'`,
       ).one().count))).toBe(0);
+      expect(await runInDurableObject(stub, (instance) =>
+        [...(instance as unknown as Gated).deliveredSequences])).toEqual([1, 2]);
       await expect.poll(() => upserted.length, { timeout: 2_000, interval: 20 }).toBeGreaterThanOrEqual(2);
-      await new Promise((resolve) => setTimeout(resolve, 100));
       expect(upserted).toEqual([
         "00000000-0000-7000-8000-00000000014c",
         "00000000-0000-7000-8000-00000000014e",
@@ -3532,6 +3555,77 @@ describe("Durable Objects in the Workers runtime", () => {
     } finally {
       socket.close(1000, "test complete");
     }
+  });
+
+  it("runs a semantic drain queued behind one that failed", async () => {
+    await seedOpenAuthority();
+    const stub = env.SUBSTREAM_AGENTS.get(env.SUBSTREAM_AGENTS.idFromName(
+      conversationObjectName("global", WORKSPACE_ID, WORKSTREAM_ID),
+    ));
+    expect((await stub.bootstrapRuntime({
+      workspaceId: WORKSPACE_ID,
+      parentKind: "canvas",
+      parentId: WORKSTREAM_ID,
+      generation: 1,
+    })).status).toBe(200);
+
+    await runInDurableObject(stub, async (instance, state) => {
+      const messages = new WorkstreamMessageStorage(state.storage);
+      const appendRow = (messageId: string, clientMessageId: string) => messages.appendMessage({
+        messageId,
+        clientMessageId,
+        authorType: "external",
+        authorUserId: null,
+        externalActorJson: JSON.stringify({ provider: "slack", displayName: "Release bot" }),
+        messageType: "text",
+        text: clientMessageId,
+        structuredContentJson: null,
+        producedByRunId: null,
+        now: Date.parse("2026-08-26T20:00:00.000Z"),
+      });
+      await appendRow("00000000-0000-7000-8000-00000000014f", "failing-drain-first");
+
+      const testable = instance as unknown as TestableSubstreamAgent;
+      const hydrate = testable.semanticRealtimeEvent.bind(testable);
+      let hydrationEntered!: () => void;
+      const entered = new Promise<void>((resolve) => { hydrationEntered = resolve; });
+      let openHydrationGate!: () => void;
+      const hydrationGate = new Promise<void>((resolve) => { openHydrationGate = resolve; });
+      let parked = false;
+      const hydration = vi.spyOn(testable, "semanticRealtimeEvent").mockImplementation(async (...args) => {
+        if (!parked) {
+          parked = true;
+          hydrationEntered();
+          await hydrationGate;
+        }
+        return hydrate(...args);
+      });
+      const delivery = vi.spyOn(testable, "deliverCommittedRealtimeEvent")
+        .mockRejectedValueOnce(new Error("forced_semantic_delivery_failure"));
+
+      const failing = testable.drainSemanticRealtimeOutbox();
+      await entered;
+      await appendRow("00000000-0000-7000-8000-000000000150", "failing-drain-second");
+      const queued = testable.drainSemanticRealtimeOutbox();
+      openHydrationGate();
+      const results = await Promise.allSettled([failing, queued]);
+      hydration.mockRestore();
+      delivery.mockRestore();
+
+      expect(results.map((result) => result.status)).toEqual(["rejected", "fulfilled"]);
+      expect((results[0] as PromiseRejectedResult).reason).toMatchObject({
+        message: "forced_semantic_delivery_failure",
+      });
+      // The failed row is deferred and still owns the room's next sequence,
+      // so the queued drain correctly leaves row 2 behind it.
+      expect(state.storage.sql.exec(
+        `SELECT source_version, attempts FROM durable_outbox
+          WHERE channel = 'semantic_realtime_v1' ORDER BY source_version`,
+      ).toArray()).toEqual([
+        { source_version: 1, attempts: 1 },
+        { source_version: 2, attempts: 0 },
+      ]);
+    });
   });
 
   it("hydrates an overtaken pending upsert as a delivered removal from the minimal receipt", async () => {
