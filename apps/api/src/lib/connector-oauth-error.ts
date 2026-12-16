@@ -150,7 +150,7 @@ function safeProviderStatus(value: unknown): number | null {
  * allowlist would suppress exactly that case while adding a list to forget to
  * update.
  */
-function safeProviderError(value: unknown): string | null {
+export function safeProviderError(value: unknown): string | null {
   return typeof value === "string" && /^[a-z]{1,20}(?:_[a-z]{1,20}){0,4}$/u.test(value)
     ? value
     : null;

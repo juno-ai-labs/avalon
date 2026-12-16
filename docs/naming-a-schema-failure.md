@@ -145,6 +145,7 @@ its own is a boundary that drifts.
 | `apps/api/src/services/favicon-service.ts` | `faviconFailureReason` names a Firecrawl branding response the schema refused by its path and issue (`favicon_unavailable:firecrawl_branding_invalid:data.branding.images.favicon:invalid_type`), where the 502 said `firecrawl_parse_200` |
 | `apps/api/src/routes/telemetry.ts` | the bootstrap, anonymous-batch, crash and link-anonymous routes answer an unmapped failure with the same 500 `internal_error`, and carry the cause through `ApiError.diagnosticCode` (`internal_error:d1_overloaded`), where each built a bare `ApiError` and the row said `internal_error` and `ApiError` and nothing else |
 | `apps/api/src/observability/logger.ts` (Terminal provider) | `diagnosticErrorCode` names a `TerminalProviderError` behind the caller's code by the code `terminalProviderErrorCode` built across the hop (`terminal_provider_observation_failed:DaytonaServiceUnavailableError:503`), never by the provider's sentence |
+| `apps/api/src/observability/logger.ts` (connector) | `diagnosticErrorCode` names a `ConnectorError` behind the caller's code by `connectorDiagnosticCode` and, when `safeProviderError` admits it, the provider's OAuth error code (`dynamic_connector_tools_unavailable:unauthorized:http_401:invalid_client`), never by the adapter's message |
 | `apps/api/src/middleware/errors.ts` | `request_failed` carries what `diagnosticErrorCode` admits of a plain `Error`'s message, as `error_code` and in the row's summary, where the row said `internal_error` and `Error` |
 | `apps/api/src/services/workspace-schedule-execution.ts` | the `schedule.failed`, `resource_watch.failed` and `workspace_schedule_target_failed` records name a stored row's rejection behind each record's own constant; the schedule and watch rows are the two whose targets parse a stored row; a refused connector poll Workflow `create()` is thrown as `connector_poll_workflow_create_failed`, behind which only a `platformErrorCode` word may follow, never the platform's sentence |
 | `apps/api/src/durable-objects/hosted-sidekick.ts` | every RPC entry point, through `parseRpcInput`, labelled by method (`admit_external_event_invalid:…`) |
@@ -209,6 +210,36 @@ published, so the product asserts health while the tail never landed. Naming the
 error made that diagnosable in minutes; it did not make it visible.
 
 ## Changelog
+
+### 2026-12-16 — A connector failure is named by what its adapter recorded
+
+**What changed:** `diagnosticErrorCode` answers a `ConnectorError` with
+`<fallback>:<connectorDiagnosticCode>`, followed by `details.providerError` when
+`safeProviderError` (now exported from `connector-oauth-error.ts`) admits it.
+It no longer reads the error's message.
+
+**Why:** A scheduled log review on 2026-12-16 found two custom MCP connections
+logging `dynamic_connector_tools_unavailable` with `error_code:
+dynamic_connector_tools_unavailable` on every Sidekick-creator catalog load. The
+error was a `ConnectorError`, which this helper treated as a plain `Error`. It
+read the message, which an adapter fills from the provider's
+`error_description` or `message`. When that text was a sentence, the code
+reduced to the bare fallback. When it was code-shaped, the provider's word went
+through as the whole code, as a third connection's `invalid_client` did. Both
+problems are this helper's, and it serves 158 call sites, not only this one.
+
+**Considered and rejected:** Calling `connectorDiagnosticCode` at the two
+`integrations.ts` catches. That fixes this warning and leaves every other caller
+that can receive a connector failure (`connector_event_processing_failed`,
+`handler_error`, `connector_installation_step_failed`) to rediscover the gap.
+Adding the provider code to `connectorDiagnosticCode` itself was also rejected
+for now: that value is also `connector_operation_finished`'s `diagnostic_code`
+across every adapter, and widening it is a separate decision.
+
+**Consequences:** Only `details.providerError` is read, never `details.error`
+or `details.reason`. Its source is the provider's error-code field by
+construction (`providerJsonResponse`), and `safeProviderError`'s shape test
+bounds it. Reading another field means re-deriving that property.
 
 ### 2026-11-13 — A Terminal provider failure is named by its code
 

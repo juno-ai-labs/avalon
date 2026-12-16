@@ -10,6 +10,7 @@ import {
   summarizeEvent,
 } from "../src/observability/logger";
 import { ApiError } from "../src/lib/api-error";
+import { ConnectorError } from "@rally/connectors";
 import { ObjectPortError } from "../src/runtime/object-port-error";
 import { TerminalObjectPortError } from "../src/services/terminal/object-port";
 import { TerminalProviderError, terminalProviderErrorCode } from "../src/services/terminal/provider-contract";
@@ -86,6 +87,32 @@ describe("structured logging", () => {
       new TerminalProviderError("Sandbox lookup failed (customer.tenant_42)", "failed for customer@example.com"),
       "terminal_provider_observation_failed",
     )).toBe("terminal_provider_observation_failed");
+  });
+
+  it("names a connector failure by what its adapter recorded, never by the provider's sentence", () => {
+    // A provider's `error_description` becomes the adapter's message; it was
+    // the only thing read, so this logged the bare fallback.
+    expect(diagnosticErrorCode(
+      new ConnectorError("unauthorized", "The client secret for tenant acme-42 is not valid", {
+        status: 401,
+        providerError: "invalid_client",
+      }),
+      "dynamic_connector_tools_unavailable",
+    )).toBe("dynamic_connector_tools_unavailable:unauthorized:http_401:invalid_client");
+    // A code-shaped provider message is not passed through as the code.
+    expect(diagnosticErrorCode(
+      new ConnectorError("provider_error", "invalid_client", { status: 400 }),
+      "dynamic_connector_tools_unavailable",
+    )).toBe("dynamic_connector_tools_unavailable:provider_error:http_400");
+    // A provider code with entropy in it is dropped, not relayed.
+    expect(diagnosticErrorCode(
+      new ConnectorError("unauthorized", "denied", { status: 403, providerError: "xoxp-1016451965" }),
+      "dynamic_connector_tools_unavailable",
+    )).toBe("dynamic_connector_tools_unavailable:unauthorized:http_403");
+    expect(diagnosticErrorCode(
+      new ConnectorError("unsupported_capability", "This connector cannot list tools"),
+      "dynamic_connector_tools_unavailable",
+    )).toBe("dynamic_connector_tools_unavailable:unsupported_capability");
   });
 
   it("keeps a Workers runtime failure's name in the code built for a Terminal provider failure", () => {
