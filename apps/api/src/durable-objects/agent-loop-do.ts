@@ -1002,6 +1002,12 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
   private productSessionAdmissionRevision = 0;
   /** Avoid a durable-outbox point read on every high-frequency token frame. */
   private semanticRealtimePending = false;
+  /**
+   * The drain now running, settled either way. Each drain waits for the one
+   * before it: a drain that yields on profile hydration otherwise lets a
+   * second read the same rows, deliver them again, and lose the acknowledgement.
+   */
+  private semanticRealtimeDrain: Promise<void> | null = null;
   /** One successful KV read per object lifetime, shared by concurrent runs. */
   private contextWindowSnapshot: Promise<Readonly<Record<string, number>>> | null = null;
   /**
@@ -6204,11 +6210,30 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
   }
 
   /**
+   * Deliver the outbox in order, one drain at a time. A drain called while
+   * another runs waits for it and then drains what remains, so a caller still
+   * returns only after every row due at its call was attempted. See
+   * docs/workstream-durable-object.md.
+   */
+  private drainSemanticRealtimeOutbox(profiles?: ReadonlyMap<string, User>): Promise<void> {
+    const previous = this.semanticRealtimeDrain;
+    const run = previous
+      ? previous.then(() => this.drainSemanticRealtimeOutboxOnce(profiles))
+      : this.drainSemanticRealtimeOutboxOnce(profiles);
+    const settled = run.then(() => undefined, () => undefined);
+    this.semanticRealtimeDrain = settled;
+    void settled.then(() => {
+      if (this.semanticRealtimeDrain === settled) this.semanticRealtimeDrain = null;
+    });
+    return run;
+  }
+
+  /**
    * Deliver one ordered batch. An outbox row is acknowledged only after the
    * semantic frame has been accepted locally. Replaying the same sequence after
    * a crash is harmless at the client cursor and deduplicated in this isolate.
    */
-  private async drainSemanticRealtimeOutbox(profiles?: ReadonlyMap<string, User>): Promise<void> {
+  private async drainSemanticRealtimeOutboxOnce(profiles?: ReadonlyMap<string, User>): Promise<void> {
     const pending = this.objectStore.dueSemanticRealtime();
     for (const reference of pending) {
       try {

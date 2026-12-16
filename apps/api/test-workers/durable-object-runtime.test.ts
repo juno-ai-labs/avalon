@@ -3440,6 +3440,59 @@ describe("Durable Objects in the Workers runtime", () => {
     ).toBe(0);
   });
 
+  it("delivers a semantic row once when a second drain starts while the first yields", async () => {
+    await seedOpenAuthority();
+    const stub = env.SUBSTREAM_AGENTS.get(env.SUBSTREAM_AGENTS.idFromName(
+      conversationObjectName("global", WORKSPACE_ID, WORKSTREAM_ID),
+    ));
+    expect((await stub.bootstrapRuntime({
+      workspaceId: WORKSPACE_ID,
+      parentKind: "canvas",
+      parentId: WORKSTREAM_ID,
+      generation: 1,
+    })).status).toBe(200);
+
+    await runInDurableObject(stub, async (instance, state) => {
+      await new WorkstreamMessageStorage(state.storage).appendMessage({
+        messageId: "00000000-0000-7000-8000-00000000014c",
+        clientMessageId: "semantic-overlapping-drains",
+        authorType: "external",
+        authorUserId: null,
+        externalActorJson: JSON.stringify({ provider: "slack", displayName: "Release bot" }),
+        messageType: "text",
+        text: "Delivered once",
+        structuredContentJson: null,
+        producedByRunId: null,
+        now: Date.parse("2026-08-26T20:00:00.000Z"),
+      });
+
+      const testable = instance as unknown as TestableSubstreamAgent;
+      // Production yields here while hydrating a participant's profile from D1.
+      const hydrate = testable.semanticRealtimeEvent.bind(testable);
+      const hydration = vi.spyOn(testable, "semanticRealtimeEvent")
+        .mockImplementation(async (input) => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return hydrate(input);
+        });
+      const delivery = vi.spyOn(testable, "deliverCommittedRealtimeEvent");
+
+      const results = await Promise.allSettled([
+        testable.drainSemanticRealtimeOutbox(),
+        testable.drainSemanticRealtimeOutbox(),
+      ]);
+      const delivered = delivery.mock.calls.map(([event]) => [event.type, event.sequence]);
+      hydration.mockRestore();
+      delivery.mockRestore();
+
+      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
+      expect(delivered).toEqual([["transcript_turn_upserted", 1]]);
+      expect(Number(state.storage.sql.exec(
+        `SELECT COUNT(*) AS count FROM durable_outbox
+          WHERE channel = 'semantic_realtime_v1'`,
+      ).one().count)).toBe(0);
+    });
+  });
+
   it("hydrates an overtaken pending upsert as a delivered removal from the minimal receipt", async () => {
     await seedOpenAuthority();
     const stub = env.SUBSTREAM_AGENTS.get(env.SUBSTREAM_AGENTS.idFromName(

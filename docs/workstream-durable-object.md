@@ -1892,6 +1892,34 @@ of the creator-only rule went with the import suite and was never replaced.
 
 ## Changelog
 
+### 2026-12-16 — Semantic realtime drains run one at a time
+
+**What changed:** `drainSemanticRealtimeOutbox` now chains each drain behind the
+one already running. A drain called while another runs waits for it, then
+drains what remains. The first drain still starts at once, without a queue hop.
+
+**Why:** About 40 call sites run `flushSemanticRealtimeOutboxBestEffort`, and a
+drain yields while hydrating a `participant_changed` profile from D1. Every
+drain started during that yield read the same outbox rows and delivered the same
+frame. All but one then found the row already deleted and threw
+`semantic_realtime_acknowledgement_lost`. In the 24 hours to 2026-12-16 00:11 UTC that was 427
+`substream_semantic_realtime_deferred` warnings across at least ten conversations, up to
+seven in one millisecond. Each one was a duplicate broadcast, a duplicate
+recent-event entry and a wasted D1 read. No row was lost, because the winning
+drain had delivered it.
+
+**Considered and rejected:** Returning the running drain's promise to a second
+caller. That drain read its rows before the second caller's row existed, so
+`publishAgentRuntimeEvent` could then send an ephemeral frame ahead of a
+canonical predecessor. Treating a missing row on acknowledgement as success.
+That silences the warning but keeps the duplicate delivery and the D1 reads.
+
+**Consequences:** A drain that hangs holds up every later drain on this object,
+where before they ran past it. Every drain's await is a bounded D1 or local
+read, but a new await inside the drain must keep to that.
+`semantic_realtime_acknowledgement_lost` now means something other than a second
+drain deleted the row, and it should be investigated.
+
 ### 2026-11-20 — A queue held by an open question is not reported as parked
 
 **What changed:** `nextLoopWorkAt` no longer logs
