@@ -1902,11 +1902,11 @@ drains what remains. The first drain still starts at once, without a queue hop.
 drain yields while hydrating a `participant_changed` profile from D1. Every
 drain started during that yield read the same outbox rows and delivered the same
 frame. All but one then found the row already deleted and threw
-`semantic_realtime_acknowledgement_lost`. In the 24 hours to 2026-12-16 00:11 UTC that was 427
-`substream_semantic_realtime_deferred` warnings across at least ten conversations, up to
-seven in one millisecond. Each one was a duplicate broadcast, a duplicate
-recent-event entry and a wasted D1 read. No row was lost, because the winning
-drain had delivered it.
+`semantic_realtime_acknowledgement_lost`. This was frequent in production,
+often several times in the same millisecond. Each losing drain cost a duplicate
+broadcast, a duplicate recent-event entry and a wasted D1 read. No row was lost,
+because the winning drain had delivered it, but the losing drain stopped before
+the rows after it and left them for the alarm.
 
 **Considered and rejected:** Returning the running drain's promise to a second
 caller. That drain read its rows before the second caller's row existed, so

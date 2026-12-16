@@ -3440,7 +3440,7 @@ describe("Durable Objects in the Workers runtime", () => {
     ).toBe(0);
   });
 
-  it("delivers a semantic row once when a second drain starts while the first yields", async () => {
+  it("delivers each semantic row once, and before its append returns, when appends overlap a drain", async () => {
     await seedOpenAuthority();
     const stub = env.SUBSTREAM_AGENTS.get(env.SUBSTREAM_AGENTS.idFromName(
       conversationObjectName("global", WORKSPACE_ID, WORKSTREAM_ID),
@@ -3451,46 +3451,87 @@ describe("Durable Objects in the Workers runtime", () => {
       parentId: WORKSTREAM_ID,
       generation: 1,
     })).status).toBe(200);
-
+    await seatBootstrapParticipant(stub, USER_ID);
+    const response = await stub.fetch("https://substream.test/socket", {
+      headers: {
+        Upgrade: "websocket",
+        "x-rally-workspace-id": WORKSPACE_ID,
+        "x-rally-workstream-id": WORKSTREAM_ID,
+        "x-rally-substream-id": "0",
+        "x-rally-user-id": USER_ID,
+        "x-rally-session-id": SESSION_ID,
+        "x-rally-socket-ticket-id": "00000000-0000-7000-8000-00000000014d",
+        "x-rally-socket-ticket-expires-at": String(Math.floor(Date.now() / 1_000) + 60),
+      },
+    });
+    expect(response.status).toBe(101);
+    const socket = response.webSocket!;
+    socket.accept();
+    const upserted: string[] = [];
+    socket.addEventListener("message", (event: MessageEvent) => {
+      const frame = JSON.parse(String(event.data)) as { type?: string; turn?: { turnId?: string } };
+      if (frame.type === "transcript_turn_upserted" && frame.turn?.turnId) upserted.push(frame.turn.turnId);
+    });
     await runInDurableObject(stub, async (instance, state) => {
-      await new WorkstreamMessageStorage(state.storage).appendMessage({
-        messageId: "00000000-0000-7000-8000-00000000014c",
-        clientMessageId: "semantic-overlapping-drains",
-        authorType: "external",
-        authorUserId: null,
-        externalActorJson: JSON.stringify({ provider: "slack", displayName: "Release bot" }),
-        messageType: "text",
-        text: "Delivered once",
-        structuredContentJson: null,
-        producedByRunId: null,
-        now: Date.parse("2026-08-26T20:00:00.000Z"),
+      const server = state.getWebSockets()[0]!;
+      server.serializeAttachment({
+        ...(server.deserializeAttachment() as Record<string, unknown>),
+        subscribed: true,
       });
-
+      // Production yields here while hydrating a participant's profile from
+      // D1; a timer yields the same way and lets the second append in.
       const testable = instance as unknown as TestableSubstreamAgent;
-      // Production yields here while hydrating a participant's profile from D1.
       const hydrate = testable.semanticRealtimeEvent.bind(testable);
-      const hydration = vi.spyOn(testable, "semanticRealtimeEvent")
-        .mockImplementation(async (input) => {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-          return hydrate(input);
-        });
-      const delivery = vi.spyOn(testable, "deliverCommittedRealtimeEvent");
+      vi.spyOn(testable, "semanticRealtimeEvent").mockImplementation(async (input) => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return hydrate(input);
+      });
+    });
 
-      const results = await Promise.allSettled([
-        testable.drainSemanticRealtimeOutbox(),
-        testable.drainSemanticRealtimeOutbox(),
-      ]);
-      const delivered = delivery.mock.calls.map(([event]) => [event.type, event.sequence]);
-      hydration.mockRestore();
-      delivery.mockRestore();
+    const append = (messageId: string, clientMessageId: string) => stub.fetch("https://substream.test/internal/messages", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        workspaceId: WORKSPACE_ID,
+        workstreamId: WORKSTREAM_ID,
+        operation: "appendMessage",
+        args: [{
+          messageId,
+          clientMessageId,
+          authorType: "external",
+          authorUserId: null,
+          externalActorJson: JSON.stringify({ provider: "slack", displayName: "Release bot" }),
+          messageType: "text",
+          text: clientMessageId,
+          structuredContentJson: null,
+          producedByRunId: null,
+          now: Date.parse("2026-08-26T20:00:00.000Z"),
+        }],
+      }),
+    });
 
-      expect(results.map((result) => result.status)).toEqual(["fulfilled", "fulfilled"]);
-      expect(delivered).toEqual([["transcript_turn_upserted", 1]]);
-      expect(Number(state.storage.sql.exec(
+    try {
+      const first = append("00000000-0000-7000-8000-00000000014c", "overlap-first");
+      // Start the second append while the first append's drain is hydrating.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const second = append("00000000-0000-7000-8000-00000000014e", "overlap-second");
+      expect((await Promise.all([first, second])).map((reply) => reply.status)).toEqual([200, 200]);
+
+      // Each append returns only after its own row was delivered, so nothing
+      // is left for an alarm to pick up.
+      expect(await runInDurableObject(stub, (_instance, state) => Number(state.storage.sql.exec(
         `SELECT COUNT(*) AS count FROM durable_outbox
           WHERE channel = 'semantic_realtime_v1'`,
-      ).one().count)).toBe(0);
-    });
+      ).one().count))).toBe(0);
+      await expect.poll(() => upserted.length, { timeout: 2_000, interval: 20 }).toBeGreaterThanOrEqual(2);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(upserted).toEqual([
+        "00000000-0000-7000-8000-00000000014c",
+        "00000000-0000-7000-8000-00000000014e",
+      ]);
+    } finally {
+      socket.close(1000, "test complete");
+    }
   });
 
   it("hydrates an overtaken pending upsert as a delivered removal from the minimal receipt", async () => {

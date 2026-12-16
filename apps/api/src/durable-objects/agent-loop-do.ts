@@ -1002,11 +1002,7 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
   private productSessionAdmissionRevision = 0;
   /** Avoid a durable-outbox point read on every high-frequency token frame. */
   private semanticRealtimePending = false;
-  /**
-   * The drain now running, settled either way. Each drain waits for the one
-   * before it: a drain that yields on profile hydration otherwise lets a
-   * second read the same rows, deliver them again, and lose the acknowledgement.
-   */
+  /** The semantic realtime drain now running, settled either way. */
   private semanticRealtimeDrain: Promise<void> | null = null;
   /** One successful KV read per object lifetime, shared by concurrent runs. */
   private contextWindowSnapshot: Promise<Readonly<Record<string, number>>> | null = null;
