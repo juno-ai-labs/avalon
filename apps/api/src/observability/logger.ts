@@ -1,3 +1,5 @@
+import { connectorDiagnosticCode } from "@rally/connectors/observability";
+import { ConnectorError } from "@rally/connectors/types";
 import { platformErrorCode } from "@rally/contracts/platform-diagnostics";
 import { codeShaped, describeZodIssues, isCodeShaped, isDiagnosticCode } from "@rally/contracts/zod-diagnostics";
 import type { Context } from "hono";
@@ -5,6 +7,7 @@ import { z } from "zod";
 import type { HonoAppEnv } from "../env";
 import type { Env } from "../env";
 import { asApiError } from "../lib/api-error";
+import { safeProviderError } from "../lib/provider-error-code";
 import { ObjectPortError } from "../runtime/object-port-error";
 import { TerminalObjectPortError } from "../services/terminal/object-port-error";
 import { TerminalProviderError } from "../services/terminal/provider-contract";
@@ -93,6 +96,15 @@ export function stableCode(text: string): string {
  * failure does:
  * `terminal_provider_observation_failed:DaytonaServiceUnavailableError:503`.
  *
+ * A `ConnectorError` is named the same way, by what the adapter recorded:
+ * `connectorDiagnosticCode` (its code, the provider's HTTP status, a rate
+ * limit or platform word) and the provider's own error code
+ * (`details.providerError`, else Slack's `details.error`) when it has the
+ * shape `safeProviderError` admits:
+ * `dynamic_connector_tools_unavailable:unauthorized:http_401:invalid_client`.
+ * Its message, the provider's text, is not read. Across an RPC hop the
+ * error arrives as a plain `Error` and the message rules below apply.
+ *
  * Nothing wider. A message is not trusted because it is code-shaped: the
  * tree throws `memory_table_value_type:${column.name}:string`, an R2 key
  * after a colon, a target id, and `${component}_schema_hash_mismatch:${version}`,
@@ -111,6 +123,11 @@ export function diagnosticErrorCode(error: unknown, fallback: string): string {
   // tagged-code parse below would copy a `(tenant.id)` out of it.
   if (error instanceof TerminalProviderError) {
     return isCodeShaped(error.code) ? codeShaped(`${fallback}:${error.code}`) : fallback;
+  }
+  if (error instanceof ConnectorError) {
+    const details = error.details as { providerError?: unknown; error?: unknown } | null | undefined;
+    const providerError = safeProviderError(details?.providerError) ?? safeProviderError(details?.error);
+    return codeShaped(`${fallback}:${connectorDiagnosticCode(error)}${providerError ? `:${providerError}` : ""}`);
   }
   if (error instanceof z.ZodError) return codeShaped(`${fallback}:${describeZodIssues(error)}`);
   if (!(error instanceof Error)) return fallback;
