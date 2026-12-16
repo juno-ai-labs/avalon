@@ -1,4 +1,5 @@
-import { ConnectorError, connectorDiagnosticCode } from "@rally/connectors";
+import { connectorDiagnosticCode } from "@rally/connectors/observability";
+import { ConnectorError } from "@rally/connectors/types";
 import { platformErrorCode } from "@rally/contracts/platform-diagnostics";
 import { codeShaped, describeZodIssues, isCodeShaped, isDiagnosticCode } from "@rally/contracts/zod-diagnostics";
 import type { Context } from "hono";
@@ -6,7 +7,7 @@ import { z } from "zod";
 import type { HonoAppEnv } from "../env";
 import type { Env } from "../env";
 import { asApiError } from "../lib/api-error";
-import { safeProviderError } from "../lib/connector-oauth-error";
+import { safeProviderError } from "../lib/provider-error-code";
 import { ObjectPortError } from "../runtime/object-port-error";
 import { TerminalObjectPortError } from "../services/terminal/object-port-error";
 import { TerminalProviderError } from "../services/terminal/provider-contract";
@@ -97,13 +98,11 @@ export function stableCode(text: string): string {
  *
  * A `ConnectorError` is named the same way, by what the adapter recorded:
  * `connectorDiagnosticCode` (its code, the provider's HTTP status, a rate
- * limit or platform word) and the provider's OAuth error code when it has the
- * shape `safeProviderError` admits —
+ * limit or platform word) and the provider's own error code — the OAuth
+ * `providerError`, or Slack's `error` — when it has the shape
+ * `safeProviderError` admits:
  * `dynamic_connector_tools_unavailable:unauthorized:http_401:invalid_client`.
- * Its message is never read: an adapter's message is the provider's
- * `error_description` or `message`, and read as one it either leaked a
- * code-shaped provider word or reduced every connector failure to the
- * caller's bare fallback.
+ * Its message is never read: it is the provider's text.
  *
  * Nothing wider. A message is not trusted because it is code-shaped: the
  * tree throws `memory_table_value_type:${column.name}:string`, an R2 key
@@ -125,10 +124,8 @@ export function diagnosticErrorCode(error: unknown, fallback: string): string {
     return isCodeShaped(error.code) ? codeShaped(`${fallback}:${error.code}`) : fallback;
   }
   if (error instanceof ConnectorError) {
-    const details = error.details && typeof error.details === "object"
-      ? error.details as { providerError?: unknown }
-      : undefined;
-    const providerError = safeProviderError(details?.providerError);
+    const details = error.details as { providerError?: unknown; error?: unknown } | null | undefined;
+    const providerError = safeProviderError(details?.providerError) ?? safeProviderError(details?.error);
     return codeShaped(`${fallback}:${connectorDiagnosticCode(error)}${providerError ? `:${providerError}` : ""}`);
   }
   if (error instanceof z.ZodError) return codeShaped(`${fallback}:${describeZodIssues(error)}`);

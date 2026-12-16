@@ -5,7 +5,9 @@
   "license": "AGPL-3.0-only OR LicenseRef-Rally-Commercial",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./observability": "./src/observability.ts",
+    "./types": "./src/types.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",

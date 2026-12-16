@@ -109,6 +109,11 @@ describe("structured logging", () => {
       new ConnectorError("unauthorized", "denied", { status: 403, providerError: "xoxp-1016451965" }),
       "dynamic_connector_tools_unavailable",
     )).toBe("dynamic_connector_tools_unavailable:unauthorized:http_403");
+    // Slack answers HTTP 200 with `{ ok: false, error }`; its code is `details.error`.
+    expect(diagnosticErrorCode(
+      new ConnectorError("provider_error", "not_in_channel", { ok: false, error: "not_in_channel" }),
+      "connector_event_processing_failed",
+    )).toBe("connector_event_processing_failed:provider_error:not_in_channel");
     expect(diagnosticErrorCode(
       new ConnectorError("unsupported_capability", "This connector cannot list tools"),
       "dynamic_connector_tools_unavailable",
