@@ -124,6 +124,7 @@ describe("structured logging", () => {
         "d1_account_overloaded",
       ],
       ["D1_ERROR: D1 DB storage operation exceeded timeout which caused object to be reset.", "d1_storage_timeout"],
+      ["D1_ERROR: Internal error in D1 DB storage caused object to be reset; reference = q7um81pu82ml61dd999mrp2r", "d1_storage_reset"],
       ["D1_ERROR: Network connection lost.", "network_connection_lost"],
       ["D1_ERROR: UNIQUE constraint failed: memory_rows.Customer_Email: SQLITE_CONSTRAINT", "sqlite_unique_constraint"],
       ["D1_ERROR: no such column: Customer_Email: SQLITE_ERROR", "sqlite_no_such_column"],
