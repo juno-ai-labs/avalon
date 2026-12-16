@@ -49,6 +49,7 @@ function fixture() {
   const objects = new Map<string, string>();
   const pointers: unknown[] = [];
   const delivered: InferenceLakehouseRecord[][] = [];
+  const headed: string[] = [];
   const bucket = createCloudflareTestBinding<R2Bucket>({
     async put(key: string, value: string) {
       objects.set(key, value);
@@ -58,6 +59,7 @@ function fixture() {
       return value === undefined ? null : { text: async () => value };
     },
     async head(key: string) {
+      headed.push(key);
       return objects.has(key) ? { key } : null;
     },
     async delete(key: string) {
@@ -86,7 +88,7 @@ function fixture() {
       },
     },
   });
-  return { env, objects, pointers, delivered };
+  return { env, objects, pointers, delivered, headed };
 }
 
 describe("inference lakehouse", () => {
@@ -452,7 +454,7 @@ describe("inference lakehouse", () => {
   });
 
   it("archives the exact regional record, queues only a verified pointer, and delivers it", async () => {
-    const { env, objects, pointers, delivered } = fixture();
+    const { env, objects, pointers, delivered, headed } = fixture();
     const expected = record();
 
     const pointer = await stageInferenceLakehouseRecord(env, expected);
@@ -472,6 +474,31 @@ describe("inference lakehouse", () => {
     });
     expect(delivered).toEqual([[expected]]);
     expect(objects.has(pointer.objectKey)).toBe(true);
+    // Workers Observability logs every R2 HEAD miss as an error span, so an
+    // ordinary delivery must not look for a retired-meeting tombstone.
+    expect(headed).toEqual([]);
+  });
+
+  it("backs off a pointer whose archived payload is gone and was never retired", async () => {
+    const { env, objects } = fixture();
+    const pointer = await stageInferenceLakehouseRecord(env, record());
+    objects.delete(pointer.objectKey);
+    const ack = vi.fn();
+    const retried: (number | undefined)[] = [];
+
+    await consumeInferenceLakehouseQueue({
+      queue: "avalon-global-inference-lakehouse",
+      messages: [{
+        id: "missing", timestamp: new Date(), body: pointer, attempts: 1, ack,
+        retry: (options?: QueueRetryOptions) => { retried.push(options?.delaySeconds); },
+      }],
+      metadata: { metrics: { backlogCount: 1, backlogBytes: 1 } },
+      ackAll: vi.fn(),
+      retryAll: vi.fn(),
+    } satisfies MessageBatch<unknown>, env);
+
+    expect(ack).not.toHaveBeenCalled();
+    expect(retried).toHaveLength(1);
   });
 
   it("sends a record between the 1 MB record limit and the 5 MB request limit as a queryable pointer row", async () => {

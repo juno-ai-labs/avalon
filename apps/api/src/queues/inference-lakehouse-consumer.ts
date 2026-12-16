@@ -63,10 +63,7 @@ export async function deliverInferenceLakehousePointer(
   if (!env.INFERENCE_LAKEHOUSE) throw new Error("inference_lakehouse_pipeline_binding_missing");
   const object = await env.PAYLOADS.get(pointer.objectKey);
   if (!object) {
-    // Only a replay of an erased meeting-note record reaches here with a
-    // tombstone. The tombstone is read on this miss alone: read before every
-    // delivery, it missed on each ordinary one and Workers Observability logged
-    // every miss as an `r2_head` error, the account's loudest error line.
+    // Tombstone read only on a miss: an R2 HEAD miss is logged as an error span.
     if (await env.PAYLOADS.head(retiredMeetingInferenceKey(pointer.eventId))) throw new RetiredMeetingInference();
     throw new Error(`inference_lakehouse_payload_object_missing:${pointer.objectKey}`);
   }

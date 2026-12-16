@@ -248,7 +248,10 @@ from `config/usage-lakehouse.json`. See [usage metering](usage-metering.md).
   fence.
 - Invalid or cross-region pointers are poison: the consumer logs and acknowledges
   them so they cannot retry forever. Missing, corrupt, or schema-invalid archived
-  bytes and Pipeline failures retry and eventually reach the Global DLQ.
+  bytes and Pipeline failures retry and eventually reach the Global DLQ. The
+  exception is a missing payload with a `retired-meeting-inference/` tombstone,
+  which is an erased meeting-note replay and is acknowledged. The tombstone is
+  read only on that miss, never before an ordinary delivery.
 - A Pipeline record above 1,000,000 bytes becomes a pointer-backed analytical row;
   its exact record remains in Global R2. Queue messages remain far below the
   Queue's 128 KB message limit because they contain no inference JSON.
@@ -268,7 +271,9 @@ from `config/usage-lakehouse.json`. See [usage metering](usage-metering.md).
 ## Testing
 
 `apps/api/test/inference-lakehouse.test.ts` proves exact archive/pointer/delivery,
-hash verification, oversized fallback, and poison-message acknowledgement.
+hash verification, oversized fallback, poison-message acknowledgement, and that an
+ordinary delivery makes no tombstone HEAD. `apps/api/test-workers/meeting-notes-retirement.test.ts`
+proves meeting-note erasure and replay acknowledgement on real workerd.
 `apps/api/test/agent-inference-logging.test.ts`,
 `structured-inference-deferral.test.ts`, and
 `addressing-classifier-logging.test.ts` hold the real R2 stage open and prove it
@@ -362,22 +367,22 @@ source, event type, and whether the row used the oversized fallback.
 ### 2026-12-16 — The retired-meeting tombstone is read only when the payload is gone
 
 **What changed:** The consumer reads the archived payload first and checks the
-`retired-meeting-inference/` tombstone only when that payload is missing. It
-used to check the tombstone before every delivery.
+`retired-meeting-inference/` tombstone only when the payload is missing. It used
+to check the tombstone before every delivery.
 
-**Why:** Ordinary inference never has a tombstone, so the check missed on every
-delivery. Workers Observability records every R2 miss as an `r2_head` error
-span. On 2026-12-16 that was 2,662 a day, the loudest error-level line in the
-account, and it buried the errors worth reading. The fence still covers every
-case. A payload that is still present is a `meeting_notes` record, which gets a
-tombstone and is erased again. A replay after erasure finds no payload, finds
-the tombstone, and is acknowledged.
+**Why:** Ordinary inference never has a tombstone, so every delivery's check
+missed, and Workers Observability records each R2 miss as an `r2_head` error
+span. That noise buried real errors.
 
-**Rejected:** Deleting the fence. Meeting-note replays are rare, but erasing
-them is a privacy guarantee, not a cost optimisation.
+**Rejected:** Deleting the fence. Erasure itself happens in the `meeting_notes`
+branch. The tombstone only decides whether a replay after erasure is acknowledged
+or dead-lettered. Whether to remove both is open on #1748.
 
-**Consequences:** Keep the tombstone check behind the missing-payload branch.
-Moving it back in front of the read brings back an R2 miss for every delivery.
+**Consequences:** Keep the HEAD behind the missing-payload branch;
+`inference-lakehouse.test.ts` fails if an ordinary delivery makes one. If a crash
+hits between the tombstone write and the erase, the payload is erased on retry
+only after it parses again. A change to `InferenceLakehouseRecordSchema` must
+therefore keep historical `meeting_notes` records parseable.
 
 ### 2026-11-21 — A failed delivery backs off instead of redelivering at once
 
