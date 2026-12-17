@@ -43,6 +43,9 @@ The live runs found three defects, fixed in the same change:
 
 ## Not done
 
+On 2026-12-17 the founder chose to leave both items below undone rather than
+add a Cloudflare token with edit rights.
+
 - **Acceptance 11 on Cloudflare itself.** The account's API token has only
   read permissions. A token with Workers Scripts, Hyperdrive, Cloudflare
   Tunnel, Access and DNS edit rights lets the deploy run: a tunnel from a
