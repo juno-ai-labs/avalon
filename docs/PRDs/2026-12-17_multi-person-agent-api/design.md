@@ -34,11 +34,17 @@
 - **Ids** Rally mints `resp_`, `sess_`, `turn_`, `evt_`, `msg_`, `fc_` and
   `nr_` ids. A participant id is the developer's own string, unique within
   one conversation, and opaque to Rally.
-- **Unknown fields** on a Responses request are passed to the upstream when
-  they shape the model call (`reasoning`, `temperature`, `text`, `provider`,
-  `models`) and rejected by name otherwise. `context_management` is rejected
-  (`unsupported_field`) with a message that points to
-  `POST /v1/responses/compact`.
+- **Other request fields** Rally checks only the fields it defines or
+  refuses. Every other field of a Responses or OpenRouter request goes to
+  the upstream unchanged, and the upstream decides whether it is valid:
+  `tool_choice`, `max_output_tokens`, `parallel_tool_calls`, `top_p`,
+  `temperature`, `reasoning`, `text`, `include`, `metadata`,
+  `prompt_cache_key`, `provider`, `models` and the rest. `store: false` and
+  a null `previous_response_id` are accepted. Refused by name: `store: true`
+  and a non-null `previous_response_id` (`stateless_only`), a tool that is
+  not a function (`unsupported_tool_type`), and `context_management`
+  (`unsupported_field`, with a message that points to
+  `POST /v1/responses/compact`).
 - **Models** `model` is any OpenRouter model id, passed through unchecked. A
   model that cannot do what the request asks fails with the upstream's error
   as a 502.
@@ -187,7 +193,8 @@ From the OpenAI SDK the Rally fields go in `extra_body`.
    may have spoken to the room since, and the turn is not theirs. When the
    request has `participants`, a `function_call` item being continued must
    carry `on_behalf_of`, a participant id or `null`; without it the request
-   is a 400 (`invalid_field`) naming the item.
+   is a 400 (`invalid_field`) naming the item. So is a continuation whose
+   calls name different participants: one turn acts for one person.
 4. Otherwise decide addressing for the trailing messages, in one Decisions
    call with one question per message.
 5. If none is for the agent, return `rally:no_reply`.
@@ -358,15 +365,18 @@ There is no per-session process. Each request is handled by a stateless
 
 1. **Load.** One read returns the session, its participants, the transcript
    since the last compaction, any turn in flight and any pending calls.
-2. **Repair.** If the turn holding the session has an expired lease, mark it
-   `interrupted` and name its unsettled tool receipts. On an events request,
+2. **Repair.** If the turn holding the session is running and its lease has
+   expired, mark it `interrupted` and name its unsettled tool receipts. A
+   turn that is waiting on the developer has no lease and is never
+   interrupted this way. On an events request,
    a waiting function call emitted more than 60 seconds ago, by the store's
    clock, is answered with `tool_result_not_received`.
 3. **Append.** Store the request's events and decide addressing. A
    people-only message ends here.
 4. **Take the turn.** For a message that needs a turn, one transaction
-   creates the turn and takes the session's lease if it is free. If it is
-   not free, the turn is stored as `queued`, the request emits
+   creates the turn and takes the session if no turn holds it. A session is
+   held by a running turn with a live lease, and by a waiting turn with no
+   lease at all. If it is held, the turn is stored as `queued`, the request emits
    `session.turn.queued` and ends. When the message's `reply` is `always`,
    no decision is asked for, and steps 3 and 4 are one transaction. So a
    turn costs one read and one or two writes before the conversation model
@@ -380,9 +390,10 @@ There is no per-session process. Each request is handled by a stateless
    lease, unless a turn is queued; then the holder keeps the lease and runs
    that turn too, on the same response.
 7. **Wait on the developer.** A function call ends the request with the turn
-   in `requires_action`. The turn keeps the session, with no lease to renew
-   and nothing running. The `session.input.tool_result` request takes the
-   lease and resumes at step 5. So does any events request that finds every
+   in `requires_action`. In the same transaction the lease is cleared and
+   the turn stays the session's holder, so nothing is running, nothing
+   expires, and no other turn can start. The `session.input.tool_result`
+   request gives the waiting turn a new lease and resumes at step 5. So does any events request that finds every
    waiting call answered or overtime.
 
 The lease carries a token. An append made with a token that is no longer
@@ -536,7 +547,7 @@ it is `process.env`.
 
 | Port | Shape | Default | Hosted adapter |
 | --- | --- | --- | --- |
-| `authenticate` | `(request, env) => {accountId, keyId} \| null` | none; required. `staticKeys` reads a list from a secret. | Key hash lookup in Postgres. |
+| `authenticate` | `(request, env) => {accountId, keyId} \| {refuse: {status, code}} \| null` | none; required. `staticKeys` reads a list from a secret. | One Postgres lookup returns the key's account and its balance; a zero balance refuses with 402 `insufficient_credits`. |
 | `upstream` | `(env) => {baseUrl, apiKey, decisionModel?}` | none; required | Juno's OpenRouter key. |
 | `store` | `(env) => SessionStore` | none. Without it the session routes answer 404 `sessions_not_configured` and the stateless endpoint works. | `postgresStore` through Hyperdrive. |
 | `usage` | `{record(event, env)}` | Structured log line. | Debit the credit ledger; refuse at zero. |
@@ -544,9 +555,13 @@ it is `process.env`.
 
 Rules the ports keep:
 
+- **`authenticate` may refuse a known key.** `null` is a 401. A returned
+  `refuse` is sent as given, before any work. This is how the hosted
+  platform answers 402 at a zero balance without a model call, in the same
+  lookup that checks the key.
 - **`usage.record` may refuse.** A returned `{refuse: "insufficient_credits"}`
-  stops the turn the way a budget does. This is the only port on the path of
-  a model call, and the hosted platform needs it there.
+  stops the turn the way a budget does. It runs after each model call, so it
+  is what stops a turn that spends the last of a balance partway through.
 - **`beforeToolCall` is policy.** It can rewrite arguments or refuse with a
   code and a sentence for the model. It cannot pause.
 - **Tokens are encrypted above the store.** The server encrypts with a key
@@ -566,14 +581,14 @@ contract.
 | --- | --- |
 | `create(session)` | Inserts a session with its participants and seeded items. |
 | `load(accountId, sessionId)` | Step 1 above, in one round trip. |
-| `append(sessionId, events, {lease?})` | Assigns sequences and stores events, turns and pending calls. Returns the new sequences and anything others appended since the caller last read. |
-| `takeTurn(sessionId, turnId)` | Takes the lease if free and returns its token; otherwise stores the turn as queued. |
-| `renewTurn(sessionId, lease)` | Extends the lease. Returns whether it is still held and whether a cancel was asked for. |
-| `releaseTurn(sessionId, lease)` | Releases the lease, or returns the next queued turn and keeps it. |
+| `append(accountId, sessionId, events, {lease?})` | Assigns sequences and stores events, turns and pending calls. Returns the new sequences and anything others appended since the caller last read. |
+| `takeTurn(accountId, sessionId, turnId)` | Takes the session and returns a lease token if no turn holds it, or if this same turn holds it and is waiting. Otherwise stores the turn as queued. |
+| `renewTurn(accountId, sessionId, lease)` | Extends the lease. Returns whether it is still held and whether a cancel was asked for. |
+| `releaseTurn(accountId, sessionId, lease, {waiting?})` | Releases the session, or returns the next queued turn and keeps it. With `waiting`, clears the lease and leaves the turn as the holder. |
 | `listEvents(accountId, sessionId, after, limit)` | The cursor read. |
 | `update(accountId, sessionId, changes)`, `delete(accountId, sessionId)` | The agent, the budget, and removal with all credentials. |
-| `putParticipant`, `removeParticipant` | The roster and each person's tools. |
-| `putCredential`, `getCredential`, `deleteCredentials` | Ciphertext by session, participant and server label. |
+| `putParticipant`, `removeParticipant` | The roster and each person's tools. Each takes `accountId` and `sessionId`. |
+| `putCredential`, `getCredential`, `deleteCredentials` | Ciphertext by account, session, participant and server label. |
 
 What every store must guarantee. The published test suite checks each one,
 and a self-hoster runs it against a store of their own.
@@ -583,8 +598,11 @@ and a self-hoster runs it against a store of their own.
 3. A client event id appended twice is stored once.
 4. A turn is never lost between a release and a queueing: either the release
    sees the queued turn, or the request that queued it takes the lease.
-5. At most one lease is held per session.
-6. No read or write succeeds without the session's account id.
+5. At most one turn holds a session, running or waiting.
+6. No read or write succeeds without the session's account id. Every method
+   takes it.
+7. A turn waiting on the developer holds the session with no lease: no other
+   turn starts, and it is not marked interrupted however long it waits.
 
 Rally ships one store, for Postgres, where each guarantee is one
 transaction. From Workers it is reached through Hyperdrive, which keeps

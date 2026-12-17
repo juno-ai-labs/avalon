@@ -817,10 +817,14 @@ stable code and a sentence that includes the next action.
 | --- | --- | --- |
 | `tool_belongs_to_another_participant` | The acting participant does not own the personal tool. | "`{tool}` is a personal tool of {owners}, and this turn acts for {speaker}. Do not call it again in this turn. Tell {speaker} that {owners} can ask for this." |
 | `tool_needs_a_participant` | A personal tool was called in a turn with no acting participant. | "`{tool}` is a personal tool and no person started this turn. Do not call it again. Say that one of its owners, {owners}, has to ask." |
-| `credential_rejected` | The MCP server refused the token. | "The `{server}` server rejected {speaker}'s credential. Do not call it again in this turn. Tell {speaker} to reconnect `{server}`." |
+| `credential_rejected` | The MCP server refused the acting participant's own token. | "The `{server}` server rejected {speaker}'s credential. Do not call it again in this turn. Tell {speaker} to reconnect `{server}`." |
+| `credential_rejected` | The MCP server refused the shared token. | "The `{server}` server rejected this service's shared credential. Do not call it again in this turn. Say that `{server}` is unavailable and that whoever runs this service has to fix it; no one in the room can." |
 | `tool_result_not_received` | No result was posted within 60 seconds of the call. | "No result arrived for `{tool}`. It may or may not have run. Do not call it again. Tell the room the outcome is unknown." |
 | `mcp_server_unreachable` | The connection failed before the call was sent: the name did not resolve, or the connection or its TLS was refused. | "The `{server}` server could not be reached, so nothing ran. You may try once more; if it fails again, tell {speaker}." |
 | `mcp_call_outcome_unknown` | The call was sent and no answer came back: the connection dropped or the server stopped responding. | "The `{server}` server did not answer after `{tool}` was sent. It may or may not have run. Do not call it again. Tell {speaker} the outcome is unknown." |
+
+In a turn no person started there is no {speaker}. A sentence that would
+tell {speaker} something says "say so in your reply" in its place.
 
 **What a developer sees while it works.** Item events as each item starts and
 finishes, text deltas, each tool call with `on_behalf_of`, and the turn's
@@ -956,7 +960,7 @@ Undecided, and what each answer changes.
      item, one lease renewal for each interval the turn runs, and one to
      release. Most are small inserts into one table.
    - Whether it is reached through Hyperdrive with the transaction
-     behavior the store's six guarantees need.
+     behavior the store's seven guarantees need.
    - A region where the Worker can be placed beside the database.
 
    Blocks the hosted platform, not the server package: the Postgres adapter
