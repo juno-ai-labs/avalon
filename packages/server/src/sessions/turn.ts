@@ -183,7 +183,13 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (cached) return cached;
     const credential = await store.getCredential(accountId, sessionId, owner, label);
     if (!credential) return null;
-    const secret = await openSecret(credential.ciphertext, context.config.credentialKey?.(context.env));
+    const secret = await openSecret(credential.ciphertext, context.config.credentialKey?.(context.env), {
+      accountId,
+      sessionId,
+      owner,
+      serverLabel: label,
+      serverUrl: credential.serverUrl,
+    });
     const client = new McpClient(credential.serverUrl, secretHeaders(secret), signal);
     mcpClients.set(key, client);
     return client;

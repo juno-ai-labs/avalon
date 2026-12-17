@@ -91,7 +91,11 @@ Nothing asks a human to approve a call.
 
 A participant's MCP entry carries its token. `definitions.ts` splits the
 token from the definition, `credentials.ts` encrypts it with the key from
-`credentialKey`, and the store keeps only ciphertext (`v1.<iv>.<ct>`). At call
+`credentialKey`, and the store keeps only ciphertext (`v1.<iv>.<ct>`). The
+account, session, owner, server label and server URL are the AES-GCM
+additional data, so a ciphertext copied to another row or pointed at another
+server fails to decrypt (`credential_unreadable`) instead of sending one
+person's token for someone else. At call
 time the turn opens the acting participant's entry for that server label, or
 the shared entry, or refuses. A 401 or 403 from the server becomes
 `credential_rejected` and a `session.credential.rejected` event.
@@ -182,7 +186,8 @@ backend. Everything in a request is trusted as the developer's statement of
 who said what. MCP server URLs are the one input Rally acts on outside
 itself: on the hosted platform they must be public addresses
 (`mcp_server_not_public`); a self-hoster may set `allowPrivateMcpAddresses`.
-Tokens are encrypted above the store with a key the store never sees.
+Tokens are encrypted above the store with a key the store never sees, and
+bound to the row and server they belong to.
 
 ## Changelog
 

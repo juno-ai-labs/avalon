@@ -23,6 +23,7 @@ export async function splitTools(
   owner: string | null,
   param: string,
   context: RequestContext,
+  sessionId: string,
 ): Promise<SplitTools> {
   const stored: Record<string, unknown>[] = [];
   const credentials: CredentialRecord[] = [];
@@ -47,7 +48,13 @@ export async function splitTools(
       participantId: owner,
       serverLabel: parsed.server_label,
       serverUrl: parsed.server_url,
-      ciphertext: await sealSecret({ authorization, headers }, context.config.credentialKey?.(context.env)),
+      ciphertext: await sealSecret({ authorization, headers }, context.config.credentialKey?.(context.env), {
+        accountId: context.caller.accountId,
+        sessionId,
+        owner,
+        serverLabel: parsed.server_label,
+        serverUrl: parsed.server_url,
+      }),
       toolList: null,
     });
   }

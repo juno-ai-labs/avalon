@@ -142,6 +142,16 @@ export function describeZodIssues(
   return described.join(":") || "no_issues";
 }
 
+/**
+ * A path, dotted, with each segment that is not a declared field name
+ * withheld. For a boundary that names the field it rejected in its own
+ * response field, such as `param`: the same rule as `describeZodIssues`, so a
+ * record key never crosses there either.
+ */
+export function describeZodPath(path: readonly PropertyKey[]): string {
+  return path.map(describeSegment).join(".");
+}
+
 /** An array index, a declared field name, or nothing. */
 function describeSegment(segment: PropertyKey): string {
   if (typeof segment === "number") return String(segment);

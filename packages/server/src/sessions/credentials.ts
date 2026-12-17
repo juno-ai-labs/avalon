@@ -42,20 +42,43 @@ async function importKey(secret: string | undefined): Promise<CryptoKey> {
 }
 
 /**
+ * Where a credential belongs: the row it is stored in and the server it is
+ * sent to. It is the AES-GCM additional data, so a ciphertext copied to
+ * another session, owner or server URL by someone with write access to the
+ * store fails to decrypt rather than sending one person's token to another
+ * person's turn or to a server the token was never meant for.
+ */
+export interface SecretBinding {
+  accountId: string;
+  sessionId: string;
+  owner: string | null;
+  serverLabel: string;
+  serverUrl: string;
+}
+
+function additionalData(binding: SecretBinding): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(
+    JSON.stringify([binding.accountId, binding.sessionId, binding.owner, binding.serverLabel, binding.serverUrl]),
+  );
+}
+
+/**
  * Encrypts an entry's token and headers above the store, so the store only
  * ever holds ciphertext (design: "Tokens are encrypted above the store").
  * Returns null for an entry with neither.
  */
-export async function sealSecret(secret: McpSecret, key: string | undefined): Promise<string | null> {
+export async function sealSecret(secret: McpSecret, key: string | undefined, binding: SecretBinding): Promise<string | null> {
   if (secret.authorization === undefined && secret.headers === undefined) return null;
   const cryptoKey = await importKey(key);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plain = new TextEncoder().encode(JSON.stringify({ authorization: secret.authorization, headers: secret.headers }));
-  const sealed = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, cryptoKey, plain));
+  const sealed = new Uint8Array(
+    await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: additionalData(binding) }, cryptoKey, plain),
+  );
   return `${VERSION}.${toBase64Url(iv)}.${toBase64Url(sealed)}`;
 }
 
-export async function openSecret(ciphertext: string | null, key: string | undefined): Promise<McpSecret> {
+export async function openSecret(ciphertext: string | null, key: string | undefined, binding: SecretBinding): Promise<McpSecret> {
   if (ciphertext === null) return {};
   const [version, iv, sealed] = ciphertext.split(".");
   if (version !== VERSION || !iv || !sealed) {
@@ -63,7 +86,11 @@ export async function openSecret(ciphertext: string | null, key: string | undefi
   }
   const cryptoKey = await importKey(key);
   try {
-    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromBase64Url(iv) }, cryptoKey, fromBase64Url(sealed));
+    const plain = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: fromBase64Url(iv), additionalData: additionalData(binding) },
+      cryptoKey,
+      fromBase64Url(sealed),
+    );
     return JSON.parse(new TextDecoder().decode(plain)) as McpSecret;
   } catch {
     throw new RallyError(500, "credential_unreadable", "A stored credential could not be decrypted with this deployment's key.");

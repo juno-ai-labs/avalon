@@ -70,11 +70,12 @@ async function createSession(request: Request, store: SessionStore, context: Req
     ids.add(participant.id);
   });
   checkRoom(body.agent.tools ?? [], (body.participants ?? []).map((participant) => ({ ...participant, tools: participant.tools ?? [] })), context);
-  const agentTools = await splitTools(body.agent.tools ?? [], null, "agent.tools", context);
+  const id = mintId("sess");
+  const agentTools = await splitTools(body.agent.tools ?? [], null, "agent.tools", context, id);
   const credentials: CredentialRecord[] = [...agentTools.credentials];
   const participants: ParticipantRecord[] = [];
   for (const [index, participant] of (body.participants ?? []).entries()) {
-    const split = await splitTools(participant.tools ?? [], participant.id, `participants[${index}].tools`, context);
+    const split = await splitTools(participant.tools ?? [], participant.id, `participants[${index}].tools`, context, id);
     credentials.push(...split.credentials);
     participants.push({
       id: participant.id,
@@ -86,7 +87,6 @@ async function createSession(request: Request, store: SessionStore, context: Req
   }
   const items = normalizeInput(body.items ?? []);
   checkAuthors(items, ids);
-  const id = mintId("sess");
   await store.create({
     id,
     accountId: context.caller.accountId,
@@ -113,7 +113,7 @@ async function updateSession(request: Request, store: SessionStore, context: Req
     const loaded = await store.load(accountId, sessionId);
     if (!loaded) throw notFound();
     checkRoom(body.agent.tools ?? [], loaded.participants, context);
-    const split = await splitTools(body.agent.tools ?? [], null, "agent.tools", context);
+    const split = await splitTools(body.agent.tools ?? [], null, "agent.tools", context, sessionId);
     agent = { ...body.agent, tools: split.stored };
     credentials = split.credentials;
   }
@@ -146,7 +146,7 @@ async function putParticipant(
     [...others, { id: participantId, name: body.name, instructions: body.instructions ?? null, tools: body.tools ?? [] }],
     context,
   );
-  const split = await splitTools(body.tools ?? [], participantId, "tools", context);
+  const split = await splitTools(body.tools ?? [], participantId, "tools", context, sessionId);
   const participant: ParticipantRecord = {
     id: participantId,
     name: body.name,

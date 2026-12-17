@@ -223,6 +223,54 @@ describe("sessions", () => {
     expect(mcp.calls.map((call) => call.authorization)).toEqual(["Bearer maya-token", "Bearer theo-token"]);
   });
 
+  it("will not send a token copied into another person's row in the store", async () => {
+    const mcp = await new EchoMcpServer().start();
+    running.push({ stop: () => mcp.stop() });
+    const inner = testStore();
+    // A store whose row for Theo holds Maya's ciphertext, as a write by someone
+    // with access to the database would leave it.
+    const store: SessionStore = Object.create(inner, {
+      getCredential: {
+        value: async (accountId: string, sessionId: string, owner: string | null, label: string) => {
+          if (owner !== "p_theo") return inner.getCredential(accountId, sessionId, owner, label);
+          const mayas = await inner.getCredential(accountId, sessionId, "p_maya", label);
+          return mayas && { ...mayas, participantId: "p_theo" };
+        },
+      },
+    });
+    const { rally, upstream } = await setUp({ store });
+    const entry = (token: string) => ({ type: "mcp", server_label: "echo", server_url: mcp.url, authorization: token });
+    const id = await createSession(rally, {
+      participants: [
+        { id: "p_maya", name: "Maya", tools: [entry("maya-token")] },
+        { id: "p_theo", name: "Theo", tools: [entry("theo-token")] },
+      ],
+    });
+    upstream.queue({ calls: [{ name: "echo__whoami" }] }, { text: "done" });
+    const events = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, who am I?", reply: "always" }]);
+    expect(mcp.calls).toEqual([]);
+    expect(JSON.stringify(events)).not.toContain("maya-token");
+    expect(JSON.stringify(events)).toContain("credential_unreadable");
+  });
+
+  it("names a rejected field without echoing a key the caller chose", async () => {
+    const { rally } = await setUp();
+    const response = await rally.json<{ error: { code: string; param: string; message: string } }>("/v1/sessions", {
+      body: { agent: { model: "openai/gpt-4o-mini" }, metadata: { "maya@example.com": 1 }, participants: "Maya" },
+    });
+    expect(response.status).toBe(400);
+    expect(response.body.error).toMatchObject({ code: "invalid_field", param: "participants" });
+    const keyed = await rally.json<{ error: { code: string; param: string; message: string } }>("/v1/sessions", {
+      body: {
+        agent: { model: "openai/gpt-4o-mini" },
+        participants: [{ id: "p_maya", name: "Maya", metadata: { ok: 1 }, tools: [{ type: "mcp", server_label: "echo", server_url: "https://example.com/mcp", headers: { "x-maya-at-example": 5 } }] }],
+      },
+    });
+    expect(keyed.status).toBe(400);
+    expect(JSON.stringify(keyed.body)).not.toContain("x-maya-at-example");
+    expect(keyed.body.error.param).toBe("participants[0].tools[0].headers._key_");
+  });
+
   it("streams events, text deltas included, to a caller that asks for server-sent events", async () => {
     const { rally, upstream } = await setUp();
     const id = await createSession(rally);

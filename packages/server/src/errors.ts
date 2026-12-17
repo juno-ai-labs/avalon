@@ -1,4 +1,4 @@
-import { describeZodIssues } from "@rally/contracts/zod-diagnostics";
+import { describeZodIssues, describeZodPath } from "@rally/contracts/zod-diagnostics";
 import type { z } from "zod";
 
 /**
@@ -49,7 +49,7 @@ export function invalidField(param: string, message: string, code = "invalid_fie
  */
 export function fromZodError(error: z.ZodError, prefix = ""): RallyError {
   const first = error.issues[0];
-  const path = first ? [prefix, ...first.path.map(String)].filter((part) => part !== "").join(".") : prefix;
+  const path = [prefix, first ? describeZodPath(first.path) : ""].filter((part) => part !== "").join(".");
   const param = path === "" ? null : path;
   return new RallyError(
     400,

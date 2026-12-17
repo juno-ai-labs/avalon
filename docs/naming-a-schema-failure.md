@@ -93,7 +93,7 @@ boundary that writes its own is a boundary that drifts.
 
 | Call site | Reports |
 | --- | --- |
-| `packages/server/src/errors.ts` | `fromZodError` answers a rejected request body with a 400 `invalid_field`: `param` is the first failing path and the message is `<param>: <describeZodIssues>`. `responses.ts`, `compact.ts`, `tools.ts`, `sessions/routes.ts` and `sessions/events.ts` use it. |
+| `packages/server/src/errors.ts` | `fromZodError` answers a rejected request body with a 400 `invalid_field`: `param` is the first failing path, with a record key withheld as `_key_` by `describeZodPath`, and the message is `<param>: <describeZodIssues>`. `responses.ts`, `compact.ts`, `tools.ts`, `sessions/routes.ts` and `sessions/events.ts` use it. |
 | `apps/platform/src/platform.ts` | `parse` answers a rejected platform request body the same way. |
 
 Known and not yet converted:
