@@ -92,7 +92,9 @@ first evidence will be whether developers send requests.
    hands function calls to the developer's backend. People keep writing to
    the session while a tool call is waiting.
 6. In a session, an agent can use Code Mode: it writes a program that calls
-   the session's MCP tools, with the same authority as a direct call.
+   the session's tools, several at once where it chooses, with the same
+   authority as a direct call. MCP tools are called by Rally; function tools
+   are handed to the developer's backend together.
 7. A developer chooses the conversation model and the decision model that
    judges addressing. Both run through OpenRouter.
 8. Every response and every turn reports its cost in US dollars and the
@@ -131,10 +133,11 @@ first evidence will be whether developers send requests.
    structured elicitation.** Deferred. They may return as hosted tools a
    developer turns on in a session's tool list.
 6. **MCP and Code Mode in the stateless shape.** Stateless requests take
-   function tools only. Deferred. In a session Rally runs the tools, so it
-   can run a program that calls them; in a stateless request the developer
-   runs every tool, and Rally has nowhere to keep a credential or a
-   program's receipts.
+   function tools only. Deferred. In a session Rally runs a JavaScript
+   runtime and keeps the turn's state, so it can run a program, call MCP
+   servers from it, and hold it while the developer answers a function call.
+   A stateless request has nowhere to keep a credential or a program's
+   receipts.
 7. **Bring your own model key on the hosted platform.** Deferred. Self-hosters
    always use their own upstream key.
 8. **A markup on tokens.** Rejected. The fee is on credit purchases, as at
@@ -294,8 +297,11 @@ shape. Each message may carry its own `reply` of `auto`, `always` or `never`.
   nor the agent has an entry for that server, the call is refused by name.
   Each call's item says whether it used a personal or a shared credential.
 - `rally:code`: Code Mode. The model writes a JavaScript program that calls
-  the session's MCP tools. Each call inside the program is authorized as a
-  direct call would be.
+  the session's tools. Each call inside the program is authorized as a direct
+  call would be. Rally makes a program's MCP calls itself. When a program
+  calls function tools, Rally emits every call it is waiting on together, so
+  the developer's backend can run them in parallel, and the program carries
+  on when the results are posted.
 
 **Tokens.** The developer does the OAuth and gives Rally the result. Rally
 encrypts tokens at rest, never returns them, never writes them to the event
@@ -579,6 +585,30 @@ None yet.
     reports the fallback. Rejected: staying silent. An unwanted reply is seen
     at once; a missing reply looks like a slow agent.
 
+17. **A program that calls a function tool is stopped and run again with
+    the answers.** A program runs in an isolate inside one request, and a
+    function call is answered by a later request, so the isolate cannot wait.
+    Rally lets the program's MCP calls in flight finish, records every
+    function call the program is waiting on, ends the run, and emits those
+    calls together. When the results are posted, the next request runs the
+    program again from the top. Each call it meets is answered from its
+    receipt by position and input, so no MCP call is made twice and the
+    program reaches the same point with the answers in hand. This is the
+    replay Code Mode already uses after a crash
+    ([`code-mode.md`](../../code-mode.md)), now used on purpose. Rejected:
+    - *Forbidding function tools in a program*, the earlier draft of this
+      PRD. The founder ruled on 2026-12-17 that a program calls both kinds.
+    - *Holding the request open until the results arrive.* Nothing can
+      signal one request from another without a Durable Object, so the
+      waiting request would poll the store.
+    - *Rally calling a URL the developer hosts.* That is what an MCP server
+      already is.
+
+    What a future change has to respect: a program that calls a function
+    tool must give the same calls on every run. `code-mode.md` records that
+    the replay path has no test on the real runtime; this design makes that
+    path the normal one, so the test comes with it.
+
 ## Data model
 
 Sketch only. The authority is the migration the Postgres adapter ships.
@@ -659,9 +689,13 @@ when the session lists `rally:code`. Every other tool is the developer's:
 function tools with the developer's own names and schemas, and the tools an
 MCP server lists, passed through with the server's label as their namespace.
 Code Mode keeps the contract in [`code-mode.md`](../../code-mode.md): one
-tool, `code_execute`, serial, with no network. In a session a program may
-call the turn's MCP tools and may not call a function tool, because a
-function call leaves the server and a program cannot wait for it. Code Mode
+tool, `code_execute`, serial, with no network. A program may call any tool
+of its turn. An MCP call runs at once. A function call cannot be answered
+inside the request, so the program is stopped, the calls it is waiting on are
+emitted together, and when their results arrive the program is run again from
+the top with every finished call answered from its receipt (key design
+decision 17). The pre-run check that already refuses a program a re-run
+cannot match applies to every program that calls a function tool. Code Mode
 exists only on Cloudflare Workers, where the Worker Loader runs the program.
 
 **What the agent may not do.** Choose whose account a call uses. Call a
@@ -721,7 +755,7 @@ No flag. Each surface ships to everyone when it merges.
    change. `packages/bind` becomes MIT here.
 2. **Prove the loop in a request.** Run the Bind kernel with in-memory ports
    inside one `fetch` call, with no Durable Object. Everything after this
-   step rests on it (open question 9), so it comes before any other build
+   step rests on it (open question 8), so it comes before any other build
    work.
 3. **The server package and the stateless endpoint.** `createRallyServer`,
    `POST /v1/responses` with participants, authors, addressing and personal
@@ -777,54 +811,57 @@ team's decision and is not scheduled here.
 13. The store's test suite passes against the Postgres adapter.
 14. The Open Responses acceptance tests are run against the stateless
     endpoint and the result is recorded.
+15. On Workers, a Code Mode program that calls an MCP tool and then two
+    function tools in `Promise.all` emits both function calls together.
+    After both results are posted the program returns a value built from
+    all three, and the test MCP server has received exactly one call.
 
 ## Open questions
 
-Readings of the founder's direction that this PRD assumed. Each changes the
-design if wrong.
+One reading of the founder's direction that this PRD assumed.
 
-1. **The stateful template.** This PRD picks the session-and-events shape
-   with OpenAI's item vocabulary (decision 2). If "most popular" meant
-   stateful Responses with a conversation id, the stateful half is redrawn.
-2. **"Always go through the developer"** is read as: no participant ever
-   holds a Rally credential (non-goal 3).
+1. **How a program reaches the developer's backend.** "Parallel calls to the
+   developer backend" is read as function calls handed back on the response,
+   several at once, and answered with `session.input.tool_result` (decision
+   17). If it meant Rally calling an endpoint the developer hosts, function
+   tools gain a URL and a signing scheme.
 
 Undecided, and what each answer changes.
 
-3. **Existing customers.** Notice, export, refunds and the shutdown date.
+2. **Existing customers.** Notice, export, refunds and the shutdown date.
    Blocks deleting the deployed product and its data; does not block
    repository work.
-4. **Licence of what a developer imports.** Bind is to be MIT. The wire
+3. **Licence of what a developer imports.** Bind is to be MIT. The wire
    schemas and any client types are imported into closed products, which the
    AGPL does not suit. Recommended: MIT for those too, AGPL or commercial for
    the server.
-5. **Does the hosted platform limit which OpenRouter models a developer may
+4. **Does the hosted platform limit which OpenRouter models a developer may
    name?** An open list means any tool-capable model; a list is a support
    promise.
-6. **Is Code Mode metered?** Each program loads a Dynamic Worker that
+5. **Is Code Mode metered?** Each program loads a Dynamic Worker that
    Cloudflare bills. Either the cost is debited from credits or Juno carries
    it.
-7. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
+6. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
    compacted transcript has to keep who said what. Until this is designed
    Rally is a client-compatible superset, not a certified one.
-8. **Region.** Where the hosted database lives, and whether any early
+7. **Region.** Where the hosted database lives, and whether any early
     customer needs sessions kept in another region.
-9. **Bind in a request.** Both shapes now need the loop kernel to run with
+8. **Bind in a request.** Both shapes now need the loop kernel to run with
     in-memory ports inside one request. Believed workable from reading
     `RunHarnessInput`; not proven by running it. Blocks the build: rollout
     step 2 settles it first.
-10. **Which Postgres.** The provider for the hosted database. It has to be
+9. **Which Postgres.** The provider for the hosted database. It has to be
     reachable through Hyperdrive.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
 Each guard is written open until its number is given.
 
-11. The fee on a credit purchase.
-12. How long a turn waits for a function result before
+10. The fee on a credit purchase.
+11. How long a turn waits for a function result before
     `tool_result_not_received`, if it stops waiting at all.
-13. How long a session with no activity is kept, if it is ever removed.
-14. The largest roster, request body and tool list accepted.
-15. How long a turn's lease lasts and how often the running request renews
+12. How long a session with no activity is kept, if it is ever removed.
+13. The largest roster, request body and tool list accepted.
+14. How long a turn's lease lasts and how often the running request renews
     it. This bounds how long a dropped turn holds up the queue, and how soon
     a cancel takes effect.

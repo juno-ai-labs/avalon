@@ -128,7 +128,7 @@ Every item is a Responses item. Rally adds:
 | `function_call`, `mcp_call`, `rally:code_call` | `on_behalf_of`: the acting participant's id, or `null`. |
 | `mcp_call` | `credential`: `"participant"` or `"shared"`, the entry whose token the call used. |
 | new: `rally:no_reply` | `{"type": "rally:no_reply", "id": "nr_...", "reason": "people" \| "unclear" \| "forced"}`. Round-trips as input. |
-| new: `rally:code_call` | `{"type": "rally:code_call", "id", "code", "output", "status", "on_behalf_of"}`. The calls a program made follow it as `mcp_call` items with `parent_id`. |
+| new: `rally:code_call` | `{"type": "rally:code_call", "id", "code", "output", "status", "on_behalf_of"}`. The calls a program made follow it as `mcp_call` and `function_call` items with `parent_id`. |
 
 ### Usage
 
@@ -333,6 +333,31 @@ pending call is never sent twice: it is a row in the store, and after any
 failure the same `call_id` is still pending and still listed on
 `session.requires_action`.
 
+### A program that calls function tools
+
+`code_execute` runs the model's program in an isolate with no network. Its
+one capability is a gateway that makes the turn's tool calls.
+
+1. An MCP call goes out at once and its receipt is settled.
+2. A function call has no answer in this request. The gateway records it as
+   pending and does not resolve it.
+3. When the program has nothing left to run but pending function calls, and
+   its MCP calls in flight have settled, the gateway ends the run and emits
+   every pending call as a `function_call` item with the program's
+   `rally:code_call` id as `parent_id`. The turn becomes `requires_action`.
+4. The developer posts one `session.input.tool_result` per call, in one
+   request or several. The turn resumes when every pending call has one.
+5. The program runs again from the top. A call is matched to its receipt by
+   its position in the program and a hash of its input: a settled MCP call
+   returns its recorded result without a second request to the server, and a
+   function call returns the posted result.
+6. Steps 1 to 5 repeat until the program returns. Only its return value goes
+   to the model.
+
+A program whose calls differ between runs is halted, as today. The pre-run
+check already refuses `Date.now()`, `Math.random()` and similar in a program
+that writes; here it covers every program that calls a function tool.
+
 ### MCP calls and tokens
 
 - Rally lists a server's tools once per credential and caches the list for
@@ -487,7 +512,7 @@ Proposed layout. The clearing change lists each path it removes.
 | Path | Licence | Holds |
 | --- | --- | --- |
 | `packages/bind` | MIT | The loop kernel, as now. |
-| `packages/contracts` | open question 4 in the PRD | The wire schemas and the OpenAPI document generated from them. |
+| `packages/contracts` | open question 3 in the PRD | The wire schemas and the OpenAPI document generated from them. |
 | `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and the Postgres adapter, the MCP client, addressing, Code Mode, metering. |
 | `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, Hyperdrive binding. |
 | `apps/platform` | AGPL or commercial | The hosted Worker: accounts, keys, credit ledger, Stripe webhook, console API. |
