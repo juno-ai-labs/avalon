@@ -35,6 +35,7 @@ describe("sessions", () => {
 
     const updated = await rally.sessions.update(created.id, { metadata: { team: "platform" }, budget: { limit: 2.5 } });
     expect(updated).toMatchObject({ metadata: { team: "platform" }, budget: { limit: 2.5, used: 0 } });
+    expect(updated.events).toEqual([]);
 
     const added = await rally.sessions.participants.put(created.id, "p_bob", { name: "Bob", metadata: { role: "pm" } });
     expect(added).toMatchObject({ id: "p_bob", object: "session.participant", name: "Bob", metadata: { role: "pm" } });

@@ -66,6 +66,7 @@ export function checkRoom(
   agentTools: readonly AnyTool[],
   participants: readonly { id: string; name: string; instructions?: string | null | undefined; tools: readonly Record<string, unknown>[] }[],
   context: RequestContext,
+  participantParam?: (index: number) => string,
 ): ToolCatalog {
   const catalog = buildCatalog(
     agentTools,
@@ -75,7 +76,7 @@ export function checkRoom(
       instructions: participant.instructions ?? undefined,
       tools: participant.tools as AnyTool[],
     })),
-    { sessions: true },
+    { sessions: true, ...(participantParam ? { participantParam } : {}) },
   );
   if (catalog.code && !context.config.codeLoader?.(context.env)) {
     throw new RallyError(

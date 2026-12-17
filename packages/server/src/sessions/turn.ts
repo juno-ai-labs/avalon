@@ -58,6 +58,7 @@ export interface ToolGateway {
 export interface CodeRunner {
   run(input: {
     code: string;
+    /** Rally's id for the program, unique in the session: every call it makes is named from it. */
     callId: string;
     turnId: string;
     receipts: ReceiptRecord[];
@@ -164,7 +165,17 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   }, renewMs);
 
   let unflushedCost = 0;
-  const usage = { cost: 0, input_tokens: 0, output_tokens: 0 };
+  /**
+   * The turn's usage across every run of it: a turn resumed after its
+   * function results arrived reports and stores what it spent before too.
+   */
+  const usage = { cost: turn.usage.cost, input_tokens: turn.usage.input_tokens, output_tokens: turn.usage.output_tokens };
+  /**
+   * The session's usage as last written, which already holds this turn's
+   * earlier runs and every cost flushed since; the budget check adds only
+   * what is not yet written.
+   */
+  let sessionCost = state.session.usageCost;
   let stopReason: "budget_reached" | "insufficient_credits" | null = null;
   const handedOut: Item[] = [];
   const handedOutIds = new Set<string>();
@@ -180,6 +191,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       throw new LostLease();
     }
     unflushedCost = 0;
+    sessionCost = result.usageTotal;
     for (const event of result.events) {
       if (event.type === "session.item.done" && event.item) state.items.push({ ...(event.item as Item), sequence: event.sequence, turn_id: event.turn_id });
     }
@@ -212,11 +224,27 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     return client;
   };
 
-  /** A stop the store's own checks would leave unanswered: a spent credit holds the queue, a spent budget marks the session. */
+  /**
+   * A stop the store's own checks would leave unanswered: a spent credit holds
+   * the queue, a spent budget marks the session. A caller who has gone holds
+   * it too: a turn handed to this request would run for nobody and stop at
+   * once, so it stays queued for the next request instead.
+   */
   const stopFlags = () => ({
     ...(stopReason === "budget_reached" ? { budgetReached: true } : {}),
-    ...(stopReason === "insufficient_credits" ? { holdQueue: true } : {}),
+    ...(stopReason === "insufficient_credits" || context.signal.aborted ? { holdQueue: true } : {}),
   });
+  /**
+   * The cost of calls read to their end is owed whether or not the turn still
+   * holds its lease, so a turn that lost it adds the cost to the session's
+   * usage and budget without one, as an events request adds a decision's.
+   */
+  const oweCost = async () => {
+    if (unflushedCost <= 0) return;
+    const cost = unflushedCost;
+    unflushedCost = 0;
+    await store.append(accountId, sessionId, { entries: [], addCost: { cost, participant: acting } }).catch(() => undefined);
+  };
 
   try {
     const roster = state.participants.map((participant) => ({
@@ -232,7 +260,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     let early: LoopResult | null = null;
     if (cancelRequested) {
       early = { status: "stopped", output: [], pending: [], usage: emptyUsage() };
-    } else if (limit !== null && state.session.usageCost >= limit) {
+    } else if (limit !== null && sessionCost >= limit) {
       stopReason = "budget_reached";
       early = { status: "incomplete", output: [], pending: [], usage: emptyUsage(), incompleteReason: "budget_reached" };
     }
@@ -315,7 +343,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       if (!client) {
         return { refused: "tool_belongs_to_another_participant", message: refusalMessage("tool_belongs_to_another_participant", { tool: name, owners: ownerNames(tool.entry.owners, names), speaker }) };
       }
-      const receiptKey = { turnId: turn.id, key: callId };
+      // Keyed by an id Rally controls: an upstream may reuse a call id within
+      // one turn. A program's call has one already (its position in the
+      // program); a direct call uses its item's id.
+      const receiptKey = { turnId: turn.id, key: parentId ? callId : String(base.id) };
       if (!(await store.startReceipt(accountId, sessionId, lease, { ...receiptKey, kind: "mcp", callId, name }))) {
         throw new LostLease();
       }
@@ -407,12 +438,18 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
      * open `rally:code_call` so the turn can run it again when the results
      * arrive.
      */
-    const runProgram = async (code: string, callId: string): Promise<{ returned: Item; output: string } | { waiting: Item[] }> => {
+    /**
+     * `programId` is Rally's id for this program, the id of its open
+     * `rally:code_call` while it waits, and the prefix of every call it makes:
+     * the upstream's `callId` may be reused, even within one turn, so it
+     * cannot tell one program's calls from another's.
+     */
+    const runProgram = async (code: string, callId: string, programId: string): Promise<{ returned: Item; output: string } | { waiting: Item[] }> => {
       // A program's calls already settled in the log, by an earlier run of it: a refusal, or an MCP call that never reached a receipt.
-      // Only this turn's: an upstream may reuse a call id in another turn, acting for someone else.
+      // Only this program's: an upstream may reuse a call id, in another turn or this one.
       const settled = new Map<string, Item>();
       for (const item of state.items) {
-        if (item.turn_id === turn.id && item.parent_id === callId && (item.type === "rally:refused_call" || item.type === "mcp_call")) {
+        if (item.turn_id === turn.id && String(item.call_id).startsWith(`${programId}_`) && (item.type === "rally:refused_call" || item.type === "mcp_call")) {
           settled.set(String(item.call_id), item);
         }
       }
@@ -447,7 +484,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       };
       const outcome = await codeRunner!.run({
         code,
-        callId,
+        callId: programId,
         turnId: turn.id,
         receipts: state.receipts,
         pendingCalls: state.pendingCalls,
@@ -497,9 +534,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       } catch {
         code = "";
       }
-      const outcome = await runProgram(code, call.callId);
+      const programId = mintId("code");
+      const outcome = await runProgram(code, call.callId, programId);
       if ("returned" in outcome) return { visible: [outcome.returned], output: withoutForgedAttribution(outcome.output) };
-      const open: Item = { type: "rally:code_call", id: mintId("code"), call_id: call.callId, status: "in_progress", code, on_behalf_of: acting };
+      const open: Item = { type: "rally:code_call", id: programId, call_id: call.callId, status: "in_progress", code, on_behalf_of: acting };
       return { visible: [open, ...outcome.waiting], pending: outcome.waiting };
     };
 
@@ -507,7 +545,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     const open = codeRunner && !early ? openProgram(state.items, turn.id) : null;
     let resumed: LoopResult | null = null;
     if (open) {
-      const outcome = await runProgram(open.code, open.callId);
+      const outcome = await runProgram(open.code, open.callId, open.id);
       if ("returned" in outcome) {
         await append([{ type: "session.item.done", turn_id: turn.id, item: outcome.returned }]);
       } else {
@@ -559,7 +597,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
             return "stop";
           }
           const limit = state.session.budgetLimit;
-          if (limit !== null && state.session.usageCost + usage.cost >= limit) {
+          if (limit !== null && sessionCost + unflushedCost >= limit) {
             stopReason = "budget_reached";
             return "stop";
           }
@@ -603,6 +641,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         events: handedOut.map((item) => ({ type: "session.item.done", turn_id: turn.id, item })),
         waiting: {
           pendingCalls: handedOut.map((item) => ({
+            id: String(item.id),
             callId: String(item.call_id),
             turnId: turn.id,
             name: String(item.name),
@@ -624,7 +663,11 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         ...(addCost ? { addCost } : {}),
       });
     }
-    if (!release.released) return null;
+    if (!release.released) {
+      await oweCost();
+      return null;
+    }
+    unflushedCost = 0;
     await sink.stored(release.events);
     return release.next;
   } catch (error) {
@@ -633,12 +676,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       // A failure Rally did not expect still reaches the log, though nobody is answered.
       if (!lost && !(error instanceof LostLease)) logIfUnexpected(error, signal.reason);
       // No events are written: the lease lapses and the next request reports
-      // the turn interrupted. The cost of a call read to its end is owed all
-      // the same, so it is added to the session's usage and budget without a
-      // lease, as an events request adds a decision's.
-      if (unflushedCost > 0) {
-        await store.append(accountId, sessionId, { entries: [], addCost: { cost: unflushedCost, participant: acting } }).catch(() => undefined);
-      }
+      // the turn interrupted. The cost is owed all the same.
+      await oweCost();
       return null;
     }
     // An unexpected error is logged with its name and place, and the turn reports `internal_error`.
@@ -653,7 +692,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       ...stopFlags(),
       ...(unflushedCost > 0 ? { addCost: { cost: unflushedCost, participant: acting } } : {}),
     });
-    if (!release.released) return null;
+    if (!release.released) {
+      await oweCost();
+      return null;
+    }
     await sink.stored(release.events);
     return release.next;
   } finally {
@@ -663,12 +705,12 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
 }
 
 /** The turn's program that is waiting on function results, if any. */
-function openProgram(items: readonly Item[], turnId: string): { code: string; callId: string } | null {
+function openProgram(items: readonly Item[], turnId: string): { code: string; callId: string; id: string } | null {
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index]!;
     if (item.type !== "rally:code_call" || item.turn_id !== turnId) continue;
     if (item.status !== "in_progress") return null;
-    return { code: String(item.code ?? ""), callId: String(item.call_id) };
+    return { code: String(item.code ?? ""), callId: String(item.call_id), id: String(item.id) };
   }
   return null;
 }

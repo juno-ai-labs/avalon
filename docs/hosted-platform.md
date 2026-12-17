@@ -124,8 +124,13 @@ COMMIT;
 
 - **Stripe not configured.** `/console/api/account` reports purchases off;
   checkout answers `503 stripe_not_configured`.
-- **Stripe unreachable or refusing.** Checkout answers 502 with Stripe's own
-  code (an amount under Stripe's minimum, say). The ledger is unchanged.
+- **Stripe unreachable or refusing.** Checkout answers 502 with Stripe's code
+  as `stripe_<code>`, or `stripe_http_<status>` when Stripe sent none or one
+  that is not code-shaped. The message is Rally's: its own words for a code
+  the caller can act on (`stripe_amount_too_small`), else "Stripe refused the
+  checkout (<code>)." Stripe's own message never reaches the reply or the
+  log, which records `rally_stripe_error` with the status and code only. The
+  ledger is unchanged.
 - **A webhook with a bad or old signature.** 400 with the reason
   (`signature_mismatch`, `signature_expired`). The tolerance is 300 seconds,
   Stripe's own default.
@@ -157,8 +162,9 @@ fresh database with both sets of migrations. `startPlatform` in
 API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `signWebhook`, which signs the way Stripe does. The files are
 `platform.test.ts` (acceptance 10 and the console), `cross-account.test.ts`,
-`usage.test.ts`, `stripe-webhook.test.ts`, `private-mcp.test.ts` and
-`platform-errors.test.ts`.
+`usage.test.ts`, `stripe-webhook.test.ts`, `stripe-checkout-errors.test.ts`,
+`private-mcp.test.ts` and `platform-errors.test.ts`. `FakeStripe.refuseNext`
+answers the next Checkout request with an error.
 
 Traps: queue a model step only for a request that will reach the model, or
 later steps shift by one. The files run in parallel over one database, so
@@ -199,3 +205,6 @@ flight. Reserving credit instead would put a store write before every model
 call. The Worker sets `enable_request_signal`, because before the 2026-11-17
 compatibility date a request's signal never fires on a disconnect and a
 departed caller's turn kept starting calls the account was then charged for.
+A refused checkout no longer passes Stripe's message on: with a wrong or
+rotated secret key Stripe's message quotes part of that key, and any
+signed-up user who pressed Buy would have seen it.

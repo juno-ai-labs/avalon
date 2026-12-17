@@ -10,7 +10,7 @@ for Postgres.
 | Path | Responsibility |
 | --- | --- |
 | `packages/server/src/store/types.ts` | `SessionStore` and its records. The public contract: a change is a major version. |
-| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the eleven guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
+| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the twelve guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
 | `packages/server/src/store/postgres.ts` | `postgresStore` and `openPostgres`, the connection helper the hosted platform shares. |
 | `packages/server/migrations/` | The schema. The authority for every table below. |
 | `packages/server/src/store/migrate.ts`, `scripts/migrate.ts` | `migratePostgres`: applies migrations under an advisory lock. |
@@ -62,7 +62,11 @@ unless the session is at its budget: `append` with `schedule`, `releaseTurn`,
 `update` (a raised budget) and `removeParticipant` (a cancelled waiting turn).
 At its budget means marked `budget_reached`, or usage, with the cost the
 write adds, at or past the limit; the store checks this itself, so a caller
-that forgets a flag cannot start a turn past the budget.
+that forgets a flag cannot start a turn past the budget. A write that leaves
+the session free also sets its status by the same rule, whatever spent the
+budget (a decision, a cost added without a lease, an interrupt), and emits
+`session.budget_reached` when it changes. A turn left queued reports in
+`behind` the holder, else the turn ahead of it in the queue, else null.
 The write returns the lease, and the request that made it runs the turn.
 `releaseTurn` with `budgetReached` or `holdQueue` leaves the queue instead; a
 turn stopped because the account ran out of credit passes `holdQueue`, so the
@@ -77,13 +81,33 @@ load may be out of date. A turn that ends passes `readThrough`, the sequence
 through which it gave its author's steers to the model, and `releaseTurn`
 queues one turn for any steer stored after it, with a
 `session.message.requeued` event for each. A steer is found by its item's
-`delivery: "steer"`. A turn released to wait on the developer is exempt: it
-reads the whole transcript when it resumes. A turn whose cancel was recorded
-while it ran is settled `cancelled` at release instead of waiting, with its
-calls stored as cancelled.
+`delivery: "steer"`. Two releases are exempt: a turn released to wait on the
+developer, which reads the whole transcript when it resumes, and a cancelled
+turn, because a cancel or its author leaving stops what they asked for, the
+steer included. A turn whose cancel was recorded while it ran is settled
+`cancelled` at release instead of waiting. An interrupt repair queues a turn
+the same way for its author's steers stored after the turn's last event: a
+steer can join a turn whose request is already gone, while its lease is live.
+
+**A cancelled waiting turn answers its calls.** Cancelling a waiting turn,
+its author leaving, and a release that settles a turn `cancelled` instead of
+waiting all store a `function_call_output` with `TURN_CANCELLED_OUTPUT` for
+each unanswered call, in the same transaction, and mark the call `cancelled`.
+Every top-level `function_call` is sent to the model on every later turn, and
+an upstream refuses a call with no output.
+
+**A call is keyed by an id Rally minted.** A pending call's key is its
+`function_call` item's id, and a direct MCP call's receipt key is its
+`mcp_call` item's id; a program's calls are named from its `rally:code_call`
+id. An upstream that numbers call ids per response reuses one within a turn,
+and keying by it made the second call collide with the first. `callId` stays
+the upstream's: the developer answers by it, and a result is matched to the
+waiting call with that id.
 
 **Client event ids have their own table.** Every accepted entry's client id is
-stored in `rally_client_events`, whether or not the entry stored an event. A
+stored in `rally_client_events`, whether or not the entry stored an event.
+`load` takes the request's client ids and returns which are stored, in its
+one round trip, so a retry skips the decision its first attempt paid for. A
 respond or a cancel stores none, and its retry must still be a duplicate: a
 retried respond would start a second turn, and a retried cancel would cancel
 the next one. A cancel without a turn id names whichever turn holds the
@@ -96,7 +120,7 @@ where a connection cannot outlive its request. The mode is detected from
 
 ## Invariants
 
-The eleven guarantees, each a check in `suite.ts`:
+The twelve guarantees, each a check in `suite.ts`:
 
 1. Sequences in a session are unique and increase.
 2. A stale lease writes, renews, releases and starts receipts for nothing.
@@ -121,10 +145,12 @@ The eleven guarantees, each a check in `suite.ts`:
 11. A repair is checked again under the lock: a lease renewed after the
     caller's load is not interrupted, and a call answered after it gets no
     second output.
+12. A turn cancelled while it waits, or at the release that would have it
+    wait, answers every call it handed out, and holds the session no more.
 
 Breaking any of them breaks a user-visible rule: a lost turn, an unanswered steer, two agents
-answering at once, a duplicate message, or one account reading another's
-conversation. The guard for each is its check in the suite, run against
+answering at once, a duplicate message, one account reading another's
+conversation, or a session the upstream refuses for good. The guard for each is its check in the suite, run against
 Postgres by `packages/server/test/store-suite.test.ts`. The suite proved it
 can fail: it caught the READ COMMITTED snapshot bug above. Each account check
 in guarantee 6 was proved by dropping that method's account filter.
@@ -157,6 +183,10 @@ the session's row from a second connection to prove `startReceipt` and
 `renewTurn` wait for it and see what it wrote (Postgres only).
 `test/steer-race.test.ts` stages a steer against a turn that ended after the
 steer's load, and against one past its last read.
+`test/cancel-while-waiting.test.ts`, `test/steer-after-cancel.test.ts`,
+`test/steer-dead-request.test.ts`, `test/call-id-reuse-within-turn.test.ts`
+and `test/budget-status.test.ts` cover this file's later rules through the
+server.
 `test/session-scheduling.test.ts` covers the same rules through the server:
 retried respond and cancel, a request whose load another request outdated,
 hand-over on a participant leaving or a raised budget, and a held queue. The
@@ -174,7 +204,7 @@ package runs do not drop each other's database.
 | `rally_events` | The event log, unique on `(session_id, sequence)`. |
 | `rally_client_events` | Every accepted client event id, unique per session. |
 | `rally_turns` | Status, acting participant, the starting message, usage. |
-| `rally_pending_calls` | Function calls handed to the developer and their state, keyed by turn and call id: an upstream may reuse a call id in a later turn. |
+| `rally_pending_calls` | Function calls handed to the developer and their state, keyed by Rally's id for the call: an upstream may reuse a call id, even within a turn. |
 | `rally_tool_receipts` | One row per MCP call, written before and settled after. |
 | `rally_migrations` | Applied migrations, namespaced so the platform's share the table. |
 
@@ -198,4 +228,10 @@ credit; the suite grew to check each. A second review found a steer stored
 with no turn, because the caller decided it from a stale load and nothing
 covered the gap before release, and a renewal that missed the cancel it
 waited on, so steers are now decided under the lock and queued at release,
-and `renewTurn` reads in a statement of its own.
+and `renewTurn` reads in a statement of its own. A third review found a
+cancelled waiting turn's calls left with no output, which the upstream then
+refuses on every later turn, so the cancelling write answers them
+(guarantee 12); calls keyed by the upstream's call id, which collide when an
+upstream numbers them per response, so pending calls and receipts are keyed
+by ids Rally mints; and a late steer queued after a cancel, so a cancelled
+release queues none.

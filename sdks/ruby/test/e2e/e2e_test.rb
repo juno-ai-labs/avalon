@@ -151,7 +151,7 @@ class EndToEndTest < Minitest::Test
 
     updated = rally.sessions.update(session.id, metadata: { team: "growth" }, budget: { limit: 5 })
 
-    assert_equal [{ "team" => "growth" }, 5], [updated.metadata, updated.budget.limit]
+    assert_equal [{ "team" => "growth" }, 5, []], [updated.metadata, updated.budget.limit, updated.events]
 
     joined = rally.sessions.participants.put(session.id, "p_li", name: "Li", metadata: { role: "pm" })
 

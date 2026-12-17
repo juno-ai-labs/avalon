@@ -94,10 +94,11 @@ boundary that writes its own is a boundary that drifts.
 | Call site | Reports |
 | --- | --- |
 | `packages/server/src/errors.ts` | `fromZodError` answers a rejected request body with a 400 `invalid_field`: `param` is the first failing path, with a record key withheld as `_key_` by `describeZodPath`, and the message is `<param>: <describeZodIssues>`. When the first issue is a refinement's (`custom`), the message is `<param>: <the refinement's message>` instead: that text is written in the schema and says what the field must be, never what it was, so a refinement message must never quote its input. `responses.ts`, `compact.ts`, `tools.ts`, `sessions/routes.ts` and `sessions/events.ts` use it. |
-| `apps/platform/src/platform.ts` | `parse` answers a rejected platform request body the same way. |
+| `apps/platform/src/platform.ts` | `parse` answers a rejected platform request body the same way, `param` from `describeZodPath`. |
 | `packages/server/src/errors.ts` | `logUnexpectedError` logs `rally_unhandled_error` with the error's name, `zodDiagnosticCode(error, "unhandled")` and the throwing frame, never the message. `toErrorResponse`, the stateless stream, the session event sink, `logIfUnexpected` (a failure after the caller left) and the platform's own fetch handler use it; `@rally/server` exports it. |
 | `packages/server/src/sessions/turn.ts` | A turn's `session.turn.failed` error is built with `failureBody`, so an unexpected error is logged by `logUnexpectedError` and stored as `internal_error`, while a `RallyError` or upstream failure keeps its own code. |
 | `packages/server/src/errors.ts` | `providerCode` keeps an upstream's error code only when `codeShaped` leaves it unchanged (truncation aside), else a Rally fallback such as `http_<status>`. An object, a number with a fraction or a sentence never reaches the log or the caller. |
+| `apps/platform/src/stripe.ts` | A refused Checkout keeps Stripe's error code as `stripe_<code>` only when `codeShaped` leaves it unchanged, else `stripe_http_<status>`. The message is Rally's own; Stripe's message, which quotes part of the secret key when the key is wrong, reaches neither the caller nor the `rally_stripe_error` log line. |
 
 Adopt the helpers at the next boundary you touch that would otherwise say
 `internal_error` or `unexpected_error`.

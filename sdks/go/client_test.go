@@ -408,6 +408,19 @@ func TestUpdateCanRemoveTheBudget(t *testing.T) {
 	}
 }
 
+func TestUpdateReadsTheEventsItStored(t *testing.T) {
+	f := newFakeRally(t, answer(200, `{"id":"s","object":"session","status":"in_progress","budget":{"limit":3,"used":1},"events":[{"id":"evt_1","sequence":4,"type":"session.turn.created","turn_id":"t1"}]}`))
+	client := f.client(t)
+	updated, err := client.Sessions.Update(context.Background(), "s", rally.SessionUpdateParams{Budget: &rally.BudgetParam{Limit: 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.ID != "s" || updated.Status != "in_progress" || updated.Budget == nil || updated.Budget.Limit != 3 ||
+		len(updated.Events) != 1 || updated.Events[0].Type != rally.EventTurnCreated || updated.Events[0].TurnID != "t1" {
+		t.Errorf("updated = %+v, want session s in progress with one session.turn.created event", updated)
+	}
+}
+
 func TestAnswersKeepFieldsThisPackageDoesNotName(t *testing.T) {
 	f := newFakeRally(t,
 		answer(200, `{"object":"list","data":[],"last_sequence":3,"has_more":false,"next":"later"}`),

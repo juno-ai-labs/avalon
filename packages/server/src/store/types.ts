@@ -9,8 +9,12 @@ import type { Item, SessionStatus, TurnStatus } from "@rally/contracts";
  */
 export interface SessionStore {
   create(input: NewSession): Promise<void>;
-  /** One round trip: the session and everything a request needs to run it. */
-  load(accountId: string, sessionId: string): Promise<LoadedSession | null>;
+  /**
+   * One round trip: the session and everything a request needs to run it.
+   * With `clientIds`, also which of them are already stored, so a retried
+   * request skips work its first attempt paid for.
+   */
+  load(accountId: string, sessionId: string, clientIds?: string[]): Promise<LoadedSession | null>;
   /**
    * One transaction: applies the repair, assigns sequences, stores events, new
    * turns and pending calls, answers waiting calls, stores each entry's client
@@ -111,6 +115,13 @@ export interface TurnRecord {
 }
 
 export interface PendingCallRecord {
+  /**
+   * Rally's id for the call: the id of the `function_call` item it was handed
+   * out as. The key, because an upstream may reuse a call id, even within one
+   * turn, once the earlier call is answered.
+   */
+  id: string;
+  /** The upstream's call id: what the developer answers and the model reads. */
   callId: string;
   turnId: string;
   name: string;
@@ -177,6 +188,8 @@ export interface LoadedSession {
   pendingCalls: PendingCallRecord[];
   /** Receipts of the holder turn. */
   receipts: ReceiptRecord[];
+  /** Which of the client ids `load` was given are already stored. */
+  storedClientIds: string[];
   /** The store's clock, in milliseconds since the epoch. */
   now: number;
 }
@@ -264,8 +277,9 @@ export interface ReleaseInput {
   status: Exclude<TurnStatus, "queued" | "in_progress">;
   /**
    * The sequence through which the turn read its author's steers. A steer
-   * stored after it was never read: unless the turn is `waiting` (it reads
-   * the whole transcript when it resumes), the store queues a turn for it.
+   * stored after it was never read: the store queues a turn for it, unless
+   * the turn is `waiting` (it reads the whole transcript when it resumes) or
+   * cancelled (a cancel, or its author leaving, stops what they asked for).
    */
   readThrough: number;
   usage: { cost: number; input_tokens: number; output_tokens: number };
@@ -273,7 +287,8 @@ export interface ReleaseInput {
   events: NewEvent[];
   /**
    * Keep the turn as holder with no lease, waiting on the developer. A turn
-   * whose cancel was requested is settled `cancelled` instead.
+   * whose cancel was requested is settled `cancelled` instead, each of its
+   * calls answered with `TURN_CANCELLED_OUTPUT`.
    */
   waiting?: { pendingCalls: Omit<PendingCallRecord, "status" | "emittedAt" | "output" | "isError">[] };
   /**
@@ -319,3 +334,17 @@ export interface SessionChanges {
  * session code repairs a call that waited longer.
  */
 export const FUNCTION_RESULT_WAIT_MS = 60_000;
+
+/**
+ * The output a store gives each call a turn handed out when the turn is
+ * cancelled before the call is answered, in the same transaction. Every
+ * `function_call` the model reads must have an output, or the upstream
+ * refuses every later request; this one says the outcome is unknown, in the
+ * shape of a refusal (`refusalOutput`).
+ */
+export const TURN_CANCELLED_OUTPUT = JSON.stringify({
+  error: {
+    code: "turn_cancelled",
+    message: "The turn that made this call was cancelled before its result arrived. It may or may not have run. Do not call it again unless someone asks again.",
+  },
+});

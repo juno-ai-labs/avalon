@@ -10,6 +10,8 @@ from rally.types import (
     RequiresActionEvent,
     Response,
     SessionStatusEvent,
+    SessionUpdated,
+    TurnCreatedEvent,
     UnknownItem,
     UnknownSessionEvent,
 )
@@ -105,6 +107,25 @@ def test_session_events_are_built_by_type() -> None:
     assert isinstance(unknown, UnknownSessionEvent)
     assert unknown.detail == "kept"  # type: ignore[attr-defined]
     assert len(page) == 4
+
+
+def test_an_updated_session_reads_the_events_the_update_stored() -> None:
+    updated = SessionUpdated(
+        {
+            "id": "s",
+            "object": "session",
+            "status": "in_progress",
+            "budget": {"limit": 3, "used": 1},
+            "events": [{"type": "session.turn.created", "sequence": 4, "turn_id": "t1"}],
+        }
+    )
+
+    assert (updated.id, updated.status) == ("s", "in_progress")
+    assert updated.budget is not None
+    assert updated.budget.limit == 3
+    [created] = updated.events
+    assert isinstance(created, TurnCreatedEvent)
+    assert created.turn_id == "t1"
 
 
 def test_models_compare_by_content() -> None:

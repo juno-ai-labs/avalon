@@ -103,6 +103,11 @@ failing on them, because Rally and OpenRouter add fields over time.
   therefore follows the runtime (Node 22.20+, OpenSSL 3.5, rustls with
   aws-lc-rs, Go 1.24+), as [`rally-server.md`](rally-server.md#security-and-trust-model)
   describes for the server.
+- **A write's answer carries the events it stored.** A session update, a
+  participant `PUT` and a participant `DELETE` return the object with an
+  `events` list (`SessionUpdated`, `UpdatedSession` in Rust; the participant
+  types). A raised budget or a removal can run a queued turn in that request,
+  and its events, and any error that stopped it, are only in that answer.
 - **Convenience is thin.** `output_text` on a response joins its message text,
   as OpenAI's SDKs do. Nothing else hides the wire shape.
 
@@ -208,4 +213,6 @@ in a streamed turn is not cut off. Rejected: a default backoff or retry count,
 which are numbers for the team. The SDKs type no Rally-only stream event:
 `addressing` is read from the response in `response.created`, because OpenAI's
 SDK raises on a stream event type it does not know, and a stateless stream has
-to stay readable by it.
+to stay readable by it. A session update returns the session with its
+`events`, as the participant writes do, because a raised budget can run a
+queued turn in that request and a type without the field dropped its events.

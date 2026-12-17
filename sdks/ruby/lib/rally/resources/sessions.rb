@@ -53,9 +53,10 @@ module Rally
         Session.new(@transport.request("GET", session_path(session_id), options: request_options))
       end
 
-      # Changes +agent+, +budget+ (+nil+ removes it) or +metadata+.
+      # Changes +agent+, +budget+ (+nil+ removes it) or +metadata+. Returns a
+      # +Rally::SessionUpdated+: the session and the events the update stored.
       def update(session_id, request_options: nil, **params)
-        Session.new(@transport.request("POST", session_path(session_id), body: params, options: request_options))
+        SessionUpdated.new(@transport.request("POST", session_path(session_id), body: params, options: request_options))
       end
 
       def delete(session_id, request_options: nil)

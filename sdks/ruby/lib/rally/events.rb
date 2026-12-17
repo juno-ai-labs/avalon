@@ -327,6 +327,13 @@ module Rally
     field :created_at
   end
 
+  # The answer of +sessions.update+: the session and the events the update
+  # stored. A raised budget can start a queued turn there; its events, and
+  # any error that stopped it, are only in this answer.
+  class SessionUpdated < Session
+    field :events, [SessionEvent]
+  end
+
   # The answer of +sessions.delete+.
   class SessionDeleted < Model
     field :id

@@ -87,6 +87,8 @@ describe("addressing in a session at its budget", () => {
 
     const chat = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Lunch at noon?" }]);
     expect(chat.map((event) => [event.item?.type, event.item?.reason])).toEqual([["message", undefined], ["rally:no_reply", "budget_reached"]]);
+    // Nobody judged it, so it carries no addressing: not a forced "agent" it never was.
+    expect(chat[0]!.addressing).toBeUndefined();
     expect(upstream.decisions).toHaveLength(0);
   });
 
@@ -98,10 +100,12 @@ describe("addressing in a session at its budget", () => {
     expect(events.map((event) => [event.type, event.item?.type, event.item?.reason])).toEqual([
       ["session.item.done", "message", undefined],
       ["session.item.done", "rally:no_reply", "budget_reached"],
+      ["session.budget_reached", undefined, undefined],
     ]);
     expect(upstream.decisions).toHaveLength(1);
     expect(upstream.responses).toHaveLength(0);
-    const read = await rally.json<{ usage: { cost: number } }>(`/v1/sessions/${id}`);
+    const read = await rally.json<{ status: string; usage: { cost: number } }>(`/v1/sessions/${id}`);
     expect(read.body.usage.cost).toBe(0.0002);
+    expect(read.body.status).toBe("budget_reached");
   });
 });

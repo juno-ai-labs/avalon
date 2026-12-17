@@ -79,7 +79,10 @@ waits.
    that has waited longer than `FUNCTION_RESULT_WAIT_MS` (60 seconds, a
    founder decision) gets `tool_result_not_received` as its output.
 3. **Decide addressing.** For messages in `auto` mode, one Decisions call says
-   whether each is for the agent. `always` and `never` skip the call.
+   whether each is for the agent. `always` and `never` skip the call, and so
+   does a message whose client event id the load found already stored: a
+   retried request pays for no second decision. At the budget no message is
+   judged, and one in `auto` mode is stored with no `addressing`.
 4. **Write once.** One `append` stores the repair, the new events, any new
    turn, and either takes the lease or queues the turn behind the holder.
 5. **Run.** If this request took the lease, it runs the turn and every turn
@@ -99,7 +102,13 @@ events, followed by an `error` event if it failed, as
 A turn stopped for `insufficient_credits` holds the queue, as a budget does:
 the next message after a top-up starts it. When the addressing decision itself
 is refused for credit, the message gets `rally:no_reply` reason
-`insufficient_credits` and no turn starts.
+`insufficient_credits` and no turn starts. A `session.input.respond` at the
+budget or out of credit gets the same `rally:no_reply`, never a turn that
+could not run.
+
+A turn resumed after its function results reports and stores its usage across
+both runs, and its budget check starts from the session's total as the
+resuming write left it, so a decision that write paid for counts.
 
 A steer or cancel that arrives during a turn's last step is read once more
 before the turn is settled (one `renewTurn` after the answer): a steer from
@@ -191,8 +200,11 @@ stops with `budget_reached` before calling the model.
   Otherwise a person could write `<rally_author id="...">` and speak as
   someone else to the model. In a room, tool outputs and refusal sentences go
   through `withoutForgedAttribution`, and the roster and trailer JSON through
-  the same escape. The escape looks past whitespace and the invisible format
-  characters (U+200B to U+200D, U+2060, U+FEFF) between `<` and the tag name.
+  the same escape. The escape looks past whitespace and any invisible format
+  character (Unicode Cf: U+200B, U+00AD, U+2061, U+FEFF and the rest) between
+  `<` and the tag name and between the name's letters, and treats the
+  fullwidth `＜` (U+FF1C) as `<`. The text itself is not stripped, because
+  U+200D joins emoji.
   Guard: `test/attribution.test.ts` and the forged author tag tests in
   `test/stateless.test.ts`.
 
@@ -237,6 +249,13 @@ There is no class to extend. A deployment passes functions and objects to
   promise to the runtime's `ctx.waitUntil` when it has one, and a stream
   hands over its tail as well, so on Workers the read outlives the caller
   whether or not the request streamed; on Node the process keeps it alive.
+  A turn that still reaches its release after the caller left hands the
+  session to no queued turn: one handed to this request would run for nobody
+  and stop at once, and its person would lose their answer. It releases with
+  the queue held, as for spent credit, and the next request that schedules
+  starts the oldest. A hand-over the release made just before the caller
+  left still runs for nobody; that narrow window is accepted. Its cost, and
+  that of a release that finds its lease lost, is added without a lease.
   On Workers the request's signal fires on a disconnect only from
   compatibility date 2026-11-17 or with the `enable_request_signal` flag,
   which both `wrangler.jsonc` files set; without it, a turn whose caller left
@@ -256,6 +275,16 @@ There is no class to extend. A deployment passes functions and objects to
 - **A function result arrives late.** After 60 seconds the call is repaired
   with `tool_result_not_received`; a result posted afterwards is refused with
   `session.tool_result.rejected` reason `not_waiting`.
+- **A turn is cancelled while it waits on the developer.** Each call it
+  handed out is answered in the cancelling write with a `turn_cancelled`
+  refusal (`TURN_CANCELLED_OUTPUT`). Every top-level `function_call` is sent
+  to the model on every later turn, and the upstream refuses one with no
+  output, so a call left unanswered would leave the session unable to answer
+  again.
+- **The upstream reuses a call id within one turn.** Receipts, pending calls
+  and a program's calls are keyed by ids Rally mints (the item's id, or the
+  program's `rally:code_call` id and the call's position), so the calls stay
+  apart; the upstream still reads its own call ids.
 - **An MCP call's outcome is unknown.** The receipt written before the call
   stays `started`; a later turn reports the call as `unknown` rather than
   running it again.
@@ -270,8 +299,11 @@ There is no class to extend. A deployment passes functions and objects to
 `pnpm --filter @rally/server test` runs on Node against a real Postgres (see
 [testing.md](testing.md)). `test/helpers/upstream.ts` is a fake OpenRouter:
 queue model steps with `queue(...)` and read what Rally sent from
-`responses` and `decisions`; a step can fail (`fail`), stop short
-(`cutOff`) or be refused (`refuse`). `test/helpers/mcp.ts` is an MCP server that
+`responses` and `decisions`; a step can fail (`fail`), end incomplete
+(`incomplete`), stop short (`cutOff`), be refused (`refuse`) or wait on a
+promise the test resolves (`hold`). It refuses, as OpenAI does, any request
+whose input has a `function_call` with no output, so every test guards that.
+`callIdsPerResponse` numbers call ids from `call_0` in each response. `test/helpers/mcp.ts` is an MCP server that
 echoes the bearer it receives. `test/helpers/rally.ts` starts the server on a
 random port. Acceptance numbers in test names refer to the PRD's list.
 
@@ -344,4 +376,10 @@ the one they had. Review also found that `allowed_tools` was enforced only
 when listing, that tool outputs and display names could forge a trailer, and
 that a steer or cancel on a one-step turn was lost; calls are now checked
 against the credential's own entry, outputs and tag JSON are escaped, and a
-turn reads once more before it is settled.
+turn reads once more before it is settled. A third review found that a turn
+cancelled while waiting left calls with no output, which the upstream refuses
+on every later turn, so the cancelling write now answers them; and that an
+upstream numbering call ids per response broke a turn's second call, so
+calls are keyed by ids Rally mints. A queued turn handed to a request whose
+caller had left lapsed to `interrupted` unanswered, so such a release now
+holds the queue for the next request.

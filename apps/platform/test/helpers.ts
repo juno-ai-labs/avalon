@@ -14,6 +14,8 @@ export const WEBHOOK_SECRET = "whsec_test";
 /** A stand-in for Stripe's Checkout API, which cannot run here. It records what it was sent. */
 export class FakeStripe {
   readonly checkouts: URLSearchParams[] = [];
+  /** Answers the next Checkout request with this status and body instead of a session, once. */
+  refuseNext: { status: number; body: unknown } | null = null;
   private server: Server | null = null;
   url = "";
   async start(): Promise<this> {
@@ -22,6 +24,13 @@ export class FakeStripe {
       request.on("data", (chunk: Buffer) => (body += chunk.toString()));
       request.on("end", () => {
         this.checkouts.push(new URLSearchParams(body));
+        const refusal = this.refuseNext;
+        this.refuseNext = null;
+        if (refusal) {
+          response.writeHead(refusal.status, { "content-type": "application/json" });
+          response.end(JSON.stringify(refusal.body));
+          return;
+        }
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ id: `cs_test_${this.checkouts.length}`, url: "https://checkout.stripe.test/pay" }));
       });
@@ -38,7 +47,7 @@ export class FakeStripe {
 
 /** The fields the console, the webhook and the API answer with, typed for reading in assertions. */
 export interface Body {
-  error: { code: string; param: string | null };
+  error: { code: string; message: string; param: string | null };
   token: string;
   key: string;
   id: string;

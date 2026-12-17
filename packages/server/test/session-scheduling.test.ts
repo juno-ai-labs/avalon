@@ -109,7 +109,7 @@ describe("a retried client event", () => {
     upstream.queue({ calls: [{ name: "run_sql" }] }, { calls: [{ name: "run_sql" }] });
     await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, pull Q3.", reply: "always" }]);
     const cancelled = await post(rally, id, [{ id: "cancel-1", type: "session.input.cancel" }]);
-    expect(types(cancelled)).toEqual(["session.turn.cancelled", "session.idle"]);
+    expect(types(cancelled)).toEqual(["session.item.done", "session.turn.cancelled", "session.idle"]);
 
     const next = await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, pull Q4.", reply: "always" }]);
     expect(types(next).at(-1)).toBe("session.requires_action");

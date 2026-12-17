@@ -78,10 +78,12 @@ CREATE TABLE IF NOT EXISTS rally_turns (
 );
 CREATE INDEX IF NOT EXISTS rally_turns_queue ON rally_turns (session_id, message_sequence) WHERE status = 'queued';
 
--- Keyed by turn as well as call id: an upstream may reuse a call id in a
--- later turn, and that call is a different one.
+-- Keyed by Rally's own id for the call (its function_call item's id), not
+-- the upstream's call id: an upstream may reuse a call id in a later turn, or
+-- in the same turn once the earlier call is answered.
 CREATE TABLE IF NOT EXISTS rally_pending_calls (
   session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  id text NOT NULL,
   call_id text NOT NULL,
   turn_id text NOT NULL,
   name text NOT NULL,
@@ -92,7 +94,7 @@ CREATE TABLE IF NOT EXISTS rally_pending_calls (
   output jsonb,
   is_error boolean NOT NULL DEFAULT false,
   emitted_at bigint NOT NULL,
-  PRIMARY KEY (session_id, turn_id, call_id)
+  PRIMARY KEY (session_id, id)
 );
 
 CREATE TABLE IF NOT EXISTS rally_tool_receipts (

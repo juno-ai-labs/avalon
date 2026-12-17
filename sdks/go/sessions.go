@@ -176,6 +176,30 @@ type SessionUsage struct {
 	ByParticipant map[string]float64 `json:"by_participant"`
 }
 
+// SessionUpdated is the session after an update, with the events the update
+// stored. A raised budget can start a queued turn there: its events, and any
+// error that stopped it, are only in this answer.
+type SessionUpdated struct {
+	Session
+	Events []SessionEvent `json:"events"`
+}
+
+// UnmarshalJSON reads the session and the events beside it. Without it the
+// embedded Session's UnmarshalJSON would be promoted and drop the events.
+func (u *SessionUpdated) UnmarshalJSON(data []byte) error {
+	var events struct {
+		Events []SessionEvent `json:"events"`
+	}
+	if err := json.Unmarshal(data, &events); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, &u.Session); err != nil {
+		return err
+	}
+	u.Events = events.Events
+	return nil
+}
+
 // SessionDeleted confirms a deleted session.
 type SessionDeleted struct {
 	ID      string `json:"id"`
@@ -219,9 +243,9 @@ func (s *SessionService) Get(ctx context.Context, sessionID string, opts ...Opti
 }
 
 // Update changes a session's agent, budget or metadata, and returns the
-// session as it now is.
-func (s *SessionService) Update(ctx context.Context, sessionID string, params SessionUpdateParams, opts ...Option) (*Session, error) {
-	var out Session
+// session as it now is with the events the update stored.
+func (s *SessionService) Update(ctx context.Context, sessionID string, params SessionUpdateParams, opts ...Option) (*SessionUpdated, error) {
+	var out SessionUpdated
 	if err := s.config.with(opts).doJSON(ctx, request{method: http.MethodPost, path: route("/v1/sessions/", sessionID), body: params}, &out); err != nil {
 		return nil, err
 	}

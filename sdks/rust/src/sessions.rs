@@ -14,7 +14,7 @@ use crate::stream::SessionEventStream;
 use crate::types::{
     CreateSessionRequest, DeletedParticipant, DeletedSession, EventList, EventPage,
     ListEventsQuery, PostEventsRequest, PutParticipantRequest, PutParticipantResponse, Session,
-    UpdateSessionRequest,
+    UpdateSessionRequest, UpdatedSession,
 };
 
 /// The stateful shape: Rally keeps the conversation. Get it with
@@ -64,7 +64,7 @@ impl<'c> Sessions<'c> {
     }
 
     /// `POST /v1/sessions/{session_id}`: changes the agent, the budget or the
-    /// metadata, and returns the session.
+    /// metadata, and returns the session with the events the update wrote.
     ///
     /// # Errors
     ///
@@ -74,7 +74,7 @@ impl<'c> Sessions<'c> {
         &self,
         session_id: &str,
         request: &UpdateSessionRequest,
-    ) -> Result<Session, Error> {
+    ) -> Result<UpdatedSession, Error> {
         let url = self
             .client
             .url(&["v1", "sessions", path_id("session_id", session_id)?], &[]);

@@ -171,10 +171,12 @@ async function putParticipant(
   const loaded = await store.load(accountId, sessionId);
   if (!loaded) throw notFound();
   const others = loaded.participants.filter((participant) => participant.id !== participantId);
+  // The body is one participant: its tools are reported at `tools[i]`.
   checkRoom(
     ((loaded.session.agent as { tools?: AnyTool[] }).tools ?? []),
     [...others, { id: participantId, name: body.name, instructions: body.instructions ?? null, tools: body.tools ?? [] }],
     context,
+    (index) => (index === others.length ? "tools" : `participants[${index}].tools`),
   );
   const split = await splitTools(body.tools ?? [], participantId, "tools", context, sessionId);
   const participant: ParticipantRecord = {

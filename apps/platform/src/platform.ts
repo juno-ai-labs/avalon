@@ -1,4 +1,4 @@
-import { describeZodIssues } from "@rally/contracts/zod-diagnostics";
+import { describeZodIssues, describeZodPath } from "@rally/contracts/zod-diagnostics";
 import { RallyError, bearerToken, createRallyServer, logUnexpectedError } from "@rally/server";
 import type { Env, RallyServerConfig, UsageEvent, WorkerLoaderLike } from "@rally/server";
 import { openPostgres, postgresStore } from "@rally/server/postgres";
@@ -199,7 +199,7 @@ async function parse<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
   const result = schema.safeParse(body);
   if (!result.success) {
     const first = result.error.issues[0];
-    const param = first && first.path.length > 0 ? first.path.map(String).join(".") : null;
+    const param = first && first.path.length > 0 ? describeZodPath(first.path) : null;
     throw new RallyError(400, "invalid_field", `${param ?? "body"}: ${describeZodIssues(result.error)}`, param);
   }
   return result.data;

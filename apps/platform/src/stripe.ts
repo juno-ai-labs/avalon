@@ -1,3 +1,4 @@
+import { codeShaped } from "@rally/contracts/zod-diagnostics";
 import { equalConstantTime, hmacSha256Hex } from "./secrets";
 
 export interface StripeConfig {
@@ -17,6 +18,25 @@ export class StripeUnavailable extends Error {
   constructor(readonly code: string, message: string) {
     super(message);
   }
+}
+
+/** Rally's own words for the Stripe codes a caller can act on. Any other code is named, not explained. */
+const STRIPE_MESSAGES: Record<string, string> = {
+  stripe_amount_too_small: "The amount is under Stripe's minimum.",
+  stripe_amount_too_large: "The amount is over Stripe's maximum.",
+};
+
+/**
+ * Stripe's error code as `stripe_<code>`, kept only when it is already
+ * code-shaped; else `stripe_http_<status>`. A code with a space or other
+ * punctuation is prose, not a code.
+ */
+function stripeCode(reported: unknown, status: number): string {
+  if (typeof reported === "string" && reported.length > 0) {
+    const code = `stripe_${reported}`;
+    if (codeShaped(code) === code) return code;
+  }
+  return `stripe_http_${status}`;
 }
 
 /** Starts a Checkout session that buys `cents` of credit for an account. Returns its URL. */
@@ -46,14 +66,13 @@ export async function createCheckout(
   } catch {
     throw new StripeUnavailable("stripe_unreachable", "Stripe could not be reached. Try again shortly.");
   }
-  const body = (await response.json().catch(() => ({}))) as { url?: string; error?: { code?: string; message?: string } };
+  const body = (await response.json().catch(() => ({}))) as { url?: string; error?: { code?: unknown } };
   if (!response.ok || !body.url) {
-    // Stripe's own error code and message are about the request we sent
-    // (an amount under its minimum, say), so they are passed on.
-    throw new StripeUnavailable(
-      body.error?.code ? `stripe_${body.error.code}` : `stripe_http_${response.status}`,
-      body.error?.message ?? `Stripe answered ${response.status}.`,
-    );
+    const code = stripeCode(body.error?.code, response.status);
+    // Status and code only: Stripe's own message is data and stays out of the
+    // log and the reply. With a wrong key it quotes part of the key.
+    console.warn(JSON.stringify({ event: "rally_stripe_error", status: response.status, code }));
+    throw new StripeUnavailable(code, STRIPE_MESSAGES[code] ?? `Stripe refused the checkout (${code}).`);
   }
   return body.url;
 }

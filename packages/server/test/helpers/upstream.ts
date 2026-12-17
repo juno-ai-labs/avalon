@@ -20,6 +20,8 @@ export interface Step {
   fail?: { code: string; message: string };
   /** End the stream after the output with no final response at all. */
   cutOff?: boolean;
+  /** End with `response.incomplete` and this reason instead of `response.completed`. */
+  incomplete?: { reason: string };
   /** Refuse the call with this HTTP status and error body instead of streaming. */
   refuse?: { status: number; code: string; message: string };
 }
@@ -42,6 +44,12 @@ export class FakeUpstream {
   fallback: Script = () => ({ text: "ok" });
   /** The usage the decision model reports. */
   decisionUsage: Record<string, unknown> = { input_tokens: 50, output_tokens: 2, cost: 0.0001 };
+  /**
+   * Number call ids from `call_0` in every response, as an upstream that
+   * numbers them per response does, so one turn can see the same id twice.
+   * Default: unique across the upstream's life (`call_<response>_<position>`).
+   */
+  callIdsPerResponse = false;
   private server: Server | null = null;
   url = "";
   private counter = 0;
@@ -103,6 +111,16 @@ export class FakeUpstream {
     }
     if (request.url !== "/responses") return { status: 404, headers: {}, body: "" };
     this.responses.push(body);
+    // OpenAI refuses an input with a function call that has no output, so
+    // every test checks that Rally never sends one.
+    const unanswered = unansweredCall(body.input);
+    if (unanswered !== null) {
+      return {
+        status: 400,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ error: { message: `No tool output found for function call ${unanswered}.`, type: "invalid_request_error", param: "input", code: null } }),
+      };
+    }
     const script = this.steps.shift() ?? this.fallback;
     const step = script(body);
     if (step.refuse) {
@@ -134,7 +152,7 @@ export class FakeUpstream {
       const item = {
         type: "function_call",
         id: `fc_${this.counter}_${position}`,
-        call_id: `call_${this.counter}_${position}`,
+        call_id: this.callIdsPerResponse ? `call_${position}` : `call_${this.counter}_${position}`,
         name: call.name,
         arguments: JSON.stringify(call.arguments ?? {}),
         status: "completed",
@@ -149,9 +167,27 @@ export class FakeUpstream {
     const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001, ...step.usage };
     if (step.fail) {
       yield send("response.failed", { response: { id, model: body.model, status: "failed", output, error: step.fail, usage } });
+    } else if (step.incomplete) {
+      yield send("response.incomplete", { response: { id, model: body.model, status: "incomplete", output, incomplete_details: step.incomplete, usage } });
     } else {
       yield send("response.completed", { response: { id, model: body.model, status: "completed", output, usage } });
     }
     yield "data: [DONE]\n\n";
   }
+}
+
+/** The call id of a `function_call` in the input with no `function_call_output` for it, or null. */
+function unansweredCall(input: unknown): string | null {
+  if (!Array.isArray(input)) return null;
+  const outputs = new Map<string, number>();
+  for (const item of input as Record<string, unknown>[]) {
+    if (item.type === "function_call_output") outputs.set(String(item.call_id), (outputs.get(String(item.call_id)) ?? 0) + 1);
+  }
+  for (const item of input as Record<string, unknown>[]) {
+    if (item.type !== "function_call") continue;
+    const left = outputs.get(String(item.call_id)) ?? 0;
+    if (left === 0) return String(item.call_id);
+    outputs.set(String(item.call_id), left - 1);
+  }
+  return null;
 }

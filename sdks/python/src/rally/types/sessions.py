@@ -283,6 +283,16 @@ class ParticipantResult(Participant):
     events: list[SessionEvent]
 
 
+class SessionUpdated(Session):
+    """A session after an update, with the events the update stored.
+
+    A raised budget can start a queued turn here: its events, and any error
+    that stopped it, are only in this answer.
+    """
+
+    events: list[SessionEvent]
+
+
 class ParticipantDeleted(RallyModel):
     id: str
     object: str

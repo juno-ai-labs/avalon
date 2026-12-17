@@ -43,3 +43,20 @@ it("refuses allowed_tools.read_only on an agent's or a participant's MCP server,
   expect(onParticipant.body.error).toMatchObject({ code: "invalid_field", param: "participants[0].tools[0].allowed_tools.read_only" });
   expect(byName.status).toBe(200);
 });
+
+it("names the field in a participant's own body when a PUT sends allowed_tools.read_only", async () => {
+  const upstream = await new FakeUpstream().start();
+  const rally = await startRally({ upstream });
+  running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
+  const created = await rally.json<{ id: string }>("/v1/sessions", {
+    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }] },
+  });
+
+  const put = await rally.json<{ error: unknown }>(`/v1/sessions/${created.body.id}/participants/p_theo`, {
+    method: "PUT",
+    body: { name: "Theo", tools: [{ ...server, allowed_tools: { read_only: true } }] },
+  });
+
+  expect(put.status).toBe(400);
+  expect(put.body.error).toMatchObject({ code: "invalid_field", param: "tools[0].allowed_tools.read_only" });
+});

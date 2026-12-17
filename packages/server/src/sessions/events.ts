@@ -29,9 +29,12 @@ export async function handleEvents(
   const events = parsed.data.events;
   const accountId = context.caller.accountId;
 
-  // 1. Load.
-  const loaded = await store.load(accountId, sessionId);
+  // 1. Load, with which of the request's client ids are stored: a retry's
+  // messages were judged by its first attempt and are dropped at the write.
+  const clientIds = events.map((event) => event.id).filter((id): id is string => typeof id === "string");
+  const loaded = await store.load(accountId, sessionId, clientIds);
   if (!loaded) throw new RallyError(404, "session_not_found", "No session with this id exists for this account.");
+  const stored = new Set(loaded.storedClientIds);
 
   // 2. Repair, without writing.
   const repair = findRepair(loaded);
@@ -69,7 +72,9 @@ export async function handleEvents(
     transcript.push(item);
     messages.push({ event, item, index: transcript.length - 1, steers });
   }
-  const judged = atBudget(0) ? [] : messages.filter((message) => !message.steers && (message.event.reply ?? defaultMode) === "auto");
+  const judged = atBudget(0)
+    ? []
+    : messages.filter((message) => !message.steers && (message.event.reply ?? defaultMode) === "auto" && !(message.event.id !== undefined && stored.has(message.event.id)));
   const outcome = await decideAddressing({
     upstream: context.upstream,
     mode: judged.length > 0 ? "auto" : "always",
@@ -124,17 +129,22 @@ export async function handleEvents(
         const message = messages[messageIndex++]!;
         const position = judged.indexOf(message);
         const mode = message.event.reply ?? defaultMode;
-        const decision = position === -1
-          ? { decision: mode === "never" ? "people" : "agent", source: "forced" as const }
-          : { decision: outcome.decisions[position]!, source: outcome.source, ...(outcome.model ? { model: outcome.model } : {}) };
+        // A message in auto mode that nobody judged (the session is at its
+        // budget) carries no addressing: no decision was made about it. A
+        // steer is for the agent by its delivery.
+        const decision = position !== -1
+          ? { decision: outcome.decisions[position]!, source: outcome.source, ...(outcome.model ? { model: outcome.model } : {}) }
+          : mode === "auto" && !message.steers
+            ? null
+            : { decision: mode === "never" ? "people" : "agent", source: "forced" as const };
         const replies = position === -1 ? mode !== "never" : outcome.replies[position]!;
         const entry: AppendEntry = {
           clientId,
-          events: [{ type: "session.item.done", turn_id: null, item: message.item, addressing: decision }],
+          events: [{ type: "session.item.done", turn_id: null, item: message.item, ...(decision ? { addressing: decision } : {}) }],
         };
         if (!replies || budgetReached || outOfCredit) {
           const reason: NoReplyReason = !replies
-            ? decision.source === "forced" ? "forced" : decision.decision === "unclear" ? "unclear" : "people"
+            ? decision?.source === "forced" ? "forced" : decision?.decision === "unclear" ? "unclear" : "people"
             : budgetReached ? "budget_reached" : "insufficient_credits";
           entry.events.push({
             type: "session.item.done",
@@ -157,7 +167,10 @@ export async function handleEvents(
         break;
       }
       case "session.input.tool_result": {
-        const call = loaded.pendingCalls.find((candidate) => candidate.callId === event.call_id);
+        // A call id can name an answered call and a waiting one in the same
+        // turn, when the upstream reused it: the waiting one is meant.
+        const named = loaded.pendingCalls.filter((candidate) => candidate.callId === event.call_id);
+        const call = named.find((candidate) => candidate.status === "waiting") ?? named.at(-1);
         if (call && (overtime.has(call.callId) || call.status === "overtime")) {
           entries.push({ clientId, events: [{ type: "session.tool_result.rejected", turn_id: call.turnId, call_id: call.callId, reason: "overtime" }] });
           break;
@@ -194,10 +207,15 @@ export async function handleEvents(
         }
         const author = typeof target?.author === "string" ? target.author : null;
         const targetId = typeof target?.id === "string" ? target.id : null;
-        if (outOfCredit) {
+        // At the budget or out of credit, a respond is answered as a message is: no turn would ever run.
+        if (budgetReached || outOfCredit) {
           entries.push({
             clientId,
-            events: [{ type: "session.item.done", turn_id: null, item: { type: "rally:no_reply", id: mintId("nr"), message_id: targetId, reason: "insufficient_credits" } }],
+            events: [{
+              type: "session.item.done",
+              turn_id: null,
+              item: { type: "rally:no_reply", id: mintId("nr"), message_id: targetId, reason: budgetReached ? "budget_reached" : "insufficient_credits" },
+            }],
           });
           break;
         }
@@ -312,6 +330,7 @@ function grantedState(
   }
   const overtimeOutputs = new Map(repair.overtimeCalls?.map((call) => [call.callId, call.output]));
   const pendingCalls = loaded.pendingCalls.map((call) => {
+    if (call.status !== "waiting") return call;
     const answer = answered.get(call.callId);
     if (answer) return { ...call, status: "answered" as const, output: answer.output, isError: answer.isError };
     if (overtime.has(call.callId)) return { ...call, status: "overtime" as const, output: overtimeOutputs.get(call.callId), isError: true };
@@ -319,7 +338,8 @@ function grantedState(
   });
   const lastSequence = result.events.reduce((highest, event) => Math.max(highest, event.sequence), loaded.session.lastSequence);
   return {
-    session: loaded.session,
+    // The write's own total: a decision it paid for can be what reached the budget.
+    session: { ...loaded.session, usageCost: result.usageTotal },
     participants: loaded.participants,
     credentials: loaded.credentials,
     items,

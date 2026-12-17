@@ -248,6 +248,19 @@ pub struct SessionUsage {
     pub extra: Map<String, Value>,
 }
 
+/// What `POST /v1/sessions/{session_id}` returns: the session, and the events
+/// the update wrote. A raised budget can start a queued turn there; its
+/// events, and any error that stopped it, are only in this answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct UpdatedSession {
+    /// The session as it now is.
+    #[serde(flatten)]
+    pub session: Session,
+    /// What the update stored, in order; empty when it started no turn.
+    #[serde(default)]
+    pub events: Vec<SessionEvent>,
+}
+
 /// What `DELETE /v1/sessions/{session_id}` returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DeletedSession {

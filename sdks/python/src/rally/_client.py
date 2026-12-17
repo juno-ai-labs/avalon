@@ -22,6 +22,7 @@ from .types.sessions import (
     Session,
     SessionDeleted,
     SessionEvent,
+    SessionUpdated,
 )
 
 if TYPE_CHECKING:
@@ -249,9 +250,12 @@ class Sessions:
 
     def update(
         self, session_id: str, *, extra_body: Mapping[str, object] | None = None, **params: Unpack[SessionUpdateParams]
-    ) -> Session:
-        """Replaces the agent, budget or metadata given. ``budget=None`` removes the budget."""
-        return self._client._call(_base.update_session(session_id, params, extra_body), Session)
+    ) -> SessionUpdated:
+        """Replaces the agent, budget or metadata given. ``budget=None`` removes the budget.
+
+        The answer carries the events the update stored: a raised budget can run a queued turn here.
+        """
+        return self._client._call(_base.update_session(session_id, params, extra_body), SessionUpdated)
 
     def delete(self, session_id: str) -> SessionDeleted:
         return self._client._call(_base.delete_session(session_id), SessionDeleted)
@@ -522,8 +526,8 @@ class AsyncSessions:
 
     async def update(
         self, session_id: str, *, extra_body: Mapping[str, object] | None = None, **params: Unpack[SessionUpdateParams]
-    ) -> Session:
-        return await self._client._call(_base.update_session(session_id, params, extra_body), Session)
+    ) -> SessionUpdated:
+        return await self._client._call(_base.update_session(session_id, params, extra_body), SessionUpdated)
 
     async def delete(self, session_id: str) -> SessionDeleted:
         return await self._client._call(_base.delete_session(session_id), SessionDeleted)

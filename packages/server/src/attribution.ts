@@ -1,16 +1,32 @@
+/** The tags Rally wraps trusted facts in. */
+const TAG_NAMES = ["rally_author", "rally_roster", "rally_room", "rally_instructions", "rally_summary"];
+
 /**
- * The tags Rally wraps trusted facts in, neutralized wherever they occur in
- * text a person typed or a tool returned.
+ * Invisible format characters (Unicode category Cf: U+200B, U+00AD, U+2061,
+ * U+FEFF and the rest). A model reads `<\u200Brally_author>` and
+ * `<r\u200Bally_author>` as the tag, though `\s` does not match them.
+ */
+const FORMAT = "\\p{Cf}";
+
+/** Each name with any run of format characters allowed between its letters. */
+const NAMES = TAG_NAMES.map((name) => [...name].join(`${FORMAT}*`)).join("|");
+
+const GAP = `[\\s${FORMAT}]*`;
+
+/**
+ * Rally's tags, neutralized wherever they occur in text a person typed or a
+ * tool returned.
  *
  * The reader being defended against is a language model, not an XML parser, so the
  * opening bracket is escaped by lookahead: `<rally_author >`,
  * `< /rally_author>` and `<rally_author id="x">` all read as the block to a
  * model, and escaping the `<` is what makes the span stop looking like a tag
- * whatever follows the name. The gap the lookahead skips includes the
- * invisible format characters (U+200B to U+200D, U+2060, U+FEFF): a model
- * reads `<\u200Brally_author>` as the tag, though `\s` does not match them.
+ * whatever follows the name. The gaps and the name allow format characters,
+ * and the fullwidth `\uFF1C` opens a tag as `<` does, because a model reads
+ * both as the tag. The format characters are not stripped from the text
+ * itself: U+200D joins emoji sequences a person typed.
  */
-const RESERVED_TAGS = /<(?=[\s\u200B-\u200D\u2060\uFEFF]*\/?[\s\u200B-\u200D\u2060\uFEFF]*(?:rally_author|rally_roster|rally_room|rally_instructions|rally_summary)\b)/giu;
+const RESERVED_TAGS = new RegExp(`[<\\uFF1C](?=${GAP}\\/?${GAP}(?:${NAMES})\\b)`, "giu");
 
 export function withoutForgedAttribution(text: string): string {
   return text.replace(RESERVED_TAGS, "&lt;");

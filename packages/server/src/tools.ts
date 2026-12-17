@@ -33,11 +33,14 @@ export const CODE_TOOL_NAME = "code_execute";
 /**
  * The room's tools: every tool on the agent and on each participant, with who
  * owns it. The model sees all of them on every turn (PRD key design decision 8).
+ * `participantParam` names where a participant's tools sit in the request
+ * body, so a refusal names the field the caller sent (default
+ * `participants[i].tools`).
  */
 export function buildCatalog(
   agentTools: readonly AnyTool[],
   participants: readonly RosterParticipant[],
-  options: { sessions: boolean },
+  options: { sessions: boolean; participantParam?: (index: number) => string },
 ): ToolCatalog {
   const catalog: ToolCatalog = { functions: new Map(), mcp: new Map(), code: false };
   const add = (tool: AnyTool, owner: string | null, param: string) => {
@@ -117,8 +120,9 @@ export function buildCatalog(
     );
   };
   agentTools.forEach((tool, index) => add(tool, null, options.sessions ? `agent.tools[${index}]` : `tools[${index}]`));
+  const participantParam = options.participantParam ?? ((index: number) => `participants[${index}].tools`);
   participants.forEach((participant, p) => {
-    participant.tools.forEach((tool, index) => add(tool, participant.id, `participants[${p}].tools[${index}]`));
+    participant.tools.forEach((tool, index) => add(tool, participant.id, `${participantParam(p)}[${index}]`));
   });
   return catalog;
 }

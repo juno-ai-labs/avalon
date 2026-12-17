@@ -104,6 +104,14 @@ class ModelsTest < Minitest::Test
     assert_equal [Rally::SessionEvent, 9, "x"], [event.class, event.sequence, event[:detail]]
   end
 
+  def test_an_updated_session_types_the_events_it_stored
+    updated = Rally::SessionUpdated.new("id" => "s_1", "status" => "in_progress", "budget" => { "limit" => 3, "used" => 1 },
+                                        "events" => [{ "type" => "session.turn.created", "turn_id" => "t_1" }])
+
+    assert_equal ["s_1", 3, [Rally::SessionEvents::TurnCreated], ["t_1"]],
+                 [updated.id, updated.budget.limit, updated.events.map(&:class), updated.events.map(&:turn_id)]
+  end
+
   def test_requires_action_types_its_pending_calls
     event = Rally::SessionEvent.coerce("type" => "session.requires_action",
                                        "call_ids" => [{ "call_id" => "call_1",

@@ -846,6 +846,7 @@ stable code and a sentence that includes the next action.
 | `tool_result_not_received` | No result was posted within 60 seconds of the call. | "No result arrived for `{tool}`. It may or may not have run. Do not call it again. Tell the room the outcome is unknown." |
 | `mcp_server_unreachable` | The connection failed before the call was sent: the name did not resolve, or the connection or its TLS was refused. | "The `{server}` server could not be reached, so nothing ran. You may try once more; if it fails again, tell {speaker}." |
 | `mcp_call_outcome_unknown` | The call was sent and no answer came back: the connection dropped or the server stopped responding. | "The `{server}` server did not answer after `{tool}` was sent. It may or may not have run. Do not call it again. Tell {speaker} the outcome is unknown." |
+| `turn_cancelled` | The turn that made a function call was cancelled, or its author left, before the result arrived. | "The turn that made this call was cancelled before its result arrived. It may or may not have run. Do not call it again unless someone asks again." |
 
 In a turn no person started there is no {speaker}. A sentence that would
 tell {speaker} something says "say so in your reply" in its place.

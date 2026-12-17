@@ -257,3 +257,34 @@ it("hands a JSON-mode session turn to waitUntil, so on Workers its call is meter
   expect(metered.recorded).toMatchObject([{ kind: "inference", cost: 0.005, participant: "p_maya" }]);
   await answered;
 });
+
+it("logs a usage port's unexpected failure by name, not message, on a JSON-mode session turn whose caller left", async () => {
+  const metered = await setUp(() => {
+    throw new TypeError("ledger write failed for postgres://ledger:hunter2@db");
+  });
+  const { json } = await serve(metered);
+  const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "openai/gpt-4o-mini" }, participants });
+  const { hold, release } = gate();
+  metered.upstream.queue({ text: "A long answer.", hold, cost: 0.005 });
+  const controller = new AbortController();
+  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+  try {
+    const answered = direct(metered, `/v1/sessions/${created.body.id}/events`, {
+      events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, summarize.", reply: "always" }],
+    }, controller.signal);
+    await vi.waitFor(() => expect(metered.upstream.responses).toHaveLength(1));
+    controller.abort();
+    release();
+    await metered.settled();
+    await answered;
+
+    const lines = error.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
+    expect(lines.filter((line) => line.event === "rally_unhandled_error")).toMatchObject([{ event: "rally_unhandled_error", name: "TypeError" }]);
+    expect([...error.mock.calls, ...warn.mock.calls].flat().map(String).join("\n")).not.toContain("hunter2");
+  } finally {
+    error.mockRestore();
+    warn.mockRestore();
+  }
+});

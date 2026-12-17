@@ -86,6 +86,7 @@ from .sessions import SessionDeleted as SessionDeleted
 from .sessions import SessionErrorEvent as SessionErrorEvent
 from .sessions import SessionEvent as SessionEvent
 from .sessions import SessionStatusEvent as SessionStatusEvent
+from .sessions import SessionUpdated as SessionUpdated
 from .sessions import SessionUsage as SessionUsage
 from .sessions import ToolResultRejectedEvent as ToolResultRejectedEvent
 from .sessions import TurnCancelledEvent as TurnCancelledEvent

@@ -24,7 +24,7 @@ import type {
   StoredEvent,
   TurnRecord,
 } from "./types";
-import { FUNCTION_RESULT_WAIT_MS } from "./types";
+import { FUNCTION_RESULT_WAIT_MS, TURN_CANCELLED_OUTPUT } from "./types";
 
 export interface PostgresStoreOptions {
   /**
@@ -164,6 +164,7 @@ interface TurnRow {
 }
 
 interface PendingRow {
+  id: string;
   call_id: string;
   turn_id: string;
   name: string;
@@ -219,6 +220,7 @@ function toTurn(row: TurnRow): TurnRecord {
 
 function toPending(row: PendingRow): PendingCallRecord {
   return {
+    id: row.id,
     callId: row.call_id,
     turnId: row.turn_id,
     name: row.name,
@@ -258,13 +260,79 @@ class EventBatch {
 }
 
 /**
- * Changes to pending calls, keyed by turn and call id: an upstream may reuse a
- * call id in a later turn, so a call id alone does not name a call.
+ * Changes to pending calls, keyed by Rally's id for the call: an upstream may
+ * reuse a call id, even within one turn, so a call id does not name a call.
  */
-type PendingUpdates = Map<string, Pick<PendingRow, "turn_id" | "call_id" | "status"> & Partial<PendingRow>>;
+type PendingUpdates = Map<string, Pick<PendingRow, "id" | "status"> & Partial<PendingRow>>;
 
 function settleCall(updates: PendingUpdates, call: PendingRow, changes: Pick<PendingRow, "status"> & Partial<PendingRow>): void {
-  updates.set(`${call.turn_id}\u0000${call.call_id}`, { turn_id: call.turn_id, call_id: call.call_id, ...changes });
+  updates.set(call.id, { id: call.id, ...changes });
+}
+
+/** The output stored for a call: what the model reads in its place. */
+function callOutput(call: Pick<PendingRow, "turn_id" | "call_id" | "parent_id">, output: unknown): NewEvent {
+  return {
+    type: "session.item.done",
+    turn_id: call.turn_id,
+    item: { type: "function_call_output", id: mintId("fco"), call_id: call.call_id, output, ...(call.parent_id ? { parent_id: call.parent_id } : {}) },
+  };
+}
+
+/**
+ * Answers the calls of a turn cancelled while they wait. Every top-level
+ * `function_call` is sent to the model on every later turn, and an upstream
+ * refuses a call with no output, so a call left unanswered would make the
+ * session unusable.
+ */
+function answerCancelled(batch: EventBatch, updates: PendingUpdates, calls: readonly PendingRow[]): void {
+  for (const call of calls) {
+    settleCall(updates, call, { status: "cancelled", output: TURN_CANCELLED_OUTPUT, is_error: true });
+    batch.add(callOutput(call, TURN_CANCELLED_OUTPUT));
+  }
+}
+
+const byQueue = (left: TurnRow, right: TurnRow) => left.message_sequence - right.message_sequence || left.created_at - right.created_at;
+
+/**
+ * `session.turn.queued` for a turn left queued: `behind` is the turn it waits
+ * for, the holder or else the turn ahead of it in the queue, and null when
+ * nothing is ahead (the queue is held).
+ */
+function queuedEvent(turn: TurnRow, holder: TurnRow | null, queued: readonly TurnRow[]): NewEvent {
+  const order = [...queued].sort(byQueue);
+  const ahead = order[order.indexOf(turn) - 1];
+  return {
+    type: "session.turn.queued",
+    turn_id: turn.id,
+    on_behalf_of: turn.on_behalf_of,
+    message_id: turn.message_id,
+    behind: holder?.id ?? ahead?.id ?? null,
+  };
+}
+
+/**
+ * A turn of its own for steers the turn they joined never gave the model,
+ * queued in their place with a `session.message.requeued` for each, so they
+ * get an answer rather than none. Null when there are none.
+ */
+function requeueSteers(batch: EventBatch, steers: readonly EventRow[], acting: string | null, agent: Record<string, unknown>, now: number): TurnRow | null {
+  const late = steers.filter((event) => ((event.payload.item as { author?: string } | undefined)?.author ?? null) === acting);
+  if (late.length === 0) return null;
+  const turn: TurnRow = {
+    id: mintId("turn"),
+    status: "queued",
+    on_behalf_of: acting,
+    message_id: String((late.at(-1)!.payload.item as { id?: unknown }).id),
+    message_sequence: late[0]!.sequence,
+    agent,
+    usage: { cost: 0, input_tokens: 0, output_tokens: 0 },
+    cancel_requested: false,
+    created_at: now,
+  };
+  for (const steer of late) {
+    batch.add({ type: "session.message.requeued", turn_id: turn.id, message_id: (steer.payload.item as { id?: unknown }).id });
+  }
+  return turn;
 }
 
 /** Everything a write decides against, read under the session's row lock. */
@@ -299,7 +367,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       `SELECT row_to_json(s) AS session,
          (SELECT row_to_json(t) FROM rally_turns t WHERE t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
          (SELECT coalesce(json_agg(t ORDER BY t.message_sequence, t.created_at), '[]') FROM rally_turns t WHERE t.session_id = s.id AND t.status = 'queued') AS queued,
-         (SELECT coalesce(json_agg(c ORDER BY c.emitted_at, c.call_id), '[]') FROM rally_pending_calls c WHERE c.session_id = s.id AND c.status = 'waiting') AS waiting,
+         (SELECT coalesce(json_agg(c ORDER BY c.emitted_at, c.id), '[]') FROM rally_pending_calls c WHERE c.session_id = s.id AND c.status = 'waiting') AS waiting,
          (SELECT coalesce(json_agg(k.client_id), '[]') FROM rally_client_events k WHERE k.session_id = s.id AND k.client_id = ANY($4::text[])) AS duplicates,
          (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
             WHERE e.session_id = s.id AND e.sequence > $5 AND e.type = 'session.item.done' AND e.payload->'item'->>'delivery' = 'steer') AS steers,
@@ -357,9 +425,9 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
     }
     if (writes.newPending?.length) {
       await query(
-        `INSERT INTO rally_pending_calls (session_id, call_id, turn_id, name, arguments, on_behalf_of, parent_id, status, emitted_at)
-         SELECT $1, r.call_id, r.turn_id, r.name, r.arguments, r.on_behalf_of, r.parent_id, r.status, r.emitted_at
-         FROM jsonb_to_recordset($2::jsonb) AS r(call_id text, turn_id text, name text, arguments text, on_behalf_of text, parent_id text, status text, emitted_at bigint)`,
+        `INSERT INTO rally_pending_calls (session_id, id, call_id, turn_id, name, arguments, on_behalf_of, parent_id, status, output, is_error, emitted_at)
+         SELECT $1, r.id, r.call_id, r.turn_id, r.name, r.arguments, r.on_behalf_of, r.parent_id, r.status, r.output, r.is_error, r.emitted_at
+         FROM jsonb_to_recordset($2::jsonb) AS r(id text, call_id text, turn_id text, name text, arguments text, on_behalf_of text, parent_id text, status text, output jsonb, is_error boolean, emitted_at bigint)`,
         [sessionId, JSON.stringify(writes.newPending)],
       );
     }
@@ -370,8 +438,8 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
            status = r.status,
            output = coalesce(r.output, c.output),
            is_error = coalesce(r.is_error, c.is_error)
-         FROM jsonb_to_recordset($2::jsonb) AS r(turn_id text, call_id text, status text, output jsonb, is_error boolean)
-         WHERE c.session_id = $1 AND c.turn_id = r.turn_id AND c.call_id = r.call_id`,
+         FROM jsonb_to_recordset($2::jsonb) AS r(id text, status text, output jsonb, is_error boolean)
+         WHERE c.session_id = $1 AND c.id = r.id`,
         [sessionId, JSON.stringify(rows)],
       );
     }
@@ -439,7 +507,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
     inserted: readonly TurnRow[] = [],
   ): { turn: TurnRow; lease: Lease; columns: Partial<SessionRow> } | null => {
     if (queued.length === 0) return null;
-    queued.sort((left, right) => left.message_sequence - right.message_sequence || left.created_at - right.created_at);
+    queued.sort(byQueue);
     const turn = queued.shift()!;
     const lease = grant(batch, turn);
     if (!inserted.includes(turn)) turnUpdates.set(turn.id, { ...turnUpdates.get(turn.id), status: "in_progress" });
@@ -472,7 +540,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       });
     },
 
-    async load(accountId, sessionId) {
+    async load(accountId, sessionId, clientIds = []) {
       const [row] = await db.run((query) =>
         query<{
           session: SessionRow | null;
@@ -483,6 +551,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           queued: TurnRow[];
           pending: PendingRow[];
           receipts: { turn_id: string; key: string; kind: "mcp"; call_id: string; name: string; status: ReceiptRecord["status"]; result: unknown }[];
+          stored: string[];
           now: number;
         }>(
           `WITH s AS (SELECT * FROM rally_sessions WHERE account_id = $2 AND id = $3),
@@ -498,11 +567,12 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
                 WHERE e.type IN ('session.item.done', 'session.compaction') AND e.sequence >= c.from_sequence) AS items,
              (SELECT row_to_json(t) FROM rally_turns t JOIN s ON t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
              (SELECT coalesce(json_agg(t ORDER BY t.message_sequence, t.created_at), '[]') FROM rally_turns t JOIN s ON t.session_id = s.id WHERE t.status = 'queued') AS queued,
-             (SELECT coalesce(json_agg(pc ORDER BY pc.emitted_at, pc.call_id), '[]') FROM rally_pending_calls pc JOIN s ON pc.session_id = s.id
+             (SELECT coalesce(json_agg(pc ORDER BY pc.emitted_at, pc.id), '[]') FROM rally_pending_calls pc JOIN s ON pc.session_id = s.id
                 WHERE pc.status = 'waiting' OR pc.turn_id = s.holder_turn_id) AS pending,
              (SELECT coalesce(json_agg(r ORDER BY r.created_at, r.key), '[]') FROM rally_tool_receipts r JOIN s ON r.session_id = s.id WHERE r.turn_id = s.holder_turn_id) AS receipts,
+             (SELECT coalesce(json_agg(k.client_id), '[]') FROM rally_client_events k JOIN s ON k.session_id = s.id WHERE k.client_id = ANY($4::text[])) AS stored,
              ${NOW} AS now`,
-          [clock(), accountId, sessionId],
+          [clock(), accountId, sessionId, clientIds],
         ),
       );
       if (!row?.session) return null;
@@ -533,6 +603,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           status: receipt.status,
           result: receipt.result,
         })),
+        storedClientIds: row.stored,
         now: row.now,
       };
       return loaded;
@@ -556,17 +627,32 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         const newPending: PendingRow[] = [];
         const sessionChanges: Partial<SessionRow> = {};
         const sessionLease = { holder_turn_id: session.holder_turn_id, lease_token: session.lease_token, lease_expires_at: session.lease_expires_at };
+        const created: TurnRow[] = [];
 
         // Repair: what time settled since the caller's read, checked again under the lock.
         const interrupt = input.repair?.interruptTurnId;
         if (interrupt && holder?.id === interrupt && holder.status === "in_progress" && (session.lease_expires_at ?? 0) <= now) {
-          const unknown = await query<{ call_id: string }>(
-            `UPDATE rally_tool_receipts SET status = 'unknown', settled_at = $3
-             WHERE session_id = $1 AND turn_id = $2 AND status = 'started' RETURNING call_id`,
+          const [repaired] = await query<{ unknown: string[]; steers: EventRow[] }>(
+            `WITH marked AS (
+               UPDATE rally_tool_receipts SET status = 'unknown', settled_at = $3
+               WHERE session_id = $1 AND turn_id = $2 AND status = 'started' RETURNING call_id)
+             SELECT (SELECT coalesce(json_agg(call_id), '[]') FROM marked) AS unknown,
+               (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
+                  WHERE e.session_id = $1 AND e.type = 'session.item.done' AND e.payload->'item'->>'delivery' = 'steer'
+                    AND e.sequence > (SELECT coalesce(max(sequence), 0) FROM rally_events WHERE session_id = $1 AND turn_id = $2)) AS steers`,
             [sessionId, interrupt, now],
           );
           turnUpdates.set(holder.id, { status: "interrupted" });
-          batch.add({ type: "session.turn.interrupted", turn_id: holder.id, usage: holder.usage, call_ids: unknown.map((row) => row.call_id) });
+          batch.add({ type: "session.turn.interrupted", turn_id: holder.id, usage: holder.usage, call_ids: repaired!.unknown });
+          // A steer that joined the turn after its last stored event, when the
+          // request running it was already gone, was never read: it is queued
+          // as its own turn, as a release queues one (unless the turn was cancelled).
+          const requeued = holder.cancel_requested ? null : requeueSteers(batch, repaired!.steers, holder.on_behalf_of, session.agent, now);
+          if (requeued) {
+            newTurns.push(requeued);
+            queued.push(requeued);
+            created.push(requeued);
+          }
           holder = null;
           Object.assign(sessionLease, { holder_turn_id: null, lease_token: null, lease_expires_at: null });
         }
@@ -577,11 +663,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           if (!call) continue;
           waiting = waiting.filter((candidate) => candidate !== call);
           settleCall(pendingUpdates, call, { status: "overtime" });
-          overtimeEvents.push({
-            type: "session.item.done",
-            turn_id: call.turn_id,
-            item: { type: "function_call_output", id: mintId("fco"), call_id: call.call_id, output: overtime.output, ...(call.parent_id ? { parent_id: call.parent_id } : {}) },
-          });
+          overtimeEvents.push(callOutput(call, overtime.output));
         }
 
         const duplicates: string[] = [];
@@ -593,9 +675,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
               return;
             }
             turnUpdates.set(turnId, { status: "cancelled" });
-            for (const call of waiting.filter((candidate) => candidate.turn_id === turnId)) {
-              settleCall(pendingUpdates, call, { status: "cancelled" });
-            }
+            answerCancelled(batch, pendingUpdates, waiting.filter((candidate) => candidate.turn_id === turnId));
             waiting = waiting.filter((candidate) => candidate.turn_id !== turnId);
             batch.add({ type: "session.turn.cancelled", turn_id: turnId, usage: holder.usage });
             holder = null;
@@ -610,7 +690,6 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           batch.add({ type: "session.turn.cancelled", turn_id: turnId, usage: turn!.usage });
         };
 
-        const created: TurnRow[] = [];
         const accepted: string[] = [];
         for (const entry of input.entries) {
           if (entry.clientId !== undefined) {
@@ -663,6 +742,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           }
           for (const call of entry.pendingCalls ?? []) {
             newPending.push({
+              id: call.id,
               call_id: call.callId,
               turn_id: call.turnId,
               name: call.name,
@@ -698,19 +778,14 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           }
         }
         for (const turn of created) {
-          if (turn.status !== "queued") continue;
-          batch.add({
-            type: "session.turn.queued",
-            turn_id: turn.id,
-            on_behalf_of: turn.on_behalf_of,
-            message_id: turn.message_id,
-            behind: holder?.id ?? queued[0]?.id ?? null,
-          });
+          if (turn.status === "queued") batch.add(queuedEvent(turn, holder, queued));
         }
 
+        // A free session's status follows its budget whatever spent it: a
+        // decision's cost, a lease-less cost, or an interrupt (design step 4).
         const statusChanged = holder?.id !== session.holder_turn_id || holder?.status !== snapshot.holder?.status;
         if (statusChanged || granted) {
-          sessionChanges.status = settleStatus(batch, session.status, holder, [...waiting, ...newPending], session.status === "budget_reached");
+          sessionChanges.status = settleStatus(batch, session.status, holder, [...waiting, ...newPending], atBudget(session, sessionChanges.usage_cost));
         }
         Object.assign(sessionChanges, sessionLease);
         await flush(query, sessionId, { batch, clientIds: accepted, newTurns, turnUpdates, newPending, pendingUpdates, session: sessionChanges });
@@ -762,22 +837,25 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         for (const event of input.events) batch.add(event);
         const sessionChanges: Partial<SessionRow> = addCost(session, input.addCost);
         // A cancel the turn never read, recorded while it ran: a turn about
-        // to wait on the developer is settled cancelled instead.
+        // to wait on the developer is settled cancelled instead, and each call
+        // it handed out is answered as cancelled in the same write.
         const cancelled = input.waiting !== undefined && holder.cancel_requested;
-        const pendingStatus = cancelled ? "cancelled" : "waiting";
         for (const call of input.waiting?.pendingCalls ?? []) {
-          newPending.push({
+          const row: PendingRow = {
+            id: call.id,
             call_id: call.callId,
             turn_id: call.turnId,
             name: call.name,
             arguments: call.arguments,
             on_behalf_of: call.onBehalfOf,
             parent_id: call.parentId,
-            status: pendingStatus,
-            output: null,
-            is_error: false,
+            status: cancelled ? "cancelled" : "waiting",
+            output: cancelled ? TURN_CANCELLED_OUTPUT : null,
+            is_error: cancelled,
             emitted_at: now,
-          });
+          };
+          newPending.push(row);
+          if (cancelled) batch.add(callOutput(row, TURN_CANCELLED_OUTPUT));
         }
         const budgetReached = input.budgetReached === true || atBudget(session, sessionChanges.usage_cost);
         let next: Lease | null = null;
@@ -788,28 +866,17 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         } else {
           turnUpdates.set(holder.id, { status: cancelled ? "cancelled" : input.status, usage: input.usage });
           if (cancelled) batch.add({ type: "session.turn.cancelled", turn_id: holder.id, usage: { ...input.usage, participant: acting } });
+          const stopped = cancelled || holder.cancel_requested || input.status === "cancelled";
           holder = null;
           Object.assign(sessionChanges, { holder_turn_id: null, lease_token: null, lease_expires_at: null });
           // A steer stored after the turn's last read joined nothing: it gets
           // a turn of its own, queued in its place, rather than no answer.
-          const late = snapshot.steers.filter((event) => ((event.payload.item as { author?: string } | undefined)?.author ?? null) === acting);
-          if (late.length > 0) {
-            const turn: TurnRow = {
-              id: mintId("turn"),
-              status: "queued",
-              on_behalf_of: acting,
-              message_id: String((late.at(-1)!.payload.item as { id?: unknown }).id),
-              message_sequence: late[0]!.sequence,
-              agent: session.agent,
-              usage: { cost: 0, input_tokens: 0, output_tokens: 0 },
-              cancel_requested: false,
-              created_at: now,
-            };
-            newTurns.push(turn);
-            queued.push(turn);
-            for (const steer of late) {
-              batch.add({ type: "session.message.requeued", turn_id: turn.id, message_id: (steer.payload.item as { id?: unknown }).id });
-            }
+          // Not when the turn was cancelled: a cancel, or its author leaving,
+          // stops what they asked for, steer included.
+          const requeued = stopped ? null : requeueSteers(batch, snapshot.steers, acting, session.agent, now);
+          if (requeued) {
+            newTurns.push(requeued);
+            queued.push(requeued);
           }
           const handed = budgetReached || input.holdQueue ? null : handOver(batch, queued, turnUpdates, now, newTurns);
           if (handed) {
@@ -818,8 +885,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
             Object.assign(sessionChanges, handed.columns);
           }
           for (const turn of newTurns) {
-            if (turn.status !== "queued") continue;
-            batch.add({ type: "session.turn.queued", turn_id: turn.id, on_behalf_of: turn.on_behalf_of, message_id: turn.message_id, behind: holder?.id ?? queued[0]?.id ?? null });
+            if (turn.status === "queued") batch.add(queuedEvent(turn, holder, queued));
           }
         }
         sessionChanges.status = settleStatus(batch, session.status, holder, [...snapshot.waiting, ...newPending], budgetReached);
@@ -853,22 +919,21 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         const sessionChanges: Partial<SessionRow> = {};
         if (changes.agent) sessionChanges.agent = changes.agent;
         if (changes.metadata) sessionChanges.metadata = changes.metadata;
-        let budgetReached = session.status === "budget_reached";
-        if (changes.budgetLimit !== undefined) {
-          sessionChanges.budget_limit = changes.budgetLimit;
-          if (changes.budgetLimit === null || changes.budgetLimit > session.usage_cost) budgetReached = false;
-        }
+        // A new limit decides alone whether the session is at its budget: a
+        // raised one frees it, a lowered one at or under its usage marks it.
+        const limit = changes.budgetLimit !== undefined ? changes.budgetLimit : session.budget_limit;
+        const atLimit = limit !== null && session.usage_cost >= limit;
+        const budgetReached = atLimit || (changes.budgetLimit === undefined && session.status === "budget_reached");
+        if (changes.budgetLimit !== undefined) sessionChanges.budget_limit = changes.budgetLimit;
         if (changes.credentials) {
           await query(`DELETE FROM rally_credentials WHERE session_id = $1 AND participant_id = $2`, [sessionId, SHARED]);
           await insertCredentials(query, sessionId, changes.credentials, now);
         }
         // A raised budget frees the session: the queue it held moves now, not at the next message.
         const turnUpdates = new Map<string, Partial<TurnRow>>();
-        const limit = changes.budgetLimit !== undefined ? changes.budgetLimit : session.budget_limit;
-        const atLimit = limit !== null && session.usage_cost >= limit;
-        const handed = snapshot.holder || budgetReached || atLimit ? null : handOver(batch, [...snapshot.queued], turnUpdates, now);
+        const handed = snapshot.holder || budgetReached ? null : handOver(batch, [...snapshot.queued], turnUpdates, now);
         if (handed) Object.assign(sessionChanges, handed.columns);
-        if (handed || budgetReached !== (session.status === "budget_reached")) {
+        if (handed || (!snapshot.holder && budgetReached !== (session.status === "budget_reached"))) {
           sessionChanges.status = settleStatus(batch, session.status, handed?.turn ?? snapshot.holder, snapshot.waiting, budgetReached);
         }
         await flush(query, sessionId, { batch, turnUpdates, session: sessionChanges });
@@ -932,9 +997,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
             turnUpdates.set(holder.id, { cancel_requested: true });
           } else {
             turnUpdates.set(holder.id, { status: "cancelled" });
-            for (const call of snapshot.waiting.filter((candidate) => candidate.turn_id === holder!.id)) {
-              settleCall(pendingUpdates, call, { status: "cancelled" });
-            }
+            answerCancelled(batch, pendingUpdates, snapshot.waiting.filter((candidate) => candidate.turn_id === holder!.id));
             batch.add({ type: "session.turn.cancelled", turn_id: holder.id, usage: holder.usage });
             holder = null;
             Object.assign(sessionChanges, { holder_turn_id: null, lease_token: null, lease_expires_at: null });
@@ -950,13 +1013,13 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           batch.add({ type: "session.turn.cancelled", turn_id: turn.id, usage: turn.usage });
         }
         // The cancelled holder freed the session: the next person's queued turn starts now.
-        const budgetReached = session.status === "budget_reached";
-        const handed = holder || atBudget(session) ? null : handOver(batch, queued, turnUpdates, now);
+        const budgetReached = atBudget(session);
+        const handed = holder || budgetReached ? null : handOver(batch, queued, turnUpdates, now);
         if (handed) {
           holder = handed.turn;
           Object.assign(sessionChanges, handed.columns);
         }
-        if (holder !== snapshot.holder) {
+        if (holder !== snapshot.holder || (!holder && session.status !== (budgetReached ? "budget_reached" : "idle"))) {
           sessionChanges.status = settleStatus(batch, session.status, holder, [], budgetReached);
         }
         await flush(query, sessionId, { batch, turnUpdates, pendingUpdates, session: sessionChanges });

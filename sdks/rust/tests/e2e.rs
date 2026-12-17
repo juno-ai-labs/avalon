@@ -380,11 +380,12 @@ async fn a_session_is_created_read_updated_changed_and_deleted() {
         ..UpdateSessionRequest::default()
     };
     let updated = sessions.update(&created.id, &update).await.unwrap();
-    assert_eq!(updated.metadata["room"], json!("retro"));
+    assert_eq!(updated.session.metadata["room"], json!("retro"));
     assert_eq!(
-        updated.budget.as_ref().map(|budget| budget.limit),
+        updated.session.budget.as_ref().map(|budget| budget.limit),
         Some(5.0)
     );
+    assert!(updated.events.is_empty(), "{:?}", updated.events);
 
     let participants = sessions.participants(&created.id);
     let put = participants

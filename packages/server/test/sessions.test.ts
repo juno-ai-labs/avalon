@@ -3,6 +3,7 @@ import type { SessionStore } from "../src/store/types";
 import { EchoMcpServer } from "./helpers/mcp";
 import type { RunningRally } from "./helpers/rally";
 import { readEvents, startRally, testStore } from "./helpers/rally";
+import { latch, until } from "./helpers/staging";
 import { FakeUpstream } from "./helpers/upstream";
 
 type Event = Record<string, unknown> & { type: string; sequence?: number };
@@ -119,10 +120,12 @@ describe("sessions", () => {
   it("queues a second message for the agent and runs its turn on the first request (acceptance 7)", async () => {
     const { rally, upstream } = await setUp();
     const id = await createSession(rally);
-    upstream.queue({ text: "First answer.", delayMs: 600 }, { text: "Second answer." });
+    const answering = latch();
+    upstream.queue({ text: "First answer.", hold: answering.promise }, { text: "Second answer." });
     const first = post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, one.", reply: "always" }]);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await until(() => upstream.responses.length === 1, "Maya's turn called the model");
     const second = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, two.", reply: "always" }]);
+    answering.open();
     expect(types(second)).toEqual(["session.item.done", "session.turn.queued"]);
     const queuedTurn = second[1]!.turn_id;
 

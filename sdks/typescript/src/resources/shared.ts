@@ -144,7 +144,8 @@ export type RefusalCode =
   | "tool_result_not_received"
   | "mcp_server_unreachable"
   | "mcp_call_outcome_unknown"
-  | "tool_refused_by_policy";
+  | "tool_refused_by_policy"
+  | "turn_cancelled";
 
 /**
  * A tool call Rally refused, most often a personal tool asked for by someone

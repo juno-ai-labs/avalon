@@ -146,6 +146,15 @@ export interface Session {
   created_at: number;
 }
 
+/**
+ * A session after an update, with the events the update stored. A raised
+ * budget can start a queued turn there: its events, and any error that
+ * stopped it, are only in this reply.
+ */
+export interface SessionUpdated extends Session {
+  events: SessionEvent[];
+}
+
 export interface SessionDeleted {
   id: string;
   object: "session.deleted";
@@ -418,7 +427,7 @@ export class Sessions {
   }
 
   /** Changes the agent, budget or metadata. Each given field replaces the stored one. */
-  update(sessionId: string, body: SessionUpdateParams, options?: RequestOptions): Promise<Session> {
+  update(sessionId: string, body: SessionUpdateParams, options?: RequestOptions): Promise<SessionUpdated> {
     return requestJSON(this.transport, { method: "POST", path: route`/v1/sessions/${sessionId}`, body, options });
   }
 

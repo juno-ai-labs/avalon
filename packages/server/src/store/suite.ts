@@ -209,7 +209,7 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         await store.releaseTurn(leaving.accountId, leaving.sessionId, theos.granted, {
           ...done,
           status: "requires_action",
-          waiting: { pendingCalls: [{ callId: "call_theo", turnId: theos.granted.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_theo", parentId: null }] },
+          waiting: { pendingCalls: [{ id: "fc_theo", callId: "call_theo", turnId: theos.granted.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_theo", parentId: null }] },
         });
         const mayas = messageEntry("maya's");
         await store.append(leaving.accountId, leaving.sessionId, { entries: [mayas], schedule: true });
@@ -302,7 +302,7 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         await store.releaseTurn(accountId, sessionId, first.granted, {
           ...done,
           status: "requires_action",
-          waiting: { pendingCalls: [{ callId: "call_1", turnId: first.granted.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_maya", parentId: null }] },
+          waiting: { pendingCalls: [{ id: "fc_1", callId: "call_1", turnId: first.granted.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_maya", parentId: null }] },
         });
         const loaded = await store.load(accountId, sessionId);
         assert(loaded?.holder?.id === first.granted.turnId && loaded.holder.status === "requires_action", "the waiting turn does not hold the session");
@@ -415,13 +415,57 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         await store.releaseTurn(waiting.accountId, waiting.sessionId, asked.granted!, {
           ...done,
           status: "requires_action",
-          waiting: { pendingCalls: [{ callId: "call_1", turnId: asked.granted!.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_maya", parentId: null }] },
+          waiting: { pendingCalls: [{ id: "fc_1", callId: "call_1", turnId: asked.granted!.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_maya", parentId: null }] },
         });
         now += 61_000;
         // The caller's load found the call overtime; the developer answered it before the caller wrote.
         await store.append(waiting.accountId, waiting.sessionId, { entries: [{ answer: { callId: "call_1", output: "ok", isError: false }, events: [] }], schedule: true });
         const late = await store.append(waiting.accountId, waiting.sessionId, { entries: [], repair: { overtimeCalls: [{ callId: "call_1", output: "not received" }] }, schedule: true });
         assert(!late.events.some((event) => (event.item as { type?: unknown } | undefined)?.type === "function_call_output"), "an answered call was given a second output");
+      },
+    },
+    {
+      name: "12. a turn cancelled while it waits, or at its release to wait, answers every call it handed out",
+      async check() {
+        const store = makeStore();
+        const waitingOn = (lease: Lease, callId: string) => ({
+          ...done,
+          status: "requires_action" as const,
+          waiting: { pendingCalls: [{ id: `fc_${callId}`, callId, turnId: lease.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_maya", parentId: null }] },
+        });
+        const answered = (events: { type: string; item?: unknown }[], callId: string) =>
+          events.some((event) => event.type === "session.item.done" && (event.item as { type?: unknown; call_id?: unknown } | undefined)?.type === "function_call_output" && (event.item as { call_id?: unknown }).call_id === callId);
+        const settled = async (accountId: string, sessionId: string, how: string) => {
+          const loaded = await store.load(accountId, sessionId);
+          assert(loaded && loaded.holder === null, `the turn ${how} still holds the session`);
+          assert(!loaded.pendingCalls.some((call) => call.status === "waiting"), `a call of the turn ${how} is still waiting`);
+        };
+
+        // Cancelled while it waits.
+        const cancelled = await newSession(store);
+        const first = await store.append(cancelled.accountId, cancelled.sessionId, { entries: [messageEntry("call a tool")], schedule: true });
+        await store.releaseTurn(cancelled.accountId, cancelled.sessionId, first.granted!, waitingOn(first.granted!, "call_1"));
+        const cancel = await store.append(cancelled.accountId, cancelled.sessionId, { entries: [cancelEntry("cancel-1")], schedule: true });
+        assert(answered(cancel.events, "call_1"), "a cancelled waiting turn's call got no output");
+        assert(cancel.events.some((event) => event.type === "session.turn.cancelled"), "the waiting turn was not cancelled");
+        await settled(cancelled.accountId, cancelled.sessionId, "cancelled while waiting");
+
+        // Its author leaves while it waits.
+        const left = await newSession(store);
+        const second = await store.append(left.accountId, left.sessionId, { entries: [messageEntry("call a tool")], schedule: true });
+        await store.releaseTurn(left.accountId, left.sessionId, second.granted!, waitingOn(second.granted!, "call_2"));
+        const removed = await store.removeParticipant(left.accountId, left.sessionId, "p_maya");
+        assert(removed && answered(removed.events, "call_2"), "the call of a turn whose author left got no output");
+        await settled(left.accountId, left.sessionId, "whose author left");
+
+        // A cancel recorded while it ran, read at the release that would have it wait.
+        const atRelease = await newSession(store);
+        const third = await store.append(atRelease.accountId, atRelease.sessionId, { entries: [messageEntry("call a tool")], schedule: true });
+        await store.append(atRelease.accountId, atRelease.sessionId, { entries: [cancelEntry("cancel-3")], schedule: true });
+        const released = await store.releaseTurn(atRelease.accountId, atRelease.sessionId, third.granted!, waitingOn(third.granted!, "call_3"));
+        assert(released.released && released.events.some((event) => event.type === "session.turn.cancelled"), "a turn cancelled before its release was not settled cancelled");
+        assert(answered(released.events, "call_3"), "a turn cancelled at its release left its call with no output");
+        await settled(atRelease.accountId, atRelease.sessionId, "cancelled at its release");
       },
     },
   ];

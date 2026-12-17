@@ -339,6 +339,29 @@ fn decodes_a_participant_put_with_its_events() {
 }
 
 #[test]
+fn decodes_an_updated_session_with_its_events() {
+    let updated: UpdatedSession = serde_json::from_value(json!({
+        "id": "s_1", "object": "session", "status": "in_progress", "agent": {"model": "m"},
+        "participants": [], "budget": {"limit": 3.0, "used": 1.0}, "last_sequence": 4, "metadata": {}, "created_at": 1,
+        "events": [{"id": "evt_4", "sequence": 4, "type": "session.turn.created", "turn_id": "t_1", "created_at": 1, "on_behalf_of": null}]
+    }))
+    .unwrap();
+    assert_eq!(updated.session.id, "s_1");
+    assert_eq!(updated.session.status, SessionStatus::InProgress);
+    assert!(
+        updated.session.extra.is_empty(),
+        "{:?}",
+        updated.session.extra
+    );
+    assert_eq!(updated.events.len(), 1);
+    assert!(
+        matches!(updated.events[0].data, SessionEventData::TurnCreated(_)),
+        "{:?}",
+        updated.events[0]
+    );
+}
+
+#[test]
 fn a_failure_names_the_kind_of_object_and_the_field() {
     let error = serde_json::from_value::<Item>(
         json!({"type": "function_call", "name": "f", "arguments": "{}"}),

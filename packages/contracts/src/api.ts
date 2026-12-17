@@ -251,5 +251,6 @@ export const RefusalCodeSchema = z.enum([
   "mcp_server_unreachable",
   "mcp_call_outcome_unknown",
   "tool_refused_by_policy",
+  "turn_cancelled",
 ]);
 export type RefusalCode = z.infer<typeof RefusalCodeSchema>;

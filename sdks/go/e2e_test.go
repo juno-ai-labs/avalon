@@ -279,8 +279,8 @@ func TestSessionLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.Budget != nil || updated.Metadata["project"] != "gemini" {
-		t.Errorf("updated budget, metadata = %+v, %v, want no budget and project gemini", updated.Budget, updated.Metadata)
+	if updated.Budget != nil || updated.Metadata["project"] != "gemini" || updated.Events == nil || len(updated.Events) != 0 {
+		t.Errorf("updated budget, metadata, events = %+v, %v, %v, want no budget, project gemini and no events", updated.Budget, updated.Metadata, updated.Events)
 	}
 
 	put, err := client.Sessions.Participants.Put(ctx, created.ID, "cat", rally.ParticipantPutParams{Name: "Cat", Instructions: "Cat runs ops."})

@@ -418,7 +418,11 @@ There is no per-session process. Each request is handled by a stateless
    the loop sees a steer, a cancel, and people-only messages.
    Whether a message steers is decided by the store under the session's
    lock, not from the request's load. A turn that ends tells the store the
-   last sequence it read; a steer stored after it is queued as its own turn.
+   last sequence it read; a steer stored after it is queued as its own turn,
+   unless the turn was cancelled (a cancel, or its author leaving, stops the
+   steer too). A turn interrupted in step 2 queues its author's steers
+   stored after its last event the same way: a steer can join a turn whose
+   request is already gone.
 6. **Hand over or drain.** When the turn ends, one transaction releases the
    lease, unless a turn is queued; then the holder keeps the lease and runs
    that turn too, on the same response.
@@ -428,7 +432,10 @@ There is no per-session process. Each request is handled by a stateless
    expires, and no other turn can start. The events request that answers
    the last waiting call, with a result or by finding it overtime, gives the
    turn a new lease in its step 4 write and resumes it at step 5, whatever
-   else that request carries.
+   else that request carries. A waiting turn that is cancelled, or whose
+   author leaves, answers each call it handed out with a `turn_cancelled`
+   refusal in the same write, because the model reads every call on every
+   later turn and an upstream refuses a call with no output.
 
 A message is accepted when the step 4 write commits, and takes its sequence
 then. A message and its turn are stored together, so an accepted message for

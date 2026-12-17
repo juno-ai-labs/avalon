@@ -69,6 +69,7 @@ def test_a_session_is_created_read_updated_joined_left_and_deleted(client: Rally
     assert updated.metadata == {"room": "launch"}
     assert updated.budget is not None
     assert updated.budget.limit == 5
+    assert updated.events == []
 
     joined = client.sessions.participants.put(created.id, "p_cy", name="Cy", instructions="Cy runs the launch.")
     assert (joined.id, joined.name, joined.instructions) == ("p_cy", "Cy", "Cy runs the launch.")
