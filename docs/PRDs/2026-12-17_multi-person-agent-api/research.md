@@ -241,6 +241,21 @@ OpenRouter-only `response.fusion_call.*` and `response.debug`.
 `reasoning: {effort}`; `text.format` for structured output; `cache_control`
 and `prompt_cache_key`.
 
+### Decision models
+
+OpenRouter serves decision models through `POST /api/v1/decisions`: a request
+is `{model, state, questions}` where each question is a `choice`, `noul`,
+`score` or `box`, and each answer comes back typed with a probability. The
+models are listed by `GET /api/v1/models?output_modalities=decisions`; the
+examples use `typesafe/jev-1.13`. A `/systemone` route is "compatible with the
+TypeSafe SDKs".
+
+Rally's addressing classifier asks the same kind of question today, but calls
+TypeSafe directly (`JEV_SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone"`
+in `packages/agent-harness/src/jev/client.ts`) with its own credential. Moving
+it to OpenRouter's route leaves one upstream and one key for both the
+conversation model and the decision model.
+
 ### Async
 
 There is no background mode in practice, no resumable stream, and no inference
@@ -973,3 +988,163 @@ These were each learned by shipping the other answer first.
     children".
 12. **Private by default.** Workspace-readable creation leaked Slack
     private-channel conversations.
+
+## How a self-hoster extends a Durable Object server
+
+Read from Cloudflare's documentation and the named projects' repositories on
+2026-12-17. Nothing was run in workerd.
+
+### Five mechanisms
+
+| Mechanism | The self-hoster writes | Upgrade story | Main risk |
+| --- | --- | --- | --- |
+| Class extension (`extends Agent`, `extends Server`) | A subclass overriding hooks | `npm update`, but a subclass couples to protected internals | Our internals become public API |
+| **Factory returning a finished class** | A config object of functions, then one `export` line | `npm update`; the port interfaces are the only contract | The constructor is fixed, so config is module-scope or read from `env` |
+| Service binding with a `WorkerEntrypoint` | A second small Worker | Independent deploys; the bound Worker deploys first | Deploy ordering, two configs |
+| Dynamic Workers, Workers for Platforms | Code strings or uploaded scripts | Code lives in data | Beta status and extra billing, for code the self-hoster already trusts |
+| Template or fork | Everything | Manual merges | Drift; every fix is a merge conflict |
+
+### What Cloudflare's own libraries do
+
+- **Re-exporting a finished class is a shipped idiom.**
+  `export { YServer as MyYServer } from "y-partyserver"` and
+  `export { S3Gateway } from "@cloudflare/sandbox"`.
+- **A factory that returns a configured class is too.** Sentry documents
+  `export const MyDurableObject =
+  Sentry.instrumentDurableObjectWithSentry((env) => options, Base)`. The
+  options callback takes `env`, which is how config reaches bindings.
+- **The constructor cannot change.** "Developers cannot add or update
+  parameters from the constructor." It is always `(ctx, env)`.
+- **The export name is permanent identity.** A rename needs a tombstone and
+  three deploys. Since 2026-07-04 a declarative `exports` map replaces
+  `migrations`; the switch is one-way, and `apps/api/wrangler.global.jsonc`
+  still uses `migrations`. "A class that appears only in your code is ignored
+  until you declare it", so each object class added later is a config edit for
+  every self-hoster.
+- **The Agents SDK is moving from inheritance to composition.** `agents` is at
+  0.37.0 and pre-1.0. Its runtime documentation now describes `Agent` as "a
+  preset of the same runtime" and shows capabilities installed on a plain
+  Durable Object, each taking its dependencies through a constructor.
+- **Building the conversation object on `Agent` would fight it.** The SDK's
+  lifecycle "installs the `fetch`, `alarm`, `webSocketMessage` handlers ... Do
+  not define those methods yourself" and "owns the object's single alarm".
+  `AgentLoopDO` overrides both and has its own schema and leases. No multi-user
+  chat guide was found in the Agents documentation.
+- **Service bindings** are documented as "zero overhead or added latency ...
+  both Workers run on the same thread", with no extra request fee.
+  `ctx.exports` (on by default from compatibility date 2025-11-17) gives the
+  same call to a `WorkerEntrypoint` exported from the *same* entry module,
+  with no second deploy; the Sandbox SDK uses it.
+- **Dynamic Workers** need the paid plan and bill per loaded Worker. They fit
+  code the operator does not trust (Code Mode), not a self-hoster's own hooks.
+- **Projects that stay upgradable keep the template thin and the logic in
+  npm**: EmDash (`emdash({ database: d1() })`), OpenAuth
+  (`issuer({ storage, ... })`), `agents-starter`. The Deploy to Cloudflare
+  button copies the repository with no upstream link, lacks full monorepo
+  support, and applies D1 migrations from the `deploy` script.
+
+### Storage a hook could switch between
+
+| Backend | Transcript | Participant credentials | Usage ledger |
+| --- | --- | --- | --- |
+| Durable Object SQLite (10 GB per object, synchronous, 30-day recovery) | Best | Fine if encrypted | A per-conversation buffer only |
+| D1 | Poor: cross-object and asynchronous | Workable | Good default |
+| Hyperdrive to the self-hoster's Postgres | As a mirror, not on the loop's write path | Good | Best where billing already lives there |
+| R2 | Archives and large payloads | No | Raw dumps |
+| KV | No | No: stale reads on revocation | No |
+| Secrets Store | n/a | No: account-level static secrets, still open beta | n/a |
+
+### Sources
+
+- <https://developers.cloudflare.com/agents/runtime/>
+- <https://developers.cloudflare.com/agents/runtime/lifecycle/>
+- <https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/>
+- <https://docs.sentry.io/platforms/javascript/guides/cloudflare/install/wrangler.md>
+- <https://github.com/cloudflare/partykit/tree/main/packages/y-partyserver>
+- <https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/>
+- <https://developers.cloudflare.com/workers/runtime-apis/context/>
+- <https://developers.cloudflare.com/dynamic-workers/pricing/>
+- <https://developers.cloudflare.com/workers/platform/deploy-buttons/>
+- <https://developers.cloudflare.com/sandbox/coding-agents/openai-agents-api/>
+
+## How comparable servers and SDKs let a developer plug in
+
+Read from each project's documentation or source on 2026-12-17. Nothing was
+run. Where no complaint or praise was found, none is recorded.
+
+### What each one offers
+
+| Project | Storage hook | Identity | Other hooks |
+| --- | --- | --- | --- |
+| OpenAI Agents SDK (TypeScript) | `Session` interface, 5 methods: `getSessionId`, `getItems`, `addItems`, `popItem`, `clearSession` | Caller's own | Event emitters, guardrails, `needsApproval` |
+| OpenAI ChatKit server (Python) | Subclass `Store` with 11 abstract methods | A `context` object the developer builds and passes to `server.process(body, context)` | Subclass `ChatKitServer.respond` |
+| OpenRouter Agent SDK | `StateAccessor`: `load()` and `save(state)` over one versioned blob | Caller's own | `hooks` object keyed by event, with matchers; `PreToolUse` returns `{ mutatedInput?, block? }` |
+| Claude Agent SDK | `SessionStore`: required `append(key, entries)` and `load(key)`, four optional methods, shipped conformance suite | Caller's own | `hooks` keyed by event with matchers; `canUseTool` callback |
+| Anthropic `cma-server` (self-hosted Managed Agents) | None in code. One YAML file: `store.backend: memory \| postgres` | OIDC issuers in config | None; no webhooks, follow the stream |
+| Vercel AI SDK | No interface; the developer calls their own save from `onEnd` | Caller's own | Plain callback options on `ToolLoopAgent` |
+| Mastra | Class hierarchy, nine storage domains; `MemoryStorage` alone has 10 abstract methods | Caller's own | n/a |
+| LangGraph | `BaseCheckpointSaver`, 5 abstract methods; self-hosted server loads code by path from `langgraph.json` | `@auth.authenticate` callback returns identity plus tokens | `@auth.on` ownership filters |
+| better-auth | Factory returning an object of 10 CRUD methods, capability flags, shipped test suite | n/a | Plugin object: `endpoints`, `schema`, `hooks.before/after` with matchers |
+| LiteLLM proxy | Config | `custom_auth` function named in `config.yaml` | `CustomLogger` subclass: pre-call, post-call, moderation, log-success with cost |
+| Liveblocks (hosted) | None | Developer backend mints a signed token per user | Signed webhooks |
+| PartyServer | n/a | `onBeforeConnect` gate at the router | `extends Server` with `onConnect`, `onMessage`, `onAlarm` |
+
+### Patterns
+
+- **Seven hook points recur**: authenticate the request; before user input is
+  accepted; before a tool call, with rewrite or block; after a tool call;
+  after each model call, carrying usage; at turn end; load and save state.
+- **In TypeScript, a plain interface or object is the common storage hook.**
+  Abstract classes are the Python habit (ChatKit, LiteLLM) and appear in
+  TypeScript only in LangGraph, Mastra and PartyServer.
+- **Conversation-state interfaces are small**: 2 methods (OpenRouter), 2
+  required plus 4 optional (Claude), 5 (OpenAI, LangGraph). Generic database
+  adapters run to 10 to 19 methods and survive by shipping first-party
+  adapters.
+- **Three projects ship a conformance suite** for adapter authors: Claude Agent
+  SDK, LangGraph, better-auth.
+- **Three identity patterns**: a trusted server key plus an asserted id
+  (ChatKit, LiteLLM customer headers, the provider APIs); an authenticate
+  callback inside the server (LangGraph, LiteLLM, PartyServer); a short-lived
+  signed token minted by the developer's backend for clients that connect
+  directly (Liveblocks).
+- **Three secret patterns**: pass per request and never store (OpenAI MCP
+  `authorization`); resolve at call time from the developer's store (LangGraph
+  returns tokens from its auth callback); a vault reference with server-side
+  refresh (Managed Agents). `cma-server`'s `agent_identity` signs a five-minute
+  JWT carrying `actor_sub`, so an MCP server can verify the caller with no
+  stored secret.
+
+### Recorded pain
+
+- **Mastra's v1 migration changed the store API**, so custom stores had to be
+  rewritten. A wide class hierarchy is a wide contract.
+- **Vercel AI SDK skips `onFinish` when a stream is aborted**, so messages are
+  lost unless the developer adds `consumeStream`. Persistence left to a
+  completion callback fails on the abort path.
+- **OpenAI Agents JS issue #701**: sessions combined with approval-resume
+  duplicated `function_call` items. Two owners of one transcript disagree.
+- **LangGraph's documentation warns of breaking changes in minor versions** of
+  the checkpointer; a forum thread calls the base class unclear.
+
+### Sources
+
+- <https://openai.github.io/openai-agents-python/sessions/>
+- <https://github.com/openai/openai-agents-js/blob/main/packages/agents-core/src/memory/session.ts>
+- <https://github.com/openai/openai-agents-js/issues/701>
+- <https://github.com/openai/chatkit-python/blob/main/chatkit/store.py>
+- <https://openrouter.ai/docs/agent-sdk/call-model/api-reference>
+- <https://openrouter.ai/docs/agent-sdk/call-model/lifecycle-hooks>
+- <https://platform.claude.com/docs/en/managed-agents/self-hosted/configuration-reference>
+- <https://code.claude.com/docs/en/agent-sdk/session-storage>
+- <https://code.claude.com/docs/en/agent-sdk/hooks>
+- <https://ai-sdk.dev/docs/troubleshooting/stream-abort-handling>
+- <https://github.com/mastra-ai/mastra/blob/main/packages/core/src/storage/domains/memory/base.ts>
+- <https://mastra.ai/guides/migrations/upgrade-to-v1/storage>
+- <https://github.com/langchain-ai/langgraphjs/blob/main/libs/checkpoint/src/base.ts>
+- <https://docs.langchain.com/langsmith/custom-auth>
+- <https://better-auth.com/docs/guides/create-a-db-adapter>
+- <https://docs.litellm.ai/docs/proxy/call_hooks>
+- <https://docs.litellm.ai/docs/proxy/custom_auth>
+- <https://liveblocks.io/docs/authentication/access-token>
+- <https://github.com/cloudflare/partykit/blob/main/packages/partyserver/README.md>
