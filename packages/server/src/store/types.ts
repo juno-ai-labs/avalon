@@ -261,3 +261,10 @@ export interface SessionChanges {
   /** Replaces the agent's shared credential entries. */
   credentials?: CredentialRecord[];
 }
+
+/**
+ * How long Rally waits for a function result (settled 2026-12-17). The store
+ * writes it into `session.requires_action` as each call's `expires_at`; the
+ * session code repairs a call that waited longer.
+ */
+export const FUNCTION_RESULT_WAIT_MS = 60_000;

@@ -58,6 +58,25 @@ describe("sessions", () => {
     expect((await rally.json(`/v1/sessions/${id}`)).status).toBe(404);
   });
 
+  it("pages the event log, saying there is more only when more follows", async () => {
+    const { rally } = await setUp();
+    const id = await createSession(rally);
+    for (const text of ["One (people)", "Two (people)"]) {
+      await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: text, reply: "never" }]);
+    }
+    type Page = { data: Event[]; last_sequence: number; has_more: boolean };
+    const all = (await rally.json<Page>(`/v1/sessions/${id}/events?after=0`)).body;
+    const total = all.data.length;
+    expect(all.has_more).toBe(false);
+
+    const first = (await rally.json<Page>(`/v1/sessions/${id}/events?after=0&limit=${total - 1}`)).body;
+    expect(first.data).toHaveLength(total - 1);
+    expect(first.has_more).toBe(true);
+    const rest = (await rally.json<Page>(`/v1/sessions/${id}/events?after=${first.last_sequence}&limit=1`)).body;
+    expect(rest.data.map((event) => event.sequence)).toEqual([all.last_sequence]);
+    expect(rest.has_more).toBe(false);
+  });
+
   it("runs a function call to the developer and back, with a people-only message accepted while it waits (acceptance 6)", async () => {
     const { rally, upstream } = await setUp();
     const id = await createSession(rally);

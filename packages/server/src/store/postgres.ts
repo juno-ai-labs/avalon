@@ -23,6 +23,7 @@ import type {
   StoredEvent,
   TurnRecord,
 } from "./types";
+import { FUNCTION_RESULT_WAIT_MS } from "./types";
 
 export interface PostgresStoreOptions {
   /**
@@ -393,7 +394,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       batch.add({
         type: "session.requires_action",
         turn_id: holder?.id ?? null,
-        call_ids: calls.map((call) => ({ call_id: call.call_id, expires_at: Math.floor((call.emitted_at + 60_000) / 1000) })),
+        call_ids: calls.map((call) => ({ call_id: call.call_id, expires_at: Math.floor((call.emitted_at + FUNCTION_RESULT_WAIT_MS) / 1000) })),
       });
     } else if (status !== previous) {
       batch.add({ type: `session.${status}`, turn_id: null });

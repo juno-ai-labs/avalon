@@ -3,7 +3,7 @@
  * on Node over a fresh, migrated Postgres database, with a scripted model in
  * place of OpenRouter and an echo MCP server. It prints one JSON line,
  * `{"url","apiKey","mcpUrl"}`, then serves until it is signalled or, when
- * stdin is a pipe, until stdin closes, and drops its database on the way out.
+ * stdin is a pipe or socket, until stdin closes, and drops its database on the way out.
  *
  *   pnpm --filter @rally/server sdk-test-server
  *
@@ -30,7 +30,7 @@ import pg from "pg";
 import { serveNode } from "../src/node";
 import { createRallyServer, staticKeys } from "../src/server";
 import { migratePostgres } from "../src/store/migrate";
-import { postgresStore } from "../src/store/postgres";
+import { closePostgresPools, postgresStore } from "../src/store/postgres";
 import { EchoMcpServer } from "../test/helpers/mcp";
 import type { Script } from "../test/helpers/upstream";
 import { FakeUpstream } from "../test/helpers/upstream";
@@ -50,10 +50,10 @@ function textOf(content: unknown): string {
   return content.map((part: { text?: unknown }) => (typeof part.text === "string" ? part.text : "")).join("");
 }
 
-/** The newest user message's words, without the speaker tags Rally adds. */
+/** The newest user message's words, without the blocks Rally adds (the author trailer, a person's instructions). */
 function newestUserText(input: InputItem[]): string {
   const message = input.findLast((item) => (item.type ?? "message") === "message" && item.role === "user");
-  return textOf(message?.content).replace(/<[^>]*>/gu, "").trim();
+  return textOf(message?.content).replace(/<(rally_\w+)>[\s\S]*?<\/\1>/gu, "").trim();
 }
 
 export const scriptedModel: Script = (body) => {
@@ -124,14 +124,19 @@ async function stop(): Promise<void> {
   server.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await Promise.all([upstream.stop(), mcp.stop()]);
+  // The store's pool must close first: the FORCE drop terminates its idle
+  // clients, and the pool's unhandled 'error' would exit the process with 1.
+  await closePostgresPools();
   await database.drop();
   process.exit(0);
 }
 process.on("SIGTERM", () => void stop());
 process.on("SIGINT", () => void stop());
-// A test process that spawns this server holds its stdin as a pipe; when that
-// process exits, the pipe closes and the server goes with it.
-if (fstatSync(0).isFIFO()) {
+// A test process that spawns this server holds its stdin: a FIFO from a
+// shell pipe, a socket from Node's spawn. When that process exits, stdin
+// closes and the server goes with it. A terminal or /dev/null is neither.
+const stdin = fstatSync(0);
+if (stdin.isFIFO() || stdin.isSocket()) {
   process.stdin.on("end", () => void stop());
   process.stdin.resume();
 }

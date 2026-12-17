@@ -8,13 +8,11 @@ import { RallyError, fromZodError, invalidField } from "../errors";
 import { mintId } from "../ids";
 import { isUserMessage } from "../room";
 import type { AppendEntry, LoadedSession, Repair, SessionStore, TurnRecord } from "../store/types";
+import { FUNCTION_RESULT_WAIT_MS } from "../store/types";
 import { refusalMessage, refusalOutput } from "../tools";
 import { EventSink } from "./sink";
 import type { TurnState } from "./turn";
 import { carryTurns } from "./turn";
-
-/** How long Rally waits for a function result (settled 2026-12-17). */
-export const FUNCTION_RESULT_WAIT_MS = 60_000;
 
 /**
  * `POST /v1/sessions/{id}/events`: load, repair, decide, write, then run

@@ -162,13 +162,15 @@ async function putParticipant(
 async function listEvents(url: URL, store: SessionStore, context: RequestContext, sessionId: string): Promise<Response> {
   const after = readCount(url, "after") ?? 0;
   const limit = readCount(url, "limit");
-  const events = await store.listEvents(context.caller.accountId, sessionId, after, limit);
-  if (events === null) throw notFound();
+  // One row past the page, in the same read, says whether more follow.
+  const read = await store.listEvents(context.caller.accountId, sessionId, after, limit === null ? null : limit + 1);
+  if (read === null) throw notFound();
+  const events = limit === null ? read : read.slice(0, limit);
   return jsonResponse({
     object: "list",
     data: events,
     last_sequence: events.at(-1)?.sequence ?? after,
-    has_more: limit !== null && events.length === limit,
+    has_more: events.length < read.length,
   });
 }
 
