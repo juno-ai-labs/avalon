@@ -952,7 +952,9 @@ Hosted spend stops for one account by revoking its keys.
 12. The same server on Node with Postgres passes flows 1 to 8.
 13. The store's test suite passes against the Postgres adapter.
 14. The Open Responses acceptance tests are run against the stateless
-    endpoint and the result is recorded.
+    endpoint and the result is recorded. Every HTTP test passes. The suite's
+    WebSocket tests are out of scope: Rally has no WebSocket mode (non-goal
+    3).
 15. On Workers, a Code Mode program that calls an MCP tool and then two
     function tools in `Promise.all` emits both function calls together.
     After both results are posted the program returns a value built from

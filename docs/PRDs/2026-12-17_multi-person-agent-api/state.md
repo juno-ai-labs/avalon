@@ -17,7 +17,7 @@ Last run 2026-12-17.
 | 11 | `pnpm --filter @rally/server live` against the Worker on workerd (`wrangler dev`, Hyperdrive's local connection to Postgres): flows 1 to 8 pass on both models. A deploy to Cloudflare itself is not done: the account's API token is read-only, so it cannot create the Worker, Hyperdrive config or tunnel to a reachable Postgres | Partly |
 | 12 | The server suite on Node over Postgres, and `pnpm --filter @rally/server live` against the Node server: flows 1 to 8 pass on both models | Pass |
 | 13 | `store-suite.test.ts` | Pass |
-| 14 | The Open Responses compliance suite (`bun run test:compliance`) against the self-host server on Node, on `openai/gpt-4o-mini` and `anthropic/claude-haiku-4.5`: all 10 HTTP tests pass. The 7 WebSocket tests fail because Rally has no WebSocket mode (non-goal 3) | Run, recorded |
+| 14 | The Open Responses compliance suite (`bun run test:compliance`) against the self-host server on Node, on `openai/gpt-4o-mini` and `anthropic/claude-haiku-4.5`: all 10 HTTP tests pass. The 7 WebSocket tests fail because Rally has no WebSocket mode (non-goal 3), which the acceptance item excludes | Pass |
 | 15 | `apps/self-host/test/code-mode.test.ts` on workerd | Pass |
 | 16 | `compact.test.ts`, and live on `openai/gpt-4o-mini` and `anthropic/claude-haiku-4.5` | Pass |
 | Model usability | `pnpm --filter @rally/server live` on Node and on workerd, on both models: all 14 checks each run | Pass |
@@ -50,4 +50,6 @@ The live runs found three defects, fixed in the same change:
   `pnpm --filter @rally/server live` against the deployed URL.
 - **Deleting the old product's Cloudflare resources.** The founder approved
   deleting every `avalon-*` and `rally-*` Worker, D1 database and R2 bucket
-  and keeping `dataroom-*`. The same read-only token blocks it.
+  and keeping `dataroom-*`. The same read-only token blocks it, and the R2
+  S3 keys in the environment are read-only too (a bucket delete returns
+  `AccessDenied`).
