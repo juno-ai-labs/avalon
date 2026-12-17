@@ -55,6 +55,10 @@ export async function createCheckout(
     "line_items[0][price_data][currency]": "usd",
     "line_items[0][price_data][unit_amount]": String(input.cents),
     "line_items[0][price_data][product_data][name]": "Rally credits",
+    // Stripe Tax works out and adds the buyer's tax; the price is the
+    // credit before it, which is what the webhook credits.
+    "line_items[0][price_data][tax_behavior]": "exclusive",
+    "automatic_tax[enabled]": "true",
   });
   let response: Response;
   try {

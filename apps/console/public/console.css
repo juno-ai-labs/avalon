@@ -697,6 +697,20 @@ h2.sub {
   display: none;
 }
 
+.notice.ok {
+  color: var(--ok);
+}
+
+#auth-note:empty,
+.switch:empty {
+  display: none;
+}
+
+#auth-rule {
+  margin: -0.5rem 0 0.75rem;
+  font-size: 0.82rem;
+}
+
 table {
   width: 100%;
   border-collapse: collapse;

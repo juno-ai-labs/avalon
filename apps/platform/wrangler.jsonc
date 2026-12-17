@@ -19,6 +19,11 @@
     }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
+  // Cloudflare Email Service, for confirm-email and reset-password links. It
+  // also needs the EMAIL_FROM and CONSOLE_URL variables (src/config.ts):
+  //   "vars": { "EMAIL_FROM": "<sender on an onboarded domain>", "CONSOLE_URL": "https://<console host>" }
+  // Lock the binding to that sender with "allowed_sender_addresses".
+  "send_email": [{ "name": "EMAIL" }],
   // The console is static files; API routes reach the Worker first.
   "assets": {
     "directory": "../console/public",

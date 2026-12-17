@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { watchPostgres } from "../../../packages/server/test/helpers/postgres-wire";
 import { until } from "../../../packages/server/test/helpers/staging";
 import type { TestPlatform } from "./helpers";
-import { paidCheckout, startPlatform } from "./helpers";
+import { PASSWORD, paidCheckout, startPlatform } from "./helpers";
 
 let platform: TestPlatform;
 
@@ -42,8 +42,9 @@ describe("the hosted platform on Workers", () => {
     const created = await onWire(() =>
       platform.api<{ id: string }>(account.key, "/v1/sessions", { body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }] } }),
     );
-    // The key check and the create's one statement.
-    expect([created.result.status, created.statements, created.connects, created.ends]).toEqual([200, ["SELECT", "WITH"], 1, 1]);
+    // The key check with its in-flight hold, the create's one statement, and
+    // the hold given back after the answer, on the same connection.
+    expect([created.result.status, created.statements, created.connects, created.ends]).toEqual([200, ["WITH", "WITH", "UPDATE"], 1, 1]);
 
     platform.upstream.queue({ text: "On it.", cost: 0.25 });
     const turn = await onWire(() =>
@@ -56,8 +57,10 @@ describe("the hosted platform on Workers", () => {
   });
 
   it("signs up, credits a purchase and reads the account overview in one statement each", async () => {
-    const signedUp = await onWire(() => platform.call("/console/api/signup", { body: { email: `one-${randomUUID()}@example.test`, password: "correct horse" } }));
+    const email = `one-${randomUUID()}@example.test`;
+    const signedUp = await onWire(() => platform.call("/console/api/signup", { body: { email, password: PASSWORD } }));
     expect([signedUp.result.status, signedUp.statements]).toEqual([201, ["WITH"]]);
+    await platform.verify(email);
     const token = signedUp.result.body.token;
     const accountId = await platform.accountIdOf(token);
 

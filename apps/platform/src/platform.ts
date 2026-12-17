@@ -4,7 +4,11 @@ import type { Env, RallyServerConfig, UsageEvent, WorkerLoaderLike } from "@rall
 import { postgresFor, postgresRequestScope, postgresStore } from "@rally/server/postgres";
 import * as z from "zod";
 import { Accounts } from "./accounts";
+import { resetMessage, sendLater, verifyMessage } from "./email";
+import type { EmailConfig } from "./email";
+import { MIN_PASSWORD_LENGTH } from "./limits";
 import { PURCHASE_FEE_PERCENT, microToDollars } from "./money";
+import { randomId, sha256Hex } from "./secrets";
 import { StripeUnavailable, createCheckout, verifyWebhook } from "./stripe";
 import type { StripeConfig } from "./stripe";
 
@@ -16,6 +20,17 @@ export interface PlatformConfig {
   codeLoader?: (env: Env) => WorkerLoaderLike | undefined;
   /** Null when Stripe is not configured: purchases are off and everything else works. */
   stripe: (env: Env) => StripeConfig | null;
+  /**
+   * Null when email is not configured: sign-up works, but no email can be
+   * confirmed and no password reset, so nobody can buy credits.
+   */
+  email?: (env: Env) => EmailConfig | null;
+  /**
+   * The caller's address, for the sign-up limit. Defaults to Cloudflare's
+   * `CF-Connecting-IP`, which Workers set and a caller cannot. Null skips
+   * the limit, as on Node behind no Cloudflare proxy.
+   */
+  clientAddress?: (request: Request) => string | null;
   /** Serves the console's files for any path that is not an API route. */
   assets?: (request: Request, env: Env) => Promise<Response> | Response;
   /** A clock for the platform's tables. Tests leave it alone. */
@@ -26,6 +41,10 @@ export interface PlatformConfig {
 const RECENT_LEDGER_ROWS = 50;
 
 const credentialsBody = z.object({ email: z.string().email(), password: z.string().min(1) });
+const signUpBody = z.object({ email: z.string().email(), password: z.string().min(MIN_PASSWORD_LENGTH) });
+const linkBody = z.object({ token: z.string().min(1) });
+const emailBody = z.object({ email: z.string().email() });
+const resetBody = z.object({ token: z.string().min(1), password: z.string().min(MIN_PASSWORD_LENGTH) });
 const keyBody = z.object({ name: z.string().min(1) });
 const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
 
@@ -38,9 +57,32 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
   // One connection per request on Workers (founder decision, 2026-12-17):
   // the key check, the store and the ledger find the request's own through
   // its env, where each call had opened one, three before a turn's first byte.
-  const requestScope = postgresRequestScope(config.databaseUrl);
+  const databaseScope = postgresRequestScope(config.databaseUrl);
   const dbFor = (env: Env) => postgresFor(env, config.databaseUrl(env));
   const accountsFor = (env: Env) => new Accounts(dbFor(env), config.now);
+  const clientAddress = config.clientAddress ?? ((request: Request) => request.headers.get("cf-connecting-ip"));
+  const emailFor = (env: Env) => config.email?.(env) ?? null;
+
+  // Each API request's in-flight hold, by its scope's env (a copy per
+  // request), given back once the request's work has settled and before its
+  // connection closes.
+  const holds = new WeakMap<Env, { accountId: string; holdId: string }>();
+  const requestScope = (env: Env) => {
+    const scope = databaseScope({ ...env });
+    return {
+      env: scope.env,
+      async close() {
+        const hold = holds.get(scope.env);
+        try {
+          if (hold) await accountsFor(scope.env).releaseHold(hold.accountId, hold.holdId);
+        } catch (error) {
+          logUnexpectedError(error);
+        } finally {
+          await scope.close();
+        }
+      },
+    };
+  };
 
   const rally = createRallyServer({
     upstream: config.upstream,
@@ -48,14 +90,26 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     requestScope,
     credentialKey: config.credentialKey,
     ...(config.codeLoader ? { codeLoader: config.codeLoader } : {}),
-    // One read returns the key's account and its balance, so a zero balance
-    // answers 402 before any model call.
+    // One statement returns the key's account and its balance and takes an
+    // in-flight hold, so a zero balance answers 402, and a full account 429,
+    // before any model call.
     async authenticate(request, env) {
       const key = bearerToken(request);
       if (!key) return null;
-      const found = await accountsFor(env).keyForRequest(key);
+      const holdId = randomId("hold");
+      const found = await accountsFor(env).holdForRequest(key, holdId);
       if (!found) return null;
       if (found.balanceMicro <= 0) return { refuse: { status: 402, code: "insufficient_credits" } };
+      if (!found.held) {
+        return {
+          refuse: {
+            status: 429,
+            code: "too_many_requests_in_flight",
+            message: "This account has as many API requests running as it may. Send this one after another finishes.",
+          },
+        };
+      }
+      holds.set(env, { accountId: found.accountId, holdId });
       return { accountId: found.accountId, keyId: found.keyId };
     },
     usage: {
@@ -80,7 +134,9 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       try {
         if (path === "/health" || path.startsWith("/v1/")) return await rally.fetch(request, env, ctx);
         if (path === "/stripe/webhook" && request.method === "POST") return await inScope(env, ctx, (scoped) => stripeWebhook(request, scoped));
-        if (path.startsWith("/console/api/")) return await inScope(env, ctx, (scoped) => consoleApi(request, scoped, path.slice("/console/api".length), url));
+        if (path.startsWith("/console/api/")) {
+          return await inScope(env, ctx, (scoped) => consoleApi(request, scoped, path.slice("/console/api".length), url, laterFor(ctx)));
+        }
         if (config.assets) return await config.assets(request, env);
         throw new RallyError(404, "not_found", `${request.method} ${path || "/"} is not a Rally route.`);
       } catch (error) {
@@ -91,6 +147,11 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       }
     },
   };
+
+  function laterFor(ctx: unknown): (work: Promise<unknown>) => void {
+    const runtime = ctx as { waitUntil?: (work: Promise<unknown>) => void } | undefined;
+    return (work) => (runtime?.waitUntil ? runtime.waitUntil(work) : void work);
+  }
 
   /** A console or webhook request on one connection, ended after its answer without the answer waiting. */
   async function inScope(env: Env, ctx: unknown, handle: (env: Env) => Promise<Response>): Promise<Response> {
@@ -103,13 +164,41 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     }
   }
 
-  async function consoleApi(request: Request, env: Env, route: string, url: URL): Promise<Response> {
+  async function consoleApi(request: Request, env: Env, route: string, url: URL, later: (work: Promise<unknown>) => void): Promise<Response> {
     const accounts = accountsFor(env);
+    const email = emailFor(env);
+    const emailOff = () => new RallyError(503, "email_not_configured", "Email is not available on this deployment.");
     if (route === "/signup" && request.method === "POST") {
-      const body = await parse(request, credentialsBody);
-      const created = await accounts.signUp(body.email.toLowerCase(), body.password);
-      if (!created) throw new RallyError(409, "email_taken", "An account with this email exists. Sign in instead.");
+      const body = await parse(request, signUpBody);
+      const address = clientAddress(request);
+      const to = body.email.toLowerCase();
+      const created = await accounts.signUp(to, body.password, address ? await sha256Hex(address) : null);
+      if (created === "too_many_signups") {
+        throw new RallyError(429, "too_many_signups", "Too many accounts were made from this network recently. Try again later.");
+      }
+      if (created === "email_taken") throw new RallyError(409, "email_taken", "An account with this email exists. Sign in instead.");
+      if (email) sendLater(email, verifyMessage(email, to, created.verifyLink), later);
       return json({ token: created.token }, 201);
+    }
+    if (route === "/verify-email" && request.method === "POST") {
+      const body = await parse(request, linkBody);
+      if (!(await accounts.verifyEmail(body.token))) throw linkRefused();
+      return json({ ok: true });
+    }
+    if (route === "/forgot-password" && request.method === "POST") {
+      const body = await parse(request, emailBody);
+      if (!email) throw emailOff();
+      const to = body.email.toLowerCase();
+      const link = await accounts.resetLink(to);
+      // The same answer whether or not the email has an account.
+      if (link) sendLater(email, resetMessage(email, to, link), later);
+      return json({ ok: true });
+    }
+    if (route === "/reset-password" && request.method === "POST") {
+      const body = await parse(request, resetBody);
+      const token = await accounts.resetPassword(body.token, body.password);
+      if (!token) throw linkRefused();
+      return json({ token });
     }
     if (route === "/login" && request.method === "POST") {
       const body = await parse(request, credentialsBody);
@@ -127,6 +216,7 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const stripe = config.stripe(env);
       return json({
         email: overview.email,
+        email_verified: overview.emailVerified,
         balance_usd: microToDollars(overview.balanceMicro),
         fee_percent: PURCHASE_FEE_PERCENT,
         keys: overview.keys,
@@ -137,6 +227,13 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     const account = token ? await accounts.consoleAccount(token) : null;
     if (!token || !account) throw notSignedIn();
 
+    if (route === "/verify-email/send" && request.method === "POST") {
+      if (!email) throw emailOff();
+      const link = await accounts.verifyLink(account.accountId);
+      if (!link) throw new RallyError(409, "email_already_verified", "This account's email is confirmed already.");
+      sendLater(email, verifyMessage(email, account.email, link), later);
+      return json({ ok: true });
+    }
     if (route === "/logout" && request.method === "POST") {
       await accounts.signOut(token);
       return json({ ok: true });
@@ -157,6 +254,9 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const body = await parse(request, checkoutBody);
       const stripe = config.stripe(env);
       if (!stripe) throw new RallyError(503, "stripe_not_configured", "Purchases are not available on this deployment.");
+      if (!account.emailVerified) {
+        throw new RallyError(403, "email_not_verified", "Confirm your email before buying credits: open the link Rally mailed you, or send a new one.");
+      }
       try {
         const checkoutUrl = await createCheckout(stripe, {
           accountId: account.accountId,
@@ -180,19 +280,59 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     const verified = await verifyWebhook(stripe.webhookSecret, await request.text(), request.headers.get("stripe-signature"));
     if ("refused" in verified) throw new RallyError(400, verified.refused, "The webhook signature was refused.");
     const { event } = verified;
-    const paid =
-      (event.type === "checkout.session.completed" && event.data.object.payment_status === "paid") ||
-      event.type === "checkout.session.async_payment_succeeded";
-    if (!paid) return json({ received: true, credited: false });
-    const session = event.data.object;
-    const accountId = (session.metadata as Record<string, unknown> | undefined)?.account_id ?? session.client_reference_id;
-    if (typeof accountId !== "string" || typeof session.id !== "string" || typeof session.amount_total !== "number") {
-      throw new RallyError(400, "checkout_session_incomplete", "The Checkout session has no account, id or amount_total.");
+    const object = event.data.object;
+    const accounts = accountsFor(env);
+    switch (event.type) {
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
+        const paid = event.type === "checkout.session.async_payment_succeeded" || object.payment_status === "paid";
+        if (!paid) return json({ received: true, credited: false });
+        const accountId = (object.metadata as Record<string, unknown> | undefined)?.account_id ?? object.client_reference_id;
+        if (typeof accountId !== "string" || typeof object.id !== "string") {
+          throw new RallyError(400, "checkout_session_incomplete", "The Checkout session has no account or id.");
+        }
+        // Credit what was bought, before tax: Stripe Tax adds tax on top, and
+        // the tax is not Juno's to credit.
+        if (typeof object.amount_subtotal !== "number" || typeof object.amount_total !== "number") {
+          throw new RallyError(400, "checkout_session_incomplete", "The Checkout session has no amount_subtotal or amount_total.");
+        }
+        if (object.currency !== "usd") throw new RallyError(400, "currency_not_usd", "Credits are bought in US dollars only.");
+        const balance = await accounts.creditPurchase({
+          accountId,
+          checkoutId: object.id,
+          cents: object.amount_subtotal,
+          totalCents: object.amount_total,
+          paymentIntent: typeof object.payment_intent === "string" ? object.payment_intent : null,
+        });
+        return json({ received: true, credited: balance !== null });
+      }
+      case "charge.refunded": {
+        if (typeof object.id !== "string" || typeof object.payment_intent !== "string" || typeof object.amount_refunded !== "number") {
+          throw new RallyError(400, "charge_incomplete", "The charge has no id, payment_intent or amount_refunded.");
+        }
+        const debited = await accounts.refundCharge({ charge: object.id, paymentIntent: object.payment_intent, refundedCents: object.amount_refunded });
+        return json({ received: true, debited });
+      }
+      case "charge.dispute.created": {
+        if (typeof object.id !== "string" || typeof object.payment_intent !== "string" || typeof object.amount !== "number") {
+          throw new RallyError(400, "dispute_incomplete", "The dispute has no id, payment_intent or amount.");
+        }
+        const debited = await accounts.openDispute({ dispute: object.id, paymentIntent: object.payment_intent, amountCents: object.amount });
+        return json({ received: true, debited });
+      }
+      case "charge.dispute.closed": {
+        if (typeof object.id !== "string") throw new RallyError(400, "dispute_incomplete", "The dispute has no id.");
+        const credited = object.status === "won" ? await accounts.winDispute(object.id) : false;
+        return json({ received: true, credited });
+      }
+      default:
+        return json({ received: true });
     }
-    if (session.currency !== "usd") throw new RallyError(400, "currency_not_usd", "Credits are bought in US dollars only.");
-    const balance = await accountsFor(env).creditPurchase({ accountId, checkoutId: session.id, cents: session.amount_total });
-    return json({ received: true, credited: balance !== null });
   }
+}
+
+function linkRefused(): RallyError {
+  return new RallyError(400, "link_invalid", "This link was used already, or it is not one Rally sent. Ask for a new one.");
 }
 
 function usageDetail(event: UsageEvent): Record<string, unknown> {

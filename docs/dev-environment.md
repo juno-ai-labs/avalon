@@ -127,7 +127,12 @@ files from `apps/console/public`. It listens on `PORT`, default 8788, and the
 console is at its root. It reads `DATABASE_URL`, `OPENROUTER_API_KEY`, and
 `RALLY_CREDENTIAL_KEY` from `.env.local`. Purchases stay off until
 `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` are set;
-`apps/platform/src/config.ts` lists them.
+`apps/platform/src/config.ts` lists them. Email is Cloudflare Email Service's
+Workers binding, so on Node no link is mailed and an account cannot confirm
+its email, which buying needs. Confirm one by hand:
+`UPDATE rally_accounts SET email_verified_at = 0 WHERE email = '<email>'`.
+The platform's migration is not on `main` yet and was edited in place, so a
+database migrated before needs a fresh one (`CREATE DATABASE`, then migrate).
 
 ## What cannot be verified locally
 

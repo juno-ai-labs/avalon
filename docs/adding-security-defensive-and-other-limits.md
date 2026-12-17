@@ -44,7 +44,7 @@ subject; the other three already have an owner.
 
 | Kind of number | Example in the tree | Who picks it |
 | --- | --- | --- |
-| **Defensive or security limit**: contains what a caller, a provider, or a runaway loop could otherwise do | None set yet | Nobody yet. Open placeholder, this document. |
+| **Defensive or security limit**: contains what a caller, a provider, or a runaway loop could otherwise do | `REQUESTS_IN_FLIGHT` in `apps/platform/src/limits.ts`, set by the founder; `HOLD_ABANDONED_MS` beside it, still open | The team. Open placeholder until they name it, this document. |
 | **Product limit**: part of what the product *means*, named in a PRD or set by a founder | `PURCHASE_FEE_PERCENT` in `apps/platform/src/money.ts`; `FUNCTION_RESULT_WAIT_MS` in `packages/server/src/sessions/events.ts` | The product contract. Set it, and cite where it was decided. |
 | **Platform or protocol limit**: published by Cloudflare, a provider, or a spec | `SIGNATURE_TOLERANCE_SECONDS` in `apps/platform/src/stripe.ts`, Stripe's own default | The platform. Copy it with a citation. |
 | **Not a limit at all**: a display choice, an authorization check, an allowlist entry | `RECENT_LEDGER_ROWS` in `apps/platform/src/platform.ts`, which only sets how many rows the console shows | Not this document. |

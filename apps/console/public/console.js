@@ -15,6 +15,7 @@ const moment = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", 
 
 let account = null;
 let afterSignIn = null;
+let resetToken = null;
 
 async function api(path, { method, body } = {}) {
   const token = localStorage.getItem(TOKEN);
@@ -71,6 +72,40 @@ applyTheme(localStorage.getItem(THEME) ?? "system");
 
 // --- Routing -----------------------------------------------------------------
 
+// A link Rally mailed: "#/verify-email?token=..." or "#/reset-password?token=...".
+// The token is in the fragment, so it never reaches a server log.
+async function openLink() {
+  const link = location.hash.match(/^#\/(verify-email|reset-password)\?token=([^&]+)/);
+  if (!link) return false;
+  const token = decodeURIComponent(link[2]);
+  history.replaceState(null, "", "#/");
+  if (link[1] === "reset-password") {
+    resetToken = token;
+    openAuth("reset", "#/settings/credits");
+    return true;
+  }
+  let note;
+  try {
+    await api("/verify-email", { body: { token } });
+    note = "Your email is confirmed. You can buy credits now.";
+  } catch (error) {
+    note = error.message;
+  }
+  if (account) {
+    await load();
+    flash(note);
+    location.hash = "#/settings/credits";
+  } else {
+    openAuth("login", "#/settings/credits", note);
+  }
+  return true;
+}
+
+function flash(text) {
+  $("flash").textContent = text;
+  $("flash").hidden = false;
+}
+
 function route() {
   const match = location.hash.match(/^#\/settings\/(\w+)/);
   const tab = match && TABS.includes(match[1]) ? match[1] : null;
@@ -94,7 +129,9 @@ function route() {
   }
 }
 
-window.addEventListener("hashchange", route);
+window.addEventListener("hashchange", async () => {
+  if (!(await openLink())) route();
+});
 
 // --- Account ---------------------------------------------------------------
 
@@ -119,18 +156,23 @@ function render() {
   $("balance").textContent = cents.format(account.balance_usd);
   $("no-credit").hidden = account.balance_usd > 0;
   $("email").textContent = account.email;
+  $("email-status").textContent = account.email_verified ? "Confirmed" : "Not confirmed";
+  $("email-status").className = account.email_verified ? "status ok" : "status off";
 
-  const off = !account.purchase.available;
-  $("purchase-off").hidden = !off;
+  const off = !account.purchase.available || !account.email_verified;
+  $("purchase-off").hidden = account.purchase.available;
+  $("unverified").hidden = account.email_verified || !account.purchase.available;
+  $("unverified-email").textContent = account.email;
   for (const input of $("buy").querySelectorAll("button, input")) input.disabled = off;
   updateSum();
 
-  const purchases = account.ledger.filter((row) => row.kind === "purchase" || row.kind === "fee");
+  const PAYMENTS = { purchase: "Credit purchase", fee: "Fee", refund: "Refund", dispute: "Disputed payment", dispute_won: "Dispute won", grant: "Credit from Juno" };
+  const purchases = account.ledger.filter((row) => row.kind in PAYMENTS);
   const purchaseRows = $("purchases").querySelector("tbody");
   purchaseRows.replaceChildren();
   for (const row of purchases) {
     const tr = document.createElement("tr");
-    tr.append(cell(day(row.created_at)), cell(row.kind === "purchase" ? "Credit purchase" : "Fee"), cell(cents.format(row.amount_usd), "number"));
+    tr.append(cell(day(row.created_at)), cell(PAYMENTS[row.kind]), cell(cents.format(row.amount_usd), "number"));
     purchaseRows.append(tr);
   }
   $("purchases").hidden = purchases.length === 0;
@@ -200,25 +242,49 @@ async function load() {
 
 let authMode = "login";
 
-function setAuthMode(mode) {
-  authMode = mode;
-  const signup = mode === "signup";
-  $("auth-title").textContent = signup ? "Create your account" : "Sign in";
-  $("auth-submit").textContent = signup ? "Create account" : "Sign in";
-  $("auth").elements.password.autocomplete = signup ? "new-password" : "current-password";
-  $("auth-error").textContent = "";
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "link";
-  toggle.textContent = signup ? "Sign in" : "Create one";
-  toggle.addEventListener("click", () => setAuthMode(signup ? "login" : "signup"));
-  $("auth-switch").replaceChildren(signup ? "Have an account? " : "New to Rally? ", toggle);
+const AUTH_MODES = {
+  login: { title: "Sign in", submit: "Sign in", email: true, password: "current-password" },
+  signup: { title: "Create your account", submit: "Create account", email: true, password: "new-password" },
+  forgot: { title: "Reset your password", submit: "Mail me a link", email: true, password: null },
+  reset: { title: "Choose a new password", submit: "Set password", email: false, password: "new-password" },
+};
+
+function switchLink(label, mode) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "link";
+  button.textContent = label;
+  button.addEventListener("click", () => setAuthMode(mode));
+  return button;
 }
 
-function openAuth(mode, next) {
+function setAuthMode(mode, note = "") {
+  authMode = mode;
+  const shape = AUTH_MODES[mode];
+  const form = $("auth");
+  $("auth-title").textContent = shape.title;
+  $("auth-submit").textContent = shape.submit;
+  $("auth-note").textContent = note;
+  $("auth-error").textContent = "";
+  $("auth-email").hidden = !shape.email;
+  form.elements.email.required = shape.email;
+  $("auth-password").hidden = shape.password === null;
+  form.elements.password.required = shape.password !== null;
+  form.elements.password.autocomplete = shape.password ?? "off";
+  // A new password needs 12 characters; signing in takes whatever was set.
+  const choosing = shape.password === "new-password";
+  form.elements.password.minLength = choosing ? 12 : 0;
+  $("auth-rule").hidden = !choosing;
+  $("auth-forgot").replaceChildren(...(mode === "login" ? [switchLink("Forgot your password?", "forgot")] : []));
+  if (mode === "signup") $("auth-switch").replaceChildren("Have an account? ", switchLink("Sign in", "login"));
+  else if (mode === "login") $("auth-switch").replaceChildren("New to Rally? ", switchLink("Create one", "signup"));
+  else $("auth-switch").replaceChildren(switchLink("Back to sign in", "login"));
+}
+
+function openAuth(mode, next, note) {
   afterSignIn = next;
-  setAuthMode(mode);
-  $("auth-dialog").showModal();
+  setAuthMode(mode, note);
+  if (!$("auth-dialog").open) $("auth-dialog").showModal();
 }
 
 for (const button of document.querySelectorAll("[data-open]")) {
@@ -237,14 +303,36 @@ $("auth").addEventListener("submit", async (event) => {
   const form = new FormData(event.target);
   $("auth-error").textContent = "";
   try {
-    const { token } = await api(`/${authMode}`, { body: { email: form.get("email"), password: form.get("password") } });
+    if (authMode === "forgot") {
+      await api("/forgot-password", { body: { email: form.get("email") } });
+      $("auth-note").textContent = "If an account uses this email, Rally mailed it a link. It works once.";
+      return;
+    }
+    const { token } =
+      authMode === "reset"
+        ? await api("/reset-password", { body: { token: resetToken, password: form.get("password") } })
+        : await api(`/${authMode}`, { body: { email: form.get("email"), password: form.get("password") } });
     localStorage.setItem(TOKEN, token);
+    const mode = authMode;
+    resetToken = null;
     $("auth-dialog").close();
     event.target.reset();
     await load();
-    location.hash = afterSignIn ?? "#/settings/credits";
+    if (mode === "signup") flash(`Rally mailed a link to ${account.email}. Open it to confirm your email, then buy credits.`);
+    if (mode === "reset") flash("Your password is changed, and every other sign-in has ended.");
+    // A new account's next step is confirming its email and buying credits.
+    location.hash = mode === "signup" ? "#/settings/credits" : (afterSignIn ?? "#/settings/credits");
   } catch (error) {
     $("auth-error").textContent = error.message;
+  }
+});
+
+$("resend-verify").addEventListener("click", async () => {
+  try {
+    await api("/verify-email/send", { method: "POST" });
+    flash(`Rally mailed a new link to ${account.email}.`);
+  } catch (error) {
+    flash(error.message);
   }
 });
 
@@ -252,6 +340,7 @@ $("sign-out").addEventListener("click", async () => {
   await api("/logout", { method: "POST" }).catch(() => undefined);
   localStorage.removeItem(TOKEN);
   account = null;
+  $("flash").hidden = true;
   render();
   location.hash = "#/";
 });
@@ -295,7 +384,7 @@ function updateSum() {
     return;
   }
   const kept = (amount * fee) / 100;
-  $("sum").textContent = `You pay ${cents.format(amount)}. Fee ${cents.format(kept)}. You get ${cents.format(amount - kept)} in credits.`;
+  $("sum").textContent = `${cents.format(amount)} plus any sales tax, worked out at checkout. Fee ${cents.format(kept)}. You get ${cents.format(amount - kept)} in credits.`;
   for (const chip of document.querySelectorAll("[data-amount]")) {
     chip.classList.toggle("on", Number(chip.dataset.amount) === amount);
   }
@@ -332,3 +421,4 @@ else {
   render();
   route();
 }
+await openLink();

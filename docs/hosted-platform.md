@@ -13,7 +13,9 @@ through a public port.
 | `apps/platform/src/platform.ts` | `createPlatform`: the server with the `authenticate` and `usage` adapters, the console API, and the Stripe webhook. |
 | `apps/platform/src/accounts.ts` | `Accounts`: every read and write of the platform's tables. |
 | `apps/platform/src/money.ts` | `PURCHASE_FEE_PERCENT` (8), `splitPurchase`, and the server's `costToMicro` and `microToDollars`, re-exported from `@rally/server` so the ledger and a session's usage round each call the same way. The one place the platform computes money. |
-| `apps/platform/src/stripe.ts` | Creating a Checkout session and verifying a webhook signature. |
+| `apps/platform/src/stripe.ts` | Creating a Checkout session, with Stripe Tax, and verifying a webhook signature. |
+| `apps/platform/src/email.ts` | The `email` port, its Cloudflare Email Service implementation, and the confirm-email and reset-password messages. |
+| `apps/platform/src/limits.ts` | Every limit on accounts and requests: password length, sign-in age, sign-ups per address, requests in flight, and the two left open. |
 | `apps/platform/src/secrets.ts` | PBKDF2 password hashes, random tokens, constant-time comparison, HMAC. |
 | `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
 | `apps/platform/src/worker.ts`, `src/node.ts` | Entry points for Workers and for local runs on Node. |
@@ -23,9 +25,18 @@ through a public port.
 ## How it works
 
 **A request to the API.** `authenticate` hashes the bearer key and, in one
-query, finds the key's account and its balance. An unknown or revoked key is
-a 401. A balance at or below zero is a 402 `insufficient_credits`, before any
-model call. Otherwise the request runs as that account.
+statement, finds the key's account and its balance and takes an in-flight
+hold: a random id and its start time added to `rally_balances.holds`, only
+when the balance is above zero and the account holds fewer than
+`REQUESTS_IN_FLIGHT` (20, founder decision). An unknown or revoked key is a
+401. A balance at or below zero is a 402 `insufficient_credits`, and a full
+account a 429 `too_many_requests_in_flight`, both before any model call.
+Otherwise the request runs as that account. The hold is an `UPDATE`, which
+Postgres re-reads under the row's lock, so requests at once cannot all take
+the last hold. It is given back when the request's scope closes, after the
+response and its `waitUntil` work, on the request's own connection: one more
+statement, off the response's path. A hold whose isolate died first is never
+given back; `HOLD_ABANDONED_MS`, open, is when one would count as gone.
 
 **One connection per request.** On Workers, the key check, the session store
 and the ledger debits of one request share one database connection, by
@@ -72,7 +83,13 @@ session for an amount in cents; Stripe takes the payment. Stripe then posts
 `checkout.session.completed` to `/stripe/webhook`. After checking the
 signature, the platform writes a `purchase` row for the gross amount and a
 `fee` row for 8% of it, and raises the balance by the rest: a $100.00 purchase
-credits $92.00. Both rows are keyed by the Checkout session id, so a retried
+credits $92.00. Checkout runs with Stripe Tax (`automatic_tax`), the price
+marked tax-exclusive, so the buyer pays tax on top and the platform credits
+`amount_subtotal`, the price before tax; tax is not Juno's to credit. Buying
+needs a confirmed email: checkout answers 403 `email_not_verified` until the
+account's owner opens the link mailed at sign-up. The purchase row keeps the
+payment intent, what was charged with tax (`total_cents`) and the net credit
+(`net_micro`), which a refund or dispute takes back from. Both rows are keyed by the Checkout session id, so a retried
 delivery credits nothing. A completed session whose payment is not `paid` yet
 (a bank debit, say) credits nothing; Stripe's later
 `checkout.session.async_payment_succeeded` for it credits it, once. The
@@ -82,6 +99,58 @@ nothing. A session
 in a currency other than US dollars is refused with 400 `currency_not_usd`. A
 session whose account no longer exists credits nothing and answers 200, so
 Stripe stops retrying a delivery no retry could fix.
+
+**A refund or a dispute.** `charge.refunded` carries the charge's running
+refunded total, tax included. The platform takes back the purchase's net
+credit times the share of the charge refunded so far, less what earlier
+refunds of that charge took, as a `refund` row keyed by the charge and that
+total: a $100 purchase with $8 tax, refunded $54, takes back $46. The fee is
+not returned, as Stripe keeps its own fee on a refund. It is a transaction
+that locks the account's balance row before it sums the charge's earlier
+refunds, so two refunds delivered at once count each other.
+`charge.dispute.created` takes back the disputed share the same way, as a
+`dispute` row keyed by the dispute; `charge.dispute.closed` with status
+`won` gives exactly that back as `dispute_won`, once. A lost dispute keeps
+its debit. Either can leave the balance below zero, and the account is then
+refused with 402 like any other. A refund or dispute of a payment that bought
+no credit writes nothing and answers 200.
+
+**Email.** The `email` port mails two links: confirm-email, sent at sign-up
+and on request, and reset-password. Each is a random token kept only as a
+hash in `rally_email_links` and deleted when opened. The link carries the
+token in the URL fragment (`#/verify-email?token=`), so it never reaches a
+server log, and starts with the configured `CONSOLE_URL`, never the
+request's host, so a forged `Host` cannot send a reset link elsewhere. A send
+runs under `waitUntil` after the response, so a reset request answers alike,
+and as fast, for an email with no account; a failed send is logged as
+`rally_email_failed` with the provider's code only. A reset sets the new
+password, uses up the account's other reset links, ends every console
+sign-in, confirms the email (the link reached that inbox) and signs in
+afresh, in one statement. On Workers the port is Cloudflare Email Service's
+`send_email` binding (`EMAIL`), with `EMAIL_FROM` and `CONSOLE_URL`; without
+them sign-up still works, but nobody can confirm an email or so buy credits,
+and the resend and reset routes answer 503 `email_not_configured`.
+
+**Sign-ups.** A password needs `MIN_PASSWORD_LENGTH` (12) characters, at
+sign-up and reset; sign-in takes any length. A console sign-in ends
+`CONSOLE_SIGN_IN_MS` (30 days) after it began. At most
+`SIGNUPS_PER_ADDRESS` (5) sign-ups come from one client address in an hour
+(all three founder decisions). The address is Cloudflare's
+`CF-Connecting-IP`, which a caller cannot set on Workers, kept only as a
+SHA-256 in `rally_signup_windows` with the times of its recent sign-ups. The
+sign-up statement takes a slot with an upsert whose condition Postgres
+re-reads under the row's lock, so sign-ups at once cannot all pass, and an
+attempt counts once it reaches the database, even one whose email is taken.
+With no address (Node behind no Cloudflare proxy) the limit is skipped. Over
+it is a 429 `too_many_signups`.
+
+**Setting it up.** In Stripe: turn on Stripe Tax (an origin address and the
+registrations where Juno collects), and point a webhook endpoint at
+`/stripe/webhook` with the events `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, `charge.refunded`,
+`charge.dispute.created` and `charge.dispute.closed`. In Cloudflare: onboard
+the sending domain to Email Service, then set `EMAIL_FROM` and
+`CONSOLE_URL` (`wrangler.jsonc` shows where).
 
 **The console.** One static page in plain JavaScript over `/console/api`,
 with hash routes and no build step. `#/` is the public landing page (what
@@ -95,7 +164,12 @@ recent model calls from the ledger with tokens and cost. Checkout returns to
 `#/settings/credits`. The sign-in token is a random bearer kept in
 `localStorage` and stored only as a hash. The page shows three states the PRD
 names: no key yet, no credit (requests will return 402), and Stripe not
-configured (purchases off with the reason; keys and usage still work).
+configured (purchases off with the reason; keys and usage still work); and a
+fourth, an unconfirmed email, which turns buying off with a button to mail a
+new link. Sign-up lands on credits. The sign-in dialog also asks for a reset
+link, and a mailed link opens the console at `#/verify-email` or
+`#/reset-password`, which confirms the email or asks for the new password,
+then clears the token from the address bar.
 `/console/api/account` reads the token's account, balance, keys and latest
 ledger rows in one statement, each part scoped to the token's own account in
 the SQL; a sign-up writes the account, its zero balance and its sign-in token
@@ -128,6 +202,19 @@ in one statement.
   stateless call.
 - **A webhook credits only a paid, US-dollar session, signed within the
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
+- **Only a confirmed email buys credits, and a mailed link works once.**
+  Guard: `email-links.test.ts`.
+- **A reset ends every sign-in and every other reset link.** Guard:
+  `email-links.test.ts`.
+- **Requests at once never take more than the holds left, and each hold is
+  given back.** Guard: `limits.test.ts`, which stages the race behind a lock
+  on the balance row and fails when the hold check reads a stale count.
+- **At most 5 sign-ups an hour from one address, sent at once included.**
+  Guard: `limits.test.ts`.
+- **A refund or dispute takes back the net credit in proportion, once, and
+  two refunds at once count each other.** Guard: `stripe-refunds.test.ts`,
+  which stages the race and fails without the balance-row lock.
+- **Credit is the price before tax.** Guard: `stripe-refunds.test.ts`.
 - **An MCP server on a private address is refused**, because the platform
   leaves `allowPrivateMcpAddresses` off. Guard: `private-mcp.test.ts`.
 
@@ -137,24 +224,25 @@ The platform owns accounts, keys, the ledger, Stripe and the console. It owns
 no API behavior: the server's ports are its only door. It shares the
 session store's Postgres database, its pools on Node and each request's one
 connection on Workers (`postgresRequestScope`, `postgresFor`), but not its
-tables. It does not handle refunds or disputes, and an asynchronous
-payment that fails credits nothing because only a paid session is credited.
-There is no refund code. A refund is written by hand, as one transaction that
-inserts the `refund` row and lowers the balance by the same amount, so the
-balance stays the sum of the ledger:
-
-```sql
-BEGIN;
-INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at)
-  VALUES ($account, 'refund', -$micro, $stripe_refund_id, '{}', $now_ms);
-UPDATE rally_balances SET balance_micro = balance_micro - $micro WHERE account_id = $account;
-COMMIT;
-```
+tables. An asynchronous payment that fails credits nothing, because only a
+paid session is credited. A credit Juno grants by hand is one transaction
+that inserts a `grant` row and raises the balance by the same amount, so the
+balance stays the sum of the ledger. Fraud screening is Stripe Radar's, in
+Stripe's dashboard; the platform adds none.
 
 ## Failure modes and limits
 
 - **Stripe not configured.** `/console/api/account` reports purchases off;
   checkout answers `503 stripe_not_configured`.
+- **Email not configured.** Sign-up works and mails nothing; resend and reset
+  answer `503 email_not_configured`; nobody can buy credits. On Node in
+  development, set `rally_accounts.email_verified_at` by hand.
+- **A send that fails** is logged as `rally_email_failed` with its code; the
+  console's "Send a new link" tries again.
+- **Abandoned holds.** A request whose isolate dies before its scope closes
+  (a deploy, a crash) keeps its hold. With `HOLD_ABANDONED_MS` open, an
+  account that collects 20 is refused until someone runs
+  `UPDATE rally_balances SET holds = '{}' WHERE account_id = $account`.
 - **Stripe unreachable or refusing.** Checkout answers 502 with Stripe's code
   as `stripe_<code>`, or `stripe_http_<status>` when Stripe sent none or one
   that is not code-shaped. The message is Rally's: its own words for a code
@@ -180,10 +268,13 @@ COMMIT;
   where it was thrown, never its message, which can hold a value from a
   request or a row.
 - **PBKDF2 iterations** are 100,000, the most Workers' Web Crypto accepts.
-- **Open numbers for the team:** a minimum password length, console sign-in
-  expiry (tokens last until sign-out), and a sign-up rate limit. None is set;
-  each is a decision, not a detail
-  ([limits](adding-security-defensive-and-other-limits.md)).
+- **Open numbers for the team**
+  ([limits](adding-security-defensive-and-other-limits.md)), both in
+  `src/limits.ts`: `HOLD_ABANDONED_MS`, when a hold counts as gone (it
+  should outlast the longest streamed turn), and `EMAIL_LINK_MS`, how long a
+  mailed link works (common practice is an hour for a reset; a link is
+  single use either way). No cap is set on how often one person can ask for
+  a reset or confirm link.
 
 ## Testing
 
@@ -196,8 +287,13 @@ API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `usage.test.ts`, `stripe-webhook.test.ts`, `stripe-checkout-errors.test.ts`,
 `private-mcp.test.ts`, `platform-errors.test.ts`, `connections.test.ts` (runs
 as Workers, by its user agent, and counts one connection per request and one
-statement per console read, sign-up and credit) and `sign-in-timing.test.ts`. `FakeStripe.refuseNext`
-answers the next Checkout request with an error.
+statement per console read, sign-up and credit), `sign-in-timing.test.ts`,
+`email-links.test.ts`, `limits.test.ts` and `stripe-refunds.test.ts`.
+`FakeStripe.refuseNext` answers the next Checkout request with an error.
+`FakeEmail` stands in for Cloudflare Email Service and keeps each message;
+`linkToken` reads a link's token from one. `signUp` confirms the account's
+email, as buying needs it. The race tests hold the account's balance row
+locked from the test's own connection until the requests wait on it.
 
 Traps: queue a model step only for a request that will reach the model, or
 later steps shift by one. The files run in parallel over one database, so
@@ -214,16 +310,21 @@ before hashing. Console tokens and API keys
 are 32 random bytes and stored hashed. The webhook trusts only a body whose
 HMAC matches the endpoint secret. The console sends its token as a bearer
 header rather than a cookie, so a cross-site form cannot act as the user.
+Mailed links are random tokens kept only as hashes and used once, carried in
+the URL fragment, and built from the configured `CONSOLE_URL`. A client
+address is kept only as a hash, and only while its sign-up window matters.
 
 ## Data model
 
 | Table | Holds |
 | --- | --- |
-| `rally_accounts` | Email, password hash. |
-| `rally_console_tokens` | Hashes of console sign-in tokens. |
+| `rally_accounts` | Email, password hash, when the email was confirmed. |
+| `rally_console_tokens` | Hashes of console sign-in tokens, with when each began. |
+| `rally_email_links` | Hashes of unopened confirm-email and reset-password links. |
+| `rally_signup_windows` | A client address's hash and the times of its recent sign-ups. |
 | `rally_api_keys` | Key hash, name, last four characters, revoked time. |
-| `rally_credit_ledger` | Append-only `purchase`, `fee`, `usage`, `refund`, `grant` rows in micro-dollars, unique on `(kind, reference)`. |
-| `rally_balances` | The ledger's sum per account, so a request reads one row. |
+| `rally_credit_ledger` | Append-only `purchase`, `fee`, `usage`, `refund`, `dispute`, `dispute_won`, `grant` rows in micro-dollars, unique on `(kind, reference)`. |
+| `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
 
@@ -260,3 +361,23 @@ now verifies against a hash nothing matches. The founder then chose to
 debit the call that finished an answer after the answer is sent, since a
 refusal could only relabel it; a turn's other calls, and the addressing
 decision before an answer, are still debited before the turn goes on.
+
+Before opening the platform to the public the founder chose the launch
+blockers' answers: Cloudflare Email Service for mail, a confirmed email to
+buy (a card thief then needs an inbox too), a 12-character password, a
+30-day sign-in, 5 sign-ups per address an hour, 20 requests in flight per
+account, Stripe Tax in Checkout, refunds and disputes from the webhook
+rather than by hand, and still charging nothing for a call with no reported
+cost. Both counted limits are one atomic statement, an update or upsert
+Postgres re-reads under the row's lock, because a read-then-write let
+requests sent at once all pass, and the key check stays one statement before
+the model call. The in-flight hold is given back in the request scope's
+close rather than by a timer, since nothing runs between requests. A refund
+is keyed by the charge's running refunded total because Stripe's
+`charge.refunded` no longer lists the refunds themselves, and it takes back
+net of the fee in proportion to the charge, tax included, so a partial
+refund never takes back more than was credited. Mailed links take their
+origin from configuration because a reset link built from a request's
+`Host` can be pointed at an attacker's site. Two numbers stay open:
+when a hold counts as abandoned, and how long a mailed link works. Anything
+changing this must keep both limits atomic and the key check one statement.

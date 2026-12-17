@@ -138,6 +138,7 @@
       </aside>
 
       <main>
+        <p class="notice ok" id="flash" role="status" hidden></p>
         <section data-panel="credits" hidden>
           <h1>Credits</h1>
           <div class="panel balance-panel">
@@ -154,6 +155,10 @@
             <h2>Buy credits</h2>
             <p class="notice" id="purchase-off" hidden>
               Purchases are off because payments are not set up on this deployment. Keys and usage still work.
+            </p>
+            <p class="notice" id="unverified" hidden>
+              Confirm your email to buy credits. Rally mailed a link to <b id="unverified-email"></b>.
+              <button class="link" type="button" id="resend-verify">Send a new link</button>
             </p>
             <form id="buy">
               <div class="chips" role="group" aria-label="Amount">
@@ -208,7 +213,7 @@
           <h1>Account</h1>
           <div class="panel">
             <p class="label">Email</p>
-            <p id="email"></p>
+            <p><span id="email"></span> <span class="status" id="email-status"></span></p>
           </div>
           <button class="ghost" id="sign-out">Sign out</button>
         </section>
@@ -245,10 +250,13 @@
           <span class="tile"><img src="/mark.png" alt="" /></span>
           <h2 id="auth-title">Sign in</h2>
         </div>
-        <label>Email <input name="email" type="email" autocomplete="email" required /></label>
-        <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+        <p class="hint" id="auth-note" role="status"></p>
+        <label id="auth-email">Email <input name="email" type="email" autocomplete="email" required /></label>
+        <label id="auth-password">Password <input name="password" type="password" autocomplete="current-password" required /></label>
+        <p class="hint" id="auth-rule" hidden>At least 12 characters.</p>
         <p class="error" id="auth-error" role="alert"></p>
         <button class="primary wide" type="submit" id="auth-submit">Sign in</button>
+        <p class="switch" id="auth-forgot"></p>
         <p class="switch" id="auth-switch"></p>
         <button class="close" type="button" data-close aria-label="Close">×</button>
       </form>

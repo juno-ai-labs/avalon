@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { TestPlatform } from "./helpers";
-import { paidCheckout, startPlatform } from "./helpers";
+import { PASSWORD, paidCheckout, startPlatform } from "./helpers";
 import { signWebhook } from "../src/stripe";
 
 let platform: TestPlatform;
@@ -21,8 +21,9 @@ const accountIdOf = (token: string) => platform.accountIdOf(token);
 const respond = (key: string, cost?: number) => platform.respond(key, cost);
 
 async function signUp(email: string) {
-  const created = await call("/console/api/signup", { body: { email, password: "correct horse" } });
+  const created = await call("/console/api/signup", { body: { email, password: PASSWORD } });
   expect(created.status).toBe(201);
+  await platform.verify(email);
   const token = created.body.token;
   const key = await call("/console/api/keys", { token, body: { name: "backend" } });
   return { token, key: key.body.key, keyId: key.body.id };
@@ -95,9 +96,9 @@ describe("the hosted platform", () => {
 
   it("signs in with the right password only, and refuses a second account on one email", async () => {
     await signUp("lin@example.test");
-    expect((await call("/console/api/signup", { body: { email: "LIN@example.test", password: "x" } })).body.error.code).toBe("email_taken");
+    expect((await call("/console/api/signup", { body: { email: "LIN@example.test", password: PASSWORD } })).body.error.code).toBe("email_taken");
     expect((await call("/console/api/login", { body: { email: "lin@example.test", password: "wrong" } })).status).toBe(401);
-    const signedIn = await call("/console/api/login", { body: { email: "lin@example.test", password: "correct horse" } });
+    const signedIn = await call("/console/api/login", { body: { email: "lin@example.test", password: PASSWORD } });
     expect((await call("/console/api/account", { token: signedIn.body.token })).body.email).toBe("lin@example.test");
     await call("/console/api/logout", { method: "POST", token: signedIn.body.token });
     expect((await call("/console/api/account", { token: signedIn.body.token })).status).toBe(401);
