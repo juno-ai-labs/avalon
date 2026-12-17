@@ -93,7 +93,7 @@ export function createCodeRunner(loader: WorkerLoaderLike): CodeRunner {
 
       const entrypoint = loader
         .get(`rally-code-${input.callId}-${crypto.randomUUID()}`, () => ({
-          compatibilityDate: "2026-11-01",
+          compatibilityDate: "2026-08-01",
           mainModule: ENTRY_MODULE,
           modules: { [ENTRY_MODULE]: ENTRY_SOURCE, [PROGRAM_MODULE]: wrapProgram(input.code) },
           globalOutbound: null,

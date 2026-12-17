@@ -271,6 +271,11 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
   const clock = () => options.clock?.() ?? null;
 
   const lock = async (query: Query, accountId: string, sessionId: string, clientIds: string[] = []): Promise<Snapshot | null> => {
+    // The lock is its own statement. Under READ COMMITTED a statement reads
+    // from a snapshot taken when it starts, so reads in the locking statement
+    // would miss what the previous holder of the lock committed.
+    const locked = await query(`SELECT 1 FROM rally_sessions WHERE account_id = $1 AND id = $2 FOR UPDATE`, [accountId, sessionId]);
+    if (locked.length === 0) return null;
     const [row] = await query<{ session: SessionRow; holder: TurnRow | null; queued: TurnRow[]; waiting: PendingRow[]; duplicates: string[]; now: number }>(
       `SELECT row_to_json(s) AS session,
          (SELECT row_to_json(t) FROM rally_turns t WHERE t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
@@ -278,7 +283,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
          (SELECT coalesce(json_agg(c ORDER BY c.emitted_at, c.call_id), '[]') FROM rally_pending_calls c WHERE c.session_id = s.id AND c.status = 'waiting') AS waiting,
          (SELECT coalesce(json_agg(e.client_id), '[]') FROM rally_events e WHERE e.session_id = s.id AND e.client_id = ANY($4::text[])) AS duplicates,
          ${NOW} AS now
-       FROM rally_sessions s WHERE s.account_id = $2 AND s.id = $3 FOR UPDATE OF s`,
+       FROM rally_sessions s WHERE s.account_id = $2 AND s.id = $3`,
       [clock(), accountId, sessionId, clientIds],
     );
     return row ?? null;

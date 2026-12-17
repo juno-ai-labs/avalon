@@ -1,0 +1,25 @@
+// The Rally API on Cloudflare Workers, with Postgres behind Hyperdrive.
+// Secrets, set with `wrangler secret put`:
+//   RALLY_API_KEYS        comma-separated API keys your backend sends
+//   OPENROUTER_API_KEY    the upstream for every model call
+//   RALLY_CREDENTIAL_KEY  32 random bytes, base64: encrypts MCP tokens at rest
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rally",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Run beside the database: a turn makes several round trips to it.
+  "placement": { "region": "aws:us-east-1" },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // `wrangler hyperdrive create rally --connection-string=<direct Postgres URL> --caching-disabled`
+      "id": "<your-hyperdrive-id>",
+      "localConnectionString": "postgres://postgres@127.0.0.1:54329/postgres"
+    }
+  ],
+  // Code Mode runs the model's programs here. Remove it to run without Code Mode.
+  "worker_loaders": [{ "binding": "LOADER" }],
+  "observability": { "enabled": true }
+}
