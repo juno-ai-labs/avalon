@@ -17,7 +17,7 @@ import type {
   TurnRecord,
 } from "../store/types";
 import type { McpEntry, ToolCatalog } from "../tools";
-import { CODE_TOOL_NAME, authorize, buildCatalog, ownerNames, refusalMessage, refusalOutput, upstreamFunctionTools } from "../tools";
+import { CODE_TOOL_NAME, authorize, buildCatalog, ownerNames, personalToolNote, refusalMessage, refusalOutput, upstreamFunctionTools } from "../tools";
 import { openSecret, secretHeaders } from "./credentials";
 import type { McpToolDefinition } from "./mcp";
 import { McpClient, McpFailure, mcpFunctionName } from "./mcp";
@@ -637,7 +637,7 @@ async function listMcpTools(input: ListInput): Promise<{ definitions: Record<str
         tools.set(tool.name, tool);
       }
     }
-    const note = entry.shared ? "" : `\n\nPersonal tool of ${ownerNames(entry.owners, input.names)}. Only a request from ${ownerNames(entry.owners, input.names)} may use it.`;
+    const note = entry.shared ? "" : `\n\n${personalToolNote(entry.owners, input.names)}`;
     for (const tool of tools.values()) {
       const name = mcpFunctionName(label, tool.name);
       byName.set(name, { label, tool: tool.name, entry });

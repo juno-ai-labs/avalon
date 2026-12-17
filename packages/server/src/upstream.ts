@@ -105,11 +105,17 @@ export function readUsage(value: unknown): UpstreamUsage {
   const usage = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   const input = numberOr(usage.input_tokens, 0);
   const output = numberOr(usage.output_tokens, 0);
+  // When the OpenRouter key routes a provider through its own provider key,
+  // `cost` is only OpenRouter's share and the provider bills the rest to the
+  // key's owner, reported in `upstream_inference_cost`. The call cost the
+  // deployment both, and that is what a platform meters.
+  const details = (typeof usage.cost_details === "object" && usage.cost_details !== null ? usage.cost_details : {}) as Record<string, unknown>;
+  const providerShare = usage.is_byok === true ? numberOr(details.upstream_inference_cost, 0) : 0;
   return {
     input_tokens: input,
     output_tokens: output,
     total_tokens: numberOr(usage.total_tokens, input + output),
-    cost: numberOr(usage.cost, 0),
+    cost: numberOr(usage.cost, 0) + providerShare,
   };
 }
 

@@ -24,6 +24,8 @@ export class FakeUpstream {
   /** Answers for the decision model, by question key. Default: every message is for the agent. */
   decide: (body: Record<string, unknown>) => Record<string, string> = (body) =>
     Object.fromEntries(Object.keys(body.questions as object).map((key) => [key, "agent"]));
+  /** The usage the decision model reports. */
+  decisionUsage: Record<string, unknown> = { input_tokens: 50, output_tokens: 2, cost: 0.0001 };
   private server: Server | null = null;
   url = "";
   private counter = 0;
@@ -80,7 +82,7 @@ export class FakeUpstream {
       return {
         status: 200,
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: "dec_1", model: body.model, answers, usage: { input_tokens: 50, output_tokens: 2, cost: 0.0001 } }),
+        body: JSON.stringify({ id: "dec_1", model: body.model, answers, usage: this.decisionUsage }),
       };
     }
     if (request.url !== "/responses") return { status: 404, headers: {}, body: "" };

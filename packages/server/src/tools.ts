@@ -142,8 +142,7 @@ export function upstreamFunctionTools(catalog: ToolCatalog, names: ReadonlyMap<s
       tools.push({ ...entry.definition });
       continue;
     }
-    const owners = ownerNames(entry.owners, names);
-    const note = `Personal tool of ${owners}. Only a request from ${owners} may use it.`;
+    const note = personalToolNote(entry.owners, names);
     tools.push({
       ...entry.definition,
       description: entry.definition.description ? `${entry.definition.description}\n\n${note}` : note,
@@ -169,6 +168,28 @@ export function authorize(
     code: acting === null ? "tool_needs_a_participant" : "tool_belongs_to_another_participant",
     owners: ownerNames(entry.owners, names),
   };
+}
+
+/**
+ * The sentence a personal tool's description ends with. It says whose tool it
+ * is and when to use it, and forbids nothing: Rally refuses a call by anyone
+ * else and the refusal says what to tell them. A live run on 2026-12-17 found
+ * that a prohibition here ("Only a request from Maya may use it") stopped
+ * models calling the tool for Maya herself: 0 of 5 on gpt-4o-mini, against 5
+ * of 5 with a descriptive note on it and on claude-haiku-4.5. The last clause
+ * took the replies to someone else that name the owner from 15 of 16 to 16 of
+ * 16 across the two models. A tool several people brought, each with their
+ * own token, gets a note that names no single owner: "Belongs to Maya and
+ * Theo" led gpt-4o-mini to tell Theo only Maya and Theo could ask (0 of 8),
+ * where this wording called it for him 8 of 8.
+ */
+export function personalToolNote(owners: Iterable<string>, names: ReadonlyMap<string, string>): string {
+  const list = [...owners].map((id) => names.get(id) ?? id);
+  if (list.length > 1) {
+    return `Runs with the access of whoever asks: ${list.slice(0, -1).join(", ")} or ${list[list.length - 1]}.`;
+  }
+  const who = list[0] ?? "nobody";
+  return `Belongs to ${who}. Use it when ${who} asks; if someone else asks, tell them ${who} can ask for it.`;
 }
 
 export function ownerNames(owners: Iterable<string>, names: ReadonlyMap<string, string>): string {

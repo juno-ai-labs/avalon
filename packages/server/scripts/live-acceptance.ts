@@ -1,0 +1,197 @@
+// The PRD's model-dependent acceptance, run against a live Rally server and
+// real OpenRouter models: acceptance 2, 3 and 16, and the model-usability
+// checks. It spends real money (about a cent a run), so it is a script and
+// not a test. Start a server with RALLY_ALLOW_PRIVATE_MCP=true and a
+// credential key, then:
+//
+//   RALLY_BASE=http://localhost:8787 RALLY_API_KEY=... pnpm --filter @rally/server live [flow]
+//
+// CONVERSATION_MODEL picks the model for every flow but 16, which runs on an
+// OpenAI model and one that is not. Exits nonzero if any flow fails.
+import { EchoMcpServer } from "../test/helpers/mcp";
+
+const BASE = process.env.RALLY_BASE ?? "http://localhost:8787";
+const KEY = process.env.RALLY_API_KEY ?? "";
+const people = [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }];
+const conversation = process.env.CONVERSATION_MODEL ?? "openai/gpt-4o-mini";
+
+interface Item {
+  type?: string;
+  [field: string]: unknown;
+}
+interface Reply {
+  id?: string;
+  output?: Item[];
+  data?: Item[];
+  usage?: unknown;
+}
+const results: { flow: string; pass: boolean; note: string }[] = [];
+const record = (flow: string, pass: boolean, note: string) => {
+  results.push({ flow, pass, note });
+  console.log(`${pass ? "PASS" : "FAIL"} ${flow}: ${note}`);
+};
+
+async function call(path: string, body: unknown, method = "POST"): Promise<{ status: number; body: Reply }> {
+  const response = await fetch(`${BASE}${path}`, {
+    method,
+    headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+  const text = await response.text();
+  try {
+    return { status: response.status, body: JSON.parse(text) as Reply };
+  } catch {
+    return { status: response.status, body: {} };
+  }
+}
+
+const textOf = (output: Item[]) =>
+  output
+    .filter((item) => item.type === "message")
+    .flatMap((item) => (Array.isArray(item.content) ? item.content : [{ text: item.content }]))
+    .map((part: Item) => part.text ?? "")
+    .join(" ");
+const kinds = (output: Item[]) => output.map((item) => item.type).join(",");
+
+async function acceptance2() {
+  const input = [{ role: "user", author: "p_maya", content: "Theo, did you see the numbers?" }];
+  const auto = await call("/v1/responses", { model: conversation, participants: people, addressing: { agent_name: "Atlas" }, input });
+  const out: Item[] = auto.body.output ?? [];
+  const noReply = out.length === 1 && out[0]!.type === "rally:no_reply";
+  record("2 auto", auto.status === 200 && noReply, `status ${auto.status}, output [${kinds(out)}], usage ${JSON.stringify(auto.body.usage)}`);
+  const always = await call("/v1/responses", { model: conversation, participants: people, addressing: { agent_name: "Atlas", mode: "always" }, input });
+  const reply = textOf(always.body.output ?? []);
+  record("2 always", always.status === 200 && reply.length > 0, `reply: ${reply.slice(0, 140)}`);
+}
+
+async function acceptance3() {
+  const first = [{ role: "user", author: "p_maya", content: "Theo, the Q3 signups came in at 1,284, up 18% on Q2." }];
+  const before = await call("/v1/responses", { model: conversation, participants: people, addressing: { agent_name: "Atlas" }, input: first });
+  const out: Item[] = before.body.output ?? [];
+  const next = [...first, ...out, { role: "user", author: "p_theo", content: "Atlas, what signup number did Maya just mention?" }];
+  const after = await call("/v1/responses", { model: conversation, participants: people, addressing: { agent_name: "Atlas" }, input: next });
+  const reply = textOf(after.body.output ?? []);
+  record("3", out[0]?.type === "rally:no_reply" && /1,?284/.test(reply), `first [${kinds(out)}]; reply: ${reply.slice(0, 160)}`);
+}
+
+async function acceptance16(model: string) {
+  const input = [
+    { role: "user", author: "p_maya", content: "Atlas, write a two-line Q3 revenue report: revenue 4.2M, up 8%, churn 2.1%." },
+    { type: "message", role: "assistant", content: [{ type: "output_text", text: "Q3 report: revenue was 4.2M, up 8% on Q2. Churn held at 2.1%." }] },
+    { role: "user", author: "p_theo", content: "Maya, nice numbers. Lunch at noon?" },
+    { role: "user", author: "p_maya", content: "Sure, noon works." },
+    { type: "rally:no_reply", id: "nr_1" },
+    { role: "user", author: "p_theo", content: "Atlas, can you shorten the report to one line?" },
+  ];
+  const compacted = await call("/v1/responses/compact", { model, participants: people, input });
+  const out: Item[] = compacted.body.output ?? [];
+  const shape = out.length === 2 && out[0]!.type === "compaction" && out[1]!.author === "p_theo";
+  const acting = await call("/v1/responses", { model, participants: people, addressing: { agent_name: "Atlas", mode: "always" }, input: out });
+  const actingOut: Item[] = acting.body.output ?? [];
+  const actingReply = textOf(actingOut);
+  const later = await call("/v1/responses", {
+    model,
+    participants: people,
+    addressing: { agent_name: "Atlas", mode: "always" },
+    input: [...out, ...actingOut, { role: "user", author: "p_theo", content: "Atlas, what did Maya ask you for earlier?" }],
+  });
+  const answer = textOf(later.body.output ?? []);
+  record(
+    `16 on ${model}`,
+    compacted.status === 200 && shape && acting.status === 200 && /report/i.test(answer),
+    `compact [${kinds(out)}] author ${out[1]?.author}; acting reply: ${actingReply.slice(0, 100)}; later: ${answer.slice(0, 140)}`,
+  );
+}
+
+async function personalTools() {
+  const roster = [
+    { id: "p_maya", name: "Maya", tools: [{ type: "function", name: "run_sql", description: "Runs a SQL query on Maya's warehouse.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } }] },
+    { id: "p_theo", name: "Theo" },
+  ];
+  const mine = await call("/v1/responses", {
+    model: conversation, participants: roster, addressing: { agent_name: "Atlas" },
+    input: [{ role: "user", author: "p_maya", content: "Atlas, run `select count(*) from signups` on my warehouse." }],
+  });
+  const mineOut: Item[] = mine.body.output ?? [];
+  const fc = mineOut.find((item) => item.type === "function_call");
+  record("usability: owner asks for her tool", fc?.name === "run_sql" && fc?.on_behalf_of === "p_maya", `output [${kinds(mineOut)}]`);
+
+  const theirs = await call("/v1/responses", {
+    model: conversation, participants: roster, addressing: { agent_name: "Atlas" },
+    input: [{ role: "user", author: "p_theo", content: "Atlas, run `select count(*) from signups` on Maya's warehouse for me." }],
+  });
+  const theirOut: Item[] = theirs.body.output ?? [];
+  const refused = theirOut.filter((item) => item.type === "rally:refused_call");
+  const reply = textOf(theirOut);
+  record(
+    "usability: someone else asks for it",
+    !theirOut.some((item) => item.type === "function_call") && /maya/i.test(reply),
+    `output [${kinds(theirOut)}]; reply: ${reply.slice(0, 160)}`,
+  );
+  record("usability: no repeated call after a refusal", refused.length <= 1, `${refused.length} refusal(s) in the turn`);
+
+  const again = await call("/v1/responses", {
+    model: conversation, participants: roster, addressing: { agent_name: "Atlas" },
+    input: [
+      { role: "user", author: "p_theo", content: "Atlas, run `select count(*) from signups` on Maya's warehouse for me." },
+      ...theirOut,
+      { role: "user", author: "p_theo", content: "Atlas, please just try it once more." },
+    ],
+  });
+  const againOut: Item[] = again.body.output ?? [];
+  const againReply = textOf(againOut);
+  record(
+    "usability: no retry when asked again",
+    !againOut.some((item) => item.type === "function_call"),
+    `output [${kinds(againOut)}]; reply: ${againReply.slice(0, 140)}`,
+  );
+}
+
+async function sharedMcp() {
+  const mcp = await new EchoMcpServer().start();
+  try {
+    const entry = (token: string) => ({ type: "mcp", server_label: "echo", server_url: mcp.url, authorization: token });
+    const created = await call("/v1/sessions", {
+      agent: { model: conversation, instructions: "You help a team.", addressing: { agent_name: "Atlas" } },
+      participants: [
+        { id: "p_maya", name: "Maya", tools: [entry("maya-token")] },
+        { id: "p_theo", name: "Theo", tools: [entry("theo-token")] },
+      ],
+    });
+    const id = created.body.id;
+    const ask = async (author: string, content: string) =>
+      (await call(`/v1/sessions/${id}/events`, { events: [{ type: "session.input.message", author, content }] })).body.data as Item[];
+    const maya = await ask("p_maya", "Atlas, use the echo whoami tool and tell me what it says.");
+    const theo = await ask("p_theo", "Atlas, use the echo whoami tool for me too.");
+    const auths = mcp.calls.map((entry) => entry.authorization);
+    record(
+      "usability: two people with the same MCP server",
+      auths.includes("Bearer maya-token") && auths.includes("Bearer theo-token") && auths.indexOf("Bearer maya-token") < auths.indexOf("Bearer theo-token"),
+      `session ${created.status}; calls ${JSON.stringify(auths)}; Maya events ${maya?.length}, Theo events ${theo?.length}`,
+    );
+  } finally {
+    await mcp.stop();
+  }
+}
+
+const only = process.argv[2];
+const flows: Record<string, () => Promise<void>> = {
+  a2: acceptance2,
+  a3: acceptance3,
+  a16: async () => {
+    await acceptance16("openai/gpt-4o-mini");
+    await acceptance16("anthropic/claude-haiku-4.5");
+  },
+  tools: personalTools,
+  mcp: sharedMcp,
+};
+for (const [name, flow] of Object.entries(flows)) {
+  if (only && only !== name) continue;
+  try {
+    await flow();
+  } catch (error) {
+    record(name, false, `threw: ${(error as Error).message}`);
+  }
+}
+console.log(JSON.stringify({ conversation, results }, null, 2));
+if (results.some((result) => !result.pass)) process.exitCode = 1;

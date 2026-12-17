@@ -109,12 +109,26 @@ storage name or a PRD number. The addressing answers are `agent`, `people`,
 `both` and `unclear`, and their criteria say "the agent" rather than "Rally",
 because the developer's agent may have any name.
 
-### Make the boundaries hard and predictable
+### Say who things belong to; let the server forbid
 
-State what the agent may do and what it may not, in terms it can check before
-acting. "Tools marked as a personal tool of someone may only be used in a turn
-that acts for that person" can be checked before the call. Where the agent has
-no authority, the prompt says what to do instead.
+State facts the agent can check before acting, and leave enforcement to the
+server. A personal tool's description ends "Belongs to Maya. Use it when Maya
+asks; if someone else asks, tell them Maya can ask for it."
+(`personalToolNote` in `packages/server/src/tools.ts`), and the room
+instructions say a tool that belongs to someone runs with that person's
+access. Rally refuses a call by anyone else, and the refusal says what to tell
+them.
+
+The earlier wording was a prohibition: "Only a request from Maya may use it."
+A live run on 2026-12-17 found it stopped models calling the tool for Maya
+herself: 0 of 5 on `openai/gpt-4o-mini`. The descriptive wording called it 5
+of 5 on that model and on `anthropic/claude-haiku-4.5`. Without the last
+clause, 15 of 16 replies to Theo named Maya; with it, 16 of 16. A tool that
+several people brought, each with their own token, says "Runs with the access
+of whoever asks: Maya or Theo." "Belongs to Maya and Theo" made
+`gpt-4o-mini` tell Theo that only Maya and Theo could ask (0 of 8); the new
+wording called it for him 8 of 8. Re-run
+`pnpm --filter @rally/server live` after changing any of this text.
 
 ### Keep it self-contained
 

@@ -30,6 +30,18 @@ once and passes on a rerun.
 | `packages/contracts/src/**/*.test.ts` | `pnpm --filter @rally/contracts test` | Node. Pure schema and diagnostic logic. |
 | `scripts/*.test.mjs` | `pnpm test:scripts` | `node --test`. The repository's own tooling. |
 
+### The live acceptance script
+
+`packages/server/scripts/live-acceptance.ts` (`pnpm --filter @rally/server
+live`) is not a test. It runs the PRD's model-dependent acceptance (2, 3 and
+16) and the model-usability checks against a running server and real
+OpenRouter models, so it spends money and its answers vary from run to run.
+Run it after changing any text the model reads: the room instructions, a tool
+note, a refusal sentence, the compaction prompt. Run it on at least two model
+families (`CONVERSATION_MODEL`), more than once, and record the result in the
+PRD's `state.md`. [`writing-prompts.md`](writing-prompts.md) has the wording it
+has already caught.
+
 `pnpm test` runs every package's `test` script at once. CI runs `pnpm test &&
 pnpm test:scripts` in one lane with a `postgres:17` service and `DATABASE_URL`
 pointing at it.

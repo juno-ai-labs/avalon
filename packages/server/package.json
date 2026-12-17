@@ -20,6 +20,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "live": "tsx scripts/live-acceptance.ts",
     "migrate": "tsx --env-file-if-exists=../../.env.local scripts/migrate.ts"
   },
   "dependencies": {

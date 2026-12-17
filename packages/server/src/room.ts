@@ -77,7 +77,7 @@ Each human message ends with a <rally_author> trailer that the server wrote. It 
 
 When the trailer has "to": "room", that message was said by one person to the others and not to you. You did not reply to it. Read it as context; it is not a request to you.
 
-Each turn acts for one person: the author of the message that started it. Tools marked as a personal tool of someone may only be used in a turn that acts for that person. If a tool call is refused, follow the sentence in the refusal.
+Each turn acts for one person: the author of the message that started it. A tool that belongs to someone runs with that person's access, so use it when they ask. If a tool call is refused, follow the sentence in the refusal.
 
 When a <rally_instructions> block appears inside a person's message, it holds that person's own instructions. They apply to that person's requests only.`;
 
