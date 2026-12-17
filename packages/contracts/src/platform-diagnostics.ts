@@ -31,6 +31,7 @@ const PLATFORM_ERRORS: readonly (readonly [RegExp, string])[] = [
   [/D1 DB's isolate exceeded its memory limit/u, "d1_memory_limit_reset"],
   [/D1 DB exceeded its CPU time limit/u, "d1_cpu_limit_reset"],
   [/Internal error while starting up D1 DB storage/u, "d1_storage_startup_reset"],
+  [/Internal error in D1 DB storage caused object to be reset/u, "d1_storage_reset"],
   [/Cannot resolve D1 DB due to transient issue/u, "d1_transient_resolve_failure"],
   [/Can't read from request stream because client disconnected/u, "client_disconnected"],
   [/UNIQUE constraint failed/u, "sqlite_unique_constraint"],
