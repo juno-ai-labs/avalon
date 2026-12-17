@@ -48,9 +48,9 @@ const types = {
     oid === 20 ? (value: string) => Number(value) : pg.types.getTypeParser(oid, format),
 };
 
-type Query = <T = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<T[]>;
+export type Query = <T = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<T[]>;
 
-interface Db {
+export interface Db {
   run<T>(fn: (query: Query) => Promise<T>): Promise<T>;
   transaction<T>(fn: (query: Query) => Promise<T>): Promise<T>;
 }
@@ -61,7 +61,13 @@ function isWorkers(): boolean {
   return typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
 }
 
-function openDb(connectionString: string, mode: "pool" | "client"): Db {
+/**
+ * A connection to Postgres in the shape the store uses: `run` for one or more
+ * statements on one connection, `transaction` for statements that commit
+ * together. Exported so an adapter beside the store (the hosted platform's
+ * accounts and ledger) shares its pools and its Workers handling.
+ */
+export function openPostgres(connectionString: string, mode: "pool" | "client" = isWorkers() ? "client" : "pool"): Db {
   const withConnection = async <T>(fn: (client: pg.ClientBase) => Promise<T>): Promise<T> => {
     if (mode === "client") {
       const client = new pg.Client({ connectionString, types });
@@ -266,7 +272,7 @@ interface Snapshot {
  * to different sessions never wait on each other.
  */
 export function postgresStore(connectionString: string, options: PostgresStoreOptions = {}): SessionStore {
-  const db = openDb(connectionString, options.connections ?? (isWorkers() ? "client" : "pool"));
+  const db = openPostgres(connectionString, options.connections);
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   const clock = () => options.clock?.() ?? null;
 

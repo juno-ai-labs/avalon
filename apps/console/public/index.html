@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rally console</title>
+    <link rel="stylesheet" href="/console.css" />
+  </head>
+  <body>
+    <header>
+      <strong>Rally</strong>
+      <span id="who"></span>
+      <button id="sign-out" class="link" hidden>Sign out</button>
+    </header>
+
+    <main>
+      <section id="signed-out" hidden>
+        <h1>Sign in to Rally</h1>
+        <p>The console is where you make API keys, buy credits and read your usage.</p>
+        <form id="auth">
+          <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+          <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+          <div class="row">
+            <button type="submit" data-action="login">Sign in</button>
+            <button type="submit" data-action="signup" class="secondary">Create account</button>
+          </div>
+          <p class="error" id="auth-error" role="alert"></p>
+        </form>
+      </section>
+
+      <section id="signed-in" hidden>
+        <div class="card">
+          <h2>Balance</h2>
+          <p class="balance" id="balance"></p>
+          <p class="notice" id="no-credit" hidden>
+            Your balance is zero. API requests return <code>402 insufficient_credits</code> until you buy credits.
+          </p>
+          <form id="buy">
+            <label>Amount in US dollars <input name="dollars" type="number" min="1" step="1" value="100" required /></label>
+            <button type="submit">Buy credits</button>
+          </form>
+          <p class="hint" id="fee"></p>
+          <p class="notice" id="purchase-off" hidden></p>
+          <p class="error" id="buy-error" role="alert"></p>
+        </div>
+
+        <div class="card">
+          <h2>API keys</h2>
+          <div id="no-key" hidden>
+            <p>You have no API key yet. Name one below; it is shown once, so copy it to your backend's secrets.</p>
+          </div>
+          <form id="new-key" class="row">
+            <input name="name" placeholder="Key name, such as production" required />
+            <button type="submit">Create key</button>
+          </form>
+          <div id="new-key-shown" class="secret" hidden>
+            <p>Your new key. It will not be shown again.</p>
+            <code id="new-key-value"></code>
+          </div>
+          <table id="keys">
+            <thead><tr><th>Name</th><th>Ends in</th><th>Created</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <details>
+            <summary>Make a first request</summary>
+            <pre><code id="first-request"></code></pre>
+          </details>
+        </div>
+
+        <div class="card">
+          <h2>Recent activity</h2>
+          <p id="no-activity" class="hint" hidden>Nothing yet. Purchases and model calls appear here.</p>
+          <table id="ledger">
+            <thead><tr><th>When</th><th>What</th><th class="number">Amount</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script type="module" src="/console.js"></script>
+  </body>
+</html>

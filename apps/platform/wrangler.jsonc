@@ -1,0 +1,26 @@
+// The hosted Rally platform on Cloudflare Workers. Secrets are listed in src/config.ts.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rally-platform",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-08-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Run beside the database: a turn makes several round trips to it.
+  "placement": { "region": "aws:us-east-1" },
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // `wrangler hyperdrive create rally-platform --connection-string=<Neon direct URL> --caching-disabled`
+      "id": "<hyperdrive-id>",
+      "localConnectionString": "postgres://postgres@127.0.0.1:54329/postgres"
+    }
+  ],
+  "worker_loaders": [{ "binding": "LOADER" }],
+  // The console is static files; API routes reach the Worker first.
+  "assets": {
+    "directory": "../console/public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/v1/*", "/health", "/console/api/*", "/stripe/*"]
+  },
+  "observability": { "enabled": true }
+}
