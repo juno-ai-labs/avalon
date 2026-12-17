@@ -1002,6 +1002,8 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
   private productSessionAdmissionRevision = 0;
   /** Avoid a durable-outbox point read on every high-frequency token frame. */
   private semanticRealtimePending = false;
+  /** The semantic realtime drain now running, settled either way. */
+  private semanticRealtimeDrain: Promise<void> = Promise.resolve();
   /** One successful KV read per object lifetime, shared by concurrent runs. */
   private contextWindowSnapshot: Promise<Readonly<Record<string, number>>> | null = null;
   /**
@@ -6204,11 +6206,25 @@ export class AgentLoopDO extends ScheduledDurableObject<Env> {
   }
 
   /**
+   * Deliver the outbox in order, one drain at a time. A drain called while
+   * another runs waits for it and then drains what remains, so a caller returns
+   * only after every row due at its call was attempted. Every await in a drain
+   * yields, so overlapping drains would deliver the same rows twice. See the
+   * semantic realtime invariant in docs/workstream-durable-object.md.
+   */
+  private drainSemanticRealtimeOutbox(profiles?: ReadonlyMap<string, User>): Promise<void> {
+    const once = () => this.drainSemanticRealtimeOutboxOnce(profiles);
+    const run = this.semanticRealtimeDrain.then(once, once);
+    this.semanticRealtimeDrain = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
    * Deliver one ordered batch. An outbox row is acknowledged only after the
    * semantic frame has been accepted locally. Replaying the same sequence after
    * a crash is harmless at the client cursor and deduplicated in this isolate.
    */
-  private async drainSemanticRealtimeOutbox(profiles?: ReadonlyMap<string, User>): Promise<void> {
+  private async drainSemanticRealtimeOutboxOnce(profiles?: ReadonlyMap<string, User>): Promise<void> {
     const pending = this.objectStore.dueSemanticRealtime();
     for (const reference of pending) {
       try {
