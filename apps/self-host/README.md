@@ -57,3 +57,9 @@ model call's cost to your billing, pass `beforeToolCall` to rewrite or refuse
 tool calls, or pass your own `store` (it must pass
 `storeGuarantees` from `@rally/server/store-suite`). See
 [`docs/rally-server.md`](../../docs/rally-server.md).
+
+Sessions compact only when `RALLY_COMPACT_AT` is set, on either runtime: a
+share of the model's context window in (0, 1], such as `0.8`. Past it, a turn
+that answered has the transcript summarized before it is released. Unset,
+sessions never compact, and a long one fails once it outgrows the model's
+context. The template leaves it unset; the number is yours to choose.

@@ -48,6 +48,20 @@ describe("the platform's usage adapter", () => {
     expect((await platform.call("/console/api/account", { token: ada.token })).body.balance_usd).toBe(8.9);
   });
 
+  it("marks a call the upstream reported no cost for on its ledger row, debiting nothing", async () => {
+    const ada = await platform.signUp("ada");
+    await platform.credit(ada.token, 1_000);
+    const id = await openSession(ada);
+
+    platform.upstream.queue({ text: "Done.", usage: { cost: undefined } });
+    expect((await say(ada, id, "p_maya")).status).toBe(200);
+
+    expect(await usageRows(ada.token)).toEqual([
+      expect.objectContaining({ amount_usd: 0, detail: expect.objectContaining({ kind: "inference", cost: 0, cost_missing: true, session_id: id }) }),
+    ]);
+    expect((await platform.call("/console/api/account", { token: ada.token })).body.balance_usd).toBe(9.2);
+  });
+
   it("debits a stateless call once, at provider cost, for the participant it acted for", async () => {
     const ada = await platform.signUp("ada");
     await platform.credit(ada.token, 1_000);

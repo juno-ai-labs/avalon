@@ -1,0 +1,61 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
+import type { UsageEvent } from "../src/config";
+import { startRally } from "./helpers/rally";
+import { FakeUpstream } from "./helpers/upstream";
+
+// A model call whose usage carries no cost is not free. It reaches the usage
+// port flagged `costMissing`, and Rally logs `rally_cost_missing` with ids,
+// model and token counts only, never what the model or the provider wrote.
+
+const running: { stop(): Promise<void> }[] = [];
+let errors: MockInstance<typeof console.error>;
+beforeEach(() => {
+  errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+afterEach(async () => {
+  errors.mockRestore();
+  for (const thing of running.splice(0)) await thing.stop();
+});
+
+function costMissingLines(): Record<string, unknown>[] {
+  return errors.mock.calls
+    .map(([line]) => (typeof line === "string" && line.startsWith("{") ? (JSON.parse(line) as Record<string, unknown>) : null))
+    .filter((line): line is Record<string, unknown> => line?.event === "rally_cost_missing");
+}
+
+it("reports a session call and a decision the upstream gave no cost for as missing, not free", async () => {
+  const upstream = await new FakeUpstream().start();
+  const recorded: UsageEvent[] = [];
+  const rally = await startRally({ upstream, config: { usage: { record: (event) => void recorded.push(event) } } });
+  running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
+  const created = await rally.json<{ id: string }>("/v1/sessions", {
+    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
+  });
+  upstream.decisionUsage = { input_tokens: 50, output_tokens: 2 };
+  upstream.queue({ text: "A secret answer.", usage: { cost: undefined } }, { text: "Priced.", cost: 0.02 });
+
+  const first = await rally.json<{ data: { type: string; turn_id?: string }[] }>(`/v1/sessions/${created.body.id}/events`, {
+    body: { events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, go." }] },
+  });
+  expect(first.status).toBe(200);
+  const turnId = first.body.data.find((event) => event.type === "session.turn.completed")!.turn_id;
+
+  expect(recorded.map((event) => [event.kind, event.cost, event.costMissing])).toEqual([
+    ["decision", 0, true],
+    ["inference", 0, true],
+  ]);
+  expect(costMissingLines()).toEqual([
+    expect.objectContaining({ kind: "decision", model: "typesafe/jev-1.14", session_id: created.body.id, input_tokens: 50, output_tokens: 2 }),
+    expect.objectContaining({ kind: "inference", model: "openai/gpt-4o-mini", session_id: created.body.id, turn_id: turnId, input_tokens: 10, output_tokens: 5 }),
+  ]);
+  expect(JSON.stringify(costMissingLines())).not.toContain("secret");
+
+  // A call that reports its cost is not flagged.
+  upstream.decisionUsage = { input_tokens: 50, output_tokens: 2, cost: 0.0001 };
+  await rally.json(`/v1/sessions/${created.body.id}/events`, {
+    body: { events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, again.", reply: "always" }] },
+  });
+  expect(recorded.at(-1)).toMatchObject({ kind: "inference", cost: 0.02, costMissing: false });
+  expect(costMissingLines()).toHaveLength(2);
+});

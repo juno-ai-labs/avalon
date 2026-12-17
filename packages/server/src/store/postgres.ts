@@ -140,9 +140,9 @@ interface SessionRow {
   account_id: string;
   status: SessionRecord["status"];
   agent: Record<string, unknown>;
-  budget_limit: number | null;
-  usage_cost: number;
-  usage_by_participant: Record<string, number>;
+  budget_limit_micro: number | null;
+  usage_cost_micro: number;
+  usage_by_participant_micro: Record<string, number>;
   last_sequence: number;
   metadata: Record<string, unknown>;
   holder_turn_id: string | null;
@@ -194,9 +194,9 @@ function toSession(row: SessionRow): SessionRecord {
     accountId: row.account_id,
     status: row.status,
     agent: row.agent,
-    budgetLimit: row.budget_limit,
-    usageCost: row.usage_cost,
-    usageByParticipant: row.usage_by_participant,
+    budgetLimitMicro: row.budget_limit_micro,
+    usageCostMicro: row.usage_cost_micro,
+    usageByParticipantMicro: row.usage_by_participant_micro,
     lastSequence: row.last_sequence,
     metadata: row.metadata,
     createdAt: row.created_at,
@@ -446,7 +446,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
     const session = { ...writes.session, last_sequence: writes.batch.sequence };
     const columns = Object.keys(session) as (keyof SessionRow)[];
     const assignments = columns.map((column, index) => {
-      const json = column === "usage_by_participant" || column === "agent" || column === "metadata";
+      const json = column === "usage_by_participant_micro" || column === "agent" || column === "metadata";
       return `${column} = $${index + 2}${json ? "::jsonb" : ""}`;
     });
     await query(
@@ -523,9 +523,9 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           batch.add({ type: "session.item.done", turn_id: null, item: { ...item, imported: true } });
         }
         await query(
-          `INSERT INTO rally_sessions (id, account_id, status, agent, budget_limit, metadata, last_sequence, created_at)
+          `INSERT INTO rally_sessions (id, account_id, status, agent, budget_limit_micro, metadata, last_sequence, created_at)
            VALUES ($1, $2, 'idle', $3::jsonb, $4, $5::jsonb, $6, $7)`,
-          [input.id, input.accountId, JSON.stringify(input.agent), input.budgetLimit, JSON.stringify(input.metadata), batch.sequence, now],
+          [input.id, input.accountId, JSON.stringify(input.agent), input.budgetLimitMicro, JSON.stringify(input.metadata), batch.sequence, now],
         );
         if (input.participants.length > 0) {
           await query(
@@ -555,16 +555,17 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           now: number;
         }>(
           `WITH s AS (SELECT * FROM rally_sessions WHERE account_id = $2 AND id = $3),
-           c AS (SELECT coalesce(max(e.sequence), 0) AS from_sequence FROM rally_events e JOIN s ON e.session_id = s.id WHERE e.type = 'session.compaction')
+           c AS (SELECT max(e.sequence) AS at FROM rally_events e JOIN s ON e.session_id = s.id WHERE e.type = 'session.compaction'),
+           cmp AS (SELECT c.at, coalesce((SELECT (e.payload->>'from_sequence')::bigint FROM rally_events e JOIN s ON e.session_id = s.id WHERE e.sequence = c.at), c.at, 0) AS from_sequence FROM c)
            SELECT
              (SELECT row_to_json(s) FROM s) AS session,
              (SELECT coalesce(json_agg(json_build_object('id', p.id, 'name', p.name, 'instructions', p.instructions, 'tools', p.tools, 'metadata', p.metadata) ORDER BY p.joined_sequence, p.id), '[]')
                 FROM rally_participants p JOIN s ON p.session_id = s.id WHERE p.left_sequence IS NULL) AS participants,
              (SELECT coalesce(json_agg(json_build_object('participant_id', k.participant_id, 'server_label', k.server_label, 'server_url', k.server_url, 'tool_list', k.tool_list)), '[]')
                 FROM rally_credentials k JOIN s ON k.session_id = s.id) AS credentials,
-             (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]')
-                FROM rally_events e JOIN s ON e.session_id = s.id CROSS JOIN c
-                WHERE e.type IN ('session.item.done', 'session.compaction') AND e.sequence >= c.from_sequence) AS items,
+             (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.type = 'session.compaction' DESC, e.sequence), '[]')
+                FROM rally_events e JOIN s ON e.session_id = s.id CROSS JOIN cmp
+                WHERE (e.type = 'session.item.done' AND e.sequence >= cmp.from_sequence) OR e.sequence = cmp.at) AS items,
              (SELECT row_to_json(t) FROM rally_turns t JOIN s ON t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
              (SELECT coalesce(json_agg(t ORDER BY t.message_sequence, t.created_at), '[]') FROM rally_turns t JOIN s ON t.session_id = s.id WHERE t.status = 'queued') AS queued,
              (SELECT coalesce(json_agg(pc ORDER BY pc.emitted_at, pc.id), '[]') FROM rally_pending_calls pc JOIN s ON pc.session_id = s.id
@@ -614,7 +615,14 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       return db.transaction(async (query) => {
         const snapshot = await lock(query, accountId, sessionId, clientIds);
         if (!snapshot || (input.lease && !leaseHeld(snapshot.session, input.lease))) {
-          return { written: false, events: [], duplicates: [], granted: null, usageTotal: snapshot?.session.usage_cost ?? 0 };
+          return {
+            written: false,
+            events: [],
+            duplicates: [],
+            granted: null,
+            usageTotalMicro: snapshot?.session.usage_cost_micro ?? 0,
+            budgetLimitMicro: snapshot?.session.budget_limit_micro ?? null,
+          };
         }
         const { session, now } = snapshot;
         let holder = snapshot.holder;
@@ -766,7 +774,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           if (holder?.status === "requires_action" && !waiting.some((call) => call.turn_id === holder!.id)) {
             granted = grant(batch, holder);
             turnUpdates.set(holder.id, { ...turnUpdates.get(holder.id), status: "in_progress" });
-          } else if (!holder && !atBudget(session, sessionChanges.usage_cost)) {
+          } else if (!holder && !atBudget(session, sessionChanges.usage_cost_micro)) {
             const next = handOver(batch, queued, turnUpdates, now, newTurns);
             if (next) {
               granted = next.lease;
@@ -785,7 +793,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         // decision's cost, a lease-less cost, or an interrupt (design step 4).
         const statusChanged = holder?.id !== session.holder_turn_id || holder?.status !== snapshot.holder?.status;
         if (statusChanged || granted) {
-          sessionChanges.status = settleStatus(batch, session.status, holder, [...waiting, ...newPending], atBudget(session, sessionChanges.usage_cost));
+          sessionChanges.status = settleStatus(batch, session.status, holder, [...waiting, ...newPending], atBudget(session, sessionChanges.usage_cost_micro));
         }
         Object.assign(sessionChanges, sessionLease);
         await flush(query, sessionId, { batch, clientIds: accepted, newTurns, turnUpdates, newPending, pendingUpdates, session: sessionChanges });
@@ -794,7 +802,8 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           events: batch.events,
           duplicates,
           granted,
-          usageTotal: sessionChanges.usage_cost ?? session.usage_cost,
+          usageTotalMicro: sessionChanges.usage_cost_micro ?? session.usage_cost_micro,
+          budgetLimitMicro: session.budget_limit_micro,
         };
       });
     },
@@ -857,7 +866,10 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           newPending.push(row);
           if (cancelled) batch.add(callOutput(row, TURN_CANCELLED_OUTPUT));
         }
-        const budgetReached = input.budgetReached === true || atBudget(session, sessionChanges.usage_cost);
+        // Decided from the usage and the limit as they are under the lock, not
+        // from the turn: its view of the limit can be older than an update
+        // that raised or lowered it mid-turn.
+        const budgetReached = atBudget(session, sessionChanges.usage_cost_micro);
         let next: Lease | null = null;
         if (input.waiting && !cancelled) {
           holder.status = "requires_action";
@@ -921,10 +933,10 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         if (changes.metadata) sessionChanges.metadata = changes.metadata;
         // A new limit decides alone whether the session is at its budget: a
         // raised one frees it, a lowered one at or under its usage marks it.
-        const limit = changes.budgetLimit !== undefined ? changes.budgetLimit : session.budget_limit;
-        const atLimit = limit !== null && session.usage_cost >= limit;
-        const budgetReached = atLimit || (changes.budgetLimit === undefined && session.status === "budget_reached");
-        if (changes.budgetLimit !== undefined) sessionChanges.budget_limit = changes.budgetLimit;
+        const limit = changes.budgetLimitMicro !== undefined ? changes.budgetLimitMicro : session.budget_limit_micro;
+        const atLimit = limit !== null && session.usage_cost_micro >= limit;
+        const budgetReached = atLimit || (changes.budgetLimitMicro === undefined && session.status === "budget_reached");
+        if (changes.budgetLimitMicro !== undefined) sessionChanges.budget_limit_micro = changes.budgetLimitMicro;
         if (changes.credentials) {
           await query(`DELETE FROM rally_credentials WHERE session_id = $1 AND participant_id = $2`, [sessionId, SHARED]);
           await insertCredentials(query, sessionId, changes.credentials, now);
@@ -1090,17 +1102,18 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
  * with any cost this write adds, has reached the limit (one rule for every
  * write that hands over, so none starts a turn past the budget).
  */
-function atBudget(session: SessionRow, usageCost: number = session.usage_cost, limit: number | null = session.budget_limit): boolean {
-  return session.status === "budget_reached" || (limit !== null && usageCost >= limit);
+function atBudget(session: SessionRow, usageMicro: number = session.usage_cost_micro, limit: number | null = session.budget_limit_micro): boolean {
+  return session.status === "budget_reached" || (limit !== null && usageMicro >= limit);
 }
 
-function addCost(session: SessionRow, cost: { cost: number; participant: string | null } | undefined): Partial<SessionRow> {
-  if (!cost || cost.cost === 0) return {};
-  const changes: Partial<SessionRow> = { usage_cost: session.usage_cost + cost.cost };
+/** Integer micro-dollars throughout, so the total is exactly the sum of what was added. */
+function addCost(session: SessionRow, cost: { costMicro: number; participant: string | null } | undefined): Partial<SessionRow> {
+  if (!cost || cost.costMicro === 0) return {};
+  const changes: Partial<SessionRow> = { usage_cost_micro: session.usage_cost_micro + cost.costMicro };
   if (cost.participant !== null) {
-    changes.usage_by_participant = {
-      ...session.usage_by_participant,
-      [cost.participant]: (session.usage_by_participant[cost.participant] ?? 0) + cost.cost,
+    changes.usage_by_participant_micro = {
+      ...session.usage_by_participant_micro,
+      [cost.participant]: (session.usage_by_participant_micro[cost.participant] ?? 0) + cost.costMicro,
     };
   }
   return changes;

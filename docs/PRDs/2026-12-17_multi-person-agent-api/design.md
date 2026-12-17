@@ -320,8 +320,14 @@ model.
   (`unreadable_compaction`) naming its index.
 - A `compaction` item counts as an output item when Rally looks for the
   trailing messages, so the acting participant is found the same way.
-- Sessions compact by the same summary writer, on their own, and never show
-  the item to the developer.
+- Sessions compact by the same summary writer and never show the item to
+  the developer. A session compacts when `compactAt` (a share of the model's
+  context window, in (0, 1]) is set and a turn that answered made a last model
+  call whose input and output tokens exceed that share of the window, as
+  OpenRouter's catalog gives it. The check runs after the answer and before
+  the turn's release. `compactAt` ships unset, so nothing compacts until the
+  team sets it. The tail also keeps a message a queued turn will answer and
+  each function call with its output.
 
 ## Stateful: sessions
 

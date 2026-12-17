@@ -8,9 +8,11 @@ CREATE TABLE IF NOT EXISTS rally_sessions (
   account_id text NOT NULL,
   status text NOT NULL DEFAULT 'idle',
   agent jsonb NOT NULL,
-  budget_limit double precision,
-  usage_cost double precision NOT NULL DEFAULT 0,
-  usage_by_participant jsonb NOT NULL DEFAULT '{}'::jsonb,
+  -- Money is whole micro-dollars, summed and compared as integers so a
+  -- budget is never crossed early or late by float rounding.
+  budget_limit_micro bigint,
+  usage_cost_micro bigint NOT NULL DEFAULT 0,
+  usage_by_participant_micro jsonb NOT NULL DEFAULT '{}'::jsonb,
   last_sequence bigint NOT NULL DEFAULT 0,
   metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   holder_turn_id text,

@@ -168,6 +168,7 @@ export async function handleCompact(request: Request, context: RequestContext): 
         kind: "compaction",
         model,
         cost: usage.cost,
+        costMissing: usage.cost_missing,
         inputTokens: usage.input_tokens,
         outputTokens: usage.output_tokens,
         participant: null,

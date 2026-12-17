@@ -4,6 +4,7 @@ import type { RequestContext } from "../context";
 import { readJson } from "../context";
 import { RallyError, fromZodError, invalidField, jsonResponse } from "../errors";
 import { mintId } from "../ids";
+import { costToMicro } from "../money";
 import { checkAuthors, normalizeInput } from "../room";
 import type { CredentialRecord, ParticipantRecord, ScheduledWrite, SessionStore } from "../store/types";
 import { checkRoom, participantView, sessionView, splitTools } from "./definitions";
@@ -117,7 +118,7 @@ async function createSession(request: Request, store: SessionStore, context: Req
     id,
     accountId: context.caller.accountId,
     agent: { ...body.agent, tools: agentTools.stored },
-    budgetLimit: body.budget?.limit ?? null,
+    budgetLimitMicro: body.budget ? costToMicro(body.budget.limit) : null,
     metadata: body.metadata ?? {},
     participants,
     credentials,
@@ -146,7 +147,7 @@ async function updateSession(request: Request, store: SessionStore, context: Req
   const updated = await store.update(accountId, sessionId, {
     ...(agent ? { agent } : {}),
     ...(credentials ? { credentials } : {}),
-    ...(body.budget !== undefined ? { budgetLimit: body.budget === null ? null : body.budget.limit } : {}),
+    ...(body.budget !== undefined ? { budgetLimitMicro: body.budget === null ? null : costToMicro(body.budget.limit) } : {}),
     ...(body.metadata ? { metadata: body.metadata } : {}),
   });
   if (updated === null) throw notFound();

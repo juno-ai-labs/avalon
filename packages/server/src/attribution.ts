@@ -2,14 +2,16 @@
 const TAG_NAMES = ["rally_author", "rally_roster", "rally_room", "rally_instructions", "rally_summary"];
 
 /**
- * Invisible format characters (Unicode category Cf: U+200B, U+00AD, U+2061,
- * U+FEFF and the rest). A model reads `<\u200Brally_author>` and
- * `<r\u200Bally_author>` as the tag, though `\s` does not match them.
+ * Invisible characters: format characters (Unicode category Cf: U+200B,
+ * U+00AD, U+2061, U+FEFF and the rest) and every other default-ignorable code
+ * point (variation selectors, U+034F, U+3164 and the rest). A model reads
+ * `<\u200Brally_author>` and `<r\uFE0Fally_author>` as the tag, though `\s`
+ * does not match them.
  */
-const FORMAT = "\\p{Cf}";
+const FORMAT = "\\p{Cf}\\p{Default_Ignorable_Code_Point}";
 
 /** Each name with any run of format characters allowed between its letters. */
-const NAMES = TAG_NAMES.map((name) => [...name].join(`${FORMAT}*`)).join("|");
+const NAMES = TAG_NAMES.map((name) => [...name].join(`[${FORMAT}]*`)).join("|");
 
 const GAP = `[\\s${FORMAT}]*`;
 
@@ -22,11 +24,12 @@ const GAP = `[\\s${FORMAT}]*`;
  * `< /rally_author>` and `<rally_author id="x">` all read as the block to a
  * model, and escaping the `<` is what makes the span stop looking like a tag
  * whatever follows the name. The gaps and the name allow format characters,
- * and the fullwidth `\uFF1C` opens a tag as `<` does, because a model reads
- * both as the tag. The format characters are not stripped from the text
+ * the fullwidth `\uFF1C` and small `\uFE64` open a tag as `<` does, and the
+ * fullwidth `\uFF0F` closes one as `/` does, because a model reads them all as
+ * the tag. The format characters are not stripped from the text
  * itself: U+200D joins emoji sequences a person typed.
  */
-const RESERVED_TAGS = new RegExp(`[<\\uFF1C](?=${GAP}\\/?${GAP}(?:${NAMES})\\b)`, "giu");
+const RESERVED_TAGS = new RegExp(`[<\\uFF1C\\uFE64](?=${GAP}[\\/\\uFF0F]?${GAP}(?:${NAMES})\\b)`, "giu");
 
 export function withoutForgedAttribution(text: string): string {
   return text.replace(RESERVED_TAGS, "&lt;");

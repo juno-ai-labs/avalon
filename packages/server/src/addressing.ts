@@ -39,6 +39,8 @@ export interface AddressingOutcome {
   source: AddressingResult["source"];
   model?: string;
   cost: number;
+  /** The decision model reported no cost for the call (see `UpstreamUsage.cost_missing`). */
+  costMissing: boolean;
   inputTokens: number;
   outputTokens: number;
 }
@@ -65,7 +67,7 @@ export interface DecideInput {
  * agent replies (PRD key design decision 16).
  */
 export async function decideAddressing(input: DecideInput): Promise<AddressingOutcome> {
-  const none = { cost: 0, inputTokens: 0, outputTokens: 0 };
+  const none = { cost: 0, costMissing: false, inputTokens: 0, outputTokens: 0 };
   if (input.mode !== "auto" || input.messages.length === 0) {
     const reply = input.mode !== "never";
     return {
@@ -129,6 +131,7 @@ export async function decideAddressing(input: DecideInput): Promise<AddressingOu
       source: allAnswered ? "model" : "fallback",
       model: typeof response.model === "string" ? response.model : model,
       cost: usage.cost,
+      costMissing: usage.cost_missing,
       inputTokens: usage.input_tokens,
       outputTokens: usage.output_tokens,
     };

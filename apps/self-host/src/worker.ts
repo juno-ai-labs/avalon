@@ -1,4 +1,4 @@
-import type { Env, RallyServerConfig, WorkerLoaderLike } from "@rally/server";
+import type { Env, RallyServer, RallyServerConfig, WorkerLoaderLike } from "@rally/server";
 import { createRallyServer, staticKeys } from "@rally/server";
 import { postgresStore } from "@rally/server/postgres";
 
@@ -13,11 +13,25 @@ const config: RallyServerConfig = {
   codeLoader: (env) => env.LOADER as WorkerLoaderLike | undefined,
 };
 
-const rally = createRallyServer(config);
-// Only for local development beside your own MCP servers: set RALLY_ALLOW_PRIVATE_MCP=true.
-const local = createRallyServer({ ...config, allowPrivateMcpAddresses: true });
+// A Worker's variables arrive with its first request, and RALLY_COMPACT_AT is
+// a number `createRallyServer` checks when it is built, so the servers are
+// built then, once. Unset, sessions never compact; a value that is not a share
+// in (0, 1] fails every request with the reason in the log.
+let servers: { rally: RallyServer; local: RallyServer } | null = null;
+function serversFor(env: Env): { rally: RallyServer; local: RallyServer } {
+  if (servers) return servers;
+  const withEnv: RallyServerConfig = { ...config, ...(env.RALLY_COMPACT_AT ? { compactAt: Number(env.RALLY_COMPACT_AT) } : {}) };
+  servers = {
+    rally: createRallyServer(withEnv),
+    // Only for local development beside your own MCP servers: set RALLY_ALLOW_PRIVATE_MCP=true.
+    local: createRallyServer({ ...withEnv, allowPrivateMcpAddresses: true }),
+  };
+  return servers;
+}
 
 export default {
-  fetch: (request: Request, env: Env, ctx: unknown) =>
-    (env.RALLY_ALLOW_PRIVATE_MCP === "true" ? local : rally).fetch(request, env, ctx),
+  fetch: (request: Request, env: Env, ctx: unknown) => {
+    const { rally, local } = serversFor(env);
+    return (env.RALLY_ALLOW_PRIVATE_MCP === "true" ? local : rally).fetch(request, env, ctx);
+  },
 };

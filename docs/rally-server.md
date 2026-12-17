@@ -22,8 +22,10 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/tools.ts` | The tool catalog for one turn, who owns each tool, `authorize`, and refusal text. |
 | `packages/server/src/loop.ts` | The model loop: call, dispose of each tool call, repeat until done or waiting. |
 | `packages/server/src/upstream.ts` | The OpenRouter client: streamed Responses and Decisions, and `readModelCall`, which reads one call to its end with its usage. `DEFAULT_DECISION_MODEL` lives here. |
+| `packages/server/src/money.ts` | `costToMicro` and `microToDollars`: the one conversion between dollars and the micro-dollars every stored or compared amount is kept in. Exported from `@rally/server`. |
 | `packages/server/src/sessions/routes.ts` | The session routes: create, read, update, delete, participants, events. |
 | `packages/server/src/sessions/events.ts` | `POST /v1/sessions/{id}/events`: repair, addressing, the one write, then the turn. `FUNCTION_RESULT_WAIT_MS` lives here. |
+| `packages/server/src/sessions/compaction.ts` | When a session compacts, where it cuts, and the `session.compaction` it appends. |
 | `packages/server/src/sessions/turn.ts` | Running a turn under its lease: renewal, MCP calls with receipts, function hand-off, Code Mode, release or hand-over. |
 | `packages/server/src/sessions/mcp.ts` | A small MCP Streamable HTTP client and its failure kinds. |
 | `packages/server/src/sessions/credentials.ts` | `sealSecret` and `openSecret`: AES-GCM over MCP tokens, above the store. |
@@ -121,6 +123,51 @@ function tool, the turn releases with `waiting`: the session stays held by
 that turn with no lease, and the request that posts the last result takes it
 back and resumes.
 
+### How a session compacts
+
+A session compacts when `compactAt` is set (`RALLY_COMPACT_AT` in the
+self-host template) and a turn that answered made a last model call whose
+input and output tokens together exceed `compactAt` times the model's context
+window. Input plus output, because the next call carries at least both. The
+option is a share in (0, 1], refused otherwise when the server is built, and
+it ships unset everywhere: unset, nothing compacts and nothing is looked up.
+The number is the team's to set
+([adding limits](adding-security-defensive-and-other-limits.md)).
+
+The check runs after the turn's answer and before its release, so it is never
+on the path to the first byte and the turn's lease fences the write. Only a
+turn that completed is checked: not one that failed, was cancelled, waits on
+the developer, or stopped at its budget or out of credit, and not one whose
+session is at its budget. The window is `context_length` from OpenRouter's
+catalog entry for the agent's model (`Upstream.contextLength`, `GET
+/model/{author}/{slug}`, a routing variant such as `:nitro` looked up as its
+base), fetched per check and not cached. If the catalog cannot be read or
+does not list the model, the session does not compact and the server logs
+`{"event":"rally_compaction_skipped","reason":...}` with one of
+`model_list_unreachable`, `model_list_failed` (with the `status`),
+`model_not_listed`, `context_length_missing` or `nothing_to_summarize`.
+
+Compacting (`sessions/compaction.ts`) reads the session once more, splits it
+with the stateless tail rule, and moves the cut earlier for two things a
+session has that a stateless transcript does not: a message a queued turn
+will answer stays, since it can sit before another turn's answer and still be
+owed, and a function call stays with its output. The summary writer in
+`compact.ts` (the one `POST /v1/responses/compact` uses) summarizes the head,
+and the turn appends one `session.compaction` event under its lease holding
+the `compaction` item and `from_sequence`, the first sequence it does not
+cover. `load` then returns that item first and every item from
+`from_sequence` on ([session-store.md](session-store.md)), so the next turn
+reads the summary in its instructions and the tail verbatim. The event is the
+server's own: no stream, event list or session read shows it, though
+`last_sequence` counts it.
+
+The summary is a model call like any other: metered once as `kind:
+"compaction"` with the acting participant, added to the session's usage and
+budget, and a usage port that refuses it holds the queue as an out-of-credit
+turn does. A summary that fails or comes back blank is still metered if it
+was charged, logs `{"event":"rally_compaction_failed","code":...}`, and
+leaves the transcript and the turn's result as they were.
+
 ### Who may use a tool
 
 Every tool has an owner: the agent (shared) or one participant. `authorize`
@@ -165,13 +212,43 @@ short. The loop then sends the caller nothing more, meters the call, and
 throws instead of starting another. The default port logs one line. A port
 that answers `{refuse: "insufficient_credits"}` stops the turn the way a
 budget does, after the addressing decision as after a model call. A
-session's budget is checked before each
-model call; when it is spent, the turn ends and a message is answered with
+session's budget is checked after each model call, before the next; when it
+is spent, the turn ends and a message is answered with
 `rally:no_reply` reason `budget_reached`. A session at its budget, by status
 or by usage reaching the limit, pays for no addressing decision: every
 message is answered with `rally:no_reply` `budget_reached`. A decision whose
 own cost reaches the limit starts no turn. A turn resumed at the budget
 stops with `budget_reached` before calling the model.
+
+**Budget arithmetic is in integers.** Each call's provider cost becomes whole
+micro-dollars in one place, `costToMicro` in `money.ts` (`Math.round` of
+dollars times 10^6, so a half rounds up), and the session's usage, each
+participant's share, the turn's usage and the budget are added and compared
+as micro-dollars. The wire stays in dollars (`microToDollars` at the edge):
+a session's `budget` and `usage.cost`, and a turn's `usage.cost`. Adding
+dollars as floats would stop a turn early or late at the limit (0.7 + 0.1 is
+under 0.8), and the stored total would drift from the sum of the calls.
+The usage port still gets each call's `cost` as the upstream reported it;
+the hosted platform converts it with the same `costToMicro`, exported from
+`@rally/server`, so its ledger and the session's usage agree to the
+micro-dollar. The stateless response's `usage.cost` is a sum for one
+request, neither stored nor gating, and stays in the provider's dollars.
+
+A running turn checks against the budget as its last append returned it, so
+a budget raised, lowered or removed mid-turn counts from the turn's next
+write, with no extra read. The release does not take the turn's word for it:
+the store marks the session `budget_reached` only when its usage has reached
+the limit as stored under its lock, so a turn that stopped at a limit raised
+just after its last write leaves the session free.
+
+**A missing cost is not a free call.** OpenRouter includes `usage.cost` in
+every response on both APIs; the Responses API has no parameter to ask for
+it, so Rally sends none. A response whose usage has no numeric `cost`, or a
+BYOK call with no `cost_details.upstream_inference_cost`, is metered at zero
+with `costMissing: true` on the usage event, and Rally logs
+`{"event":"rally_cost_missing",...}` with the usage id, kind, model, account,
+session, turn or response id and token counts, never what the model or the
+provider wrote. What to charge for such a call is the usage port's decision.
 
 ## Invariants
 
@@ -191,7 +268,13 @@ stops with `budget_reached` before calling the model.
   what was said first. Guard: acceptance 6, 7 and 8 in `test/sessions.test.ts`.
 - **Every model call the upstream charged for is metered once**, including
   one that failed and one whose caller went away. A call missed gives away
-  its cost. Guard: `test/metering.test.ts`.
+  its cost. Guard: `test/metering.test.ts`. A call whose cost the upstream
+  did not report is metered flagged `costMissing` and logged, never as free.
+  Guard: `test/cost-missing.test.ts`.
+- **Money that is stored or gates a request is integer micro-dollars.** A
+  float sum stops a turn early or late at the budget. Guard:
+  `test/budget-arithmetic.test.ts`, which also covers a budget changed
+  mid-turn.
 - **A turn that loses its lease stops writing.** Every write carries the lease
   token and the store refuses a stale one. Guard: guarantee 2 in the store
   suite.
@@ -200,11 +283,13 @@ stops with `budget_reached` before calling the model.
   Otherwise a person could write `<rally_author id="...">` and speak as
   someone else to the model. In a room, tool outputs and refusal sentences go
   through `withoutForgedAttribution`, and the roster and trailer JSON through
-  the same escape. The escape looks past whitespace and any invisible format
-  character (Unicode Cf: U+200B, U+00AD, U+2061, U+FEFF and the rest) between
-  `<` and the tag name and between the name's letters, and treats the
-  fullwidth `＜` (U+FF1C) as `<`. The text itself is not stripped, because
-  U+200D joins emoji.
+  the same escape. The escape looks past whitespace and any invisible
+  character (Unicode Cf and every default-ignorable code point: U+200B,
+  U+00AD, U+FEFF, variation selectors, U+034F, U+3164 and the rest) between
+  `<` and the tag name and between the name's letters. It treats the
+  fullwidth `＜` (U+FF1C) and small `﹤` (U+FE64) as `<`, and the fullwidth
+  `／` (U+FF0F) as `/`. The text itself is not stripped, because U+200D joins
+  emoji.
   Guard: `test/attribution.test.ts` and the forged author tag tests in
   `test/stateless.test.ts`.
 
@@ -303,7 +388,11 @@ queue model steps with `queue(...)` and read what Rally sent from
 (`incomplete`), stop short (`cutOff`), be refused (`refuse`) or wait on a
 promise the test resolves (`hold`). It refuses, as OpenAI does, any request
 whose input has a `function_call` with no output, so every test guards that.
-`callIdsPerResponse` numbers call ids from `call_0` in each response. `test/helpers/mcp.ts` is an MCP server that
+`callIdsPerResponse` numbers call ids from `call_0` in each response.
+`contextLengths` is its model catalog, served at `GET /model/{id}`, and
+`modelLookups` records what Rally looked up; a step's `usage.input_tokens`
+sets what a call reports, which is how `test/session-compaction.test.ts`
+crosses `compactAt`. `test/helpers/mcp.ts` is an MCP server that
 echoes the bearer it receives. `test/helpers/rally.ts` starts the server on a
 random port. Acceptance numbers in test names refer to the PRD's list.
 
@@ -382,4 +471,31 @@ on every later turn, so the cancelling write now answers them; and that an
 upstream numbering call ids per response broke a turn's second call, so
 calls are keyed by ids Rally mints. A queued turn handed to a request whose
 caller had left lapsed to `interrupted` unanswered, so such a release now
-holds the queue for the next request.
+holds the queue for the next request. A fourth review found budgets summed
+and compared as float dollars, which stop a turn early or late at the limit,
+so money is whole micro-dollars from one conversion (`costToMicro`, owned by
+the server and imported by the platform, rather than one per package) and
+the wire converts at the edge; a missing upstream cost read as a free call,
+so it is flagged to the usage port and logged instead (a priced estimate was
+not invented: that is the platform's decision); and a turn that kept the
+budget it loaded, so it now refreshes the limit from each append and the
+release decides the budget from the store alone. Anything that adds cost
+must add `costToMicro` of it, never dollars.
+
+Sessions compact. The design said they would, and `load` already read from
+the last `session.compaction`, but nothing wrote one, so a long session grew
+until every turn overflowed the model's context and failed. The founder chose
+the trigger: a share of the model's context window (`compactAt`), shipped
+unset so the team sets the number. A share scales with each model's window;
+the founder's further reasoning, and the alternatives weighed, were not
+recorded. The check sits after the answer, before release, because the
+first byte is the latency that matters and the lease must fence the write.
+The window comes from OpenRouter's single-model catalog entry rather than
+the full model list,
+which is near a megabyte per check; no cache, by the seed-stage rule. A
+session's tail keeps what a queued turn still owes and each function call
+with its output, because in a session such a message can sit before another
+turn's answer, and the stateless rule alone would have summarized it away.
+Anything changing this must keep the compaction off the first byte's path
+and keep `from_sequence` covering everything stored after the read it
+summarized.

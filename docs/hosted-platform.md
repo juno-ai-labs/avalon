@@ -12,7 +12,7 @@ through a public port.
 | --- | --- |
 | `apps/platform/src/platform.ts` | `createPlatform`: the server with the `authenticate` and `usage` adapters, the console API, and the Stripe webhook. |
 | `apps/platform/src/accounts.ts` | `Accounts`: every read and write of the platform's tables. |
-| `apps/platform/src/money.ts` | `PURCHASE_FEE_PERCENT` (8), `splitPurchase`, micro-dollar conversion. The one place money is computed. |
+| `apps/platform/src/money.ts` | `PURCHASE_FEE_PERCENT` (8), `splitPurchase`, and the server's `costToMicro` and `microToDollars`, re-exported from `@rally/server` so the ledger and a session's usage round each call the same way. The one place the platform computes money. |
 | `apps/platform/src/stripe.ts` | Creating a Checkout session and verifying a webhook signature. |
 | `apps/platform/src/secrets.ts` | PBKDF2 password hashes, random tokens, constant-time comparison, HMAC. |
 | `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
@@ -32,7 +32,14 @@ The adapter inserts a `usage` ledger row keyed by the event's id and lowers
 the balance in the same statement. If the balance is then at or below zero it
 answers `{refuse: "insufficient_credits"}`, and the server stops the turn the
 way a budget does. The balance can go below zero, by the cost of the call that
-crossed it: the call already happened.
+crossed it: the call already happened. The cost is converted to micro-dollars
+with the server's `costToMicro` (nearest micro-dollar, half up), the
+conversion a session's usage and budget use, so a session's usage equals the
+sum of its calls' ledger rows. A call the upstream reported no cost for
+(`costMissing`) debits nothing; its row carries `cost_missing: true` in
+`detail`, beside the server's `rally_cost_missing` log line, so it can be
+found and settled. Whether to charge an estimate for such a call is a money
+decision not yet made.
 
 **How far the balance can go below zero.** The balance is checked once, when
 a request is authenticated, and lowered after each model call. Nothing holds
@@ -207,4 +214,8 @@ compatibility date a request's signal never fires on a disconnect and a
 departed caller's turn kept starting calls the account was then charged for.
 A refused checkout no longer passes Stripe's message on: with a wrong or
 rotated secret key Stripe's message quotes part of that key, and any
-signed-up user who pressed Buy would have seen it.
+signed-up user who pressed Buy would have seen it. A fourth review found the
+platform and the server each converting dollars to micro-dollars, so the
+platform now imports the server's `costToMicro`: one rounding rule for the
+ledger and the session budget. A call with no reported cost is recorded on
+its ledger row rather than priced, because no estimate has been decided.

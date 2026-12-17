@@ -45,9 +45,24 @@ export async function recordUsage(
   context: RequestContext,
   event: Omit<UsageEvent, "accountId" | "keyId" | "id">,
 ): Promise<"continue" | "stop"> {
-  const result = await context.usage.record(
-    { ...event, id: mintId("use"), accountId: context.caller.accountId, keyId: context.caller.keyId },
-    context.env,
-  );
+  const full: UsageEvent = { ...event, id: mintId("use"), accountId: context.caller.accountId, keyId: context.caller.keyId };
+  // A call the upstream charged for but reported no cost for would otherwise
+  // pass as free: no ledger debit, no budget spent. Ids, model and token
+  // counts only; nothing the model or the provider wrote.
+  if (full.costMissing) {
+    console.error(JSON.stringify({
+      event: "rally_cost_missing",
+      usage_id: full.id,
+      kind: full.kind,
+      model: full.model,
+      account_id: full.accountId,
+      ...(full.sessionId ? { session_id: full.sessionId } : {}),
+      ...(full.turnId ? { turn_id: full.turnId } : {}),
+      ...(full.responseId ? { response_id: full.responseId } : {}),
+      input_tokens: full.inputTokens,
+      output_tokens: full.outputTokens,
+    }));
+  }
+  const result = await context.usage.record(full, context.env);
   return result && "refuse" in result ? "stop" : "continue";
 }

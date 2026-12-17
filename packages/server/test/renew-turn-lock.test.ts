@@ -14,7 +14,7 @@ describe("the Postgres store's lease renewal", () => {
     const store = testStore();
     const accountId = mintId("acct");
     const sessionId = mintId("sess");
-    await store.create({ id: sessionId, accountId, agent: { model: "test/model" }, budgetLimit: null, metadata: {}, participants: [], credentials: [], items: [] });
+    await store.create({ id: sessionId, accountId, agent: { model: "test/model" }, budgetLimitMicro: null, metadata: {}, participants: [], credentials: [], items: [] });
     const turnId = mintId("turn");
     const appended = await store.append(accountId, sessionId, {
       entries: [{ events: [], turn: { id: turnId, onBehalfOf: null, messageId: null, agent: { model: "test/model" } } }],

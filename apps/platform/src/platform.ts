@@ -180,6 +180,9 @@ function usageDetail(event: UsageEvent): Record<string, unknown> {
     kind: event.kind,
     model: event.model,
     cost: event.cost,
+    // The upstream reported no cost, so the row debits nothing: kept on the
+    // row, beside the server's rally_cost_missing log, for whoever settles it.
+    ...(event.costMissing ? { cost_missing: true } : {}),
     input_tokens: event.inputTokens,
     output_tokens: event.outputTokens,
     key_id: event.keyId,

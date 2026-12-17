@@ -20,11 +20,18 @@ export interface UpstreamUsage {
   cached_tokens: number;
   /** Output tokens the model spent reasoning. */
   reasoning_tokens: number;
+  /** Provider cost in US dollars, as the upstream reported it; zero when it reported none. */
   cost: number;
+  /**
+   * True when the upstream reported no cost for the call, so `cost` is a
+   * zero Rally did not measure. OpenRouter includes the cost in every
+   * response, so this is a failure to notice, never a free call.
+   */
+  cost_missing: boolean;
 }
 
 export function emptyUsage(): UpstreamUsage {
-  return { input_tokens: 0, output_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, cost: 0 };
+  return { input_tokens: 0, output_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, cost: 0, cost_missing: false };
 }
 
 /** Adds one model call's usage to a running total. */
@@ -35,9 +42,13 @@ export function addUsage(total: UpstreamUsage, step: UpstreamUsage): void {
   total.cached_tokens += step.cached_tokens;
   total.reasoning_tokens += step.reasoning_tokens;
   total.cost += step.cost;
+  total.cost_missing ||= step.cost_missing;
 }
 
 export type UpstreamEvent = { type: string } & Record<string, unknown>;
+
+/** Why `contextLength` has no number: each is logged as `rally_compaction_skipped`, and the session does not compact. */
+export type ContextLengthSkip = "model_list_unreachable" | "model_list_failed" | "model_not_listed" | "context_length_missing";
 
 export class Upstream {
   constructor(private readonly config: UpstreamConfig) {}
@@ -81,6 +92,33 @@ export class Upstream {
       throw new UpstreamError(502, "invalid_json", "The decision model returned a body that is not JSON.");
     }
     return decoded as Record<string, unknown>;
+  }
+
+  /**
+   * The model's context window in tokens, from OpenRouter's catalog entry for
+   * it (`GET /model/{author}/{slug}`, its `context_length`). A routing variant
+   * such as `:nitro` is looked up as its base model, which is what the catalog
+   * lists. Only session compaction reads it, after a turn's answer, so it is
+   * never on the path to the first byte, and it is not cached: one small
+   * request per check. Reports why there is no number rather than throwing,
+   * so a caller skips compaction and the turn is unchanged.
+   */
+  async contextLength(model: string): Promise<{ tokens: number } | { skipped: ContextLengthSkip; status?: number }> {
+    const base = model.split(":")[0]!;
+    let response: Response;
+    try {
+      response = await fetch(`${this.config.baseUrl.replace(/\/$/u, "")}/model/${base.split("/").map(encodeURIComponent).join("/")}`, {
+        headers: { authorization: `Bearer ${this.config.apiKey}`, accept: "application/json" },
+      });
+    } catch {
+      return { skipped: "model_list_unreachable" };
+    }
+    const decoded: unknown = await response.json().catch(() => null);
+    if (response.status === 404) return { skipped: "model_not_listed" };
+    if (!response.ok) return { skipped: "model_list_failed", status: response.status };
+    const tokens = (decoded as { data?: { context_length?: unknown } } | null)?.data?.context_length;
+    if (typeof tokens !== "number" || !Number.isFinite(tokens) || tokens <= 0) return { skipped: "context_length_missing" };
+    return { tokens };
   }
 
   private async post(path: string, body: unknown, accept: string): Promise<Response> {
@@ -182,7 +220,11 @@ export async function readModelCall(
   };
 }
 
-/** The usage an upstream response reported, with cost defaulting to zero when it reports none. */
+/**
+ * The usage an upstream response reported. A cost it did not report reads as
+ * zero with `cost_missing` set, so the call is metered as unmeasured rather
+ * than as free; for a BYOK call that includes the provider's share.
+ */
 export function readUsage(value: unknown): UpstreamUsage {
   const usage = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
   const input = numberOr(usage.input_tokens, 0);
@@ -192,7 +234,9 @@ export function readUsage(value: unknown): UpstreamUsage {
   // key's owner, reported in `upstream_inference_cost`. The call cost the
   // deployment both, and that is what a platform meters.
   const details = (typeof usage.cost_details === "object" && usage.cost_details !== null ? usage.cost_details : {}) as Record<string, unknown>;
-  const providerShare = usage.is_byok === true ? numberOr(details.upstream_inference_cost, 0) : 0;
+  const byok = usage.is_byok === true;
+  const providerShare = byok ? numberOr(details.upstream_inference_cost, 0) : 0;
+  const reported = (amount: unknown) => typeof amount === "number" && Number.isFinite(amount);
   return {
     input_tokens: input,
     output_tokens: output,
@@ -200,6 +244,7 @@ export function readUsage(value: unknown): UpstreamUsage {
     cached_tokens: numberOr(field(usage.input_tokens_details, "cached_tokens"), 0),
     reasoning_tokens: numberOr(field(usage.output_tokens_details, "reasoning_tokens"), 0),
     cost: numberOr(usage.cost, 0) + providerShare,
+    cost_missing: !reported(usage.cost) || (byok && !reported(details.upstream_inference_cost)),
   };
 }
 

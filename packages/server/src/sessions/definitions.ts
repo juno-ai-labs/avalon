@@ -2,6 +2,7 @@ import type { AnyTool } from "@rally/contracts";
 import { McpToolSchema } from "@rally/contracts";
 import type { RequestContext } from "../context";
 import { RallyError } from "../errors";
+import { microToDollars } from "../money";
 import type { CredentialRecord, LoadedSession, ParticipantRecord } from "../store/types";
 import type { ToolCatalog } from "../tools";
 import { buildCatalog } from "../tools";
@@ -109,8 +110,12 @@ export function sessionView(loaded: LoadedSession): Record<string, unknown> {
     status: session.status,
     agent: session.agent,
     participants: loaded.participants.map(participantView),
-    budget: session.budgetLimit === null ? null : { limit: session.budgetLimit, used: session.usageCost },
-    usage: { cost: session.usageCost, by_participant: session.usageByParticipant },
+    // The store keeps micro-dollars; the wire is dollars.
+    budget: session.budgetLimitMicro === null ? null : { limit: microToDollars(session.budgetLimitMicro), used: microToDollars(session.usageCostMicro) },
+    usage: {
+      cost: microToDollars(session.usageCostMicro),
+      by_participant: Object.fromEntries(Object.entries(session.usageByParticipantMicro).map(([id, micro]) => [id, microToDollars(micro)])),
+    },
     last_sequence: session.lastSequence,
     metadata: session.metadata,
     created_at: Math.floor(session.createdAt / 1000),

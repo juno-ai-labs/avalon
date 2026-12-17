@@ -5,6 +5,7 @@ import { failureBody, logIfUnexpected } from "../errors";
 import { mintId } from "../ids";
 import type { CallResult, LoopCall, LoopResult } from "../loop";
 import { runLoop } from "../loop";
+import { costToMicro, microToDollars } from "../money";
 import { emptyUsage } from "../upstream";
 import { withoutForgedAttribution } from "../attribution";
 import { renderForModel } from "../room";
@@ -21,6 +22,7 @@ import type {
 } from "../store/types";
 import type { McpEntry, ToolCatalog } from "../tools";
 import { CODE_TOOL_NAME, authorize, buildCatalog, ownerNames, personalToolNote, refusalMessage, refusalOutput, upstreamFunctionTools } from "../tools";
+import { compactIfDue } from "./compaction";
 import { openSecret, secretHeaders } from "./credentials";
 import type { McpToolDefinition } from "./mcp";
 import { McpClient, McpFailure, mcpFunctionName } from "./mcp";
@@ -164,38 +166,46 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     void store.renewTurn(accountId, sessionId, lease, after).then(absorb, () => undefined);
   }, renewMs);
 
-  let unflushedCost = 0;
+  /** Every amount below is whole micro-dollars, added and compared as integers; `usage.cost` is its dollars for the wire. */
+  let unflushedMicro = 0;
   /**
    * The turn's usage across every run of it: a turn resumed after its
    * function results arrived reports and stores what it spent before too.
    */
+  let usageMicro = costToMicro(turn.usage.cost);
   const usage = { cost: turn.usage.cost, input_tokens: turn.usage.input_tokens, output_tokens: turn.usage.output_tokens };
   /**
    * The session's usage as last written, which already holds this turn's
    * earlier runs and every cost flushed since; the budget check adds only
-   * what is not yet written.
+   * what is not yet written. The limit is as last written too: an update
+   * that raises, lowers or removes it mid-turn applies from the next append.
    */
-  let sessionCost = state.session.usageCost;
+  let sessionMicro = state.session.usageCostMicro;
+  let limitMicro = state.session.budgetLimitMicro;
   let stopReason: "budget_reached" | "insufficient_credits" | null = null;
+  /** The tokens of the turn's latest model call: what decides whether the session compacts. */
+  let lastCall = null as { input_tokens: number; output_tokens: number } | null;
   const handedOut: Item[] = [];
   const handedOutIds = new Set<string>();
-  const append = async (events: NewEvent[]): Promise<StoredEvent[]> => {
+  /** Appends under the lease with the cost not yet written. `seen` false keeps the events from the caller: the server's own record, a compaction. */
+  const append = async (events: NewEvent[], seen = true): Promise<StoredEvent[]> => {
     const result = await store.append(accountId, sessionId, {
       entries: [{ events }],
       lease,
-      ...(unflushedCost > 0 ? { addCost: { cost: unflushedCost, participant: acting } } : {}),
+      ...(unflushedMicro > 0 ? { addCost: { costMicro: unflushedMicro, participant: acting } } : {}),
     });
     if (!result.written) {
       lost = true;
       controller.abort();
       throw new LostLease();
     }
-    unflushedCost = 0;
-    sessionCost = result.usageTotal;
+    unflushedMicro = 0;
+    sessionMicro = result.usageTotalMicro;
+    limitMicro = result.budgetLimitMicro;
     for (const event of result.events) {
       if (event.type === "session.item.done" && event.item) state.items.push({ ...(event.item as Item), sequence: event.sequence, turn_id: event.turn_id });
     }
-    await sink.stored(result.events);
+    if (seen) await sink.stored(result.events);
     return result.events;
   };
 
@@ -226,12 +236,13 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
 
   /**
    * A stop the store's own checks would leave unanswered: a spent credit holds
-   * the queue, a spent budget marks the session. A caller who has gone holds
-   * it too: a turn handed to this request would run for nobody and stop at
-   * once, so it stays queued for the next request instead.
+   * the queue. A caller who has gone holds it too: a turn handed to this
+   * request would run for nobody and stop at once, so it stays queued for the
+   * next request instead. A spent budget needs no flag: the store marks the
+   * session from its usage and its limit as they are at the release, so a
+   * budget raised after this turn's last append still frees it.
    */
   const stopFlags = () => ({
-    ...(stopReason === "budget_reached" ? { budgetReached: true } : {}),
     ...(stopReason === "insufficient_credits" || context.signal.aborted ? { holdQueue: true } : {}),
   });
   /**
@@ -240,10 +251,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
    * usage and budget without one, as an events request adds a decision's.
    */
   const oweCost = async () => {
-    if (unflushedCost <= 0) return;
-    const cost = unflushedCost;
-    unflushedCost = 0;
-    await store.append(accountId, sessionId, { entries: [], addCost: { cost, participant: acting } }).catch(() => undefined);
+    if (unflushedMicro <= 0) return;
+    const costMicro = unflushedMicro;
+    unflushedMicro = 0;
+    await store.append(accountId, sessionId, { entries: [], addCost: { costMicro, participant: acting } }).catch(() => undefined);
   };
 
   try {
@@ -256,11 +267,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     const catalog = buildCatalog(agent.tools ?? [], roster, { sessions: true });
     // Settled before anything runs: a cancel recorded before the turn started,
     // or a session already at its budget (a waiting turn resumes whatever the budget).
-    const limit = state.session.budgetLimit;
     let early: LoopResult | null = null;
     if (cancelRequested) {
       early = { status: "stopped", output: [], pending: [], usage: emptyUsage() };
-    } else if (limit !== null && sessionCost >= limit) {
+    } else if (limitMicro !== null && sessionMicro >= limitMicro) {
       stopReason = "budget_reached";
       early = { status: "incomplete", output: [], pending: [], usage: emptyUsage(), incompleteReason: "budget_reached" };
     }
@@ -578,14 +588,18 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           await append([{ type: "session.item.done", turn_id: turn.id, item }]);
         },
         afterModelCall: async (step) => {
-          usage.cost += step.cost;
+          lastCall = { input_tokens: step.input_tokens, output_tokens: step.output_tokens };
+          const stepMicro = costToMicro(step.cost);
+          usageMicro += stepMicro;
+          usage.cost = microToDollars(usageMicro);
           usage.input_tokens += step.input_tokens;
           usage.output_tokens += step.output_tokens;
-          unflushedCost += step.cost;
+          unflushedMicro += stepMicro;
           const verdict = await recordUsage(context, {
             kind: "inference",
             model: step.model,
             cost: step.cost,
+            costMissing: step.cost_missing,
             inputTokens: step.input_tokens,
             outputTokens: step.output_tokens,
             participant: acting,
@@ -596,8 +610,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
             stopReason = "insufficient_credits";
             return "stop";
           }
-          const limit = state.session.budgetLimit;
-          if (limit !== null && sessionCost + unflushedCost >= limit) {
+          if (limitMicro !== null && sessionMicro + unflushedMicro >= limitMicro) {
             stopReason = "budget_reached";
             return "stop";
           }
@@ -629,9 +642,45 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       state.items.push(...steer.splice(0));
       result = await loopFrom(renderInput().input);
     }
+    // Only a turn that answered compacts: not one that failed, was cancelled,
+    // waits on the developer, or stopped at the budget or out of credit. It
+    // runs after the answer and before the release, so the turn's lease
+    // keeps renewing and fences the write; a steer read meanwhile is queued
+    // at the release as any late steer is.
+    if (result.status === "completed" && stopReason === null && lastCall && (limitMicro === null || sessionMicro + unflushedMicro < limitMicro)) {
+      await compactIfDue({
+        context,
+        store,
+        sessionId,
+        turnId: turn.id,
+        model: agent.model,
+        instructions: agent.instructions,
+        lastCall,
+        // A model call like any other: metered once, owed by the session and
+        // its acting participant, and a refusal holds the queue.
+        meter: async (step, model) => {
+          unflushedMicro += costToMicro(step.cost);
+          const verdict = await recordUsage(context, {
+            kind: "compaction",
+            model,
+            cost: step.cost,
+            costMissing: step.cost_missing,
+            inputTokens: step.input_tokens,
+            outputTokens: step.output_tokens,
+            participant: acting,
+            sessionId,
+            turnId: turn.id,
+          });
+          if (verdict === "stop") stopReason = "insufficient_credits";
+        },
+        write: async (event) => {
+          await append([event], false);
+        },
+      });
+    }
     clearInterval(timer);
     const turnUsage = { ...usage, participant: acting };
-    const addCost = unflushedCost > 0 ? { cost: unflushedCost, participant: acting } : undefined;
+    const addCost = unflushedMicro > 0 ? { costMicro: unflushedMicro, participant: acting } : undefined;
     let release;
     if (result.status === "requires_action") {
       release = await store.releaseTurn(accountId, sessionId, lease, {
@@ -667,7 +716,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       await oweCost();
       return null;
     }
-    unflushedCost = 0;
+    unflushedMicro = 0;
     await sink.stored(release.events);
     return release.next;
   } catch (error) {
@@ -690,7 +739,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       events: [{ type: "session.turn.failed", turn_id: turn.id, usage: { ...usage, participant: acting }, error: failure }],
       // A failed call can still be the one that spent the last credit or the budget.
       ...stopFlags(),
-      ...(unflushedCost > 0 ? { addCost: { cost: unflushedCost, participant: acting } } : {}),
+      ...(unflushedMicro > 0 ? { addCost: { costMicro: unflushedMicro, participant: acting } } : {}),
     });
     if (!release.released) {
       await oweCost();

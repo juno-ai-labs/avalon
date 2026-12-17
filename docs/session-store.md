@@ -10,7 +10,7 @@ for Postgres.
 | Path | Responsibility |
 | --- | --- |
 | `packages/server/src/store/types.ts` | `SessionStore` and its records. The public contract: a change is a major version. |
-| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the twelve guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
+| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the thirteen guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
 | `packages/server/src/store/postgres.ts` | `postgresStore` and `openPostgres`, the connection helper the hosted platform shares. |
 | `packages/server/migrations/` | The schema. The authority for every table below. |
 | `packages/server/src/store/migrate.ts`, `scripts/migrate.ts` | `migratePostgres`: applies migrations under an advisory lock. |
@@ -62,13 +62,19 @@ unless the session is at its budget: `append` with `schedule`, `releaseTurn`,
 `update` (a raised budget) and `removeParticipant` (a cancelled waiting turn).
 At its budget means marked `budget_reached`, or usage, with the cost the
 write adds, at or past the limit; the store checks this itself, so a caller
-that forgets a flag cannot start a turn past the budget. A write that leaves
+that forgets a flag cannot start a turn past the budget, and a turn whose
+view of the limit is older than an update cannot mark the session at a
+budget it no longer has. Usage and the limit are integer micro-dollars
+(`costToMicro`), so the comparison is exact. `append` returns the session's
+usage and limit as it wrote them (`usageTotalMicro`, `budgetLimitMicro`),
+which a running turn checks against, so a budget changed mid-turn reaches
+the turn at its next append with no extra read. A write that leaves
 the session free also sets its status by the same rule, whatever spent the
 budget (a decision, a cost added without a lease, an interrupt), and emits
 `session.budget_reached` when it changes. A turn left queued reports in
 `behind` the holder, else the turn ahead of it in the queue, else null.
 The write returns the lease, and the request that made it runs the turn.
-`releaseTurn` with `budgetReached` or `holdQueue` leaves the queue instead; a
+`releaseTurn` with `holdQueue` leaves the queue instead; a
 turn stopped because the account ran out of credit passes `holdQueue`, so the
 queue does not run more model calls past zero. The next write that schedules,
 such as the next message after a top-up, starts the oldest.
@@ -104,6 +110,18 @@ and keying by it made the second call collide with the first. `callId` stays
 the upstream's: the developer answers by it, and a result is matched to the
 waiting call with that id.
 
+**`load` reads from the last compaction.** A session's compaction is a
+`session.compaction` event (`CompactionEvent`) that a turn appends under its
+lease: the `compaction` item with the summary, and `from_sequence`, the first
+sequence the summary does not cover. `load` returns the latest one's item
+first and then every `session.item.done` from `from_sequence` on, in sequence
+order, so the kept tail, which is older than the event, and anything stored
+while the summary was written both survive. Earlier items and earlier
+compactions are not read. The event is the server's own record: `listEvents`
+and `renewTurn` skip it, and only its sequence is visible, as a gap. When a
+session compacts is the server's; see
+[rally-server.md](rally-server.md#how-a-session-compacts).
+
 **Client event ids have their own table.** Every accepted entry's client id is
 stored in `rally_client_events`, whether or not the entry stored an event.
 `load` takes the request's client ids and returns which are stored, in its
@@ -120,7 +138,7 @@ where a connection cannot outlive its request. The mode is detected from
 
 ## Invariants
 
-The twelve guarantees, each a check in `suite.ts`:
+The thirteen guarantees, each a check in `suite.ts`:
 
 1. Sequences in a session are unique and increase.
 2. A stale lease writes, renews, releases and starts receipts for nothing.
@@ -129,7 +147,9 @@ The twelve guarantees, each a check in `suite.ts`:
 4. Release against a concurrent queue never loses a turn, and queued turns run
    in order. A held queue waits for the next scheduling write; a participant
    leaving or a raised budget starts the next queued turn in the same write.
-   A write that brings usage to the limit hands over nothing.
+   A write that brings usage to the limit hands over nothing; usage is summed
+   exactly in micro-dollars, and a limit raised while a turn ran leaves its
+   release free to hand over.
 5. At most one turn holds a session, under ten concurrent appends.
 6. No method reads or writes another account's session, each one checked
    against state the owner really has.
@@ -147,10 +167,14 @@ The twelve guarantees, each a check in `suite.ts`:
     second output.
 12. A turn cancelled while it waits, or at the release that would have it
     wait, answers every call it handed out, and holds the session no more.
+13. After a `session.compaction`, `load` returns its summary item first, then
+    every transcript item from its `from_sequence` on, and nothing older; a
+    later compaction replaces it; the event list never shows one.
 
 Breaking any of them breaks a user-visible rule: a lost turn, an unanswered steer, two agents
 answering at once, a duplicate message, one account reading another's
-conversation, or a session the upstream refuses for good. The guard for each is its check in the suite, run against
+conversation, a session the upstream refuses for good, or a compacted
+session that forgets what it was still owed. The guard for each is its check in the suite, run against
 Postgres by `packages/server/test/store-suite.test.ts`. The suite proved it
 can fail: it caught the READ COMMITTED snapshot bug above. Each account check
 in guarantee 6 was proved by dropping that method's account filter.
@@ -184,9 +208,11 @@ the session's row from a second connection to prove `startReceipt` and
 `test/steer-race.test.ts` stages a steer against a turn that ended after the
 steer's load, and against one past its last read.
 `test/cancel-while-waiting.test.ts`, `test/steer-after-cancel.test.ts`,
-`test/steer-dead-request.test.ts`, `test/call-id-reuse-within-turn.test.ts`
-and `test/budget-status.test.ts` cover this file's later rules through the
-server.
+`test/steer-dead-request.test.ts`, `test/call-id-reuse-within-turn.test.ts`,
+`test/budget-status.test.ts` and `test/budget-arithmetic.test.ts` (integer
+usage, a budget raised or lowered mid-turn) cover this file's later rules through the
+server, and `test/session-compaction.test.ts` covers what `load` reads after
+a compaction.
 `test/session-scheduling.test.ts` covers the same rules through the server:
 retried respond and cancel, a request whose load another request outdated,
 hand-over on a participant leaving or a raised budget, and a held queue. The
@@ -198,12 +224,12 @@ package runs do not drop each other's database.
 
 | Table | Holds |
 | --- | --- |
-| `rally_sessions` | The agent, budget, usage totals, `last_sequence`, status, the holding turn and its lease. |
+| `rally_sessions` | The agent, `budget_limit_micro` and `usage_cost_micro` (`bigint` micro-dollars; `SessionRecord.budgetLimitMicro`, `usageCostMicro`), `usage_by_participant_micro` (integer micro-dollars per participant), `last_sequence`, status, the holding turn and its lease. |
 | `rally_participants` | Each participant's name, instructions and tool definitions without tokens. |
 | `rally_credentials` | One row per MCP entry: ciphertext and the server's tool list. Participant `''` is the shared entry. |
 | `rally_events` | The event log, unique on `(session_id, sequence)`. |
 | `rally_client_events` | Every accepted client event id, unique per session. |
-| `rally_turns` | Status, acting participant, the starting message, usage. |
+| `rally_turns` | Status, acting participant, the starting message, usage as the turn's events report it (`cost` in dollars, converted from the micro-dollars the turn sums). |
 | `rally_pending_calls` | Function calls handed to the developer and their state, keyed by Rally's id for the call: an upstream may reuse a call id, even within a turn. |
 | `rally_tool_receipts` | One row per MCP call, written before and settled after. |
 | `rally_migrations` | Applied migrations, namespaced so the platform's share the table. |
@@ -234,4 +260,17 @@ refuses on every later turn, so the cancelling write answers them
 (guarantee 12); calls keyed by the upstream's call id, which collide when an
 upstream numbers them per response, so pending calls and receipts are keyed
 by ids Rally mints; and a late steer queued after a cancel, so a cancelled
-release queues none.
+release queues none. Sessions began to compact, and the event's shape was
+fixed then: `load` had read from the compaction event's own sequence, which
+would have dropped the tail the summary keeps, since that tail is older than
+the event. The event now names `from_sequence`, and `load` puts its item
+first (guarantee 13). Rejected: copying the tail into the event, which stores
+it twice and would still lose what another request stored while the summary
+was written. A fourth review found usage and the budget kept as `double
+precision` dollars and summed as floats, which stop a turn early or late at
+the limit, so they are `bigint` micro-dollars and the store's interface says
+so in its field names (`budgetLimitMicro`, `usageCostMicro`, `addCost.costMicro`):
+a renamed field fails to compile where a changed unit would pass silently.
+It also found `releaseTurn` trusting the turn's `budgetReached`, decided from a
+limit read at load, which marked a session whose budget was raised mid-turn;
+the flag is gone and the store decides from what it holds.

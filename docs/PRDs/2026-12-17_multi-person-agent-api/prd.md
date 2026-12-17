@@ -471,7 +471,27 @@ record.
 
 ## Decision log
 
-None yet.
+### 2026-12-17 — A session compacts at a share of its model's context window, unset until the team sets it
+
+**Decided:** A session compacts when a turn that answered made a last model
+call whose input and output tokens exceed `compactAt` times the model's
+context window, read from OpenRouter's catalog after the answer and before
+the turn's release. `compactAt` is a share in (0, 1] and ships unset in the
+server, the self-host template (`RALLY_COMPACT_AT`) and the hosted platform,
+so nothing compacts until the team sets the number. The founder chose the
+share of the context window; the number is left to the team as a defensive
+limit.
+
+**Why:** The design said sessions compact on their own, and `load` reads
+from the last compaction, but nothing wrote one, so a long session grew
+until its model's context overflowed and every turn failed, which breaks
+goal 5 (in a session, Rally holds the transcript and runs the loop). The
+check runs after the answer so goal 11's one read and one write before the
+model is called still hold.
+
+**Changes:** Nothing in the agreed scope; it settles how the design's
+"Sessions compact ... on their own" happens. The summary is metered and
+counts toward the session's budget like the addressing decision.
 
 ## Key design decisions
 

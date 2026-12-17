@@ -18,6 +18,10 @@ export interface RallyServer {
  * (PRD key design decision 13).
  */
 export function createRallyServer(config: RallyServerConfig): RallyServer {
+  // NaN fails both comparisons, so a value that did not parse is refused too.
+  if (config.compactAt !== undefined && !(config.compactAt > 0 && config.compactAt <= 1)) {
+    throw new RangeError("compactAt must be a share of the model's context window, above 0 and at most 1.");
+  }
   return {
     async fetch(request, env = {}, ctx) {
       try {

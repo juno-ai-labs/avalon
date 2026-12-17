@@ -56,6 +56,7 @@ this step is only needed to run a server.
 | `OPENROUTER_API_KEY` | The upstream for every model call. Needed only for a real turn. |
 | `RALLY_CREDENTIAL_KEY` | 32 random bytes, base64. Encrypts MCP tokens at rest. |
 | `RALLY_ALLOW_PRIVATE_MCP` | `true` only when your MCP servers are on private addresses beside Rally. |
+| `RALLY_COMPACT_AT` | A share of the model's context window, in (0, 1], at which a session compacts. Unset, sessions never compact. See [the server](rally-server.md#how-a-session-compacts). |
 
 `.env.local` is gitignored. The Node scripts (`pnpm db:migrate`,
 `pnpm dev:node`, `pnpm dev:platform`, and the platform's `migrate`) load it with

@@ -50,6 +50,13 @@ export class FakeUpstream {
    * Default: unique across the upstream's life (`call_<response>_<position>`).
    */
   callIdsPerResponse = false;
+  /**
+   * The catalog's `context_length` per model id, served at `GET /model/{id}`
+   * as OpenRouter serves its single-model entry. A model not here is a 404.
+   */
+  contextLengths: Record<string, number> = {};
+  /** The model ids Rally looked up in the catalog, in order. */
+  readonly modelLookups: string[] = [];
   private server: Server | null = null;
   url = "";
   private counter = 0;
@@ -97,6 +104,15 @@ export class FakeUpstream {
   }
 
   private async handle(request: IncomingMessage): Promise<{ status: number; headers: Record<string, string>; body: string | AsyncIterable<string> }> {
+    if (request.method === "GET" && request.url?.startsWith("/model/")) {
+      const model = decodeURIComponent(request.url.slice("/model/".length));
+      this.modelLookups.push(model);
+      const tokens = this.contextLengths[model];
+      if (tokens === undefined) {
+        return { status: 404, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: { message: `Model not found: ${model}`, code: 404 } }) };
+      }
+      return { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ data: { id: model, context_length: tokens } }) };
+    }
     const chunks: Buffer[] = [];
     for await (const chunk of request) chunks.push(chunk as Buffer);
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;

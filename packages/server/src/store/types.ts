@@ -27,7 +27,9 @@ export interface SessionStore {
   /**
    * Ends the holder's turn. Hands the session to the oldest queued turn, or
    * with `waiting` keeps the turn as the holder with no lease, or with
-   * `budgetReached` or `holdQueue` leaves the queue for a later write.
+   * `holdQueue` leaves the queue for a later write. A session whose usage
+   * reached its budget, as the store reads both under its lock, is marked
+   * `budget_reached` and hands over nothing.
    */
   releaseTurn(accountId: string, sessionId: string, lease: Lease, input: ReleaseInput): Promise<ReleaseResult>;
   listEvents(accountId: string, sessionId: string, after: number, limit: number | null): Promise<StoredEvent[] | null>;
@@ -64,7 +66,8 @@ export interface NewSession {
   id: string;
   accountId: string;
   agent: Record<string, unknown>;
-  budgetLimit: number | null;
+  /** The budget in whole micro-dollars, or null for none. */
+  budgetLimitMicro: number | null;
   metadata: Record<string, unknown>;
   participants: ParticipantRecord[];
   credentials: CredentialRecord[];
@@ -163,9 +166,13 @@ export interface SessionRecord {
   accountId: string;
   status: SessionStatus;
   agent: Record<string, unknown>;
-  budgetLimit: number | null;
-  usageCost: number;
-  usageByParticipant: Record<string, number>;
+  /**
+   * Money is whole micro-dollars (`costToMicro`), summed and compared as
+   * integers; the wire converts to dollars at the edge.
+   */
+  budgetLimitMicro: number | null;
+  usageCostMicro: number;
+  usageByParticipantMicro: Record<string, number>;
   lastSequence: number;
   metadata: Record<string, unknown>;
   createdAt: number;
@@ -179,7 +186,13 @@ export interface LoadedSession {
   participants: ParticipantRecord[];
   /** Credential entries without ciphertext, with their cached tool lists. */
   credentials: Omit<CredentialRecord, "ciphertext">[];
-  /** Transcript items since the last compaction, in sequence order, each with its sequence. */
+  /**
+   * The transcript the model reads, each item with its sequence. With no
+   * compaction, every item in sequence order. After a `session.compaction`
+   * event, its `compaction` item first, then every item from its
+   * `from_sequence` on, in sequence order, and nothing older
+   * (`CompactionEvent`).
+   */
   items: (Item & { sequence: number })[];
   /** The turn that holds the session, if any. */
   holder: TurnRecord | null;
@@ -244,13 +257,28 @@ export interface NewEvent {
   [field: string]: unknown;
 }
 
+/**
+ * The event a session's compaction appends, under the turn's lease. `item`
+ * is the `compaction` item holding the summary; `from_sequence` is the first
+ * sequence the summary does not cover, so the kept tail and anything stored
+ * while the summary was written survive. `load` returns the latest one's item
+ * first and then every transcript item from `from_sequence` on (guarantee
+ * 13). It is the server's own record: `listEvents` and `renewTurn` never
+ * return it.
+ */
+export interface CompactionEvent extends NewEvent {
+  type: "session.compaction";
+  item: Item;
+  from_sequence: number;
+}
+
 export interface AppendInput {
   entries: AppendEntry[];
   repair?: Repair;
   /** A holder's append: written only if this lease is current. */
   lease?: Lease;
-  /** Cost to add to the session's totals, and to the participant's when one is named. */
-  addCost?: { cost: number; participant: string | null };
+  /** Cost to add to the session's totals, and to the participant's when one is named, in micro-dollars. */
+  addCost?: { costMicro: number; participant: string | null };
   /** When true, hand the session to the next turn if it is free. */
   schedule?: boolean;
 }
@@ -263,7 +291,14 @@ export interface AppendResult {
   duplicates: string[];
   /** The turn this request now holds, with its lease. */
   granted: Lease | null;
-  usageTotal: number;
+  /** The session's usage after this write, in micro-dollars. */
+  usageTotalMicro: number;
+  /**
+   * The session's budget as this write found it, in micro-dollars: a running
+   * turn checks against it, so a budget changed mid-turn applies from its
+   * next append.
+   */
+  budgetLimitMicro: number | null;
 }
 
 export interface RenewResult {
@@ -292,18 +327,13 @@ export interface ReleaseInput {
    */
   waiting?: { pendingCalls: Omit<PendingCallRecord, "status" | "emittedAt" | "output" | "isError">[] };
   /**
-   * Set the session to `budget_reached` instead of handing over. The store
-   * does the same when the session's usage is at its limit.
-   */
-  budgetReached?: boolean;
-  /**
    * Leave queued turns queued instead of handing over, with the session
    * `idle` (the account ran out of credit). The next write that schedules,
    * such as the next message, starts the oldest.
    */
   holdQueue?: boolean;
-  /** Cost not yet added to the session's totals. */
-  addCost?: { cost: number; participant: string | null };
+  /** Cost not yet added to the session's totals, in micro-dollars. */
+  addCost?: { costMicro: number; participant: string | null };
 }
 
 export interface ReleaseResult {
@@ -322,7 +352,8 @@ export interface ScheduledWrite {
 
 export interface SessionChanges {
   agent?: Record<string, unknown>;
-  budgetLimit?: number | null;
+  /** The new budget in micro-dollars, or null to remove it. */
+  budgetLimitMicro?: number | null;
   metadata?: Record<string, unknown>;
   /** Replaces the agent's shared credential entries. */
   credentials?: CredentialRecord[];

@@ -22,8 +22,18 @@ export interface UsageEvent {
   /** Unique per model call, so a ledger can record each one once. */
   id: string;
   model: string;
-  /** Provider cost in US dollars, as the upstream reported it. */
+  /**
+   * Provider cost in US dollars, as the upstream reported it, unrounded. A
+   * ledger converts it with `costToMicro`, the conversion a session's usage
+   * uses, so the two agree to the micro-dollar.
+   */
   cost: number;
+  /**
+   * The upstream reported no cost for this call, so `cost` is a zero Rally
+   * did not measure, not a free call. Rally logs `rally_cost_missing` for it;
+   * what to charge is the port's decision.
+   */
+  costMissing: boolean;
   inputTokens: number;
   outputTokens: number;
   participant: string | null;
@@ -95,4 +105,14 @@ export interface RallyServerConfig {
    * is the store's.
    */
   turnLeaseRenewMs?: number;
+  /**
+   * When a session compacts: the share of the model's context window, above
+   * 0 and at most 1. When a turn that answered made a last model call whose
+   * input and output tokens together exceed this share of the window, the
+   * session's transcript is summarized before the turn is released. Unset,
+   * nothing compacts. The number is the team's to set (a defensive limit,
+   * docs/adding-security-defensive-and-other-limits.md); `createRallyServer`
+   * refuses a value outside (0, 1].
+   */
+  compactAt?: number;
 }

@@ -6,6 +6,7 @@ import type { RequestContext } from "../context";
 import { readJson, recordUsage } from "../context";
 import { RallyError, fromZodError, invalidField } from "../errors";
 import { mintId } from "../ids";
+import { costToMicro } from "../money";
 import { isUserMessage } from "../room";
 import type { AppendEntry, AppendResult, Lease, LoadedSession, Repair, SessionStore, TurnRecord } from "../store/types";
 import { FUNCTION_RESULT_WAIT_MS } from "../store/types";
@@ -51,8 +52,8 @@ export async function handleEvents(
   // at its budget answers none of them, so it pays for no decision.
   const agent = loaded.session.agent as { addressing?: { mode?: AddressingMode; model?: string; agent_name?: string } };
   const defaultMode: AddressingMode = agent.addressing?.mode ?? (loaded.participants.length >= 2 ? "auto" : "always");
-  const { budgetLimit, usageCost } = loaded.session;
-  const atBudget = (cost: number) => loaded.session.status === "budget_reached" || (budgetLimit !== null && usageCost + cost >= budgetLimit);
+  const { budgetLimitMicro, usageCostMicro } = loaded.session;
+  const atBudget = (costMicro: number) => loaded.session.status === "budget_reached" || (budgetLimitMicro !== null && usageCostMicro + costMicro >= budgetLimitMicro);
   const transcript: Item[] = loaded.items.map(({ sequence: _sequence, ...item }) => item);
   const messages: { event: Extract<ClientEvent, { type: "session.input.message" }>; item: Item; index: number; steers: boolean }[] = [];
   for (const event of events) {
@@ -85,16 +86,17 @@ export async function handleEvents(
     messages: judged.map((message) => ({ item: message.item, index: message.index })),
     signal: context.signal,
   });
-  let decisionCost = 0;
+  let decisionCostMicro = 0;
   // The decision call can be the one that spends the account's last credit:
   // then no turn starts and the queue waits, as when a turn's call does it.
   let outOfCredit = false;
   if (judged.length > 0 && outcome.source !== "forced" && outcome.model) {
-    decisionCost = outcome.cost;
+    decisionCostMicro = costToMicro(outcome.cost);
     outOfCredit = "stop" === await recordUsage(context, {
       kind: "decision",
       model: outcome.model,
       cost: outcome.cost,
+      costMissing: outcome.costMissing,
       inputTokens: outcome.inputTokens,
       outputTokens: outcome.outputTokens,
       participant: null,
@@ -103,7 +105,7 @@ export async function handleEvents(
   }
 
   // 4. Write: one transaction for the repair, the events, the decisions and the turns.
-  const budgetReached = atBudget(decisionCost);
+  const budgetReached = atBudget(decisionCostMicro);
   const entries: AppendEntry[] = [];
   const newTurns = new Map<string, TurnRecord>();
   const answered = new Map<string, { output: unknown; isError: boolean }>();
@@ -234,7 +236,7 @@ export async function handleEvents(
     entries,
     repair,
     schedule: !outOfCredit,
-    ...(decisionCost > 0 ? { addCost: { cost: decisionCost, participant: null } } : {}),
+    ...(decisionCostMicro > 0 ? { addCost: { costMicro: decisionCostMicro, participant: null } } : {}),
   });
   if (!result.written) throw new RallyError(404, "session_not_found", "No session with this id exists for this account.");
 
@@ -339,7 +341,7 @@ function grantedState(
   const lastSequence = result.events.reduce((highest, event) => Math.max(highest, event.sequence), loaded.session.lastSequence);
   return {
     // The write's own total: a decision it paid for can be what reached the budget.
-    session: { ...loaded.session, usageCost: result.usageTotal },
+    session: { ...loaded.session, usageCostMicro: result.usageTotalMicro, budgetLimitMicro: result.budgetLimitMicro },
     participants: loaded.participants,
     credentials: loaded.credentials,
     items,

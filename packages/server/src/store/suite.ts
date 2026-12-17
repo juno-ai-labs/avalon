@@ -1,5 +1,5 @@
 import { mintId } from "../ids";
-import type { AppendEntry, Lease, ReceiptStart, SessionStore } from "./types";
+import type { AppendEntry, CompactionEvent, Lease, ReceiptStart, SessionStore } from "./types";
 
 /**
  * The guarantees every session store must keep (design, "The store"), as
@@ -24,14 +24,14 @@ function assert(condition: unknown, message: string): asserts condition {
 
 const AGENT = { model: "test/model" };
 
-async function newSession(store: SessionStore, budgetLimit: number | null = null): Promise<{ accountId: string; sessionId: string }> {
+async function newSession(store: SessionStore, budgetLimitMicro: number | null = null): Promise<{ accountId: string; sessionId: string }> {
   const accountId = mintId("acct");
   const sessionId = mintId("sess");
   await store.create({
     id: sessionId,
     accountId,
     agent: AGENT,
-    budgetLimit,
+    budgetLimitMicro,
     metadata: {},
     participants: [{ id: "p_maya", name: "Maya", instructions: null, tools: [], metadata: {} }],
     credentials: [{ participantId: null, serverLabel: "docs", serverUrl: "https://mcp.example.com/mcp", ciphertext: "v1.test.ciphertext", toolList: null }],
@@ -217,27 +217,45 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         assert(left?.granted?.turnId === mayas.turn!.id, "removing the waiting turn's participant did not start the next queued turn");
 
         // A raised budget frees a session at its budget; the queue it held starts in the same write.
-        const budget = await newSession(store);
+        const budget = await newSession(store, 1_000_000);
         const spent = await store.append(budget.accountId, budget.sessionId, { entries: [messageEntry("spends it")], schedule: true });
         const blocked = messageEntry("blocked");
         await store.append(budget.accountId, budget.sessionId, { entries: [blocked], schedule: true });
         assert(spent.granted, "the spending turn was not granted");
-        await store.releaseTurn(budget.accountId, budget.sessionId, spent.granted, { ...done, status: "failed", budgetReached: true });
-        const raised = await store.update(budget.accountId, budget.sessionId, { budgetLimit: null });
+        await store.releaseTurn(budget.accountId, budget.sessionId, spent.granted, { ...done, status: "failed", addCost: { costMicro: 1_000_000, participant: "p_maya" } });
+        const raised = await store.update(budget.accountId, budget.sessionId, { budgetLimitMicro: null });
         assert(raised?.granted?.turnId === blocked.turn!.id, "raising the budget did not start the queued turn");
 
         // Usage at the limit holds the queue whatever the caller passed: a release or an append that brings it there hands over nothing.
-        const limited = await newSession(store, 1);
+        const limited = await newSession(store, 1_000_000);
         const costly = await store.append(limited.accountId, limited.sessionId, { entries: [messageEntry("costly")], schedule: true });
         await store.append(limited.accountId, limited.sessionId, { entries: [messageEntry("after it")], schedule: true });
         assert(costly.granted, "the costly turn was not granted");
-        const ended = await store.releaseTurn(limited.accountId, limited.sessionId, costly.granted, { ...done, addCost: { cost: 1, participant: "p_maya" } });
+        const ended = await store.releaseTurn(limited.accountId, limited.sessionId, costly.granted, { ...done, addCost: { costMicro: 1_000_000, participant: "p_maya" } });
         assert(ended.released && ended.next === null, "a release that brought usage to the limit handed the session over");
         const atLimit = await store.load(limited.accountId, limited.sessionId);
         assert(atLimit?.session.status === "budget_reached" && atLimit.queued.length === 1, `a release at the limit left the session ${atLimit?.session.status} with ${atLimit?.queued.length} queued`);
-        const charged = await newSession(store, 1);
-        const decided = await store.append(charged.accountId, charged.sessionId, { entries: [messageEntry("one decision too many")], addCost: { cost: 1, participant: null }, schedule: true });
+        const charged = await newSession(store, 1_000_000);
+        const decided = await store.append(charged.accountId, charged.sessionId, { entries: [messageEntry("one decision too many")], addCost: { costMicro: 1_000_000, participant: null }, schedule: true });
         assert(decided.granted === null, "an append whose cost reached the limit started a turn");
+
+        // Usage and the limit are whole micro-dollars, summed exactly, and the
+        // release decides the budget from the limit as stored, not the turn's view:
+        // a limit raised while the turn ran leaves the session free.
+        const exact = await newSession(store, 300_000);
+        const summing = await store.append(exact.accountId, exact.sessionId, { entries: [messageEntry("sums it")], schedule: true });
+        assert(summing.granted, "the summing turn was not granted");
+        const first = await store.append(exact.accountId, exact.sessionId, { entries: [], lease: summing.granted, addCost: { costMicro: 100_000, participant: "p_maya" } });
+        assert(first.usageTotalMicro === 100_000 && first.budgetLimitMicro === 300_000, `an append reported usage ${first.usageTotalMicro} against limit ${first.budgetLimitMicro}`);
+        await store.update(exact.accountId, exact.sessionId, { budgetLimitMicro: 500_000 });
+        await store.append(exact.accountId, exact.sessionId, { entries: [messageEntry("queued behind")], schedule: true });
+        const summed = await store.releaseTurn(exact.accountId, exact.sessionId, summing.granted, { ...done, addCost: { costMicro: 200_000, participant: "p_maya" } });
+        assert(summed.next !== null, "a release under a budget raised mid-turn handed nothing over");
+        const read = await store.load(exact.accountId, exact.sessionId);
+        assert(
+          read?.session.usageCostMicro === 300_000 && read.session.usageByParticipantMicro.p_maya === 300_000 && read.session.status === "in_progress",
+          `usage ${read?.session.usageCostMicro} (Maya ${read?.session.usageByParticipantMicro.p_maya}) left the session ${read?.session.status}`,
+        );
       },
     },
     {
@@ -466,6 +484,37 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         assert(released.released && released.events.some((event) => event.type === "session.turn.cancelled"), "a turn cancelled before its release was not settled cancelled");
         assert(answered(released.events, "call_3"), "a turn cancelled at its release left its call with no output");
         await settled(atRelease.accountId, atRelease.sessionId, "cancelled at its release");
+      },
+    },
+    {
+      name: "13. after a compaction, load returns its summary first, then the kept tail and everything after, and nothing older",
+      async check() {
+        const store = makeStore();
+        const { accountId, sessionId } = await newSession(store);
+        const said = (content: string, role = "user"): AppendEntry => ({ events: [{ type: "session.item.done", turn_id: null, item: { type: "message", role, content } }] });
+        const asked = await store.append(accountId, sessionId, { entries: [messageEntry("one")], schedule: true });
+        const lease = asked.granted!;
+        await store.append(accountId, sessionId, { entries: [said("two", "assistant"), said("three")], lease });
+        const kept = await store.append(accountId, sessionId, { entries: [said("four")], lease });
+        const fromSequence = kept.events[0]!.sequence;
+        const first: CompactionEvent = { type: "session.compaction", turn_id: lease.turnId, item: { type: "compaction", id: "cmp_1", encrypted_content: "rally1.first" }, from_sequence: fromSequence };
+        await store.append(accountId, sessionId, { entries: [{ events: [first] }], lease });
+        await store.append(accountId, sessionId, { entries: [said("five")], lease });
+        const contents = (items: { type?: unknown; id?: unknown; content?: unknown }[]) => items.map((item) => item.type === "compaction" ? String(item.id) : String(item.content));
+        const once = await store.load(accountId, sessionId);
+        assert(once, "the session was not found");
+        assert(contents(once.items).join(",") === "cmp_1,four,five", `after one compaction load read ${contents(once.items).join(",")}`);
+
+        // A second compaction replaces the first: only the latest summary is read.
+        const later = await store.append(accountId, sessionId, { entries: [said("six")], lease });
+        const second: CompactionEvent = { type: "session.compaction", turn_id: lease.turnId, item: { type: "compaction", id: "cmp_2", encrypted_content: "rally1.second" }, from_sequence: later.events[0]!.sequence };
+        await store.append(accountId, sessionId, { entries: [{ events: [second] }], lease });
+        const twice = await store.load(accountId, sessionId);
+        assert(contents(twice!.items).join(",") === "cmp_2,six", `after two compactions load read ${contents(twice!.items).join(",")}`);
+
+        // The server's own record: never listed as an event.
+        const listed = await store.listEvents(accountId, sessionId, 0, null);
+        assert(!listed?.some((event) => event.type === "session.compaction"), "the event list returned a compaction");
       },
     },
   ];

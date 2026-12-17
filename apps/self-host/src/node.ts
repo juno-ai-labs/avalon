@@ -12,6 +12,8 @@ const rally = createRallyServer({
   store: () => postgresStore(String(process.env.DATABASE_URL)),
   credentialKey: () => process.env.RALLY_CREDENTIAL_KEY,
   allowPrivateMcpAddresses: process.env.RALLY_ALLOW_PRIVATE_MCP === "true",
+  // Unset, sessions never compact; a value that is not a share in (0, 1] stops the server at start.
+  ...(process.env.RALLY_COMPACT_AT ? { compactAt: Number(process.env.RALLY_COMPACT_AT) } : {}),
 });
 
 const port = Number(process.env.PORT ?? 8787);
