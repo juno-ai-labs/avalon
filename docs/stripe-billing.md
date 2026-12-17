@@ -782,16 +782,14 @@ landing-page prose must be kept aligned separately.
 **What changed:** `settleBillingAccounts` starts every Organization's
 `settle` at once and waits for all of them, instead of awaiting each in turn.
 
-**Why:** the sweep visits every Organization, including those that never opened
-billing, and each settlement takes about five seconds of D1 reads and Stripe
-calls inside its actor. Awaited one after another, the five-minute tick ran for
-about four minutes on 17 December, and whenever one ran past five it overlapped
-the next. The new tick's settlements then reached actors the old tick was still
-settling and logged `billing_coordinator_failed billing_busy` in bursts of about
-forty, roughly 280 a day; the tick also grew linearly with the number of
-Organizations toward the scheduled handler's wall-time limit. Settlements share
-nothing: each writes only its own Organization's rows and Stripe customer, and
-the Stripe meters it reads are read-only, so the order carried no meaning.
+**Why:** the sweep visits every Organization, and one settlement takes a few
+seconds of D1 reads and Stripe calls inside its actor. Awaited in turn, the
+tick's length grew with the number of Organizations until it overran the
+five-minute cron; the overlapping sweep then reached actors the previous one was
+still settling and logged `billing_coordinator_failed` with `billing_busy`.
+Settlements share nothing — each writes only its own Organization's rows and
+Stripe customer, and the Stripe meters it reads are read-only — so the order
+carried no meaning.
 
 **What to respect:** the sweep runs through `settledBatches` with
 `MAX_CONCURRENT_BILLING_SETTLEMENTS` as its batch size. That constant is an open
