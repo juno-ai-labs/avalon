@@ -677,6 +677,61 @@ only by its owner as principal), shipped as an SDK feature for agents deployed
 into shared chat tools. It is a framework, not an inference API, and it does
 not model the conversation itself.
 
+What the Agent SDK is: agents as code, a folder of Markdown and TypeScript
+(`bot/mcp-connections/`, `bot/channels/`, `bot/tools/`), run on Grok Build
+hosting or with `agent-sdk serve` on the developer's own machine. The package
+was `@cursor/bdk` before. Its licence was not checked.
+
+How the feature is declared:
+
+```typescript
+// bot/mcp-connections/linear.ts
+export default defineConnection({
+  cursorAccount: true,
+  credentials: "individual",
+  servers: ["Linear"],
+});
+```
+
+Its limits, each from the per-user connections guide:
+
+- It needs `cursorAccount: true`, so it covers only connectors a person
+  authorized in their own Grok Build account. A connection with the
+  developer's own URL and headers rejects `credentials`.
+- It is "available to teams where Grok Build has enabled the feature".
+- It works only on Grok Build hosting. Local runs "don't sign turn users".
+- The person must be a member of the deployment's team with a linked account.
+  In Slack an unlinked sender gets a **Link Account** button only they see; a
+  linked sender without the connector gets a **Connect** card only they see.
+- A request made with a team service-account API key "carries no user
+  identity", so individual connections refuse it. A developer's backend
+  therefore cannot use the feature for its own product's end users.
+- Schedules, webhooks and Microsoft Teams turns are refused for the same
+  reason.
+- "Any MCP server declared on an individual connection is withheld from
+  shared sign-in on the same deployment."
+- An individual connection cannot set `advertiseTools`, tool filters or
+  `optional`, and a server tool cannot call it through `ctx.host.mcp`,
+  "because host calls run without a turn user".
+
+Around it, the session model is single-owner: "Sessions belong to the
+principal that created them. Another caller gets `403`." Several people share
+a session only through a Slack thread, where the channel is the caller. A
+connection may instead take an `auth: async (session) => ({headers})` callback
+that "runs on the host before every turn ... so the model never sees or
+chooses the account"; that is per session, not per person.
+
+A busy session takes a new message by one of two policies: `preempt`
+(interrupt the running turn; the HTTP default) or `coalesce` (the running turn
+"may pick up the follow-up at a tool boundary, and the rest become one turn
+when it finishes"; the Slack default). Each send has a `deliveryId`, reported
+back on `nudge.delivered` or `message.received`. This matches Rally's `steer`
+and `queue`.
+
+Not described in the pages read: how a speaker is named to the model, any
+roster of participants, any decision about whether a message is addressed to
+the agent, or any per-person instructions.
+
 ### Money and async
 
 - Every response reports its exact billed cost, tools included, as
