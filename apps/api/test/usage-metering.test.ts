@@ -335,7 +335,7 @@ describe("consumeUsageQueue", () => {
     expect(acked).toEqual([]);
     expect(retried.sort()).toEqual([["again", 10], ["one", 10]]);
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({
-      event: "usage_batch_retry", messages: 2, queue_attempts: 2, code: "usage_batch_failed:pipeline_storage_unavailable",
+      event: "usage_batch_retry", messages: 2, queue_attempts: 2, code: "usage_batch_failed:lakehouse:pipeline_storage_unavailable",
     }));
     expect(usage.prepare(`SELECT COUNT(*) AS count FROM usage_events`).get()).toEqual({ count: 1 });
 
@@ -374,7 +374,34 @@ describe("consumeUsageQueue", () => {
     expect(retried).toEqual([["one", 20]]);
     expect(send).not.toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({
-      event: "usage_batch_retry", messages: 1, queue_attempts: 3, code: "usage_batch_failed:sqlite_no_such_table",
+      event: "usage_batch_retry", messages: 1, queue_attempts: 3, code: "usage_batch_failed:ledger:sqlite_no_such_table",
+    }));
+  });
+  it("names the lakehouse as the failed write when Pipelines refuses with a sentence it does not recognize", async () => {
+    const { usage, env } = seed();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const retried: string[] = [];
+    await consumeUsageQueue({
+      queue: "avalon-global-usage",
+      messages: [{
+        id: "one", timestamp: new Date(RECEIVED), body: event("inf:one"), attempts: 1,
+        ack: () => undefined,
+        retry: () => { retried.push("one"); },
+      } satisfies Message<unknown>],
+      metadata: { metrics: { backlogCount: 0, backlogBytes: 0 } },
+      retryAll: vi.fn(), ackAll: vi.fn(),
+    } satisfies MessageBatch<unknown>, {
+      ...env, APP_ENV: "test" as const, LOG_LEVEL: "warn" as const,
+      USAGE_LAKEHOUSE: createCloudflareTestBinding<NonNullable<Env["USAGE_LAKEHOUSE"]>>({
+        send: async () => { throw new Error("The pipeline could not accept this send right now"); },
+      }),
+    }, () => Date.parse(RECEIVED));
+
+    expect(retried).toEqual(["one"]);
+    expect(usage.prepare(`SELECT COUNT(*) AS count FROM usage_events`).get()).toEqual({ count: 1 });
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({
+      event: "usage_batch_retry", code: "usage_batch_failed:lakehouse",
     }));
   });
 });
