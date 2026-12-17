@@ -2,9 +2,10 @@
 
 > Created 2026-12-17.
 >
-> Rally stops being an app and becomes an API: inference and agent sessions
-> for conversations with two or more people and one agent, hosted by Juno and
-> self-hostable. Wire shapes, self-host ports and the repository map are in [`design.md`](design.md). Provider research, the audit of this
+> Rally stops being an app and becomes an open source API server: inference
+> and agent sessions for conversations with two or more people and one agent.
+> Anyone can run it. Juno also hosts it, as the way to market and to fund the
+> work. Wire shapes, self-host ports and the repository map are in [`design.md`](design.md). Provider research, the audit of this
 > repository and its history are in [`research.md`](research.md). This PRD
 > replaces the standing contract,
 > [the Rally implementation brief](../2026-08-05_avalon-implementation-brief/prd.md).
@@ -25,10 +26,13 @@ holds the transcript and runs the tools, and can ask Rally to shorten a long
 transcript without losing who said what. A **stateful** one, sessions, follows
 the session-and-events shape of OpenAI's Agents API and Anthropic's Managed
 Agents: Rally holds the transcript, runs the loop, calls MCP servers with
-tokens the developer supplies, and hands function calls back. Juno hosts it
-and charges an 8% fee when a developer buys credits. Anyone can run the same
-server on Cloudflare Workers or another server runtime, with their own
-database. A session is rows in that database and a turn runs inside the
+tokens the developer supplies, and hands function calls back.
+
+The product is the open source server. Anyone can run it on Cloudflare
+Workers or another server runtime, with their own database and their own
+OpenRouter key. Juno also runs it as a hosted platform, which is how the
+server reaches developers and what pays for the work, and charges an 8% fee
+when a developer buys credits. A session is rows in a database and a turn runs inside the
 request that started it, so no request waits for a per-session process to
 start. The Canvases and Sidekicks product, its desktop, browser and mobile
 apps, and its connectors are deleted.
@@ -405,7 +409,8 @@ is not charged in this version.
 
 ### The hosted console
 
-A small web console lets a developer sign up, create and revoke API keys,
+The hosted platform is one deployment of the open source server, with Juno's
+adapters for keys and credits. It adds no API behavior. A small web console lets a developer sign up, create and revoke API keys,
 buy credits through Stripe Checkout, and read their balance and recent usage.
 It has no conversation interface. States: no key yet (the page shows how to
 make one), no credit (the page says requests will return 402), and Stripe
@@ -414,7 +419,8 @@ work).
 
 ### Self-hosting
 
-A self-hoster installs one package and writes one entry file of about a
+This is the primary product. Everything the API does is in the server
+package a self-hoster installs. A self-hoster installs one package and writes one entry file of about a
 dozen lines: a call to `createRallyServer` and an export of its `fetch`
 ([design](design.md#the-factory)).
 
@@ -623,7 +629,7 @@ None yet.
     Stripe code are adapters passed to `createRallyServer`. Rejected: a
     hosted build with internal hooks. If the ports are not enough for Juno,
     they are not enough for a self-hoster, and this is the cheapest way to
-    find out.
+    find out. Decision 22 is why this matters.
 
 16. **A failed addressing decision means the agent replies.** If the decision
     model errors, Rally proceeds as if the message were for the agent and
@@ -716,6 +722,23 @@ None yet.
 
     What this costs, and is accepted: a turn queued behind a call that never
     gets a result does not start until someone next posts to the session.
+
+22. **The open source server is the product. The hosted platform is how it
+    reaches the market and is paid for.** The founder stated this on
+    2026-12-17. What follows from it:
+    - Every behavior of the API lives in the server package. The hosted app
+      holds accounts, credits, Stripe and the console, and nothing a
+      conversation depends on.
+    - The store interface with its test suite, the runtimes other than
+      Workers, and the ports are the product's own surface. A self-hoster
+      is the first user, not a second implementation to be added later.
+    - When the two compete for build time, the server, its self-host
+      template and its documentation come first. The console is the
+      smallest thing that sells credits.
+
+    Rejected: building the hosted service first and pulling a self-hostable
+    server out of it later. A server shaped around one deployment grows
+    private doors, which decision 15 exists to prevent.
 
 ## Data model
 
@@ -878,7 +901,8 @@ No flag. Each surface ships to everyone when it merges.
    build work.
 3. **The server package and the stateless endpoint.** `createRallyServer`,
    `POST /v1/responses` with participants, authors, addressing and personal
-   function tools, with a static key.
+   function tools, with a static key, and the self-host template. The first
+   thing that ships is something anyone can deploy.
 4. **The store and sessions.** First choose the hosted Postgres provider
    and region by analysis (open question 1). Then the store interface, its
    test suite, the Postgres adapter, the session object, events, the turn

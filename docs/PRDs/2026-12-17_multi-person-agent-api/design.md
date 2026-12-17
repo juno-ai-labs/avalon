@@ -505,6 +505,10 @@ second ordering the conversation object keeps today is not exposed.
 
 ## Self-hosting
 
+The open source server is the product (PRD key design decision 22). The
+hosted platform is the entry file below with three of its ports filled by
+Juno's adapters.
+
 ### The factory
 
 On Cloudflare Workers, with Postgres behind Hyperdrive:
