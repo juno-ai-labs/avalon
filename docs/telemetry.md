@@ -135,18 +135,23 @@ acknowledgment. Collection uses the existing main-owned semantic intent and
 diagnostic preference/retention policy. Scripts, provider URLs, titles, file
 names, tool results and transcript contents are absent.
 
-Deterministic importer runs are UUIDv8. Tool-start, tool-terminal and run-terminal
-producers keep that original ID in `harnessRunId` and derive a stable UUIDv7
-operation correlation through `runTelemetryOperationId`; native UUIDv7 runs
-retain their existing operation ID. This satisfies the context contract without
-rejecting the entire event or changing the actual run identity.
+The telemetry context accepts only a UUIDv7 `operationId`, but producers
+correlate on the id they hold: a run (UUIDv5 for a scheduled activation, UUIDv8
+for an import), or a Canvas (UUIDv4 if legacy, UUIDv8 if seeded).
+`emitProductUsageTelemetry` is the one
+place that converts it, through `telemetryOperationId`: a UUIDv7 passes
+unchanged, any other UUID gets its stable UUIDv7 projection, and a non-UUID
+passes through so the envelope rejects it as `context.operationId`. Producers
+pass their id as they hold it. The run identity itself, in `harnessRunId`, is
+never rewritten. Only `tool-usage.ts`, which builds an envelope directly rather
+than through the emitter, calls `telemetryOperationId` itself.
 
 A run's question (`elicitation_presented`) has a deterministic UUIDv5 id,
 derived from its tool call's receipt key so a replay converges on one
 question; its event id is that id's UUIDv7 projection
 (`resourceTelemetryEventId(elicitationId, 1)`, in
-`apps/api/src/telemetry/elicitation.ts`) and its operation the run's through
-`runTelemetryOperationId`. Sent as the raw v5 id, every one was refused as
+`apps/api/src/telemetry/elicitation.ts`) and its operation the run's id, which
+the emitter projects. Sent as the raw v5 id, every one was refused as
 `product_usage_telemetry_failed:eventId:custom`.
 
 `TELEMETRY_EVENTS` is the only event registry. Each entry fixes its sources,
@@ -916,6 +921,31 @@ the dry-run evidence; change batching or sampling only after measuring those
 signals, never by weakening policy or deadline tests.
 
 ## Changelog
+
+### 2026-12-14 — Product usage telemetry projects any operation id to UUIDv7
+
+**What changed:** `emitProductUsageTelemetry` projects the caller's
+`operationId` to UUIDv7 through `telemetryOperationId` (formerly
+`runTelemetryOperationId`). The run-scoped producers no longer project their
+own ids.
+
+**Why:** A log review found `terminal_workspace_terminal` events refused as
+`product_usage_telemetry_failed:context.operationId:custom`. Four Terminal
+producers passed a Canvas id (legacy UUIDv4 or seeded UUIDv8) or a raw run id
+(UUIDv5 scheduled activation or UUIDv8 import), and none is a UUIDv7.
+
+**Considered and rejected:** Fixing those four call sites. Every earlier run
+producer had to remember the projection, and these four forgot it. A non-UUID
+is left unprojected so its failure still names `context.operationId`.
+
+**Consequences:** A producer passes the id it holds; it must not project it
+first, and code that reads `context.operationId` must expect the projection,
+not the raw Canvas or run id. The identities themselves are unchanged: the run
+stays in `harnessRunId` and the Canvas in `workstreamId`. A producer that builds
+an envelope with `apiTelemetryEnvelope` directly bypasses the emitter and must
+call `telemetryOperationId` itself, as `tool-usage.ts` does.
+
+Shipped in #1745.
 
 ### 2026-11-25 — Authenticated ingest reuses the surrogates the session already read
 
