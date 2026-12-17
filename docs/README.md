@@ -28,6 +28,14 @@ document is added here in the change that creates it.
 | [`code-mode.md`](code-mode.md) | `code_execute` on Worker Loader: call matching, function hand-off and replay. |
 | [`hosted-platform.md`](hosted-platform.md) | `apps/platform` and `apps/console`: accounts, keys, the credit ledger, Stripe. |
 
+## Building on Rally
+
+| Document | Owns |
+| --- | --- |
+| [`sdks.md`](sdks.md) | The five SDKs under `sdks/`: their shared surface, conventions and test server. |
+| [`building-a-multi-person-chat.md`](building-a-multi-person-chat.md) | Walkthrough of the terminal and browser chat examples under `examples/`. |
+| [`moving-from-the-openai-sdk.md`](moving-from-the-openai-sdk.md) | Moving a one-person OpenAI SDK app to Rally and making it multi-person. |
+
 ## Decisions and analysis
 
 | Document | Owns |
