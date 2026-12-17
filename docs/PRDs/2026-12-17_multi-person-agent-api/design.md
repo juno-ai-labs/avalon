@@ -23,7 +23,7 @@
 
   | Status | `code` examples |
   | --- | --- |
-  | 400 | `invalid_field`, `unsupported_tool_type`, `stateless_only`, `approval_not_supported`, `unknown_participant`, `tool_definition_conflict` |
+  | 400 | `invalid_field`, `unsupported_field`, `unsupported_tool_type`, `stateless_only`, `approval_not_supported`, `unknown_participant`, `tool_definition_conflict`, `unreadable_compaction` |
   | 401 | `invalid_api_key` |
   | 402 | `insufficient_credits` |
   | 404 | `session_not_found`, `sessions_not_configured` |
@@ -36,7 +36,15 @@
   one conversation, and opaque to Rally.
 - **Unknown fields** on a Responses request are passed to the upstream when
   they shape the model call (`reasoning`, `temperature`, `text`, `provider`,
-  `models`) and rejected by name otherwise.
+  `models`) and rejected by name otherwise. `context_management` is rejected
+  (`unsupported_field`) with a message that points to
+  `POST /v1/responses/compact`.
+- **Models** `model` is any OpenRouter model id, passed through unchecked. A
+  model that cannot do what the request asks fails with the upstream's error
+  as a 502.
+- **Sizes** No cap on the roster, the request body or the tool list in this
+  version. The upstream's context limit and the runtime's body limit are the
+  only bounds.
 
 ## Shared objects
 
@@ -127,6 +135,7 @@ Every item is a Responses item. Rally adds:
 | `message` with `role: "user"` | `author`: a participant id, or absent for a message from the developer's system. |
 | `function_call`, `mcp_call`, `rally:code_call` | `on_behalf_of`: the acting participant's id, or `null`. |
 | `mcp_call` | `credential`: `"participant"` or `"shared"`, the entry whose token the call used. |
+| `compaction` | The Open Responses item, `{"type": "compaction", "id": "cmp_...", "encrypted_content": "..."}`, made by `POST /v1/responses/compact`. Rally reads back only its own. |
 | new: `rally:no_reply` | `{"type": "rally:no_reply", "id": "nr_...", "reason": "people" \| "unclear" \| "forced"}`. Round-trips as input. |
 | new: `rally:code_call` | `{"type": "rally:code_call", "id", "code", "output", "status", "on_behalf_of"}`. The calls a program made follow it as `mcp_call` and `function_call` items with `parent_id`. |
 
@@ -217,6 +226,66 @@ data: {"type":"rally:addressing.decided","sequence_number":1,"addressing":{"deci
 A client that ignores unknown event types loses nothing: the same fact is on
 the final response.
 
+## Stateless: `POST /v1/responses/compact`
+
+The Open Responses endpoint, with `participants` added. OpenRouter serves no
+compact endpoint, so Rally writes the summary with one call to the named
+model.
+
+### Request
+
+```json
+{"model": "openai/gpt-4o-mini",
+ "instructions": "You help this team plan releases.",
+ "participants": [{"id": "p_maya", "name": "Maya"}, {"id": "p_theo", "name": "Theo"}],
+ "input": [ ...the transcript so far... ]}
+```
+
+| Field | Required | Notes |
+| --- | --- | --- |
+| `model` | yes | Writes the summary. Any OpenRouter model id. |
+| `input` | no | The items to compact. May already hold a `compaction` item of Rally's. |
+| `instructions` | no | The agent's instructions, so the summary keeps what they make relevant. |
+| `participants` | no | The roster. Every `author` in `input` must be in it. |
+| `prompt_cache_key` | no | Passed to the upstream. |
+| `previous_response_id` | no | Rejected (`stateless_only`). |
+
+### How a request is handled
+
+1. Split `input` at the last output item (an assistant message, a function
+   call output, a `rally:no_reply` or a `compaction`). Items after it are the
+   tail: user messages no turn has answered. A `function_call` with no
+   output joins the tail.
+2. Ask the model to summarize everything before the tail. The instructions
+   are Rally's own and require: each request and decision under the name and
+   id of the person who made it, which exchanges were between people and not
+   for the agent, each tool call with the participant it acted for and its
+   outcome, and anything still owed to someone.
+3. Return one `compaction` item, then the tail unchanged.
+
+### Response
+
+```json
+{"id": "cmp_resp_01", "object": "response.compaction", "created_at": 1797465819,
+ "output": [
+   {"type": "compaction", "id": "cmp_01", "encrypted_content": "rally1.eyJ..."},
+   {"type": "message", "role": "user", "author": "p_theo", "content": "Atlas, what is left for Friday?"}],
+ "usage": {"input_tokens": 18400, "output_tokens": 610, "total_tokens": 19010, "cost": 0.0033,
+           "cost_details": {"upstream_inference_cost": 0.0033, "addressing_cost": 0}}}
+```
+
+- `encrypted_content` is a version prefix and the encoded summary. It is
+  opaque by convention and not secret: the developer already holds the
+  transcript it was made from.
+- On a later `POST /v1/responses`, Rally decodes the item and gives the
+  model the summary as the record of the conversation so far. A `compaction`
+  item Rally did not make, for example one from OpenAI, is a 400
+  (`unreadable_compaction`) naming its index.
+- A `compaction` item counts as an output item when Rally looks for the
+  trailing messages, so the acting participant is found the same way.
+- Sessions compact by the same summary writer, on their own, and never show
+  the item to the developer.
+
 ## Stateful: sessions
 
 ### The session object
@@ -252,7 +321,7 @@ carry a client `id`; a repeated `id` is accepted and appended once.
 | Type | Fields | Effect |
 | --- | --- | --- |
 | `session.input.message` | `author?`, `content`, `reply?` (`auto`, `always`, `never`), `delivery?` (`queue`, `steer`) | Appends a human message, decides addressing, starts or queues a turn. |
-| `session.input.tool_result` | `call_id`, `output`, `is_error?` | Answers a function call. The waiting turn continues. |
+| `session.input.tool_result` | `call_id`, `output`, `is_error?` | Answers a function call. The waiting turn continues. Refused if it arrives more than 60 seconds after the call was emitted, or for a call that is no longer waiting. |
 | `session.input.respond` | `message_id?` | Starts a turn now over the transcript as it stands, acting for the author of that message (default: the newest human message). The late override after a `rally:no_reply`. |
 | `session.input.cancel` | `turn_id?` | Stops the running turn, or the named one. |
 
@@ -270,7 +339,8 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 | `session.turn.created` | `turn_id`, `on_behalf_of`, `message_id`, `addressing`. Emitted when the turn starts running. |
 | `session.turn.output_text.delta` | `turn_id`, `item_id`, `delta`. Sent only on the request that runs the turn; not stored. |
 | `session.turn.completed`, `.failed`, `.cancelled`, `.interrupted` | `turn_id`, `usage`, a reason code for a failure, and for an interruption the `call_id`s whose outcome is unknown |
-| `session.idle`, `session.in_progress`, `session.requires_action`, `session.budget_reached`, `session.failed` | The session's status; `requires_action` lists the waiting `call_id`s |
+| `session.idle`, `session.in_progress`, `session.requires_action`, `session.budget_reached`, `session.failed` | The session's status; `requires_action` lists the waiting `call_id`s, each with `expires_at` |
+| `session.tool_result.rejected` | `call_id`, `reason` (`overtime` or `not_waiting`) |
 | `session.participant.joined`, `.updated`, `.left` | The participant, without secrets |
 | `session.credential.rejected` | `participant_id` or null for shared, `server_label` |
 | `session.message.requeued` | `message_id`, when a steer from someone other than the acting participant was queued instead |
@@ -283,7 +353,9 @@ There is no per-session process. Each request is handled by a stateless
 1. **Load.** One read returns the session, its participants, the transcript
    since the last compaction, any turn in flight and any pending calls.
 2. **Repair.** If the turn holding the session has an expired lease, mark it
-   `interrupted` and name its unsettled tool receipts.
+   `interrupted` and name its unsettled tool receipts. On an events request,
+   a waiting function call emitted more than 60 seconds ago, by the store's
+   clock, is answered with `tool_result_not_received`.
 3. **Append.** Store the request's events and decide addressing. A
    people-only message ends here.
 4. **Take the turn.** For a message that needs a turn, one transaction
@@ -291,7 +363,8 @@ There is no per-session process. Each request is handled by a stateless
    not free, the turn is stored as `queued`, the request emits
    `session.turn.queued` and ends.
 5. **Run.** The holder runs the loop, appending each finished item and
-   streaming deltas to its caller. It renews the lease on a timer. Each
+   streaming deltas to its caller. It renews the lease on a timer (proposed:
+   a 30 second lease renewed every 5 seconds; PRD open question 2). Each
    append and each renewal returns what others wrote meanwhile, which is how
    the loop sees a steer, a cancel, and people-only messages.
 6. **Hand over or drain.** When the turn ends, one transaction releases the
@@ -300,7 +373,8 @@ There is no per-session process. Each request is handled by a stateless
 7. **Wait on the developer.** A function call ends the request with the turn
    in `requires_action`. The turn keeps the session, with no lease to renew
    and nothing running. The `session.input.tool_result` request takes the
-   lease and resumes at step 5.
+   lease and resumes at step 5. So does any events request that finds every
+   waiting call answered or overtime.
 
 The lease carries a token. An append made with a token that is no longer
 current writes nothing, so a holder that lost its lease cannot write after
@@ -328,6 +402,22 @@ its successor has started.
 < session.idle
 ```
 
+If the result had come more than 60 seconds after `call_1` was emitted:
+
+```
+> POST /events  {"events":[{"type":"session.input.tool_result","call_id":"call_1","output":"[...]"}]}
+< session.tool_result.rejected  call_1, reason overtime
+< session.in_progress
+< session.item.done      function_call_output call_1 (tool_result_not_received)
+< session.item.done      message (assistant): "I could not confirm the Q3 pull. Its outcome is unknown."
+< session.turn.completed turn_01, usage
+< session.idle
+```
+
+Nothing runs between requests, so an overtime call is closed by the first
+events request after its 60 seconds, whatever that request carries. Until
+then the session reads `requires_action`.
+
 Each of the three requests receives only the events shown under it. A
 pending call is never sent twice: it is a row in the store, and after any
 failure the same `call_id` is still pending and still listed on
@@ -346,7 +436,9 @@ one capability is a gateway that makes the turn's tool calls.
    every pending call as a `function_call` item with the program's
    `rally:code_call` id as `parent_id`. The turn becomes `requires_action`.
 4. The developer posts one `session.input.tool_result` per call, in one
-   request or several. The turn resumes when every pending call has one.
+   request or several. The turn resumes when every pending call has one. A
+   call that runs past 60 seconds is answered to the program with
+   `tool_result_not_received`, as a direct call is to the model.
 5. The program runs again from the top. A call is matched to its receipt by
    its position in the program and a hash of its input: a settled MCP call
    returns its recorded result without a second request to the server, and a
@@ -507,12 +599,13 @@ wants another database writes a store and runs the suite.
 
 ## The repository afterwards
 
-Proposed layout. The clearing change lists each path it removes.
+Proposed layout. The clearing change lists each path it removes. Every path
+is under the one dual licence (PRD key design decision 19).
 
 | Path | Licence | Holds |
 | --- | --- | --- |
-| `packages/bind` | MIT | The loop kernel, as now. |
-| `packages/contracts` | open question 2 in the PRD | The wire schemas and the OpenAPI document generated from them. |
+| `packages/bind` | AGPL or commercial | The loop kernel, if rollout step 2 keeps it. Otherwise deleted, with a smaller loop in `packages/server`. |
+| `packages/contracts` | AGPL or commercial | The wire schemas and the OpenAPI document generated from them. |
 | `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and the Postgres adapter, the MCP client, addressing, Code Mode, metering. |
 | `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, Hyperdrive binding. |
 | `apps/platform` | AGPL or commercial | The hosted Worker: accounts, keys, credit ledger, Stripe webhook, console API. |
@@ -523,7 +616,7 @@ Proposed layout. The clearing change lists each path it removes.
 
 | From | Becomes |
 | --- | --- |
-| `packages/bind` | Unchanged. Relicensed MIT. |
+| `packages/bind` | Unchanged if it runs inside one request with small changes. Otherwise its design is kept and its code replaced (PRD key design decision 20). |
 | `packages/agent-harness`: `runHarnessWithBind`, `RunHarnessInput`, the OpenRouter Responses client, the addressing question and cascade | The core of `packages/server`, run inside one request with in-memory ports. Rally's own prompts and plugins come out. The JEV client is pointed at OpenRouter's Decisions route. |
 | `apps/api/src/services/workstream-participant-model-message.ts`: the speaker trailer and `withoutForgedAttribution` | How an author reaches the model. |
 | The hosted-MCP pass-through in `packages/connectors` (discovery, tool listing, calls) | The MCP client. Dynamic client registration, PKCE and refresh come out: the developer supplies the token. |
@@ -531,7 +624,7 @@ Proposed layout. The clearing change lists each path it removes.
 | `apps/api/src/services/code-mode/` | Code Mode, minus saved Sidekick tools. |
 | `apps/api/src/services/usage-metering.ts` (`emitInferenceUsage`, one idempotent event per model call in micro-US-dollars) | The `usage` port's event and the hosted ledger's input. |
 | The Stripe webhook handling | Credit purchases. Plans, subscriptions and overage go. |
-| Context compaction | Kept for sessions. It also bounds what `load` reads. |
+| Context compaction | Kept for sessions, where it also bounds what `load` reads. Its summary writer, with speaker attribution added, also serves `POST /v1/responses/compact`. |
 
 ### What carries over as design, not code
 

@@ -21,11 +21,12 @@ xAI assumes one human per conversation.
 
 The API has two shapes. A **stateless** one, `POST /v1/responses`, follows the
 Open Responses format that OpenRouter, OpenAI and xAI share: the developer
-holds the transcript and runs the tools. A **stateful** one, sessions, follows
+holds the transcript and runs the tools, and can ask Rally to shorten a long
+transcript without losing who said what. A **stateful** one, sessions, follows
 the session-and-events shape of OpenAI's Agents API and Anthropic's Managed
 Agents: Rally holds the transcript, runs the loop, calls MCP servers with
 tokens the developer supplies, and hands function calls back. Juno hosts it
-and charges a fee when a developer buys credits. Anyone can run the same
+and charges an 8% fee when a developer buys credits. Anyone can run the same
 server on Cloudflare Workers or another server runtime, with their own
 database. A session is rows in that database and a turn runs inside the
 request that started it, so no request waits for a per-session process to
@@ -77,7 +78,8 @@ first evidence will be whether developers send requests.
 
 1. A developer who points the OpenAI SDK at Rally's base URL and sends a
    Responses request with no Rally field gets a correct reply, with function
-   tools, streaming and exact cost.
+   tools, streaming and exact cost. `POST /v1/responses/compact` shortens a
+   transcript and keeps each speaker's name on what they said.
 2. In both shapes a developer names the people in the conversation and the
    author of each message, and the model is told who said what in a form a
    participant cannot forge.
@@ -100,7 +102,7 @@ first evidence will be whether developers send requests.
 8. Every response and every turn reports its cost in US dollars and the
    participant it is attributed to.
 9. On the hosted platform a developer signs up, creates an API key, buys
-   credits and sees their balance and usage. Juno's revenue is a fee on the
+   credits and sees their balance and usage. Juno's revenue is an 8% fee on the
    credit purchase. Inference is debited at provider cost.
 10. A self-hoster runs the same server from a short entry file, on
     Cloudflare Workers or another runtime that serves `fetch`, with their own
@@ -110,7 +112,8 @@ first evidence will be whether developers send requests.
     is called, a turn makes one read and one write to the store and starts no
     per-session process.
 12. The repository contains the API, its hosted platform and nothing of the
-    old product. Bind is MIT licensed.
+    old product. Every package is under one dual licence: AGPL-3.0 or
+    commercial.
 
 ## Non-goals
 
@@ -169,8 +172,19 @@ first evidence will be whether developers send requests.
 18. **Forking a session, or merging two.** Deferred. The retired Breakouts
     design is the starting point
     ([research](research.md#deleted-or-reduced-ranked-by-value-to-the-api)).
-19. **Moving existing Rally customers' Canvases and Sidekicks to the API.**
-    Rejected. What happens to those customers is an open question below.
+19. **Moving the old product's Canvases and Sidekicks to the API.**
+    Rejected. The founder stated on 2026-12-17 that the old product has no
+    customers, so nothing is moved, exported or kept.
+20. **Charging for Code Mode.** Deferred. Each program loads a Dynamic Worker
+    that Cloudflare bills; Juno carries that cost in this version.
+21. **Compaction inside a stateless request.** `context_management` on
+    `POST /v1/responses` is rejected by name. Deferred: OpenRouter offers it
+    for OpenAI models only, and the developer can call the compact endpoint.
+22. **A list of allowed models.** Rejected. Any OpenRouter model id is
+    passed through, and a model that cannot do the job fails with the
+    upstream's error.
+23. **Size caps.** No limit on the roster, the request body or the tool list
+    in this version. Deferred until something fails for want of one.
 
 ## Product behavior
 
@@ -198,7 +212,8 @@ A request with no Rally field behaves as the same request does at OpenRouter:
 items in, items out, function tools returned to the caller, the OpenAI
 Responses streaming events, and `usage.cost`. `store: true`,
 `previous_response_id` and any non-function tool are rejected with a 400 that
-names the field and points to sessions.
+names the field and points to sessions. `model` is any OpenRouter model id;
+Rally keeps no list of its own.
 
 Rally adds four things, each optional:
 
@@ -236,6 +251,18 @@ for someone else, Rally does not return the call to the developer. It answers
 the call itself with a refusal that names the owner, and the model tells the
 room. When the acting participant owns the tool, the `function_call` item is
 returned with `on_behalf_of` set, and the developer runs it as that person.
+
+**Compacting.** `POST /v1/responses/compact` takes `model`, `input`,
+`instructions` and `participants`, and returns a shorter `input` to use from
+then on. Rally asks the named model for a summary that keeps each speaker's
+name on what they said and asked for, and marks what was said to the room and
+not to the agent. The result is one `compaction` item followed, unchanged, by
+whatever in the input was still waiting for the agent: user messages after
+the last output item, with their authors, and any function call with no
+output yet. So the rule for who a turn acts for gives the same answer before
+and after. The developer replaces their transcript with the result and
+appends to it as usual. The call costs one model call and reports its
+`usage`.
 
 **States.** A response ends `completed` (a reply, or `rally:no_reply`),
 `completed` with `function_call` items the developer must answer, `failed`
@@ -286,7 +313,12 @@ shape. Each message may carry its own `reply` of `auto`, `always` or `never`.
   `session.input.tool_result`, and that request carries the turn on. Nothing
   runs while Rally waits. People can keep sending messages meanwhile.
   People-to-people messages are appended at once; messages for the agent
-  queue behind the waiting turn.
+  queue behind the waiting turn. Rally waits 60 seconds for each result. A
+  result posted later is refused: the model is told that no result arrived,
+  and the turn carries on. Rally has no timer, so it gives up at the first
+  events request after the 60 seconds, not at the instant they end. A
+  developer whose tool failed posts a result with `is_error` and does not
+  leave the call to run out.
 - `mcp`: Rally calls the server. A shared entry carries its own
   `authorization`. A personal entry carries its owner's. Two participants may
   each bring the same server with their own token; the model sees one server,
@@ -341,7 +373,9 @@ developer raises it. Messages between people are still accepted.
 **States.** A session is `idle`, `in_progress`, `requires_action`,
 `budget_reached` or `failed`. It accepts messages in every state except after
 deletion. A deleted or unknown session returns 404. Posting an event twice
-with the same client `id` appends it once.
+with the same client `id` appends it once. A session is kept until the
+developer deletes it, however long it sits unused: it is rows in a database
+and nothing runs for it.
 
 ### Money
 
@@ -351,11 +385,12 @@ decision model's cost. A turn's usage names its acting participant, and a
 session reports totals per participant, so a developer can bill their own
 users.
 
-On the hosted platform an account holds prepaid credits. A purchase adds the
-amount paid less Juno's fee. Each model call debits its provider cost. At a
-zero balance requests return 402 with `insufficient_credits`, and a running
-turn stops as it does at a budget. There is no bring-your-own-key and no
-per-token markup. The fee percentage is the team's number to set.
+On the hosted platform an account holds prepaid credits. Juno's fee is 8% of
+each purchase: a developer who pays $100.00 gets $92.00 of credit. Each model
+call debits its provider cost. At a zero balance requests return 402 with
+`insufficient_credits`, and a running turn stops as it does at a budget.
+There is no bring-your-own-key and no per-token markup. Code Mode's runtime
+is not charged in this version.
 
 ### The hosted console
 
@@ -517,9 +552,13 @@ None yet.
 11. **One upstream: OpenRouter, for both models.** Model ids are OpenRouter's.
     The addressing classifier moves from TypeSafe's own endpoint to
     OpenRouter's Decisions API, so one key serves both. The direct Azure
-    route is removed. Rejected: keeping several upstreams behind Rally's own
-    model names. With no bring-your-own-key, a developer's model choice has
-    to mean one thing.
+    route is removed. Any OpenRouter model id is accepted and Rally keeps no
+    list: the founder ruled on 2026-12-17 that a developer who picks a model
+    that cannot call tools owns that failure, and the upstream's error says
+    what went wrong. Rejected: keeping several upstreams behind Rally's own
+    model names (with no bring-your-own-key, a developer's model choice has
+    to mean one thing), and a list of models Rally vouches for (a support
+    promise nobody has asked for).
 
 12. **No Durable Objects. A session is rows in a store, and a turn runs
     inside the request that started it.** The founder reports that creating
@@ -613,6 +652,61 @@ None yet.
     the replay path has no test on the real runtime; this design makes that
     path the normal one, so the test comes with it.
 
+18. **Rally writes the compaction itself.** `POST /v1/responses/compact` is
+    part of the Open Responses reference, and the founder ruled on
+    2026-12-17 that Rally serves it. OpenRouter documents no such endpoint.
+    What it has is `context_management` on a Responses request, for OpenAI
+    models only, which returns an item only OpenAI can read
+    ([research](research.md#the-compact-endpoint)). So Rally makes one call
+    to the named model with its own summary instructions and returns a
+    `compaction` item it can read back. That works for every model, and it
+    lets Rally keep the one thing a generic summary loses: who said what,
+    and what was said to the room. Rejected:
+    - *Passing the request to the upstream.* There is nothing to pass it to
+      for most models.
+    - *Leaving the endpoint out.* Rally would be a superset of the format
+      with a hole in it.
+
+    The item's `encrypted_content` field keeps its name so clients parse it,
+    but Rally does not encrypt it against the developer: it is the summary in
+    a versioned encoding. The developer is trusted with the transcript it
+    summarizes.
+
+19. **One licence for everything: AGPL-3.0 or commercial.** The founder
+    ruled this on 2026-12-17, reversing the same day's earlier ruling that
+    Bind would be MIT, and against this PRD's recommendation of MIT for the
+    wire schemas. One licence is one thing to explain and one file to keep.
+    What it means for a developer: calling the hosted API or a self-hosted
+    server over HTTP needs no licence from Juno. Copying a Rally package
+    into a closed product does, so a developer who wants Rally's types
+    generates them from the OpenAPI document or buys the commercial
+    licence. Rejected: MIT for Bind and the schemas.
+
+20. **The loop is rebuilt if the old one does not fit.** The founder ruled
+    on 2026-12-17 that the ideas and lessons matter more than the code, and
+    that Bind need not be kept or published. Rollout step 2 first tries the
+    Bind kernel inside one request, because it exists and is tested. If it
+    needs more than small changes, a smaller loop is written in the server
+    package and `packages/bind` is deleted. Rejected: treating Bind as a
+    fixed part the design must fit around.
+
+21. **A function result is waited for 60 seconds, and a late one is
+    refused.** The number is the founder's, given on 2026-12-17. Nothing
+    runs between requests, so the limit is checked when the next events
+    request loads the session: a call older than 60 seconds is answered with
+    `tool_result_not_received` and the turn carries on. Rejected:
+    - *Accepting a late result if nothing else has happened yet.* A
+      90-second tool would then work in a quiet room and fail in a busy
+      one. A limit that always fails the same way is found on the first
+      try.
+    - *No limit.* One lost result would hold every later turn in the
+      session.
+    - *Giving up at the instant the 60 seconds end.* That needs a timer,
+      which is a Durable Object alarm or a scheduled sweep of every session.
+
+    What this costs, and is accepted: a turn queued behind a call that never
+    gets a result does not start until someone next posts to the session.
+
 ## Data model
 
 Sketch only. The authority is the migration the Postgres adapter ships.
@@ -626,14 +720,15 @@ Sketch only. The authority is the migration the Postgres adapter ships.
 | `credentials` | `participant_id` or null for shared, `server_label`, ciphertext, nonce, updated time |
 | `events` | `session_id`, `sequence`, `id`, `type`, `turn_id`, payload, created time. `(session_id, sequence)` and the client `id` are unique. |
 | `turns` | `id`, status (`queued`, `in_progress`, `requires_action`, `completed`, `failed`, `cancelled`, `interrupted`), acting participant, the message that started it, the agent copy it runs with, usage, whether a cancel was asked for |
-| `pending_calls` | `call_id`, `turn_id`, tool name, arguments, acting participant, status |
+| `pending_calls` | `call_id`, `turn_id`, tool name, arguments, acting participant, status, the store's time when it was emitted |
 | `tool_receipts` | One row per MCP call, written before the call and settled after, so an interrupted turn can name a call whose outcome is unknown |
 
 **On the hosted platform, in the same Postgres database.** `accounts`,
 `api_keys` (a hash, never the key), `credit_ledger` (append-only purchases,
 fees, usage and refunds in micro-US-dollars) and a balance per account.
 
-Nothing is backfilled. The existing product's tables are dropped with it.
+Nothing is backfilled. The existing product's tables and databases are
+deleted with it; there are no customers whose data has to be kept.
 
 ## Regional impact
 
@@ -642,9 +737,9 @@ between them, built for Organizations with a data region. That machinery is
 removed with the product. A session's transcript and tokens rest wherever
 the store is. The hosted platform has one Postgres database in one region,
 and its Workers are placed beside it, so a caller on another continent pays
-one long round trip per request and none per query. Which region that is,
-and whether an early customer needs a second, are open questions. A
-self-hoster chooses their own.
+one long round trip per request and none per query. The region is chosen
+with the Postgres provider, on cost (open question 1). A second region waits
+for a customer who needs one. A self-hoster chooses their own.
 
 ## Security and trust model
 
@@ -713,7 +808,7 @@ stable code and a sentence that includes the next action.
 | `tool_belongs_to_another_participant` | The acting participant does not own the personal tool. | "`{tool}` is a personal tool of {owners}, and this turn acts for {speaker}. Do not call it again in this turn. Tell {speaker} that {owners} can ask for this." |
 | `tool_needs_a_participant` | A personal tool was called in a turn with no acting participant. | "`{tool}` is a personal tool and no person started this turn. Do not call it again. Say that one of its owners, {owners}, has to ask." |
 | `credential_rejected` | The MCP server refused the token. | "The `{server}` server rejected {speaker}'s credential. Do not call it again in this turn. Tell {speaker} to reconnect `{server}`." |
-| `tool_result_not_received` | The wait for a function result ended. | "No result arrived for `{tool}`. It may or may not have run. Do not call it again. Tell the room the outcome is unknown." |
+| `tool_result_not_received` | No result was posted within 60 seconds of the call. | "No result arrived for `{tool}`. It may or may not have run. Do not call it again. Tell the room the outcome is unknown." |
 | `mcp_server_unreachable` | The server did not answer. | "The `{server}` server could not be reached, so nothing ran. You may try once more; if it fails again, tell {speaker}." |
 
 **What a developer sees while it works.** Item events as each item starts and
@@ -741,10 +836,10 @@ other tool of Rally's own.
 - **Cloudflare:** a new Worker for the API with placement beside the
   database, a Hyperdrive configuration for Postgres, and the Worker Loader
   binding for Code Mode. The old product's Workers, Durable Object
-  namespaces, queues, databases and buckets are deleted on the date the team
-  sets.
+  namespaces, queues, databases and buckets are deleted in rollout step 1.
 - **Postgres:** one database for the hosted platform. The provider and the
-  region are an open question.
+  region are chosen by the analysis at the start of rollout step 4 (open
+  question 1).
 - **Google, Slack, GitHub, Linear, Notion, Resend, Apple, Expo:** the
   provider apps of the old product are retired with it.
 
@@ -756,16 +851,22 @@ No flag. Each surface ships to everyone when it merges.
    Sidekicks product, then delete it from `main` in one change, keeping the
    pieces listed in [`design.md`](design.md#the-repository-afterwards).
    Rewrite the implementation brief and the agent rule sheet in the same
-   change. `packages/bind` becomes MIT here.
+   change. Delete the old product's deployed Workers, Durable Object
+   namespaces, queues, databases and buckets in the same step. There are no
+   customers, so there is no notice, export or refund to schedule.
 2. **Prove the loop in a request.** Run the Bind kernel with in-memory ports
-   inside one `fetch` call, with no Durable Object. Everything after this
-   step rests on it (open question 7), so it comes before any other build
-   work.
+   inside one `fetch` call, with no Durable Object. This is believed to work
+   from reading `RunHarnessInput` and has not been run. If it needs more
+   than small changes, write a smaller loop in the server package and delete
+   `packages/bind` (key design decision 20). Everything after this step
+   rests on a loop that runs in a request, so it comes before any other
+   build work.
 3. **The server package and the stateless endpoint.** `createRallyServer`,
    `POST /v1/responses` with participants, authors, addressing and personal
    function tools, with a static key.
-4. **The store and sessions.** The store interface, its test suite, the
-   Postgres adapter, then the session object, events, the turn
+4. **The store and sessions.** First choose the hosted Postgres provider
+   and region by analysis (open question 1). Then the store interface, its
+   test suite, the Postgres adapter, the session object, events, the turn
    lease and queue, MCP with supplied tokens, function calls, budget, and
    Code Mode on Workers.
 5. **The hosted platform.** Accounts, keys, the credit ledger, Stripe, the
@@ -773,10 +874,6 @@ No flag. Each surface ships to everyone when it merges.
 
 Turning it off: a surface that misbehaves is removed by reverting its change.
 Hosted spend stops for one account by revoking its keys.
-
-Shutting down the running product (notice to customers, export of their
-data, refunds, and the date the old Workers and data are deleted) is the
-team's decision and is not scheduled here.
 
 ## Acceptance
 
@@ -805,9 +902,8 @@ team's decision and is not scheduled here.
    reports it, and `GET .../events?after=` yields every stored event once.
 9. A session turn makes one store read and one store write before the
    conversation model is called, counted in a test against the store.
-10. On the hosted platform, a purchase raises the balance by the amount less
-    the fee, a request lowers it by `usage.cost`, and a zero balance returns
-    402.
+10. On the hosted platform, a $100.00 purchase raises the balance by $92.00,
+    a request lowers it by `usage.cost`, and a zero balance returns 402.
 11. The self-host template, deployed to a fresh Cloudflare account with
     Hyperdrive in front of a Postgres database, one API key and one
     OpenRouter key, passes flows 1 to 8.
@@ -819,45 +915,50 @@ team's decision and is not scheduled here.
     function tools in `Promise.all` emits both function calls together.
     After both results are posted the program returns a value built from
     all three, and the test MCP server has received exactly one call.
+16. A transcript where Maya asks for a report, Theo and Maya then talk to
+    each other, and Theo's last message to the agent is unanswered, is sent
+    to `POST /v1/responses/compact`. The output is one `compaction` item and
+    Theo's last message with `author: "p_theo"`. A `POST /v1/responses` with
+    that output acts for Theo, and a later question "what did Maya ask for?"
+    is answered with the report. The same flow passes on a model that is not
+    OpenAI's.
+17. In a session, a function result posted 61 seconds after its call, on a
+    store whose clock the test controls, is refused with
+    `session.tool_result.rejected`, the transcript holds
+    `tool_result_not_received` for that call, and the turn completes. The
+    same result posted at 59 seconds is accepted.
 
 ## Open questions
 
 Undecided, and what each answer changes.
 
-1. **Existing customers.** Notice, export, refunds and the shutdown date.
-   Blocks deleting the deployed product and its data; does not block
-   repository work.
-2. **Licence of what a developer imports.** Bind is to be MIT. The wire
-   schemas and any client types are imported into closed products, which the
-   AGPL does not suit. Recommended: MIT for those too, AGPL or commercial for
-   the server.
-3. **Does the hosted platform limit which OpenRouter models a developer may
-   name?** An open list means any tool-capable model; a list is a support
-   promise.
-4. **Is Code Mode metered?** Each program loads a Dynamic Worker that
-   Cloudflare bills. Either the cost is debited from credits or Juno carries
-   it.
-5. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
-   compacted transcript has to keep who said what. Until this is designed
-   Rally is a client-compatible superset, not a certified one.
-6. **Region.** Where the hosted database lives, and whether any early
-   customer needs sessions kept in another region.
-7. **Bind in a request.** Both shapes now need the loop kernel to run with
-   in-memory ports inside one request. Believed workable from reading
-   `RunHarnessInput`; not proven by running it. Blocks the build: rollout
-   step 2 settles it first.
-8. **Which Postgres.** The provider for the hosted database. It has to be
-   reachable through Hyperdrive.
+1. **Which Postgres, and where.** The founder's direction on 2026-12-17: the
+   cheaper provider, in one region, chosen by analysis during the build and
+   not by a paid benchmark. Neon and Supabase are the two named. The
+   analysis has to answer, from each provider's published prices and limits:
+   - The cost of a database that is always on. Goal 11 rules out a database
+     that sleeps and has to wake for the first request.
+   - The cost of the write load. By this design a turn is about one
+     transaction for the message, one to take the turn, one per finished
+     item, one lease renewal for each interval the turn runs, and one to
+     release. Most are small inserts into one table.
+   - Whether it is reached through Hyperdrive with the transaction
+     behavior the store's six guarantees need.
+   - A region where the Worker can be placed beside the database.
+
+   Blocks the hosted platform, not the server package: the Postgres adapter
+   is the same for both.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
-Each guard is written open until its number is given.
 
-9. The fee on a credit purchase.
-10. How long a turn waits for a function result before
-    `tool_result_not_received`, if it stops waiting at all.
-11. How long a session with no activity is kept, if it is ever removed.
-12. The largest roster, request body and tool list accepted.
-13. How long a turn's lease lasts and how often the running request renews
-    it. This bounds how long a dropped turn holds up the queue, and how soon
-    a cancel takes effect.
+2. **The turn lease.** The founder asked for a recommendation. Proposed: a
+   lease of 30 seconds, renewed every 5 seconds by the request that runs the
+   turn. A dropped request then holds up the session's queue for at most 30
+   seconds, a cancel takes effect within 5, the lease survives four missed
+   renewals in a row, and each running turn costs one small write every 5
+   seconds. Not yet confirmed.
+
+Settled on 2026-12-17 and recorded above: the fee (8%), the wait for a
+function result (60 seconds), how long an idle session is kept (until
+deleted), and size caps (none in this version).

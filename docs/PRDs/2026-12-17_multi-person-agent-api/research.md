@@ -433,6 +433,35 @@ Implementers confirmed from their own documentation: xAI (stateful), OpenRouter
 (stateless), Azure (stateful), Amazon Bedrock. Vendors diverge on exactly the
 parts outside the core: state, MCP, approvals, conversations.
 
+### The compact endpoint
+
+Read on 2026-12-17 for the PRD's decision to serve it.
+
+- **Open Responses.** The reference lists `POST /v1/responses/compact`, added
+  in version `2026-04-24`. Request: `model` (required), `input`,
+  `previous_response_id`, `instructions`, `prompt_cache_key`. Response:
+  `object: "response.compaction"` with `id`, `output`, `created_at` and
+  `usage`. `output` may hold a `compaction` item with `id` and
+  `encrypted_content`. The spec does not say whether the endpoint is
+  required for compliance, which input items are kept beside the compaction
+  item, or what `encrypted_content` must contain.
+- **OpenAI.** Its guide calls the endpoint "fully stateless and
+  ZDR-friendly", says the compacted window "generally contains more than
+  just the compaction item. It can also include retained items from the
+  previous window", and calls the item "opaque and not intended to be
+  human-interpretable". `POST /responses` also compacts on its own with
+  `context_management: [{type: "compaction", compact_threshold: N}]`.
+- **OpenRouter.** No compact endpoint is documented. It passes
+  `context_management` through on `POST /responses`, "supported for OpenAI
+  models served by OpenAI or Azure"; other providers drop the field. The
+  result is a `compaction` item with `encrypted_content` that only that
+  upstream can read.
+
+Sources: <https://www.openresponses.org/reference>,
+<https://www.openresponses.org/openapi/openapi.json>,
+<https://developers.openai.com/api/docs/guides/compaction.md>,
+<https://openrouter.ai/docs/api_reference/responses/compaction.md>.
+
 ### Other
 
 - The Agents SDK vocabulary developers now expect: agent, handoff, guardrail,
