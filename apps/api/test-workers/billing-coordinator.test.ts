@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { HonoAppEnv } from '../src/env';
 import { billingAccount } from '../src/services/billing';
-import { initializeOrganizationBilling } from '../src/services/billing-coordination';
+import { initializeOrganizationBilling, settleBillingAccounts } from '../src/services/billing-coordination';
 import { stripeWebhookRoutes, billingRoutes } from '../src/routes/billing';
 import { asUserId, asWorkspaceId } from '@rally/contracts';
 import { errorHandler } from '../src/middleware/errors';
@@ -225,4 +225,67 @@ it('keeps overage consent visible and revocable after the payment method is remo
   const disabled = await app.request('/billing/overages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: false }) }, configured);
   expect(disabled.status).toBe(200);
   expect(await disabled.json()).toEqual({ enabled: false });
+});
+
+async function addSecondOrganization() {
+  const OTHER = '00000000-0000-7000-8000-00000000b222';
+  await env.DB.prepare("INSERT INTO workspaces(id, region, created_at) VALUES (?, 'global', '2026-01-01T00:00:00Z')").bind(OTHER).run();
+  await billingAccount(testEnv(), OTHER);
+  await env.DB.prepare("UPDATE billing_accounts SET customer_id = 'cus_2' WHERE workspace_id = ?").bind(OTHER).run();
+  await runInDurableObject(env.BILLING_COORDINATORS.getByName(`global:billing:${OTHER}`), (instance) => {
+    Object.defineProperty(instance, 'env', { value: testEnv(), configurable: true });
+  });
+}
+
+it('settles each Organization without waiting for another Organization to finish', async () => {
+  await addSecondOrganization();
+  // Every subscription read is held on one barrier, so both Organizations'
+  // reads are provably in flight together before either returns. A
+  // one-at-a-time sweep never sends the second read while the first is held.
+  const held = new Set<string>();
+  let release: () => void = () => {};
+  const barrier = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal('fetch', async (url: string) => {
+    const customer = /subscriptions\?customer=(cus_\d)/.exec(url)?.[1];
+    if (customer) {
+      held.add(customer);
+      await barrier;
+    }
+    return Response.json({ data: [], has_more: false });
+  });
+  const sweep = settleBillingAccounts(testEnv());
+  try {
+    await expect.poll(() => [...held].sort(), { timeout: waitBudget() }).toEqual(['cus_1', 'cus_2']);
+  } finally {
+    release();
+    await sweep;
+  }
+});
+
+it('settles one batch of Organizations at a time when the sweep is given a batch size', async () => {
+  await addSecondOrganization();
+  // The first Organization's read is held until the test releases it, so a
+  // second read arriving meanwhile would show the batch was not respected.
+  const reads: string[] = [];
+  let release: () => void = () => {};
+  const barrier = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal('fetch', async (url: string) => {
+    const customer = /subscriptions\?customer=(cus_\d)/.exec(url)?.[1];
+    if (customer) {
+      reads.push(`start:${customer}`);
+      if (reads.length === 1) await barrier;
+      reads.push(`end:${customer}`);
+    }
+    return Response.json({ data: [], has_more: false });
+  });
+  const sweep = settleBillingAccounts(testEnv(), 1);
+  try {
+    await expect.poll(() => reads.length, { timeout: waitBudget() }).toBe(1);
+  } finally {
+    release();
+    await sweep;
+  }
+  const [first, second] = [reads[0]!.slice(6), reads[2]?.slice(6)];
+  expect(reads).toEqual([`start:${first}`, `end:${first}`, `start:${second}`, `end:${second}`]);
+  expect([first, second].sort()).toEqual(['cus_1', 'cus_2']);
 });

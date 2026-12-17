@@ -540,7 +540,10 @@ custom quota plan definitions are not implemented.
 Stripe errors carry HTTP status and allowlisted provider type/code plus declared
 request fields; arbitrary metadata keys and provider messages are withheld. Each
 Organization's scheduled failure is logged with its workspace ID and does not
-stop the next Organization.
+stop any other Organization. The sweep settles Organizations concurrently, each in
+its own actor, in batches of `MAX_CONCURRENT_BILLING_SETTLEMENTS`, so a tick
+takes as long as its slowest settlement per batch rather than the sum of all of
+them.
 
 Billing writes run to completion inside one `BillingCoordinatorDO` per Organization.
 Concurrent calls receive `billing_busy` and can retry once the current operation
@@ -773,6 +776,29 @@ use Engineering MCP to change offers and promotions in the persisted catalog;
 landing-page prose must be kept aligned separately.
 
 ## Changelog
+
+### 2026-12-17 — Settle every Organization concurrently on the scheduled tick
+
+**What changed:** `settleBillingAccounts` starts every Organization's
+`settle` at once and waits for all of them, instead of awaiting each in turn.
+
+**Why:** the sweep visits every Organization, and one settlement takes a few
+seconds of D1 reads and Stripe calls inside its actor. Awaited in turn, the
+tick's length grew with the number of Organizations until it overran the
+five-minute cron; the overlapping sweep then reached actors the previous one was
+still settling and logged `billing_coordinator_failed` with `billing_busy`.
+Settlements share nothing — each writes only its own Organization's rows and
+Stripe customer, and the Stripe meters it reads are read-only — so the order
+carried no meaning.
+
+**What to respect:** the sweep runs through `settledBatches` with
+`MAX_CONCURRENT_BILLING_SETTLEMENTS` as its batch size. That constant is an open
+placeholder (`Number.POSITIVE_INFINITY`, one batch of every Organization) awaiting
+the team's number, per
+[`adding-security-defensive-and-other-limits.md`](adding-security-defensive-and-other-limits.md):
+without a bound, a large enough region exceeds Stripe's live-mode rate limit in
+the same instant on every tick, so the same settlements fail with 429 each time
+rather than being retried into success.
 
 ### 2026-11-16 — Keep usage delivery diagnostics in Rally
 
