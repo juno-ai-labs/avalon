@@ -63,6 +63,7 @@ function reportingProvider(): DaytonaTerminalProvider {
     runUtilityCommand: () => report(COMMAND_RESULT),
     runCommand: () => report(COMMAND_RESULT),
     cleanupCommand: () => report("deleted"),
+    close: () => undefined,
   } satisfies DaytonaTerminalProvider;
 }
 
@@ -135,5 +136,22 @@ describe("Terminal provider session target", () => {
     );
 
     await expect(target.getSandbox("s")).resolves.toMatchObject({ ok: true });
+  });
+
+  // Local workerd does not run an RpcTarget's disposer when a stub is released
+  // (see terminal-provider-rpc-boundary.test.ts), so it is invoked directly.
+  it("closes its provider when the caller releases the session", async () => {
+    let closed = 0;
+    const target = new TerminalProviderSessionTarget(
+      { waitUntil: () => undefined, passThroughOnException: () => undefined } as unknown as ExecutionContext,
+      CONFIGURATION,
+      undefined,
+      { ...reportingProvider(), close: () => { closed += 1; } },
+    );
+
+    await expect(target.getSandbox("s")).resolves.toMatchObject({ ok: true });
+    expect(closed).toBe(0);
+    target[Symbol.dispose]();
+    expect(closed).toBe(1);
   });
 });

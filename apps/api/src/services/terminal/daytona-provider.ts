@@ -36,6 +36,8 @@ export type DaytonaTerminalProvider = TerminalSandboxProvider & {
   prepareSandbox: NonNullable<TerminalSandboxProvider["prepareSandbox"]>;
   cleanupCommand: NonNullable<TerminalSandboxProvider["cleanupCommand"]>;
   openFile: NonNullable<TerminalSandboxProvider["openFile"]>;
+  /** Closes the Daytona client's event-gateway socket. */
+  close(): void;
 };
 
 interface DaytonaSandboxLike {
@@ -96,6 +98,8 @@ interface DaytonaSandboxLike {
 }
 
 interface DaytonaClientLike {
+  /** Present on the real SDK client; it closes the event-gateway socket. */
+  [Symbol.asyncDispose]?(): Promise<void>;
   create(params: Record<string, unknown>, options?: { timeout?: number }): Promise<DaytonaSandboxLike>;
   get(sandboxIdOrName: string): Promise<DaytonaSandboxLike>;
   secret?: {
@@ -1000,6 +1004,12 @@ export function createDaytonaTerminalProvider(
         if (isTerminalProviderNotFound(error)) return "missing";
         throw error;
       }
+    },
+
+    close() {
+      // Only disposal's synchronous part (closing the socket) matters; the rest
+      // is OTel, which Rally does not enable. See docs/terminal-workspaces.md.
+      void client[Symbol.asyncDispose]?.().catch(() => undefined);
     },
   };
 }

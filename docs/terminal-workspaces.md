@@ -820,7 +820,11 @@ personless; it is not duplicated into these product events.
 - **Whoever creates a provider RPC client disposes it.** An undisposed
   session holds an invocation open in the provider Worker, and a caller in a
   Durable Object never ends the context that would release it. Sessions left
-  behind every status check ran that Worker out of memory.
+  behind every status check ran that Worker out of memory. Releasing the
+  session is not enough on its own: the session's `Symbol.dispose` must also
+  `close()` its `DaytonaTerminalProvider`, or the SDK client's event socket keeps
+  the invocation open until the runtime cancels it
+  (`terminal-provider-session-target.test.ts` guards the call).
 - **One regional sandbox generation belongs to one conversation and one frozen
   authority fingerprint.** A Canvas has one sandbox, whoever or whatever acts
   in it: each person's runs, Rally's own, its background agents and a person's
@@ -1571,6 +1575,41 @@ warm, restore, failure-rate, snapshot-build/activation maintenance, and managed
 update lag before changing the default.
 
 ## Changelog
+
+### 2026-12-14 — Releasing a provider session closes the Daytona client's socket
+
+**What changed:** `DaytonaTerminalProvider` gains `close()`, which disposes the
+SDK client, and `TerminalProviderSessionTarget[Symbol.dispose]` calls it when
+the caller releases the session.
+
+**Why:** The Daytona SDK's constructor opens a Socket.IO connection to
+Daytona's event gateway unless polling mode is chosen, and every `Sandbox` it
+returns subscribes to that socket for five minutes (`SUBSCRIPTION_TTL`, renewed
+by each refresh). Nothing in Rally ever disposed the client, so the socket
+outlived every session until the runtime's 30-second waitUntil grace cut it
+off. (The SDK's own 30-second `DISCONNECT_DELAY_MS` does not apply here: in a
+bundled Worker the socket cannot be unref'd, so that delay is 0. The match is a
+coincidence.) The effect: 2,792 of the 4,352 `avalon-api-terminal-global`
+invocations in one day ran to exactly 30.1 seconds and ended with "waitUntil()
+tasks did not complete … and have been cancelled". The 2026-09-29 entry below
+named that warning as a side effect of undisposed sessions; it outlived that fix
+because the session was released and the socket was not.
+
+**Considered and rejected:** Setting `useDeprecatedPolling`, which never opens
+the socket. Events save little: `waitForState` still polls every second with
+them on, so the trade is a few more GETs during `start`/`stop`/`delete` waits,
+through an option the SDK marks deprecated, against a WebSocket handshake on
+every session, including the once-a-minute status check that only calls
+`getSandbox`. Disposal keeps the SDK's default; polling for read-only sessions
+remains open. Disposing the client after each call, which would drop the
+connection and the sandbox subscriptions the session shares across a run's
+waits.
+
+**Consequences:** A new owner of a `DaytonaTerminalProvider` closes it when
+done. The disposal's synchronous part closes the socket; its promise is not
+awaited, because the session's `Symbol.dispose` is synchronous.
+
+PR: [#1746](https://github.com/juno-ai-labs/avalon/pull/1746).
 
 ### 2026-12-07 — A transition still pending names the state Daytona reported
 
