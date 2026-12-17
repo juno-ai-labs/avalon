@@ -216,7 +216,11 @@ describe("an account out of credit", () => {
     const { rally, upstream } = await setUp({ usage: () => (refuse ? { refuse: "insufficient_credits" } : undefined) });
     const id = await createSession(rally);
     const answering = latch();
-    upstream.queue({ text: "One.", hold: answering.promise }, { text: "Two." });
+    // A call that calls a tool, so another step would follow: the port's
+    // verdict on it is read before that step. An answer's own debit runs
+    // after the turn is released (founder decision, 2026-12-17), so a
+    // finished answer that spends the last credit reads completed.
+    upstream.queue({ calls: [{ name: "unknown_tool" }], hold: answering.promise }, { text: "Two." });
     const first = post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, one.", reply: "always" }]);
     await until(() => upstream.responses.length === 1, "Maya's turn called the model");
     const queued = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, two.", reply: "always" }]);

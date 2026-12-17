@@ -44,7 +44,7 @@ not decided.
 | Create, get, update, delete a session | `POST /v1/sessions`, `GET`, `POST`, `DELETE /v1/sessions/{session_id}` |
 | Add or replace, remove a participant | `PUT`, `DELETE /v1/sessions/{session_id}/participants/{participant_id}` |
 | Post events, whole or streamed | `POST /v1/sessions/{session_id}/events` (`Accept: text/event-stream` to stream the turn) |
-| List events after a sequence | `GET /v1/sessions/{session_id}/events?after=&limit=` |
+| List events after a sequence (500 a page unless `limit` says otherwise) | `GET /v1/sessions/{session_id}/events?after=&limit=` |
 
 Rally's additions to Open Responses (`participants`, `author`, `addressing`,
 `on_behalf_of`, the `rally:no_reply` and `rally:refused_call` items,

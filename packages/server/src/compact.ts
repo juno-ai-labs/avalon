@@ -3,7 +3,7 @@ import { CompactRequestSchema } from "@rally/contracts";
 import { contentText } from "./attribution";
 import { decodeCompaction, encodeCompaction } from "./compaction-codec";
 import type { RequestContext } from "./context";
-import { readJson, recordUsage } from "./context";
+import { readJson, recordUsageLater } from "./context";
 import { RallyError, UpstreamError, fromZodError, invalidField, jsonResponse } from "./errors";
 import { mintId } from "./ids";
 import { checkAuthors, isOutputItem, isUserMessage, normalizeInput } from "./room";
@@ -163,8 +163,10 @@ export async function handleCompact(request: Request, context: RequestContext): 
     agentInstructions: body.instructions,
     transcript: transcriptText(head, names),
     promptCacheKey: body.prompt_cache_key,
-    meter: (usage, model) =>
-      recordUsage(context, {
+    // Nothing reads the usage port's verdict here: the summary is the whole
+    // answer, so its debit runs after the response, under `waitUntil`.
+    meter: async (usage, model) =>
+      recordUsageLater(context, {
         kind: "compaction",
         model,
         cost: usage.cost,

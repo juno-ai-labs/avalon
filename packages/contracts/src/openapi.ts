@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import {
   CompactRequestSchema,
   CreateSessionSchema,
@@ -90,7 +90,7 @@ export function buildOpenApi(version: string): Record<string, unknown> {
           operationId: "listEvents",
           parameters: [
             { name: "after", in: "query", schema: { type: "integer" } },
-            { name: "limit", in: "query", schema: { type: "integer" } },
+            { name: "limit", in: "query", description: "Events per page. Default 500; `has_more` says whether more follow.", schema: { type: "integer", default: 500 } },
           ],
           responses: { "200": json("Stored events after the given sequence."), ...errors },
         },

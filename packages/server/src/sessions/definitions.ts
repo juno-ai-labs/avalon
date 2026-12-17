@@ -1,9 +1,8 @@
-import type { AnyTool } from "@rally/contracts";
-import { McpToolSchema } from "@rally/contracts";
+import type { AnyTool, McpTool } from "@rally/contracts";
 import type { RequestContext } from "../context";
 import { RallyError } from "../errors";
 import { microToDollars } from "../money";
-import type { CredentialRecord, LoadedSession, ParticipantRecord } from "../store/types";
+import type { CredentialRecord, ParticipantRecord, SessionHead } from "../store/types";
 import type { ToolCatalog } from "../tools";
 import { buildCatalog } from "../tools";
 import { sealSecret } from "./credentials";
@@ -17,7 +16,8 @@ export interface SplitTools {
 
 /**
  * Splits an owner's tools into what the session stores and shows, and the
- * encrypted credential entries. `param` names the list in errors.
+ * encrypted credential entries. `param` names the list in errors. The list
+ * has passed `checkRoom`, which parsed its MCP entries.
  */
 export async function splitTools(
   tools: readonly AnyTool[],
@@ -34,7 +34,8 @@ export async function splitTools(
       stored.push({ ...tool });
       continue;
     }
-    const parsed = McpToolSchema.parse(tool);
+    // Parsed by `checkRoom`, and the schema changes nothing it accepts.
+    const parsed = tool as McpTool;
     const where = `${param}[${index}]`;
     if (labels.has(parsed.server_label)) {
       throw new RallyError(400, "tool_definition_conflict", `${where}.server_label: this server is listed twice for one owner.`, `${where}.server_label`);
@@ -67,7 +68,7 @@ export function checkRoom(
   agentTools: readonly AnyTool[],
   participants: readonly { id: string; name: string; instructions?: string | null | undefined; tools: readonly Record<string, unknown>[] }[],
   context: RequestContext,
-  participantParam?: (index: number) => string,
+  options: { participantParam?: (index: number) => string; stored?: { agent: boolean; participant: (index: number) => boolean } } = {},
 ): ToolCatalog {
   const catalog = buildCatalog(
     agentTools,
@@ -77,7 +78,7 @@ export function checkRoom(
       instructions: participant.instructions ?? undefined,
       tools: participant.tools as AnyTool[],
     })),
-    { sessions: true, ...(participantParam ? { participantParam } : {}) },
+    { sessions: true, ...options },
   );
   if (catalog.code && !context.config.codeLoader?.(context.env)) {
     throw new RallyError(
@@ -102,7 +103,7 @@ export function participantView(participant: ParticipantRecord): Record<string, 
 }
 
 /** The session object a read returns. Tokens are write-only and never appear. */
-export function sessionView(loaded: LoadedSession): Record<string, unknown> {
+export function sessionView(loaded: SessionHead): Record<string, unknown> {
   const { session } = loaded;
   return {
     id: session.id,

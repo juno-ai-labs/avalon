@@ -77,5 +77,13 @@ describe("an upstream that reuses a call id within one turn", () => {
       ["call_0", "\"Bearer maya-token\""],
     ]);
     expect(mcp.calls).toHaveLength(2);
+
+    // Each program's call names that program's `rally:code_call` by id, not the reused upstream id.
+    const items = events.filter((event) => event.type === "session.item.done").map((event) => event.item!);
+    const programs = items.filter((item) => item.type === "rally:code_call").map((item) => String(item.id));
+    const children = items.filter((item) => item.type === "mcp_call");
+    expect(new Set(programs).size).toBe(2);
+    expect(children.map((item) => item.parent_id)).toEqual(programs);
+    expect(children.map((item) => String(item.call_id).startsWith(`${String(item.parent_id)}_`))).toEqual([true, true]);
   });
 });

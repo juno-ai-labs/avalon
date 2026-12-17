@@ -46,14 +46,16 @@ it("logs a refusal inside a program as a rally:refused_call once, and asks befor
   const first = await post([{ type: "session.input.message", author: "p_maya", content: "Atlas, look it up.", reply: "always" }]);
   const codeCall = first.find((event) => event.item?.type === "rally:code_call")!.item!;
   expect(first.filter((event) => event.item?.type === "rally:refused_call").map((event) => event.item)).toEqual([
-    expect.objectContaining({ name: "theo_notes", code: "tool_belongs_to_another_participant", on_behalf_of: "p_maya", parent_id: codeCall.call_id }),
+    expect.objectContaining({ name: "theo_notes", code: "tool_belongs_to_another_participant", on_behalf_of: "p_maya", parent_id: codeCall.id }),
   ]);
   const handed = first.find((event) => event.item?.type === "function_call")!.item!;
-  expect(handed).toMatchObject({ name: "lookup", arguments: '{"q":"rewritten"}', parent_id: codeCall.call_id });
+  expect(handed).toMatchObject({ name: "lookup", arguments: '{"q":"rewritten"}', parent_id: codeCall.id });
   expect(first.at(-1)!.type).toBe("session.requires_action");
 
   const second = await post([{ type: "session.input.tool_result", call_id: handed.call_id, output: JSON.stringify("alpha") }]);
   const returned = second.find((event) => event.item?.type === "rally:code_call")!.item!;
+  // The program that returned is the one that waited: one id, which its calls name as their parent.
+  expect(returned.id).toBe(codeCall.id);
   expect(JSON.parse(String(returned.output))).toEqual({ refused: "tool_belongs_to_another_participant", found: "alpha" });
   expect(second.map((event) => event.type)).toContain("session.turn.completed");
 

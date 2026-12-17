@@ -1,6 +1,6 @@
 import type { Db } from "@rally/server/postgres";
 import { costToMicro, splitPurchase } from "./money";
-import { hashPassword, randomId, randomToken, sha256Hex, verifyPassword } from "./secrets";
+import { UNMATCHABLE_PASSWORD_HASH, hashPassword, randomId, randomToken, sha256Hex, verifyPassword } from "./secrets";
 
 export interface KeyView {
   id: string;
@@ -23,29 +23,38 @@ export interface LedgerView {
 export class Accounts {
   constructor(private readonly db: Db, private readonly now: () => number = Date.now) {}
 
-  /** Creates an account with a zero balance. Returns null when the email is taken. */
+  /**
+   * Creates an account with a zero balance and signs it in, as one statement:
+   * the balance and the console token are written only when the account
+   * row is. Returns null when the email is taken.
+   */
   async signUp(email: string, password: string): Promise<{ accountId: string; token: string } | null> {
     const accountId = randomId("acct");
-    const passwordHash = await hashPassword(password);
-    const created = await this.db.transaction(async (query) => {
-      const rows = await query(
-        `INSERT INTO rally_accounts (id, email, password_hash, created_at) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (email) DO NOTHING RETURNING id`,
-        [accountId, email, passwordHash, this.now()],
-      );
-      if (rows.length === 0) return false;
-      await query(`INSERT INTO rally_balances (account_id) VALUES ($1)`, [accountId]);
-      return true;
-    });
-    if (!created) return null;
-    return { accountId, token: await this.issueConsoleToken(accountId) };
+    const token = randomToken("rc_");
+    const [passwordHash, tokenHash] = await Promise.all([hashPassword(password), sha256Hex(token)]);
+    const now = this.now();
+    const rows = await this.db.run((query) =>
+      query(
+        `WITH account AS (
+           INSERT INTO rally_accounts (id, email, password_hash, created_at) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (email) DO NOTHING RETURNING id),
+         balance AS (INSERT INTO rally_balances (account_id) SELECT id FROM account),
+         signed_in AS (INSERT INTO rally_console_tokens (token_hash, account_id, created_at) SELECT $5, id, $4 FROM account)
+         SELECT id FROM account`,
+        [accountId, email, passwordHash, now, tokenHash],
+      ),
+    );
+    return rows.length === 0 ? null : { accountId, token };
   }
 
   async signIn(email: string, password: string): Promise<string | null> {
     const [row] = await this.db.run((query) =>
       query<{ id: string; password_hash: string }>(`SELECT id, password_hash FROM rally_accounts WHERE email = $1`, [email]),
     );
-    if (!row || !(await verifyPassword(password, row.password_hash))) return null;
+    // An unknown email costs the same hash as a wrong password, so how long
+    // a sign-in takes does not say whether the account exists.
+    const matched = await verifyPassword(password, row?.password_hash ?? UNMATCHABLE_PASSWORD_HASH);
+    if (!row || !matched) return null;
     return this.issueConsoleToken(row.id);
   }
 
@@ -116,19 +125,29 @@ export class Accounts {
     return rows.length > 0;
   }
 
-  async overview(accountId: string, recent: number): Promise<{ balanceMicro: number; keys: KeyView[]; ledger: LedgerView[] }> {
-    return this.db.run(async (query) => {
-      const [balance] = await query<{ balance_micro: number }>(`SELECT balance_micro FROM rally_balances WHERE account_id = $1`, [accountId]);
-      const keys = await query<KeyView>(
-        `SELECT id, name, hint, created_at, revoked_at FROM rally_api_keys WHERE account_id = $1 ORDER BY created_at DESC`,
-        [accountId],
-      );
-      const ledger = await query<LedgerView>(
-        `SELECT id, kind, amount_micro, reference, detail, created_at FROM rally_credit_ledger WHERE account_id = $1 ORDER BY id DESC LIMIT $2`,
-        [accountId, recent],
-      );
-      return { balanceMicro: balance?.balance_micro ?? 0, keys, ledger };
-    });
+  /**
+   * The console's overview for a sign-in token, in one statement: the account
+   * the token belongs to, its balance, its keys and its `recent` latest
+   * ledger rows. Null when the token is unknown or signed out. Every read is
+   * scoped to the token's own account in the SQL.
+   */
+  async overview(token: string, recent: number): Promise<{ accountId: string; email: string; balanceMicro: number; keys: KeyView[]; ledger: LedgerView[] } | null> {
+    const tokenHash = await sha256Hex(token);
+    const [row] = await this.db.run((query) =>
+      query<{ id: string; email: string; balance_micro: number | null; keys: KeyView[]; ledger: LedgerView[] }>(
+        `SELECT a.id, a.email, b.balance_micro,
+           (SELECT coalesce(json_agg(k ORDER BY k.created_at DESC), '[]') FROM (
+              SELECT id, name, hint, created_at, revoked_at FROM rally_api_keys WHERE account_id = a.id) k) AS keys,
+           (SELECT coalesce(json_agg(l ORDER BY l.id DESC), '[]') FROM (
+              SELECT id, kind, amount_micro, reference, detail, created_at FROM rally_credit_ledger
+              WHERE account_id = a.id ORDER BY id DESC LIMIT $2) l) AS ledger
+         FROM rally_console_tokens t JOIN rally_accounts a ON a.id = t.account_id
+         LEFT JOIN rally_balances b ON b.account_id = a.id
+         WHERE t.token_hash = $1`,
+        [tokenHash, recent],
+      ),
+    );
+    return row ? { accountId: row.id, email: row.email, balanceMicro: row.balance_micro ?? 0, keys: row.keys, ledger: row.ledger } : null;
   }
 
   /**
@@ -139,24 +158,24 @@ export class Accounts {
    */
   async creditPurchase(input: { accountId: string; checkoutId: string; cents: number }): Promise<number | null> {
     const { gross, fee, net } = splitPurchase(input.cents);
-    return this.db.transaction(async (query) => {
-      const inserted = await query(
-        `INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at)
-         SELECT $1, 'purchase', $2, $3, $4::jsonb, $5 WHERE EXISTS (SELECT 1 FROM rally_accounts WHERE id = $1)
-         ON CONFLICT (kind, reference) DO NOTHING RETURNING id`,
-        [input.accountId, gross, input.checkoutId, JSON.stringify({ cents: input.cents }), this.now()],
-      );
-      if (inserted.length === 0) return null;
-      await query(
-        `INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at) VALUES ($1, 'fee', $2, $3, $4::jsonb, $5)`,
-        [input.accountId, -fee, input.checkoutId, JSON.stringify({ percent_of: gross }), this.now()],
-      );
-      const [row] = await query<{ balance_micro: number }>(
-        `UPDATE rally_balances SET balance_micro = balance_micro + $2 WHERE account_id = $1 RETURNING balance_micro`,
-        [input.accountId, net],
-      );
-      return row?.balance_micro ?? null;
-    });
+    // One statement. The fee row and the balance change hang off the
+    // purchase row's insert: a session already credited inserts no purchase,
+    // so it writes no fee and changes no balance.
+    const [row] = await this.db.run((query) =>
+      query<{ balance_micro: number }>(
+        `WITH purchase AS (
+           INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at)
+           SELECT $1, 'purchase', $2, $3, $4::jsonb, $5 WHERE EXISTS (SELECT 1 FROM rally_accounts WHERE id = $1)
+           ON CONFLICT (kind, reference) DO NOTHING RETURNING account_id),
+         fee AS (
+           INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at)
+           SELECT account_id, 'fee', $6, $3, $7::jsonb, $5 FROM purchase)
+         UPDATE rally_balances SET balance_micro = balance_micro + $8
+         WHERE account_id = (SELECT account_id FROM purchase) RETURNING balance_micro`,
+        [input.accountId, gross, input.checkoutId, JSON.stringify({ cents: input.cents }), this.now(), -fee, JSON.stringify({ percent_of: gross }), net],
+      ),
+    );
+    return row?.balance_micro ?? null;
   }
 
   /**

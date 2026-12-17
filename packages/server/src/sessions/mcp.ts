@@ -9,6 +9,20 @@ import { readSse } from "../sse";
 const PROTOCOL_VERSION = "2025-06-18";
 
 /**
+ * How long one MCP request may take, sending and reading its answer
+ * together: 30 seconds, by founder decision (2026-12-17). A server that
+ * never answers would otherwise hold the turn, and the session with it,
+ * until the lease lapsed or Workers cut the request off. Its only caller is
+ * a developer's MCP server, which nothing else bounds. A request that runs
+ * past it fails as the transport would (`unreachable` before a call is
+ * sent, `unknown` once it is), so a listing leaves that server out of the
+ * turn and a call is refused `mcp_server_unreachable` or
+ * `mcp_call_outcome_unknown`. Each is logged: a listing as
+ * `rally_mcp_list_failed` with `timed_out: true`, a call as `rally_mcp_timeout`.
+ */
+export const MCP_TIMEOUT_MS = 30_000;
+
+/**
  * Why a request to an MCP server failed, in the terms the refusal table uses:
  * `unreachable` before anything was sent, `unknown` after a call was sent and
  * no answer came, `rejected` for a 401 or 403.
@@ -17,6 +31,8 @@ export class McpFailure extends Error {
   constructor(
     readonly kind: "unreachable" | "unknown" | "rejected" | "protocol",
     message: string,
+    /** The request ran past `MCP_TIMEOUT_MS`. */
+    readonly timedOut = false,
   ) {
     super(message);
     this.name = "McpFailure";
@@ -44,6 +60,7 @@ export class McpClient {
     private readonly url: string,
     private readonly headers: Record<string, string>,
     private readonly signal?: AbortSignal,
+    private readonly timeoutMs: number = MCP_TIMEOUT_MS,
   ) {}
 
   async listTools(): Promise<McpToolDefinition[]> {
@@ -72,30 +89,55 @@ export class McpClient {
     return { output, isError: result.isError === true };
   }
 
-  private ready(): Promise<void> {
-    this.initialized ??= (async () => {
+  /**
+   * The MCP handshake, `initialize` then `notifications/initialized`, once per
+   * client: concurrent callers share it, and every request waits for both
+   * steps. A handshake that failed is forgotten, so the next call tries again.
+   */
+  ready(): Promise<void> {
+    if (this.initialized) return this.initialized;
+    const handshake = (async () => {
       await this.request(
         "initialize",
         { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "rally", version: "2.0.0" } },
         "unreachable",
       );
-      await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, "unreachable");
+      const notified = this.deadline();
+      await (await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, "unreachable", notified)).body?.cancel();
     })();
-    return this.initialized;
+    this.initialized = handshake;
+    handshake.catch(() => {
+      if (this.initialized === handshake) this.initialized = null;
+    });
+    return handshake;
   }
 
-  /** One JSON-RPC request. A transport failure is reported as `onTransportFailure`. */
+  /** The signal one request runs under: the caller's, and `timeoutMs`. */
+  private deadline(): AbortSignal {
+    const timeout = AbortSignal.timeout(this.timeoutMs);
+    return this.signal ? AbortSignal.any([this.signal, timeout]) : timeout;
+  }
+
+  /** One JSON-RPC request. A transport failure, or running past the deadline, is reported as `onTransportFailure`. */
   private async request(method: string, params: unknown, onTransportFailure: "unreachable" | "unknown"): Promise<unknown> {
     const id = this.nextId++;
-    const response = await this.post({ jsonrpc: "2.0", id, method, params }, onTransportFailure);
-    const message = await this.readReply(response, id, onTransportFailure);
+    const signal = this.deadline();
+    const response = await this.post({ jsonrpc: "2.0", id, method, params }, onTransportFailure, signal);
+    const message = await this.readReply(response, id, onTransportFailure, signal);
     if (message.error) {
       throw new McpFailure("protocol", `The server answered ${method} with error ${String(message.error.code ?? "")}: ${String(message.error.message ?? "")}`);
     }
     return message.result ?? {};
   }
 
-  private async post(body: unknown, onTransportFailure: "unreachable" | "unknown"): Promise<Response> {
+  /** A failure under `signal`: the caller's own abort as it is, a deadline as `kind` with `timedOut`, anything else as `kind`. */
+  private transportFailure(error: unknown, signal: AbortSignal, kind: "unreachable" | "unknown", message: string): unknown {
+    if (this.signal?.aborted) return error;
+    if (signal.aborted) return new McpFailure(kind, "The server did not answer in time.", true);
+    return new McpFailure(kind, message);
+  }
+
+  private async post(body: unknown, onTransportFailure: "unreachable" | "unknown", signal: AbortSignal): Promise<Response> {
     let response: Response;
     try {
       response = await fetch(this.url, {
@@ -111,11 +153,10 @@ export class McpClient {
         // A redirect is not followed: its target was never checked against
         // `isPrivateAddress`, and the credential's binding names this URL only.
         redirect: "manual",
-        ...(this.signal ? { signal: this.signal } : {}),
+        signal,
       });
     } catch (error) {
-      if (this.signal?.aborted) throw error;
-      throw new McpFailure(onTransportFailure, "The connection to the server failed.");
+      throw this.transportFailure(error, signal, onTransportFailure, "The connection to the server failed.");
     }
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel();
@@ -145,6 +186,7 @@ export class McpClient {
     response: Response,
     id: number,
     onTransportFailure: "unreachable" | "unknown",
+    signal: AbortSignal,
   ): Promise<{ result?: unknown; error?: { code?: unknown; message?: unknown } }> {
     const type = response.headers.get("content-type") ?? "";
     try {
@@ -161,8 +203,7 @@ export class McpClient {
       return found as { result?: unknown };
     } catch (error) {
       if (error instanceof McpFailure) throw error;
-      if (this.signal?.aborted) throw error;
-      throw new McpFailure(onTransportFailure, "The server's answer could not be read.");
+      throw this.transportFailure(error, signal, onTransportFailure, "The server's answer could not be read.");
     }
   }
 }

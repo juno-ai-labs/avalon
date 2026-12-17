@@ -2,7 +2,7 @@ import type { AddressingResult, Item, NoReplyReason, ResponsesRequest } from "@r
 import { ResponsesRequestSchema } from "@rally/contracts";
 import { decideAddressing } from "./addressing";
 import type { RequestContext } from "./context";
-import { readJson, recordUsage } from "./context";
+import { readJson, recordUsage, recordUsageLater } from "./context";
 import { RallyError, failureBody, fromZodError, invalidField, jsonResponse, logIfUnexpected, toErrorResponse } from "./errors";
 import { mintId } from "./ids";
 import type { CallResult, LoopCall, LoopResult } from "./loop";
@@ -137,18 +137,18 @@ export async function handleResponses(request: Request, context: RequestContext)
         signal: context.signal,
       });
       addressingCost = outcome.cost;
-      if (outcome.source !== "forced" && outcome.model) {
-        decisionVerdict = await recordUsage(context, {
-          kind: "decision",
-          model: outcome.model,
-          cost: outcome.cost,
-          costMissing: outcome.costMissing,
-          inputTokens: outcome.inputTokens,
-          outputTokens: outcome.outputTokens,
-          participant: null,
-          responseId,
-        });
-      }
+      const decision = outcome.source !== "forced" && outcome.model
+        ? {
+            kind: "decision" as const,
+            model: outcome.model,
+            cost: outcome.cost,
+            costMissing: outcome.costMissing,
+            inputTokens: outcome.inputTokens,
+            outputTokens: outcome.outputTokens,
+            participant: null,
+            responseId,
+          }
+        : null;
       const replying = trailing.map((message, position) => ({ message, position })).filter(({ position }) => outcome.replies[position]);
       const chosen = replying.at(-1) ?? { message: trailing.at(-1)!, position: trailing.length - 1 };
       addressing = {
@@ -157,9 +157,14 @@ export async function handleResponses(request: Request, context: RequestContext)
         ...(outcome.model ? { model: outcome.model } : {}),
       };
       if (replying.length === 0) {
+        // No model call follows, so nothing reads the decision's verdict: its debit runs after the answer.
+        if (decision) recordUsageLater(context, decision);
         const reason: NoReplyReason = outcome.source === "forced" ? "forced" : outcome.decisions.includes("unclear") ? "unclear" : "people";
         return noReplyResponse({ base, reason, addressing, addressingCost, multiParty, stream: body.stream === true, signal: context.signal });
       }
+      // The answer call waits for this verdict (founder decision): a decision
+      // that spent the last credit starts no model call.
+      if (decision) decisionVerdict = await recordUsage(context, decision);
       acting = typeof chosen.message.item.author === "string" ? chosen.message.item.author : null;
     }
   }
@@ -199,10 +204,10 @@ export async function handleResponses(request: Request, context: RequestContext)
         onTextDelta: async (itemId, contentIndex, delta) => stream?.textDelta(itemId, contentIndex, delta),
         onItemDone: async (item) => stream?.itemDone(item),
         onModelCallStarted: () => accepted(),
-        afterModelCall: async (usage) => {
+        afterModelCall: async (usage, { final }) => {
           addUsage(charged, usage);
-          const verdict = await recordUsage(context, {
-            kind: "inference",
+          const event = {
+            kind: "inference" as const,
             model: usage.model,
             cost: usage.cost,
             costMissing: usage.cost_missing,
@@ -210,8 +215,17 @@ export async function handleResponses(request: Request, context: RequestContext)
             outputTokens: usage.output_tokens,
             participant: acting,
             responseId,
-          });
-          return verdict;
+          };
+          // A call that made no tool call is the answer: it reads as the
+          // upstream ended it, and the usage port's verdict would only have
+          // relabelled it. So its debit runs after `response.completed`
+          // (founder decision, 2026-12-17); the next request meets a spent
+          // balance at authentication.
+          if (final) {
+            recordUsageLater(context, event);
+            return "continue";
+          }
+          return recordUsage(context, event);
         },
       },
     });
@@ -231,9 +245,11 @@ export async function handleResponses(request: Request, context: RequestContext)
       return context.signal.aborted ? gone(error) : toErrorResponse(error);
     }
   }
-  // The 200 waits for the upstream's first event, so an upstream that refuses
-  // the call (a 429, a 400) keeps its status instead of becoming a stream
-  // error. It adds no round trip: the first byte could not come sooner.
+  // The 200 waits for the upstream to accept the call, at its headers
+  // (founder decision, 2026-12-17), so an upstream that refuses it (a 429, a
+  // 400) keeps its status instead of becoming a stream error. A call it
+  // accepted and then failed, even at its first event, ends the stream with
+  // `response.failed`.
   void stream.start();
   const opened = new Promise<"opened">((resolve) => {
     accepted = () => resolve("opened");

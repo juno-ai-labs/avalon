@@ -12,8 +12,8 @@ import type { AppendEntry, AppendResult, Lease, LoadedSession, Repair, SessionSt
 import { FUNCTION_RESULT_WAIT_MS } from "../store/types";
 import { refusalMessage, refusalOutput } from "../tools";
 import { EventSink } from "./sink";
-import type { TurnState } from "./turn";
-import { carryTurns, stateFromLoaded } from "./turn";
+import type { ToolListing, TurnState } from "./turn";
+import { carryTurns, startToolListing, stateFromLoaded } from "./turn";
 
 /**
  * `POST /v1/sessions/{id}/events`: load, repair, decide, write, then run
@@ -36,6 +36,13 @@ export async function handleEvents(
   const loaded = await store.load(accountId, sessionId, clientIds);
   if (!loaded) throw new RallyError(404, "session_not_found", "No session with this id exists for this account.");
   const stored = new Set(loaded.storedClientIds);
+  // The MCP servers whose tools are not cached are listed now, beside the
+  // decision and the write rather than after them; the turn this request
+  // runs reads the lists, and each is cached for later turns either way.
+  const listing = loaded.credentials.some((credential) => credential.toolList === null)
+    ? startToolListing({ context, store, sessionId, credentials: loaded.credentials, signal: context.signal })
+    : null;
+  if (listing) context.waitUntil(listing.done);
 
   // 2. Repair, without writing.
   const repair = findRepair(loaded);
@@ -250,8 +257,8 @@ export async function handleEvents(
     // the granted turn: the load is stale, so the turn runs from a fresh one.
     const contended = result.events[0]?.sequence !== loaded.session.lastSequence + 1;
     const state = contended ? null : grantedState(loaded, result, newTurns, answered, overtime, repair);
-    if (state) await carryTurns({ context, store, sessionId, sink }, result.granted, state, codeRunnerFor(context));
-    else await runGranted(context, store, sessionId, sink, result.granted);
+    if (state) await carryTurns({ context, store, sessionId, sink }, result.granted, state, codeRunnerFor(context), listing);
+    else await runGranted(context, store, sessionId, sink, result.granted, listing);
   };
   if (!streaming) {
     // Events already stored are answered either way, followed by the error, as a stream sends them.
@@ -281,10 +288,17 @@ function codeRunnerFor(context: RequestContext) {
  * participant leaving, a contended events request). One read, off the
  * uncontended path.
  */
-export async function runGranted(context: RequestContext, store: SessionStore, sessionId: string, sink: EventSink, granted: Lease): Promise<void> {
+export async function runGranted(
+  context: RequestContext,
+  store: SessionStore,
+  sessionId: string,
+  sink: EventSink,
+  granted: Lease,
+  listing: ToolListing | null = null,
+): Promise<void> {
   const loaded = await store.load(context.caller.accountId, sessionId);
   if (!loaded?.holder || loaded.holder.id !== granted.turnId) return;
-  await carryTurns({ context, store, sessionId, sink }, granted, stateFromLoaded(loaded, loaded.holder), codeRunnerFor(context));
+  await carryTurns({ context, store, sessionId, sink }, granted, stateFromLoaded(loaded, loaded.holder), codeRunnerFor(context), listing);
 }
 
 /** What time has settled since the session was last written (design step 2). */

@@ -4,6 +4,7 @@ import { EchoMcpServer } from "./helpers/mcp";
 import type { RunningRally } from "./helpers/rally";
 import { readEvents, startRally, testStore } from "./helpers/rally";
 import { latch, until } from "./helpers/staging";
+import { watchPostgres } from "./helpers/postgres-wire";
 import { FakeUpstream } from "./helpers/upstream";
 
 type Event = Record<string, unknown> & { type: string; sequence?: number };
@@ -133,9 +134,29 @@ describe("sessions", () => {
     const created = carried.filter((event) => event.type === "session.turn.created").map((event) => event.turn_id);
     expect(created).toHaveLength(2);
     expect(created[1]).toBe(queuedTurn);
+    expect(second[1]!.behind).toBe(created[0]);
     const completed = carried.filter((event) => event.type === "session.turn.completed").map((event) => event.turn_id);
     expect(completed).toEqual(created);
     expect(types(carried).at(-1)).toBe("session.idle");
+  });
+
+  it("reports two queued turns as behind the turn that holds the session, and runs them in order", async () => {
+    const { rally, upstream } = await setUp();
+    const id = await createSession(rally);
+    const answering = latch();
+    upstream.queue({ text: "First answer.", hold: answering.promise }, { text: "Second answer." }, { text: "Third answer." });
+    const first = post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, one.", reply: "always" }]);
+    await until(() => upstream.responses.length === 1, "Maya's turn called the model");
+    const second = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, two.", reply: "always" }]);
+    const third = await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, three.", reply: "always" }]);
+    answering.open();
+    const carried = await first;
+
+    const created = carried.filter((event) => event.type === "session.turn.created").map((event) => event.turn_id);
+    const queued = [second, third].map((events) => events.find((event) => event.type === "session.turn.queued")!);
+    expect(queued.map((event) => event.behind)).toEqual([created[0], created[0]]);
+    expect(queued.map((event) => event.turn_id)).toEqual(created.slice(1));
+    expect(carried.filter((event) => event.type === "session.turn.completed").map((event) => event.turn_id)).toEqual(created);
   });
 
   it("reports a turn whose request was closed as interrupted, and lists every event once (acceptance 8)", async () => {
@@ -170,7 +191,7 @@ describe("sessions", () => {
     expect(sequences.at(-1)).toBe(sequences.length);
   });
 
-  it("makes one store read and one store write before the model is called (acceptance 9)", async () => {
+  it("makes one store read and one store write, six statements, before the model is called (acceptance 9)", async () => {
     const calls: string[] = [];
     const inner = testStore();
     const store = new Proxy(inner, {
@@ -183,21 +204,35 @@ describe("sessions", () => {
         };
       },
     });
-    const { rally, upstream } = await setUp({ store });
-    const id = await createSession(rally);
-    const seen: string[][] = [];
-    const snapshot = () => {
-      seen.push([...calls]);
-      return { text: "ok" };
-    };
-    upstream.queue(snapshot, snapshot);
+    // Every statement sent to Postgres, BEGIN and COMMIT included: what a
+    // round trip costs is counted, not which store method sent it.
+    const wire = watchPostgres();
+    try {
+      const { rally, upstream } = await setUp({ store });
+      const id = await createSession(rally);
+      const seen: string[][] = [];
+      const counted: string[][] = [];
+      const snapshot = () => {
+        seen.push([...calls]);
+        counted.push([...wire.statements]);
+        return { text: "ok" };
+      };
+      upstream.queue(snapshot, snapshot);
 
-    calls.length = 0;
-    await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, go.", reply: "always" }]);
-    calls.length = 0;
-    await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, again." }]);
-    expect(upstream.decisions).toHaveLength(1);
-    expect(seen).toEqual([["load", "append"], ["load", "append"]]);
+      calls.length = 0;
+      wire.reset();
+      await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, go.", reply: "always" }]);
+      calls.length = 0;
+      wire.reset();
+      await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, again." }]);
+      expect(upstream.decisions).toHaveLength(1);
+      expect(seen).toEqual([["load", "append"], ["load", "append"]]);
+      // The load is one statement; the append is BEGIN, the lock, the read under it, one write, COMMIT.
+      const turn = ["WITH", "BEGIN", "SELECT", "SELECT", "WITH", "COMMIT"];
+      expect(counted).toEqual([turn, turn]);
+    } finally {
+      wire.restore();
+    }
   });
 
   it("refuses a function result posted 61 seconds after its call and accepts one at 59 (acceptance 17)", async () => {

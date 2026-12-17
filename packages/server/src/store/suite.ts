@@ -134,6 +134,9 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         assert(left.duplicates.length + right.duplicates.length === 1, "neither or both appends saw the duplicate");
         const events = await store.listEvents(accountId, sessionId, 0, null);
         assert(events?.filter((event) => event.type === "session.item.done").length === 1, "the message was stored twice");
+        // `load` reports which of a request's client ids are stored, in its one read, so a retry skips what its first attempt paid for.
+        const reported = await store.load(accountId, sessionId, ["client-1", "client-new"]);
+        assert(reported?.storedClientIds.join() === "client-1", `load reported stored client ids ${JSON.stringify(reported?.storedClientIds)}, not ["client-1"]`);
 
         // An entry that stores no event (a respond, a cancel) keeps its id all the same.
         const responding = await newSession(store);
@@ -247,7 +250,14 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         assert(summing.granted, "the summing turn was not granted");
         const first = await store.append(exact.accountId, exact.sessionId, { entries: [], lease: summing.granted, addCost: { costMicro: 100_000, participant: "p_maya" } });
         assert(first.usageTotalMicro === 100_000 && first.budgetLimitMicro === 300_000, `an append reported usage ${first.usageTotalMicro} against limit ${first.budgetLimitMicro}`);
+        const afterFirst = await store.load(exact.accountId, exact.sessionId);
+        assert(afterFirst?.session.usageCostMicro === first.usageTotalMicro, `an append reported usage ${first.usageTotalMicro} where ${afterFirst?.session.usageCostMicro} is stored`);
         await store.update(exact.accountId, exact.sessionId, { budgetLimitMicro: 500_000 });
+        // The turn's next append or renewal reports the raised limit.
+        const seen = await store.append(exact.accountId, exact.sessionId, { entries: [], lease: summing.granted });
+        assert(seen.budgetLimitMicro === 500_000 && seen.usageTotalMicro === 100_000, `an append after the raise reported usage ${seen.usageTotalMicro} against limit ${seen.budgetLimitMicro}`);
+        const renewed = await store.renewTurn(exact.accountId, exact.sessionId, summing.granted, 0);
+        assert(renewed.held && renewed.budgetLimitMicro === 500_000, `a renewal after the raise reported limit ${renewed.budgetLimitMicro}`);
         await store.append(exact.accountId, exact.sessionId, { entries: [messageEntry("queued behind")], schedule: true });
         const summed = await store.releaseTurn(exact.accountId, exact.sessionId, summing.granted, { ...done, addCost: { costMicro: 200_000, participant: "p_maya" } });
         assert(summed.next !== null, "a release under a budget raised mid-turn handed nothing over");
@@ -288,6 +298,7 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
 
         const other = mintId("acct");
         assert((await store.load(other, sessionId)) === null, "load answered another account");
+        assert((await store.loadHead(other, sessionId)) === null, "loadHead answered another account");
         assert((await store.listEvents(other, sessionId, 0, null)) === null, "listEvents answered another account");
         const appended = await store.append(other, sessionId, { entries: [messageEntry("intruder")], schedule: true });
         assert(!appended.written, "append wrote for another account");
@@ -330,6 +341,23 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         assert(!next.events.some((event) => event.type === "session.turn.interrupted"), "the waiting turn was interrupted");
         const answered = await store.append(accountId, sessionId, { entries: [{ answer: { callId: "call_1", output: "ok", isError: false }, events: [] }], schedule: true });
         assert(answered.granted?.turnId === first.granted.turnId, "answering the last call did not resume the waiting turn");
+
+        // A call is keyed by Rally's id, not the upstream's call id: one turn
+        // that waits twice on calls with the same call id keeps both.
+        const reused = await newSession(store);
+        const asking = await store.append(reused.accountId, reused.sessionId, { entries: [messageEntry("call it twice")], schedule: true });
+        assert(asking.granted, "the turn was not granted");
+        const turnId = asking.granted.turnId;
+        const waitOn = (id: string) => ({ ...done, status: "requires_action" as const, waiting: { pendingCalls: [{ id, callId: "call_0", turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_maya", parentId: null }] } });
+        const answer = (output: string) => store.append(reused.accountId, reused.sessionId, { entries: [{ answer: { callId: "call_0", output, isError: false }, events: [] }], schedule: true });
+        await store.releaseTurn(reused.accountId, reused.sessionId, asking.granted, waitOn("fc_first"));
+        const resumed = await answer("first");
+        assert(resumed.granted?.turnId === turnId, "answering the first call did not resume the turn");
+        await store.releaseTurn(reused.accountId, reused.sessionId, resumed.granted, waitOn("fc_second"));
+        const again = await answer("second");
+        assert(again.granted?.turnId === turnId, "answering the second call with the same call id did not resume the turn");
+        const calls = (await store.load(reused.accountId, reused.sessionId))?.pendingCalls.filter((call) => call.turnId === turnId).map((call) => `${call.id}:${call.status}:${String(call.output)}`);
+        assert(calls?.join() === "fc_first:answered:first,fc_second:answered:second", `the turn's calls are ${calls?.join()}`);
       },
     },
     {
@@ -376,7 +404,7 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
       },
     },
     {
-      name: "10. a steer joins only its author's running turn, and one stored after the turn's last read is queued at release",
+      name: "10. a steer joins only its author's running turn, not a cancelled one, and one stored after the turn's last read is queued at release",
       async check() {
         const store = makeStore();
         const { accountId, sessionId } = await newSession(store);
@@ -410,6 +438,21 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         const late = steerEntry("make it two");
         const answered = await store.append(lateSession.accountId, lateSession.sessionId, { entries: [late], schedule: true });
         assert(answered.granted?.turnId === late.turn!.id, "a steer appended after its turn released was given no turn");
+
+        // A cancelled turn joins no steer, whether the cancel came in an earlier write or earlier in the same one:
+        // its release queues none, so a steer that joined it would get no answer.
+        for (const together of [false, true]) {
+          const cancelled = await newSession(store);
+          const going = await store.append(cancelled.accountId, cancelled.sessionId, { entries: [messageEntry("go")], schedule: true });
+          assert(going.granted, "the turn was not granted");
+          const after = steerEntry("make it two");
+          const entries = together ? [cancelEntry("cancel-1"), after] : [after];
+          if (!together) await store.append(cancelled.accountId, cancelled.sessionId, { entries: [cancelEntry("cancel-1")] });
+          const sent = await store.append(cancelled.accountId, cancelled.sessionId, { entries, schedule: true });
+          assert(sent.events.some((event) => event.type === "session.message.requeued"), `a steer after a cancel${together ? " in the same write" : ""} joined the cancelled turn`);
+          const queuedAfter = await store.load(cancelled.accountId, cancelled.sessionId);
+          assert(queuedAfter?.queued.map((turn) => turn.id).join() === after.turn!.id, "the steer after a cancel was not queued as its own turn");
+        }
       },
     },
     {
@@ -515,6 +558,141 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         // The server's own record: never listed as an event.
         const listed = await store.listEvents(accountId, sessionId, 0, null);
         assert(!listed?.some((event) => event.type === "session.compaction"), "the event list returned a compaction");
+      },
+    },
+    {
+      name: "14. an interrupt repair queues a turn for each steer after the turn's recorded read; a cancelled turn queues none",
+      async check() {
+        let now = 1_800_000_000_000;
+        const store = makeStore(() => now);
+        const requeued = (events: { type: string }[]) => events.filter((event) => event.type === "session.message.requeued").length;
+        /** A running turn that a steer joined, then stored an event of its own after it. */
+        const steered = async () => {
+          const session = await newSession(store);
+          const running = await store.append(session.accountId, session.sessionId, { entries: [messageEntry("go")], schedule: true });
+          assert(running.granted, "the turn was not granted");
+          const joined = await store.append(session.accountId, session.sessionId, { entries: [steerEntry("make it two")], schedule: true });
+          assert(joined.events.map((event) => event.type).join() === "session.item.done", "the steer did not join the running turn");
+          const lease = running.granted;
+          await store.append(session.accountId, session.sessionId, { entries: [{ events: [{ type: "session.item.done", turn_id: lease.turnId, item: { type: "message", role: "assistant", content: "one" } }] }], lease });
+          return { ...session, lease, steerSequence: joined.events[0]!.sequence };
+        };
+        const interrupt = async (session: { accountId: string; sessionId: string; lease: Lease }) => {
+          now += 86_400_000;
+          const repaired = await store.append(session.accountId, session.sessionId, { entries: [], repair: { interruptTurnId: session.lease.turnId }, schedule: true });
+          assert(repaired.events.some((event) => event.type === "session.turn.interrupted"), "the expired turn was not interrupted");
+          return repaired;
+        };
+
+        // Stored before the turn's own later event, and never read: queued once, and started.
+        const unread = await steered();
+        const repaired = await interrupt(unread);
+        assert(requeued(repaired.events) === 1, `an interrupt queued ${requeued(repaired.events)} turns for one unread steer`);
+        assert(repaired.granted?.turnId === repaired.events.find((event) => event.type === "session.message.requeued")!.turn_id, "the steer's turn did not start");
+
+        // A renewal recorded a read past it: the turn gave it to the model, so nothing is queued.
+        const read = await steered();
+        assert((await store.renewTurn(read.accountId, read.sessionId, read.lease, read.steerSequence, read.steerSequence)).held, "the turn could not renew");
+        assert(requeued((await interrupt(read)).events) === 0, "an interrupt queued a turn for a steer the turn had read");
+
+        // A cancel stops what its author asked for, the steer included: at an interrupt, and at a release.
+        const cancelledThenInterrupted = await steered();
+        await store.append(cancelledThenInterrupted.accountId, cancelledThenInterrupted.sessionId, { entries: [cancelEntry("cancel-1")] });
+        assert(requeued((await interrupt(cancelledThenInterrupted)).events) === 0, "an interrupt queued a turn for a cancelled turn's steer");
+        const cancelledThenReleased = await steered();
+        await store.append(cancelledThenReleased.accountId, cancelledThenReleased.sessionId, { entries: [cancelEntry("cancel-2")] });
+        const released = await store.releaseTurn(cancelledThenReleased.accountId, cancelledThenReleased.sessionId, cancelledThenReleased.lease, { ...done, status: "cancelled", readThrough: 0 });
+        assert(released.released && requeued(released.events) === 0 && released.next === null, "a cancelled turn's release queued a turn for its steer");
+      },
+    },
+    {
+      name: "15. create returns what only the store knows, and loadHead and update return the row and roster load reads",
+      async check() {
+        const store = makeStore();
+        const accountId = mintId("acct");
+        const sessionId = mintId("sess");
+        // Joined together, so ordered by id in code point order: "p_Amy" < "p_amy" < "p_\uFF21" < "p_\u{1F600}".
+        const ids = ["p_\u{1F600}", "p_amy", "p_\uFF21", "p_Amy"];
+        const created = await store.create({
+          id: sessionId,
+          accountId,
+          agent: AGENT,
+          budgetLimitMicro: 2_000_000,
+          metadata: { team: "data" },
+          participants: ids.map((id) => ({ id, name: id, instructions: id === "p_amy" ? "Short answers." : null, tools: [], metadata: { seat: id } })),
+          credentials: [
+            { participantId: "p_amy", serverLabel: "docs", serverUrl: "https://mcp.example.com/mcp", ciphertext: "v1.test.ciphertext", toolList: null },
+            { participantId: null, serverLabel: "docs", serverUrl: "https://mcp.example.com/mcp", ciphertext: "v1.test.shared", toolList: null },
+          ],
+          items: [{ type: "message", role: "user", content: "earlier" }, { type: "message", role: "assistant", content: "noted" }],
+        });
+        const loaded = await store.load(accountId, sessionId);
+        assert(loaded, "the session was not found");
+        assert(created.lastSequence === 2 && loaded.session.lastSequence === 2, `create returned last sequence ${created.lastSequence}, load read ${loaded.session.lastSequence}, not 2`);
+        assert(created.createdAt === loaded.session.createdAt, `create returned ${created.createdAt}, load read ${loaded.session.createdAt}`);
+        const order = loaded.participants.map((participant) => participant.id).join();
+        assert(order === ["p_Amy", "p_amy", "p_\uFF21", "p_\u{1F600}"].join(), `load read the roster in the order ${order}`);
+
+        const head = await store.loadHead(accountId, sessionId);
+        assert(JSON.stringify(head) === JSON.stringify({ session: loaded.session, participants: loaded.participants }), "loadHead differs from what load read");
+
+        // New shared entries replace the old ones as a set; a participant's own are untouched.
+        const wiki = { participantId: null, serverLabel: "wiki", serverUrl: "https://wiki.example.com/mcp", ciphertext: null, toolList: null };
+        const updated = await store.update(accountId, sessionId, { metadata: { team: "ops" }, credentials: [wiki] });
+        const after = await store.loadHead(accountId, sessionId);
+        assert(after?.session.metadata.team === "ops", "the update was not stored");
+        assert(JSON.stringify(updated?.head) === JSON.stringify(after), "update returned a head that differs from the stored one");
+        const entries = (await store.load(accountId, sessionId))!.credentials.map((credential) => `${credential.participantId ?? "shared"}:${credential.serverLabel}`).sort();
+        assert(entries.join() === "p_amy:docs,shared:wiki", `after replacing the shared entries the session has ${entries.join()}`);
+      },
+    },
+    {
+      name: "16. an append that reports an MCP call settles its receipt in the same write, and one refused settles nothing",
+      async check() {
+        const store = makeStore();
+        const { accountId, sessionId } = await newSession(store);
+        const running = await store.append(accountId, sessionId, { entries: [messageEntry("call the docs")], schedule: true });
+        const lease = running.granted;
+        assert(lease, "the turn was not granted");
+        assert(await store.startReceipt(accountId, sessionId, lease, receipt(lease, "kept")), "the first receipt was not started");
+        assert(await store.startReceipt(accountId, sessionId, lease, receipt(lease, "late")), "the second receipt was not started");
+        const reported = (key: string, output: string) => ({
+          entries: [{ events: [{ type: "session.item.done", turn_id: lease.turnId, item: { type: "mcp_call", id: `mcp_${key}`, output } }] }],
+          settleReceipts: [{ key: { turnId: lease.turnId, key }, settlement: { status: "succeeded" as const, result: { output, isError: false } } }],
+        });
+        const stale = await store.append(accountId, sessionId, { ...reported("late", "late"), lease: { turnId: lease.turnId, token: "not-the-token" } });
+        assert(!stale.written, "a stale lease wrote");
+        const written = await store.append(accountId, sessionId, { ...reported("kept", "found"), lease });
+        assert(written.written, "the holder's append was not written");
+        const loaded = await store.load(accountId, sessionId);
+        const receipts = loaded?.receipts.map((stored) => `${stored.key}:${stored.status}:${JSON.stringify(stored.result)}`).sort().join(" ");
+        assert(
+          receipts === `kept:succeeded:${JSON.stringify({ output: "found", isError: false })} late:started:null`,
+          `the receipts read ${receipts}`,
+        );
+      },
+    },
+    {
+      name: "17. a compaction asked to follow the one its read saw is written only if that is still the latest",
+      async check() {
+        const store = makeStore();
+        const { accountId, sessionId } = await newSession(store);
+        const said = await store.append(accountId, sessionId, { entries: [{ events: [{ type: "session.item.done", turn_id: null, item: { type: "message", role: "user", content: "one" } }] }] });
+        const from = said.events[0]!.sequence;
+        const compaction = (id: string): AppendEntry => ({
+          events: [{ type: "session.compaction", turn_id: null, item: { type: "compaction", id, encrypted_content: `rally1.${id}` }, from_sequence: from } satisfies CompactionEvent],
+        });
+        const cost = { costMicro: 5, participant: null };
+        const first = await store.append(accountId, sessionId, { entries: [compaction("cmp_1")], ifLatestCompaction: null, addCost: cost });
+        assert(first.written, "a compaction over none was not written");
+        // Read before `cmp_1` was written: it has been superseded, and writes nothing, its cost included.
+        const late = await store.append(accountId, sessionId, { entries: [compaction("cmp_2")], ifLatestCompaction: null, addCost: cost });
+        assert(!late.written, "a compaction over one written since its read was written");
+        const loaded = await store.load(accountId, sessionId);
+        assert(loaded?.items[0]?.id === "cmp_1", `load read ${String(loaded?.items[0]?.id)} first`);
+        assert(loaded.session.usageCostMicro === 5, `the session's usage is ${loaded.session.usageCostMicro} micro-dollars, not 5`);
+        const next = await store.append(accountId, sessionId, { entries: [compaction("cmp_3")], ifLatestCompaction: first.events[0]!.sequence });
+        assert(next.written, "a compaction over the latest was not written");
       },
     },
   ];

@@ -1,5 +1,5 @@
 import type { Caller, Env, RallyServerConfig, UsageEvent, UsagePort } from "./config";
-import { RallyError } from "./errors";
+import { RallyError, logIfUnexpected } from "./errors";
 import { mintId } from "./ids";
 import type { Upstream } from "./upstream";
 
@@ -65,4 +65,15 @@ export async function recordUsage(
   }
   const result = await context.usage.record(full, context.env);
   return result && "refuse" in result ? "stop" : "continue";
+}
+
+/**
+ * Sends a call's cost to the `usage` port after the answer, under
+ * `waitUntil`, for a call whose verdict nothing reads any more: the answer
+ * is complete (founder decision, 2026-12-17: the final debit after done). It
+ * is still sent once; a port that fails is logged by name, since nobody is
+ * left to answer.
+ */
+export function recordUsageLater(context: RequestContext, event: Omit<UsageEvent, "accountId" | "keyId" | "id">): void {
+  context.waitUntil(recordUsage(context, event).catch((error: unknown) => logIfUnexpected(error)));
 }

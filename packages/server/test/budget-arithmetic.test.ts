@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunningRally } from "./helpers/rally";
 import { startRally, testStore } from "./helpers/rally";
-import { latch, pauseStore, until } from "./helpers/staging";
+import { latch, until } from "./helpers/staging";
 import { FakeUpstream } from "./helpers/upstream";
 
 // A session's usage and budget are whole micro-dollars, added and compared as
 // integers, and a running turn checks against the budget as the store last
-// gave it, so an update mid-turn counts from the turn's next write.
+// gave it, so an update mid-turn counts from the turn's next write or renewal.
 
 type Event = Record<string, unknown> & { type: string; item?: Record<string, unknown>; error?: { code: string } };
 type SessionView = { status: string; budget: { limit: number; used: number } | null; usage: { cost: number; by_participant: Record<string, number> } };
@@ -54,22 +54,23 @@ describe("budget arithmetic", () => {
     expect(upstream.responses).toHaveLength(2);
   });
 
-  it("leaves the session free when the budget is raised above the spend during the call that reached the old one", async () => {
-    // The pause holds the turn's append of its answer until it has written,
-    // so the raise lands after the turn's last write and before its check.
-    const paused = pauseStore(testStore(), "append", { when: (_account, _session, input) => input.lease !== undefined, after: true });
-    const { rally, upstream, id } = await setUp(0.5, paused.store);
+  it("completes the turn and leaves the session free when the budget is raised above the spend during the call that reached the old one", async () => {
+    // The model call is held until the raise has landed: after the turn's
+    // last write, which gave it the old limit, and before its check. The
+    // turn's last renewal reads the raised limit. (An answer is stored by
+    // the release, so the turn writes nothing between.)
+    const { rally, upstream, id } = await setUp(0.5);
     const answering = latch();
     upstream.queue({ text: "Done.", cost: 0.5, hold: answering.promise });
 
     const turn = post(rally, id, [ask("Atlas, go.")]);
-    await until(() => paused.arrived() === 1, "the turn stored its answer");
+    await until(() => upstream.responses.length === 1, "the turn called the model");
     const raised = await rally.json(`/v1/sessions/${id}`, { body: { budget: { limit: 2 } } });
     expect(raised.status).toBe(200);
-    paused.open();
     answering.open();
     const events = await turn;
     expect(events.map((event) => event.type)).not.toContain("session.budget_reached");
+    expect(events.filter((event) => event.type.startsWith("session.turn.")).map((event) => event.type)).toEqual(["session.turn.created", "session.turn.completed"]);
 
     const read = await rally.json<SessionView>(`/v1/sessions/${id}`);
     expect(read.body).toMatchObject({ status: "idle", budget: { limit: 2, used: 0.5 } });
@@ -79,18 +80,19 @@ describe("budget arithmetic", () => {
   });
 
   it("makes no further model call once a budget lowered mid-turn is reached", async () => {
-    // The pause holds the turn's append of its answer until the budget is
-    // lowered and a steer is waiting, which would take the turn a step further.
-    const paused = pauseStore(testStore(), "append", { when: (_account, _session, input) => input.lease !== undefined });
-    const { rally, upstream, id } = await setUp(10, paused.store);
-    upstream.queue({ text: "One.", cost: 0.5 }, { text: "Two.", cost: 0.5 });
+    // The model call is held until the budget is lowered and a steer is
+    // waiting, which would take the turn a step further. The turn reads both
+    // in its last renewal, after the call.
+    const { rally, upstream, id } = await setUp(10);
+    const answering = latch();
+    upstream.queue({ text: "One.", cost: 0.5, hold: answering.promise }, { text: "Two.", cost: 0.5 });
 
     const turn = post(rally, id, [ask("Atlas, go.")]);
-    await until(() => paused.arrived() === 1, "the turn is writing its answer");
+    await until(() => upstream.responses.length === 1, "the turn called the model");
     const lowered = await rally.json(`/v1/sessions/${id}`, { body: { budget: { limit: 0.5 } } });
     expect(lowered.status).toBe(200);
     await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "And another.", delivery: "steer" }]);
-    paused.open();
+    answering.open();
     const events = await turn;
 
     expect(events.find((event) => event.type === "session.turn.failed")?.error?.code).toBe("budget_reached");

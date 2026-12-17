@@ -4,34 +4,56 @@ export interface SseEvent {
   data: string;
 }
 
-/** Reads a text/event-stream body into events, one per blank-line-terminated block. */
+/** An event's end: a blank line, in any of the line endings the format allows. */
+const BOUNDARY = /\r?\n\r?\n/u;
+/** The longest boundary less one: how much of the text before a chunk can begin a boundary that ends in it. */
+const CARRY = 3;
+
+/**
+ * Reads a text/event-stream body into events, one per blank-line-terminated
+ * block. An event's chunks are kept as they arrive and joined once, at its
+ * boundary, and each chunk is searched only with the few characters before
+ * it, so a large event costs time in proportion to its length rather than to
+ * its length times its number of chunks.
+ */
 export async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<SseEvent> {
   const reader = body.pipeThrough(new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>).getReader();
-  let buffer = "";
+  // Its own copy: a global expression keeps its position, and this generator yields mid-scan.
+  const boundary = new RegExp(BOUNDARY.source, "gu");
+  let pending: string[] = [];
+  /** The last few characters of the pending text. */
+  let tail = "";
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      buffer += value;
-      for (;;) {
-        const boundary = findBoundary(buffer);
-        if (boundary === null) break;
-        const block = buffer.slice(0, boundary.index);
-        buffer = buffer.slice(boundary.index + boundary.length);
-        const event = parseBlock(block);
+      const window = tail + value;
+      pending.push(value);
+      boundary.lastIndex = 0;
+      const first = boundary.exec(window);
+      if (!first) {
+        tail = window.slice(-CARRY);
+        continue;
+      }
+      const text = pending.join("");
+      let start = 0;
+      // The window ends where the text does, so its first match maps back by
+      // their difference; nothing before it can hold one, or it was found then.
+      boundary.lastIndex = text.length - window.length + first.index;
+      for (let match = boundary.exec(text); match; match = boundary.exec(text)) {
+        const event = parseBlock(text.slice(start, match.index));
+        start = match.index + match[0].length;
         if (event) yield event;
       }
+      const rest = text.slice(start);
+      pending = rest === "" ? [] : [rest];
+      tail = rest.slice(-CARRY);
     }
-    const tail = parseBlock(buffer);
-    if (tail) yield tail;
+    const last = parseBlock(pending.join(""));
+    if (last) yield last;
   } finally {
     reader.releaseLock();
   }
-}
-
-function findBoundary(buffer: string): { index: number; length: number } | null {
-  const match = /\r?\n\r?\n/u.exec(buffer);
-  return match ? { index: match.index, length: match[0].length } : null;
 }
 
 function parseBlock(block: string): SseEvent | null {

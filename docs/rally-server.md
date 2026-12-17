@@ -13,7 +13,7 @@ the full wire shapes; this document is the map of the code.
 | Path | Responsibility |
 | --- | --- |
 | `packages/server/src/server.ts` | `createRallyServer`: routing, authentication, `staticKeys`, `bearerToken`. |
-| `packages/server/src/config.ts` | The ports a deployment fills: `authenticate`, `upstream`, `store`, `usage`, `beforeToolCall`, `credentialKey`, `codeLoader`. The one place their shapes are defined. |
+| `packages/server/src/config.ts` | The ports a deployment fills: `authenticate`, `upstream`, `store`, `requestScope`, `usage`, `beforeToolCall`, `credentialKey`, `codeLoader`. The one place their shapes are defined. |
 | `packages/server/src/responses.ts` | Stateless `POST /v1/responses`, an Open Responses superset. |
 | `packages/server/src/compact.ts`, `compaction-codec.ts` | `POST /v1/responses/compact` and the `rally1.` compaction item. |
 | `packages/server/src/room.ts` | How a multi-person transcript is rendered for one model call: authors, the speaker trailer, what the agent did not answer. |
@@ -22,6 +22,7 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/tools.ts` | The tool catalog for one turn, who owns each tool, `authorize`, and refusal text. |
 | `packages/server/src/loop.ts` | The model loop: call, dispose of each tool call, repeat until done or waiting. |
 | `packages/server/src/upstream.ts` | The OpenRouter client: streamed Responses and Decisions, and `readModelCall`, which reads one call to its end with its usage. `DEFAULT_DECISION_MODEL` lives here. |
+| `packages/server/src/sse.ts` | `readSse`, which reads the upstream's server-sent events, and `SseWriter`, which writes a streamed response. |
 | `packages/server/src/money.ts` | `costToMicro` and `microToDollars`: the one conversion between dollars and the micro-dollars every stored or compared amount is kept in. Exported from `@rally/server`. |
 | `packages/server/src/sessions/routes.ts` | The session routes: create, read, update, delete, participants, events. |
 | `packages/server/src/sessions/events.ts` | `POST /v1/sessions/{id}/events`: repair, addressing, the one write, then the turn. `FUNCTION_RESULT_WAIT_MS` lives here. |
@@ -31,7 +32,7 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/sessions/credentials.ts` | `sealSecret` and `openSecret`: AES-GCM over MCP tokens, above the store. |
 | `packages/server/src/sessions/definitions.ts` | Splitting tool definitions from their tokens, and the session and participant views. |
 | `packages/server/src/sessions/sink.ts` | Writing a request's events as server-sent events or one JSON list. |
-| `packages/server/src/node.ts` | `serveNode`, which serves the handler with Node's HTTP server. |
+| `packages/server/src/node.ts` | `serveNode`, which serves the handler with Node's HTTP server, and `keepUpstreamAlive`, which keeps Node's idle upstream connections 60 seconds. |
 | `packages/server/src/store/` | The session store: see [session-store.md](session-store.md). |
 | `packages/server/src/code-mode/` | Code Mode: see [code-mode.md](code-mode.md). |
 | `packages/contracts/src/api.ts` | The wire schemas both shapes parse with. |
@@ -48,7 +49,10 @@ Only function tools are accepted; the developer runs them. A request that
 needs state (`store: true`, `previous_response_id`) is refused with
 `stateless_only`. Output can hold two Rally items: `rally:no_reply` when the
 newest message was for the people, and `rally:refused_call` when the agent
-called a tool the acting person may not use.
+called a tool the acting person may not use. With two or more participants
+the default `addressing.mode` is `auto`, which makes a decision call before
+the answer call; `always` skips it and its latency, for an app that wants
+the agent to answer every message.
 
 The response is a complete Open Responses response object, so a client that
 validates the schema accepts it. Settings the request left out are reported
@@ -71,12 +75,32 @@ reads events back by sequence. MCP tools run inside Rally with the acting
 person's token; function tools are handed back to the developer and the turn
 waits.
 
+### Before a route runs
+
+Work that depends only on the deployment is done once per isolate and kept
+by the value it came from: `staticKeys` hashes the configured keys once per
+configured value and only the presented key per request, and compares
+hashes, never keys, as it always has; `credentials.ts` imports the credential
+key once per key text, not extractable. A failed hash or import is not kept,
+and a changed secret is computed afresh. Neither is authority: each decides
+exactly what the configured value decides.
+
+Every package imports zod as a namespace, `import * as z from "zod"`, never
+the named `z`. The named export refers to all of zod, its 364 KiB of locale
+messages included, so no bundler can leave any of it out; on 2026-12-17 the
+namespace import took the self-host Worker from 1,175 KiB to 608 KiB
+(209 to 130 KiB gzipped) and the platform's from 1,196 to 628 KiB, which is
+script the isolate parses on every cold start. The OpenAPI builder
+(`openapi.ts`, with `z.toJSONSchema`) is in neither Worker.
+
 ### A request on a session
 
 `handleEvents` does this, in order:
 
 1. **Load.** One store read returns the session, roster, credentials, the
    items the model needs, the turn that holds the session, and waiting calls.
+   An MCP entry with no cached tool list is listed from here on, beside the
+   decision and the write (see "MCP credentials" below).
 2. **Repair.** An expired lease marks its turn `interrupted`. A function call
    that has waited longer than `FUNCTION_RESULT_WAIT_MS` (60 seconds, a
    founder decision) gets `tool_result_not_received` as its output.
@@ -84,7 +108,11 @@ waits.
    whether each is for the agent. `always` and `never` skip the call, and so
    does a message whose client event id the load found already stored: a
    retried request pays for no second decision. At the budget no message is
-   judged, and one in `auto` mode is stored with no `addressing`.
+   judged, and one in `auto` mode is stored with no `addressing`. The
+   decision is a whole model call before the answer call starts, so an app
+   that wants the agent to answer every message sets the agent's
+   `addressing.mode: "always"` (or a message's `reply: "always"`) and pays
+   neither its cost nor its latency.
 4. **Write once.** One `append` stores the repair, the new events, any new
    turn, and either takes the lease or queues the turn behind the holder.
 5. **Run.** If this request took the lease, it runs the turn and every turn
@@ -102,7 +130,12 @@ update stored and, when a raised budget started a queued turn, that turn's
 events, followed by an `error` event if it failed, as
 `DELETE .../participants/{id}` does.
 A turn stopped for `insufficient_credits` holds the queue, as a budget does:
-the next message after a top-up starts it. When the addressing decision itself
+the next message after a top-up starts it. So does a turn released after its
+caller left (see "The caller goes away mid-turn" below): the session is free
+with its queue held, and the next `POST .../events`, whatever it carries (a
+message for the people, a tool result, a cancel), starts the oldest queued
+turn and streams it, as does a session update or a participant removal that
+leaves the session free. Nothing else starts it. When the addressing decision itself
 is refused for credit, the message gets `rally:no_reply` reason
 `insufficient_credits` and no turn starts. A `session.input.respond` at the
 budget or out of credit gets the same `rally:no_reply`, never a turn that
@@ -118,10 +151,15 @@ the acting participant takes another step, and a cancel settles the turn as
 `cancelled`.
 
 A running turn renews its lease every `turnLeaseRenewMs` (5 seconds by
-default). It appends each finished item as it goes. When the model calls a
-function tool, the turn releases with `waiting`: the session stays held by
-that turn with no lease, and the request that posts the last result takes it
-back and resumes.
+default). It stores a step's items together, in one append once the step's
+tool calls are done: what the model wrote, then what each call became, in
+call order. The last step's items, when it made no tool call, are stored by
+the release itself, with the turn's end, so a plain answer costs one write
+after the model call, not three; a steer that renewal reads first stores
+them before the next step. Items are still streamed live as they happen.
+When the model calls a function tool, the turn releases with `waiting`: the
+session stays held by that turn with no lease, and the request that posts
+the last result takes it back and resumes.
 
 ### How a session compacts
 
@@ -134,14 +172,16 @@ it ships unset everywhere: unset, nothing compacts and nothing is looked up.
 The number is the team's to set
 ([adding limits](adding-security-defensive-and-other-limits.md)).
 
-The check runs after the turn's answer and before its release, so it is never
-on the path to the first byte and the turn's lease fences the write. Only a
-turn that completed is checked: not one that failed, was cancelled, waits on
-the developer, or stopped at its budget or out of credit, and not one whose
-session is at its budget. The window is `context_length` from OpenRouter's
-catalog entry for the agent's model (`Upstream.contextLength`, `GET
-/model/{author}/{slug}`, a routing variant such as `:nitro` looked up as its
-base), fetched per check and not cached. If the catalog cannot be read or
+The check runs after the turn's release, under `waitUntil`, so neither the
+first byte nor the turn's end waits for it, and the next queued turn starts
+at once. Only a turn that completed is checked: not one that failed, was
+cancelled, waits on the developer, or stopped at its budget or out of credit,
+and not one whose session is at its budget. The window is `context_length`
+from OpenRouter's catalog entry for the agent's model (`Upstream.contextLength`,
+`GET /model/{author}/{slug}`, a routing variant such as `:nitro` looked up as
+its base), fetched per turn and not cached: the lookup starts beside the
+turn's first model call, when `compactAt` is set, and is read after the
+release, so it costs the turn no wait. If the catalog cannot be read or
 does not list the model, the session does not compact and the server logs
 `{"event":"rally_compaction_skipped","reason":...}` with one of
 `model_list_unreachable`, `model_list_failed` (with the `status`),
@@ -153,20 +193,30 @@ session has that a stateless transcript does not: a message a queued turn
 will answer stays, since it can sit before another turn's answer and still be
 owed, and a function call stays with its output. The summary writer in
 `compact.ts` (the one `POST /v1/responses/compact` uses) summarizes the head,
-and the turn appends one `session.compaction` event under its lease holding
-the `compaction` item and `from_sequence`, the first sequence it does not
-cover. `load` then returns that item first and every item from
+and one `session.compaction` event is appended holding the `compaction`
+item and `from_sequence`, the first sequence it does not cover. No lease
+fences it, since the turn has been released, so the append names the latest
+compaction its read saw (`ifLatestCompaction`) and the store writes it only if
+that is still the latest: of two compactions that overlap, the first written
+wins, and the other is logged `rally_compaction_skipped` reason `superseded`.
+A message the session's holder still owes is kept in the tail with the queued
+turns' messages, because the release may have handed the session to a turn
+that is answering it while the summary is written. `load` then returns that item first and every item from
 `from_sequence` on ([session-store.md](session-store.md)), so the next turn
 reads the summary in its instructions and the tail verbatim. The event is the
 server's own: no stream, event list or session read shows it, though
 `last_sequence` counts it.
 
 The summary is a model call like any other: metered once as `kind:
-"compaction"` with the acting participant, added to the session's usage and
-budget, and a usage port that refuses it holds the queue as an out-of-credit
-turn does. A summary that fails or comes back blank is still metered if it
-was charged, logs `{"event":"rally_compaction_failed","code":...}`, and
-leaves the transcript and the turn's result as they were.
+"compaction"` with the acting participant and added to the session's usage
+and budget, with the compaction's append or, when that is not written, an
+append of its own. The usage port's verdict on it is not read: the turn has
+ended, so a refusal no longer holds the queue. A summary that fails or comes
+back blank is still metered if it was charged, logs
+`{"event":"rally_compaction_failed","code":...}`, and leaves the transcript
+as it was. On Workers, `waitUntil` lasts 30 seconds after the response: a
+summary cut off there is charged by the upstream, not written, and tried
+again by the next turn past the share.
 
 ### Who may use a tool
 
@@ -176,6 +226,13 @@ started the turn. A call to someone else's tool is not run; the model gets a
 refusal that names the owner, and the developer sees `rally:refused_call`.
 `beforeToolCall` can rewrite arguments or refuse with a code before any call.
 Nothing asks a human to approve a call.
+
+A step's MCP and function calls run together, each authorized, checked by
+`beforeToolCall`, receipted and settled on its own, so `beforeToolCall` may
+see one step's calls at once and must not depend on their order. Their items
+are stored in call order whatever order they finished in. `code_execute`
+programs run one after another, so their receipts and appends keep one
+order.
 
 ### MCP credentials
 
@@ -201,6 +258,37 @@ when no participant's entry allows it. Rally does not follow an MCP server's
 redirect; the call fails with `mcp_error` naming it, because the target was
 never checked against `isPrivateAddress`.
 
+Each entry's tool list is cached on it. A create and a participant's join
+list their new entries after the response, under `waitUntil`, so the first
+turn reads them from the cache. An entry still without one is listed from
+the events request's load on, beside the addressing decision and the write,
+all such entries at once, and the catalog is built in its usual order
+whatever order they answered in. The cache is written under `waitUntil`, not
+awaited. An entry whose listing fails is left out of that turn and logged
+`rally_mcp_list_failed`, and is listed again next turn.
+
+An MCP call's store work is one round trip: its receipt is started beside
+the credential's read, and its settlement is written with the append that
+stores the call's item. A call whose turn lost its lease before that append
+settles its receipt alone. While the model is still streaming a step, an
+MCP call it announced opens its server's session (`initialize`) once the
+acting participant may make it, so the handshake is not on the call's path;
+the call itself is sent only after the handshake. As the call starts, after
+authorization and `beforeToolCall`, a streamed request gets
+`session.item.added` for its `mcp_call` with `status: "in_progress"`; the
+item's `session.item.done` follows when it is answered, and no second
+`added` is sent.
+
+One MCP request, sending and reading its answer, may take 30 seconds
+(`MCP_TIMEOUT_MS` in `sessions/mcp.ts`, a founder decision, 2026-12-17;
+`mcpTimeoutMs` sets it, for tests). Nothing else bounds a developer's MCP
+server, and one that never answered held the turn and the session with it.
+A listing past it leaves the server out of the turn and logs
+`rally_mcp_list_failed` with `timed_out: true`; a call past it is answered
+`mcp_server_unreachable` if it was never sent or `mcp_call_outcome_unknown`
+if it was, its receipt settled to match, and logs
+`{"event":"rally_mcp_timeout","server_label":...,"phase":"call","kind":...}`.
+
 ### Metering
 
 Every model call, including the addressing decision and a compaction
@@ -211,7 +299,19 @@ client takes no abort signal, so a caller going away never cuts a call
 short. The loop then sends the caller nothing more, meters the call, and
 throws instead of starting another. The default port logs one line. A port
 that answers `{refuse: "insufficient_credits"}` stops the turn the way a
-budget does, after the addressing decision as after a model call. A
+budget does, after the addressing decision as after a model call. The call
+that finished the answer, a step that made no tool call, is the exception
+(founder decision, 2026-12-17): its debit goes to the usage port under
+`waitUntil` and nothing waits for it, because its verdict could only relabel
+an answer already whole. A stateless response's `response.completed` and
+JSON body go out without it; a session turn sends it once the turn is
+released and its end sent, so on a request's one connection the release
+does not queue behind the ledger. So a finished answer
+that spends the last credit reads `completed`, and the next request meets the
+spent balance. The addressing decision is still debited before the answer
+call starts; a stateless request whose decision answers nobody is debited
+after its response. The session's usage and budget are kept exactly as before: the
+turn adds each call's cost itself, whatever the port does. A
 session's budget is checked after each model call, before the next; when it
 is spent, the turn ends and a message is answered with
 `rally:no_reply` reason `budget_reached`. A session at its budget, by status
@@ -234,12 +334,13 @@ the hosted platform converts it with the same `costToMicro`, exported from
 micro-dollar. The stateless response's `usage.cost` is a sum for one
 request, neither stored nor gating, and stays in the provider's dollars.
 
-A running turn checks against the budget as its last append returned it, so
-a budget raised, lowered or removed mid-turn counts from the turn's next
-write, with no extra read. The release does not take the turn's word for it:
-the store marks the session `budget_reached` only when its usage has reached
-the limit as stored under its lock, so a turn that stopped at a limit raised
-just after its last write leaves the session free.
+A running turn checks against the budget as its last append or lease
+renewal returned it, so a budget raised, lowered or removed mid-turn counts
+from the turn's next write or renewal, with no extra read. A turn that
+stopped at the budget after a full answer reads the limit once more in its
+last renewal, and completes if a raise lifted it. The release does not take
+the turn's word for it: the store marks the session `budget_reached` only
+when its usage has reached the limit as stored under its lock.
 
 **A missing cost is not a free call.** OpenRouter includes `usage.cost` in
 every response on both APIs; the Responses API has no parameter to ask for
@@ -260,9 +361,21 @@ provider wrote. What to charge for such a call is the usage port's decision.
 - **A token never leaves the server in a response or an event.** Session and
   participant views list server labels, never tokens. Guard: the create, read
   and delete test in `test/sessions.test.ts`.
-- **One store read and one store write before the model is called.** Latency
-  is a goal; a second round trip on the hot path is a regression. Guard:
-  acceptance 9 in `test/sessions.test.ts` counts the calls.
+- **One store read and one store write before the model is called, six
+  statements.** Latency is a goal; a second round trip on the hot path is a
+  regression. The read is one statement; the write is `BEGIN`, the lock, the
+  read under it, one write, `COMMIT` ([session-store.md](session-store.md)).
+  On the hosted platform the key check adds one. Guard: acceptance 9 in
+  `test/sessions.test.ts` counts the calls and the statements.
+- **A request uses one database connection on Workers** (founder decision,
+  2026-12-17). The `requestScope` port opens what a request's ports share
+  before `authenticate`, and `createRallyServer` closes it once the response
+  and every piece of work handed to `waitUntil` have settled, the response
+  not waiting. Work handed to `waitUntil` from inside work already handed
+  over is waited for too; work started outside both is not, and would find
+  the connection closed. Guard: `test/request-connection.test.ts`, and
+  `apps/platform/test/connections.test.ts` for the platform's key check and
+  ledger.
 - **Every event a developer sees has one sequence.** The model's reading order
   is derived from it. A second ordering would let two readers disagree about
   what was said first. Guard: acceptance 6, 7 and 8 in `test/sessions.test.ts`.
@@ -313,9 +426,11 @@ There is no class to extend. A deployment passes functions and objects to
   upstream_rejected` when the upstream answered 400, 404, 413 or 422 (the
   request itself was wrong, such as a model id that does not exist, so a
   client must not retry it), or `502 upstream_error` for anything else,
-  streamed or not: a streamed request's 200 waits for the upstream's first
-  event. After that, the stream ends with `response.failed`, which carries
-  the items already sent and the usage charged so far. A session turn ends
+  streamed or not: a streamed request's 200 waits for the upstream to accept
+  the call, at its response headers (founder decision, 2026-12-17), not for
+  its first event. After that, the stream ends with `response.failed`, which
+  carries the items already sent and the usage charged so far, even when the
+  upstream's first event is its error. A session turn ends
   `failed` with the upstream's code and the session is released. The caller
   and the event log get the code in Rally's words. The provider's code is
   kept only when it is code-shaped (`providerCode` in `errors.ts`, over
@@ -337,8 +452,10 @@ There is no class to extend. A deployment passes functions and objects to
   A turn that still reaches its release after the caller left hands the
   session to no queued turn: one handed to this request would run for nobody
   and stop at once, and its person would lose their answer. It releases with
-  the queue held, as for spent credit, and the next request that schedules
-  starts the oldest. A hand-over the release made just before the caller
+  the queue held, as for spent credit, and the next events request, whatever
+  it carries, starts the oldest, as do the other triggers in "A request on a
+  session" above. A turn that would have waited on the developer but is
+  settled cancelled at its release holds the queue the same way. A hand-over the release made just before the caller
   left still runs for nobody; that narrow window is accepted. Its cost, and
   that of a release that finds its lease lost, is added without a lease.
   On Workers the request's signal fires on a disconnect only from
@@ -376,8 +493,23 @@ There is no class to extend. A deployment passes functions and objects to
 - **No store configured.** Session routes answer `404 sessions_not_configured`;
   the stateless endpoint works.
 - **Numbers.** The lease is 30 seconds and is renewed every 5 seconds, by
-  founder decision (PRD open question 2). There are no size caps by founder
-  decision.
+  founder decision (PRD open question 2). One MCP request may take 30
+  seconds, by founder decision (2026-12-17). There are no size caps by founder
+  decision. Connection numbers are the founder's (2026-12-17): on Workers one
+  database connection per request; on Node the pool keeps an idle connection
+  5 minutes and always one (`NODE_POOL_IDLE_MS`, `NODE_POOL_MIN` in
+  `store/postgres.ts`), and `fetch` keeps an idle upstream connection 60
+  seconds (`UPSTREAM_KEEP_ALIVE_MS` in `node.ts`, set by the Node entries
+  through `keepUpstreamAlive`), where Node's default of 4 seconds made a
+  developer who paused longer pay a new TLS handshake to OpenRouter before
+  the model call. One connection per request serializes a request's
+  statements; MCP listings or calls made together wait on one another's
+  statements, which costs less than the connection each opened before.
+  `GET /v1/sessions/{id}/events` with no `limit` returns 500 events
+  (`DEFAULT_EVENTS_PAGE` in `sessions/routes.ts`, founder decision
+  2026-12-17); before, it returned the whole log in one response, so a long
+  session's listing grew without bound. `has_more` says when to read on with
+  `after`. A caller's own `limit` is not capped.
 
 ## Testing
 
@@ -389,11 +521,19 @@ queue model steps with `queue(...)` and read what Rally sent from
 promise the test resolves (`hold`). It refuses, as OpenAI does, any request
 whose input has a `function_call` with no output, so every test guards that.
 `callIdsPerResponse` numbers call ids from `call_0` in each response.
+`errorEvent` accepts a call and sends only an `error` event; `intercept`
+answers a request before the queue, for a call made beside others in no
+fixed order (a summary written while the next turn runs); `decisionHold`
+holds every decision's answer.
 `contextLengths` is its model catalog, served at `GET /model/{id}`, and
 `modelLookups` records what Rally looked up; a step's `usage.input_tokens`
 sets what a call reports, which is how `test/session-compaction.test.ts`
 crosses `compactAt`. `test/helpers/mcp.ts` is an MCP server that
-echoes the bearer it receives. `test/helpers/rally.ts` starts the server on a
+echoes the bearer it receives; it records every request's method in
+`requests`, can `hold` a method's answers, and counts those held in `open`.
+`test/turn-path.test.ts` counts what a turn waits for: MCP requests open
+together, the store calls an MCP call makes, and what is sent before the
+work that follows it. `test/helpers/rally.ts` starts the server on a
 random port. Acceptance numbers in test names refer to the PRD's list.
 
 Trap: a fake with a method named `then` is a thenable and hangs every
@@ -478,9 +618,50 @@ the server and imported by the platform, rather than one per package) and
 the wire converts at the edge; a missing upstream cost read as a free call,
 so it is flagged to the usage port and logged instead (a priced estimate was
 not invented: that is the platform's decision); and a turn that kept the
-budget it loaded, so it now refreshes the limit from each append and the
-release decides the budget from the store alone. Anything that adds cost
-must add `costToMicro` of it, never dollars.
+budget it loaded, so it now refreshes the limit from each append and each
+renewal, and the release decides the budget from the store alone; a turn
+stopped at a limit raised after its last append failed though its answer
+was whole, so the last renewal re-checks it. That review also found a steer
+sent after a cancel joined the cancelled turn and was never answered, so a
+steer joins only a turn not cancelled; a program's calls whose `parent_id`
+named the upstream's reusable call id, so it is now the program's own id
+(see [code-mode.md](code-mode.md)); a cancelled turn about to wait, released after its caller left, handing the
+queue to that dead request, so that release holds it too; and a tool
+conflict on a session update reported on a stored participant's tool, so
+stored tools are checked first and the message says the other definition is
+elsewhere in the session. Anything that adds cost must add `costToMicro` of
+it, never dollars.
+
+A latency review found work every request repeated that depends only on the
+deployment, and work done in sequence that need not be. The configured API
+keys were hashed and the credential key imported on every request; both are
+now kept per isolate by the value they came from, which is pure and
+request-independent, so it is not the caching layer the seed-stage rule
+forbids. Reading the body beside authentication was rejected: Workers accept
+a 100 MB body in a 128 MB isolate, so anyone without a key could make Rally
+hold large bodies, for microseconds saved. The named zod import put
+every locale in each Worker, half its size and parsed on every cold start,
+so packages import the namespace. `readSse` rescanned an event's whole
+buffer on every chunk, 250 ms for a 1 MB event at 1.4 KB chunks, so it now
+searches each chunk once, 9 ms. A change here must keep any per-isolate
+memo keyed by the value it came from, so a rotated secret takes effect on
+the next request.
+
+The same review counted round trips to the database. A session turn on the
+hosted platform sent nine statements before its model call and opened seven
+connections on Workers, three before its first byte; a create sent six to
+nine and then read the whole session back. The store's writes became one
+statement each after their lock (see
+[session-store.md](session-store.md)), a create is answered from its input,
+and management routes read the session without its transcript. The founder
+chose one connection per request on Workers, so `requestScope` was added
+as a port rather than the store reaching for request state: the server
+already knows when a request's last `waitUntil` work settles, and
+AsyncLocalStorage would tie the server to runtimes that have it. On Node the
+founder chose a pool that keeps a connection 5 minutes and upstream
+keep-alive of 60 seconds. Acceptance 9 now counts statements, because it
+passed whether an append cost two round trips or eight. Rejected: pg's
+pipelining, unverified on Hyperdrive.
 
 Sessions compact. The design said they would, and `load` already read from
 the last `session.compaction`, but nothing wrote one, so a long session grew
@@ -499,3 +680,25 @@ turn's answer, and the stateless rule alone would have summarized it away.
 Anything changing this must keep the compaction off the first byte's path
 and keep `from_sequence` covering everything stored after the read it
 summarized.
+
+The latency review then counted what a turn with tools waits on. Listing an
+entry's tools ran on the first byte's path, one server after another (1.3 s
+for four); the steps' calls ran one at a time, each with four store round
+trips and its own append; each call's handshake waited for the call; the
+turn's tail made three writes after the answer; the compaction, its lookup
+and the answer's debit ran before the turn's end; and nothing bounded an MCP
+server that never answered. So lists are warmed at create and join and taken
+at the load beside the decision; a step's calls run together with one append
+in call order, so `beforeToolCall` became concurrent (a contract change); a
+call's receipt starts beside its credential read and settles in that
+append; the handshake starts as the model announces the call; the answer is
+stored by the release; compaction runs after the release, fenced by the
+latest compaction its read saw since no lease remains; and the founder set
+an MCP timeout of 30 seconds, the 200 at the upstream's headers, and the
+answer's debit after `response.completed`. Measured with the store's writes made
+one statement (above): a turn with no tools went from 23 statements to 13,
+and one with a step of three MCP calls from 59 to 25. Rejected: overlapping the addressing
+decision's debit with the answer call (the founder kept it before), and
+caching an MCP session id across turns, a design change. Anything changing
+this must keep a step's items in call order, every call metered once, and
+the compaction write fenced.

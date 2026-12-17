@@ -35,15 +35,20 @@ export const CODE_TOOL_NAME = "code_execute";
  * owns it. The model sees all of them on every turn (PRD key design decision 8).
  * `participantParam` names where a participant's tools sit in the request
  * body, so a refusal names the field the caller sent (default
- * `participants[i].tools`).
+ * `participants[i].tools`). `stored` marks the tools already in the session:
+ * they are added first, so a conflict is reported on the field the caller
+ * sent, and says the other definition is elsewhere in the session.
  */
 export function buildCatalog(
   agentTools: readonly AnyTool[],
   participants: readonly RosterParticipant[],
-  options: { sessions: boolean; participantParam?: (index: number) => string },
+  options: { sessions: boolean; participantParam?: (index: number) => string; stored?: { agent: boolean; participant: (index: number) => boolean } },
 ): ToolCatalog {
   const catalog: ToolCatalog = { functions: new Map(), mcp: new Map(), code: false };
-  const add = (tool: AnyTool, owner: string | null, param: string) => {
+  /** Names whose first definition is stored, not in this request. */
+  const storedNames = new Set<string>();
+  const add = (tool: AnyTool, owner: string | null, param: string, stored: boolean) => {
+    const elsewhere = (name: string) => (storedNames.has(name) ? "elsewhere in this session" : "elsewhere in this request");
     if (tool.type === "function") {
       const parsed = FunctionToolSchema.safeParse(tool);
       if (!parsed.success) throw fromZodError(parsed.error, param);
@@ -56,7 +61,7 @@ export function buildCatalog(
           throw new RallyError(
             400,
             "tool_definition_conflict",
-            `${param}: the function "${parsed.data.name}" is defined differently elsewhere in this request.`,
+            `${param}: the function "${parsed.data.name}" is defined differently ${elsewhere(`function:${parsed.data.name}`)}.`,
             param,
           );
         }
@@ -64,6 +69,7 @@ export function buildCatalog(
         else existing.owners.add(owner);
         return;
       }
+      if (stored) storedNames.add(`function:${parsed.data.name}`);
       catalog.functions.set(parsed.data.name, {
         definition: parsed.data,
         shared: owner === null,
@@ -84,7 +90,7 @@ export function buildCatalog(
           throw new RallyError(
             400,
             "tool_definition_conflict",
-            `${param}.server_url: the server "${parsed.data.server_label}" has a different URL elsewhere in this request.`,
+            `${param}.server_url: the server "${parsed.data.server_label}" has a different URL ${elsewhere(`mcp:${parsed.data.server_label}`)}.`,
             `${param}.server_url`,
           );
         }
@@ -92,6 +98,7 @@ export function buildCatalog(
         else existing.owners.add(owner);
         return;
       }
+      if (stored) storedNames.add(`mcp:${parsed.data.server_label}`);
       catalog.mcp.set(parsed.data.server_label, {
         label: parsed.data.server_label,
         serverUrl: parsed.data.server_url,
@@ -119,11 +126,14 @@ export function buildCatalog(
       `${param}.type`,
     );
   };
-  agentTools.forEach((tool, index) => add(tool, null, options.sessions ? `agent.tools[${index}]` : `tools[${index}]`));
   const participantParam = options.participantParam ?? ((index: number) => `participants[${index}].tools`);
-  participants.forEach((participant, p) => {
-    participant.tools.forEach((tool, index) => add(tool, participant.id, `${participantParam(p)}[${index}]`));
-  });
+  const sources = [
+    { tools: agentTools, owner: null, param: options.sessions ? "agent.tools" : "tools", stored: options.stored?.agent ?? false },
+    ...participants.map((participant, p) => ({ tools: participant.tools, owner: participant.id, param: participantParam(p), stored: options.stored?.participant(p) ?? false })),
+  ];
+  for (const source of [...sources.filter((candidate) => candidate.stored), ...sources.filter((candidate) => !candidate.stored)]) {
+    source.tools.forEach((tool, index) => add(tool, source.owner, `${source.param}[${index}]`, source.stored));
+  }
   return catalog;
 }
 

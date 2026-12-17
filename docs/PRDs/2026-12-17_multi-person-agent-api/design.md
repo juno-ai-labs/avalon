@@ -40,8 +40,11 @@
   Rally names it `http_<status>`. The upstream's own message
   is its data: it goes nowhere. The server logs the status and code
   (`rally_upstream_error`), never the prose, which may quote the request. A streamed request's 200 waits
-  for the upstream's first event, so an upstream that refuses the call
-  keeps its status (a 429 stays a 429) instead of becoming a stream error.
+  for the upstream to accept the call, at its response headers (founder
+  decision, 2026-12-17), so an upstream that refuses the call keeps its
+  status (a 429 stays a 429) instead of becoming a stream error; a call it
+  accepted that then fails, even at its first event, ends the stream with
+  `response.failed`.
 
 - **Ids** Rally mints `resp_`, `sess_`, `turn_`, `evt_`, `msg_`, `fc_` and
   `nr_` ids. A participant id is the developer's own string, unique within
@@ -324,8 +327,10 @@ model.
   the developer. A session compacts when `compactAt` (a share of the model's
   context window, in (0, 1]) is set and a turn that answered made a last model
   call whose input and output tokens exceed that share of the window, as
-  OpenRouter's catalog gives it. The check runs after the answer and before
-  the turn's release. `compactAt` ships unset, so nothing compacts until the
+  OpenRouter's catalog gives it. The check runs after the turn's release,
+  under `waitUntil`, so neither the turn's end nor the next queued turn waits
+  for it; with no lease left, the write is fenced by the latest compaction
+  the summary's read saw. `compactAt` ships unset, so nothing compacts until the
   team sets it. The tail also keeps a message a queued turn will answer and
   each function call with its output.
 
@@ -378,8 +383,8 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 | Type | Carries |
 | --- | --- |
 | `session.item.done` | A Responses item and `turn_id`, which is null for a human message and for `rally:no_reply`. Stored. |
-| `session.item.added` | The same, when an agent item starts. Sent only on the request that runs the turn; not stored, because the item's `done` event carries all of it. |
-| `session.turn.queued` | `turn_id`, `on_behalf_of`, `message_id`, `behind` (the turn it waits for) |
+| `session.item.added` | The same, when an agent item starts. Sent only on the request that runs the turn; not stored, because the item's `done` event carries all of it. An `mcp_call` is added as its call is sent, after authorization and `beforeToolCall`, with `status: "in_progress"` and `output` and `error` null; its `done` follows when it is answered. |
+| `session.turn.queued` | `turn_id`, `on_behalf_of`, `message_id`, `behind` (the turn it waits for: the turn holding the session, else the queued turn ahead of it; null when there is neither, as when the queue is held) |
 | `session.turn.created` | `turn_id`, `on_behalf_of`, `message_id`, `addressing`. Emitted when the turn starts running. |
 | `session.turn.output_text.delta` | `turn_id`, `item_id`, `delta`. Sent only on the request that runs the turn; not stored. |
 | `session.turn.completed`, `.failed`, `.cancelled`, `.interrupted` | `turn_id`, `usage`, a reason code for a failure, and for an interruption the `call_id`s whose outcome is unknown |
@@ -427,11 +432,18 @@ There is no per-session process. Each request is handled by a stateless
    last sequence it read; a steer stored after it is queued as its own turn,
    unless the turn was cancelled (a cancel, or its author leaving, stops the
    steer too). A turn interrupted in step 2 queues its author's steers
-   stored after its last event the same way: a steer can join a turn whose
-   request is already gone.
+   stored after its last recorded read the same way: each renewal records
+   the sequence through which the turn gave steers to the model, and a
+   grant records the write that granted it, because a steer can join a
+   turn whose request is already gone, and a turn stores its own events
+   without reading the steers before them.
 6. **Hand over or drain.** When the turn ends, one transaction releases the
    lease, unless a turn is queued; then the holder keeps the lease and runs
-   that turn too, on the same response.
+   that turn too, on the same response. A turn released after its caller
+   left, or out of credit, hands over nothing: the queue is held, and the
+   next events request, whatever it carries, starts its oldest turn in its
+   step 4 write, as does a session update or a participant removal that
+   leaves the session free.
 7. **Wait on the developer.** A function call ends the request with the turn
    in `requires_action`. In the same transaction the lease is cleared and
    the turn stays the session's holder, so nothing is running, nothing
@@ -529,9 +541,11 @@ that writes; here it covers every program that calls a function tool.
 
 ### MCP calls and tokens
 
-- Rally lists a server's tools at the first turn after an entry is set or
-  replaced, and keeps the list on that entry's row in the store, so later
-  turns get it in the one load. If the listing fails, the turn runs without
+- Rally lists a server's tools when an entry is set or replaced (a create,
+  a participant's join or update), after the response, and keeps the list on
+  that entry's row in the store, so turns get it in the one load. An entry
+  still without a list is listed by the next turn's request from its load
+  on, beside the addressing decision. If the listing fails, the turn runs without
   that server's tools and the listing is tried again at the next turn. The
   model's catalogue for a server is the union across owners.
 - A call resolves its credential in this order: the acting participant's
@@ -542,7 +556,12 @@ that writes; here it covers every program that calls a function tool.
   connection or its TLS is refused) is refused with `mcp_server_unreachable`
   and its receipt is settled as not run. A call that was sent and got no
   answer is refused with `mcp_call_outcome_unknown` and its receipt is
-  settled as unknown. Only the first tells the model it may try again.
+  settled as unknown. Only the first tells the model it may try again. One
+  MCP request may take 30 seconds (founder decision, 2026-12-17); a listing
+  past it leaves that server out of the turn, and a call past it is answered
+  by the same two codes.
+- A step's tool calls run together, each authorized, checked by
+  `beforeToolCall` and receipted on its own, and are stored in call order.
 - A 401 or 403 from the server refuses the call with `credential_rejected`
   and emits `session.credential.rejected`. The next call with a replaced
   token proceeds.
@@ -624,13 +643,15 @@ Rules the ports keep:
   stops the turn the way a budget does. It runs after each model call, so it
   is what stops a turn that spends the last of a balance partway through.
   A refusal after the addressing decision stops the turn before its first
-  model call.
+  model call. The call that finished the answer is recorded after the answer
+  is sent (founder decision, 2026-12-17), so its refusal stops nothing.
 - **Every model call is metered once.** That includes a call that failed
   after the upstream charged for it, and one whose caller went away: Rally
   reads the call to its end for its usage and starts no other. The request's
   `max_output_tokens` bounds that read.
 - **`beforeToolCall` is policy.** It can rewrite arguments or refuse with a
-  code and a sentence for the model. It cannot pause.
+  code and a sentence for the model. It cannot pause. One step's calls are
+  checked at once, so it must not depend on their order.
 - **Tokens are encrypted above the store.** The server encrypts with a key
   from `env` and the store holds ciphertext. There is no separate secrets
   port.

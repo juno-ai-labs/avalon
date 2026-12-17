@@ -1,8 +1,8 @@
 import { describeZodIssues, describeZodPath } from "@rally/contracts/zod-diagnostics";
 import { RallyError, bearerToken, createRallyServer, logUnexpectedError } from "@rally/server";
 import type { Env, RallyServerConfig, UsageEvent, WorkerLoaderLike } from "@rally/server";
-import { openPostgres, postgresStore } from "@rally/server/postgres";
-import { z } from "zod";
+import { postgresFor, postgresRequestScope, postgresStore } from "@rally/server/postgres";
+import * as z from "zod";
 import { Accounts } from "./accounts";
 import { PURCHASE_FEE_PERCENT, microToDollars } from "./money";
 import { StripeUnavailable, createCheckout, verifyWebhook } from "./stripe";
@@ -35,11 +35,17 @@ const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
  * Stripe webhook. It adds no API behavior.
  */
 export function createPlatform(config: PlatformConfig): { fetch(request: Request, env?: Env, ctx?: unknown): Promise<Response> } {
-  const accountsFor = (env: Env) => new Accounts(openPostgres(config.databaseUrl(env)), config.now);
+  // One connection per request on Workers (founder decision, 2026-12-17):
+  // the key check, the store and the ledger find the request's own through
+  // its env, where each call had opened one, three before a turn's first byte.
+  const requestScope = postgresRequestScope(config.databaseUrl);
+  const dbFor = (env: Env) => postgresFor(env, config.databaseUrl(env));
+  const accountsFor = (env: Env) => new Accounts(dbFor(env), config.now);
 
   const rally = createRallyServer({
     upstream: config.upstream,
-    store: (env) => postgresStore(config.databaseUrl(env)),
+    store: (env) => postgresStore(dbFor(env)),
+    requestScope,
     credentialKey: config.credentialKey,
     ...(config.codeLoader ? { codeLoader: config.codeLoader } : {}),
     // One read returns the key's account and its balance, so a zero balance
@@ -73,8 +79,8 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const path = url.pathname.replace(/\/+$/u, "");
       try {
         if (path === "/health" || path.startsWith("/v1/")) return await rally.fetch(request, env, ctx);
-        if (path === "/stripe/webhook" && request.method === "POST") return await stripeWebhook(request, env);
-        if (path.startsWith("/console/api/")) return await consoleApi(request, env, path.slice("/console/api".length), url);
+        if (path === "/stripe/webhook" && request.method === "POST") return await inScope(env, ctx, (scoped) => stripeWebhook(request, scoped));
+        if (path.startsWith("/console/api/")) return await inScope(env, ctx, (scoped) => consoleApi(request, scoped, path.slice("/console/api".length), url));
         if (config.assets) return await config.assets(request, env);
         throw new RallyError(404, "not_found", `${request.method} ${path || "/"} is not a Rally route.`);
       } catch (error) {
@@ -85,6 +91,17 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       }
     },
   };
+
+  /** A console or webhook request on one connection, ended after its answer without the answer waiting. */
+  async function inScope(env: Env, ctx: unknown, handle: (env: Env) => Promise<Response>): Promise<Response> {
+    const scope = requestScope(env);
+    try {
+      return await handle(scope.env);
+    } finally {
+      const closed = scope.close();
+      (ctx as { waitUntil?: (work: Promise<unknown>) => void } | undefined)?.waitUntil?.(closed);
+    }
+  }
 
   async function consoleApi(request: Request, env: Env, route: string, url: URL): Promise<Response> {
     const accounts = accountsFor(env);
@@ -102,24 +119,27 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     }
 
     const token = bearerToken(request);
-    const account = token ? await accounts.consoleAccount(token) : null;
-    if (!token || !account) throw new RallyError(401, "not_signed_in", "Sign in to the console first.");
-
-    if (route === "/logout" && request.method === "POST") {
-      await accounts.signOut(token);
-      return json({ ok: true });
-    }
+    const notSignedIn = () => new RallyError(401, "not_signed_in", "Sign in to the console first.");
     if (route === "/account" && request.method === "GET") {
-      const overview = await accounts.overview(account.accountId, RECENT_LEDGER_ROWS);
+      // The token's account, balance, keys and ledger in one read.
+      const overview = token ? await accounts.overview(token, RECENT_LEDGER_ROWS) : null;
+      if (!overview) throw notSignedIn();
       const stripe = config.stripe(env);
       return json({
-        email: account.email,
+        email: overview.email,
         balance_usd: microToDollars(overview.balanceMicro),
         fee_percent: PURCHASE_FEE_PERCENT,
         keys: overview.keys,
         ledger: overview.ledger.map((row) => ({ ...row, amount_usd: microToDollars(row.amount_micro) })),
         purchase: stripe ? { available: true } : { available: false, reason: "stripe_not_configured" },
       });
+    }
+    const account = token ? await accounts.consoleAccount(token) : null;
+    if (!token || !account) throw notSignedIn();
+
+    if (route === "/logout" && request.method === "POST") {
+      await accounts.signOut(token);
+      return json({ ok: true });
     }
     if (route === "/keys" && request.method === "POST") {
       const body = await parse(request, keyBody);

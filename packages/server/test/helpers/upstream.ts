@@ -24,6 +24,8 @@ export interface Step {
   incomplete?: { reason: string };
   /** Refuse the call with this HTTP status and error body instead of streaming. */
   refuse?: { status: number; code: string; message: string };
+  /** Accept the call (a 200) and send only an `error` event with this code, as a provider that fails at once does. */
+  errorEvent?: { code: string; message: string };
 }
 
 export type Script = (body: Record<string, unknown>) => Step;
@@ -42,6 +44,14 @@ export class FakeUpstream {
     Object.fromEntries(Object.keys(body.questions as object).map((key) => [key, "agent"]));
   /** What the model says once the queue is empty. */
   fallback: Script = () => ({ text: "ok" });
+  /**
+   * Answers a request before the queue does when it returns a step: for a
+   * call made beside others in no fixed order, such as a session's summary
+   * written while the next turn runs.
+   */
+  intercept: (body: Record<string, unknown>) => Step | undefined = () => undefined;
+  /** Holds every decision's answer until this promise settles, so a test can see what Rally does meanwhile. */
+  decisionHold: Promise<unknown> | null = null;
   /** The usage the decision model reports. */
   decisionUsage: Record<string, unknown> = { input_tokens: 50, output_tokens: 2, cost: 0.0001 };
   /**
@@ -118,6 +128,7 @@ export class FakeUpstream {
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
     if (request.url === "/decisions") {
       this.decisions.push(body);
+      if (this.decisionHold) await this.decisionHold;
       const answers = Object.fromEntries(Object.entries(this.decide(body)).map(([key, choice]) => [key, { type: "choice", choice }]));
       return {
         status: 200,
@@ -137,8 +148,7 @@ export class FakeUpstream {
         body: JSON.stringify({ error: { message: `No tool output found for function call ${unanswered}.`, type: "invalid_request_error", param: "input", code: null } }),
       };
     }
-    const script = this.steps.shift() ?? this.fallback;
-    const step = script(body);
+    const step = this.intercept(body) ?? (this.steps.shift() ?? this.fallback)(body);
     if (step.refuse) {
       const { status, code, message } = step.refuse;
       return { status, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: { code, message } }) };
@@ -150,6 +160,10 @@ export class FakeUpstream {
     const id = `resp_${++this.counter}`;
     const send = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
     const output: Record<string, unknown>[] = [];
+    if (step.errorEvent) {
+      yield send("error", { ...step.errorEvent });
+      return;
+    }
     yield send("response.created", { response: { id, model: body.model, status: "in_progress", output: [] } });
     let index = 0;
     if (step.text !== undefined) {
@@ -174,6 +188,9 @@ export class FakeUpstream {
         status: "completed",
       };
       output.push(item);
+      // As OpenAI does: the call is announced, then its arguments, then the call.
+      yield send("response.output_item.added", { output_index: index, item: { ...item, arguments: "", status: "in_progress" } });
+      yield send("response.function_call_arguments.delta", { item_id: item.id, output_index: index, delta: item.arguments });
       yield send("response.output_item.done", { output_index: index, item });
       index += 1;
     }

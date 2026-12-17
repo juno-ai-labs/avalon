@@ -23,14 +23,21 @@ on Cloudflare Workers, and is free in this version (founder decision).
    turn's other tools. Each call a program makes is authorized like any other
    call, against the acting participant, and goes through `beforeToolCall`
    once. A refused call throws inside the program and is logged as a
-   `rally:refused_call` whose `parent_id` is the `code_execute` call.
+   `rally:refused_call` whose `parent_id` is the program's `rally:code_call`
+   id. Rally mints that id when the program first runs and keeps it, open or
+   returned; the upstream's `code_execute` call id may be reused, even within
+   one turn, so it cannot name the program.
 2. The runner loads the program in a fresh isolate through Worker Loader, with
    no network. Its one capability is a `call` function passed over RPC.
 3. Each `tools.x(args)` becomes `call("x", args)`. The host gives the call a
-   deterministic id: `<parent call id>_<position>_<first 12 hex of
-   sha256(name, NUL, args)>`. MCP calls run at once through the turn's normal
-   path, with receipts and the acting participant's token. Function calls
-   cannot run in Rally; they wait.
+   deterministic id: `<program id>_<position>_<first 12 hex of
+   sha256(name, NUL, args)>`, where the program id is its `rally:code_call`
+   id, and the call's `parent_id`. MCP calls run at once through the turn's normal
+   path, with receipts and the acting participant's token: each is shown live
+   as it starts, and its receipt is settled by the append that stores the
+   program's items. Function calls cannot run in Rally; they wait. A step's
+   `code_execute` calls run one after another, beside the step's other
+   calls, which run together.
 4. When every call in flight has settled and only function calls are left,
    the runner waits `QUIET_MS` (25 ms) for the program to start more, then
    ends the run and hands all waiting function calls to the developer
@@ -131,4 +138,12 @@ receipts. A future change must keep programs repeatable, or replace replay
 with a runtime that can be suspended. Review found that a program's calls
 were checked by `beforeToolCall` twice and its refusals never logged, so the
 gateway's decision is now the one handed out and a refusal is a
-`rally:refused_call` that a rerun answers from, as the tool policy requires.
+`rally:refused_call` that a rerun answers from, as the tool policy requires. A
+later review found a program's calls named, and their `parent_id` set, from
+the upstream's `code_execute` call id, which an upstream that numbers call
+ids per response reuses within a turn, and a returned program stored under a
+new id that nothing named. A program now has one id Rally mints, open or
+returned: its calls are named from it and their `parent_id` is it. When a
+latency review made a step's tool calls run together, programs stayed
+serial among themselves, so their receipts and appends keep the order a
+rerun matches against.

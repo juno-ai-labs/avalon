@@ -148,13 +148,17 @@ it("keeps the upstream's words out of a session's event log", async () => {
 });
 
 it("logs an unexpected failure of a started stream by name, never by its message", async () => {
-  const { rally } = await setUp({
+  const { upstream, rally } = await setUp({
     usage: {
       record: () => {
         throw new TypeError("connection to postgres://ledger:hunter2@db failed");
       },
     },
   });
+  // A call that calls a tool: its debit is awaited before the next step, so
+  // the port's failure stops the stream. An answer's own debit runs after
+  // `response.completed` (founder decision, 2026-12-17).
+  upstream.queue({ calls: [{ name: "lookup" }] });
 
   const events = await readEvents(await rally.request("/v1/responses", { body: { model: "openai/gpt-4o-mini", input: "Hello", stream: true }, stream: true }));
 

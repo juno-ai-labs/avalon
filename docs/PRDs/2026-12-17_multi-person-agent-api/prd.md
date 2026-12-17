@@ -471,6 +471,26 @@ record.
 
 ## Decision log
 
+### 2026-12-17 — A turn released after its caller left holds the queue for the next request
+
+**Decided:** A session turn that reaches its release after the request
+running it was closed hands the session to no queued turn. The session is
+left free with its queue held, as it is when the account runs out of
+credit, and the next request that schedules starts the oldest queued turn:
+the next events POST, whatever it carries (a message for the people, a tool
+result, a cancel), or a session update or participant removal that leaves
+the session free. A turn that would have waited on the developer but is
+settled cancelled at that release holds the queue the same way.
+
+**Why:** A turn handed to the closed request would run for nobody and stop
+at once, so its person would lose their answer, and the turn would hold the
+session until its lease expired. The cost is that a queued turn waits for
+the session's next request. Any alternatives weighed were not recorded.
+
+**Changes:** Nothing in the agreed scope. A developer whose caller can
+disconnect mid-turn should send the session's next request as usual; it
+starts the held turn and streams its events.
+
 ### 2026-12-17 — A session compacts at a share of its model's context window, unset until the team sets it
 
 **Decided:** A session compacts when a turn that answered made a last model

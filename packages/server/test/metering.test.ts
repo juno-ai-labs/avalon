@@ -1,5 +1,6 @@
 import type { Server } from "node:http";
-import { afterEach, expect, it, vi } from "vitest";
+import type { MockInstance } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageEvent } from "../src/config";
 import { serveNode } from "../src/node";
 import { API_KEY, CREDENTIAL_KEY, readEvents, testStore } from "./helpers/rally";
@@ -258,19 +259,29 @@ it("hands a JSON-mode session turn to waitUntil, so on Workers its call is meter
   await answered;
 });
 
-it("logs a usage port's unexpected failure by name, not message, on a JSON-mode session turn whose caller left", async () => {
-  const metered = await setUp(() => {
-    throw new TypeError("ledger write failed for postgres://ledger:hunter2@db");
+describe("the log of a usage port's failure", () => {
+  // Set and restored in hooks, so a failing assertion cannot leak the spies into the next test.
+  let error: MockInstance<typeof console.error>;
+  let warn: MockInstance<typeof console.warn>;
+  beforeEach(() => {
+    error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
-  const { json } = await serve(metered);
-  const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "openai/gpt-4o-mini" }, participants });
-  const { hold, release } = gate();
-  metered.upstream.queue({ text: "A long answer.", hold, cost: 0.005 });
-  const controller = new AbortController();
-  const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  afterEach(() => {
+    error.mockRestore();
+    warn.mockRestore();
+  });
 
-  try {
+  it("logs a usage port's unexpected failure by name, not message, on a JSON-mode session turn whose caller left", async () => {
+    const metered = await setUp(() => {
+      throw new TypeError("ledger write failed for postgres://ledger:hunter2@db");
+    });
+    const { json } = await serve(metered);
+    const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "openai/gpt-4o-mini" }, participants });
+    const { hold, release } = gate();
+    metered.upstream.queue({ text: "A long answer.", hold, cost: 0.005 });
+    const controller = new AbortController();
+
     const answered = direct(metered, `/v1/sessions/${created.body.id}/events`, {
       events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, summarize.", reply: "always" }],
     }, controller.signal);
@@ -283,8 +294,5 @@ it("logs a usage port's unexpected failure by name, not message, on a JSON-mode 
     const lines = error.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>);
     expect(lines.filter((line) => line.event === "rally_unhandled_error")).toMatchObject([{ event: "rally_unhandled_error", name: "TypeError" }]);
     expect([...error.mock.calls, ...warn.mock.calls].flat().map(String).join("\n")).not.toContain("hunter2");
-  } finally {
-    error.mockRestore();
-    warn.mockRestore();
-  }
+  });
 });

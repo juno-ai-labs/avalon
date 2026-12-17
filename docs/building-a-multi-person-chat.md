@@ -21,7 +21,10 @@ When a person speaks, Rally decides whether the message is for the agent.
 If it is, the agent's turn runs and its reply joins the log. If the person was
 talking to the others, the message is stored with
 `addressing.decision: "people"` and no turn runs. Both examples mark such a
-message "to the room".
+message "to the room". That decision is a model call before the agent's
+answer starts; an app whose agent should answer every message sets
+`addressing: { mode: "always" }` on the agent (or `reply: "always"` on one
+message) and skips the call and its latency.
 
 ## Five calls
 

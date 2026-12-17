@@ -114,10 +114,10 @@ it("runs the entry's contract in the isolate, and logs a refusal inside a progra
   const events = first.body.data as Event[];
   const codeCall = events.find((event) => event.item?.type === "rally:code_call")!.item!;
   expect(events.filter((event) => event.item?.type === "rally:refused_call").map((event) => event.item)).toEqual([
-    expect.objectContaining({ name: "theo_notes", code: "tool_belongs_to_another_participant", on_behalf_of: "p_maya", parent_id: codeCall.call_id }),
+    expect.objectContaining({ name: "theo_notes", code: "tool_belongs_to_another_participant", on_behalf_of: "p_maya", parent_id: codeCall.id }),
   ]);
   const handed = events.find((event) => event.item?.type === "function_call")!.item!;
-  expect(handed).toMatchObject({ name: "lookup", parent_id: codeCall.call_id });
+  expect(handed).toMatchObject({ name: "lookup", parent_id: codeCall.id });
 
   const second = await call(`/v1/sessions/${id}/events`, { events: [{ type: "session.input.tool_result", call_id: handed.call_id, output: JSON.stringify("alpha") }] });
   const finished = second.body.data as Event[];

@@ -55,6 +55,13 @@ export async function hashPassword(password: string): Promise<string> {
   return `pbkdf2-sha256$${PBKDF2_ITERATIONS}$${toBase64Url(salt)}$${toBase64Url(hash)}`;
 }
 
+/**
+ * A hash no password matches, at the stored hashes' cost: a sign-in for an
+ * unknown email verifies against it, so it takes as long as one with a wrong
+ * password and the timing does not say whether an account exists.
+ */
+export const UNMATCHABLE_PASSWORD_HASH = `pbkdf2-sha256$${PBKDF2_ITERATIONS}$${"A".repeat(22)}$${"A".repeat(43)}`;
+
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [scheme, iterations, salt, hash] = stored.split("$");
   if (scheme !== "pbkdf2-sha256" || !iterations || !salt || !hash) return false;

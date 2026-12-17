@@ -22,7 +22,7 @@ export function createRallyServer(config: RallyServerConfig): RallyServer {
   if (config.compactAt !== undefined && !(config.compactAt > 0 && config.compactAt <= 1)) {
     throw new RangeError("compactAt must be a share of the model's context window, above 0 and at most 1.");
   }
-  return {
+  const server: RallyServer = {
     async fetch(request, env = {}, ctx) {
       try {
         const url = new URL(request.url);
@@ -54,6 +54,44 @@ export function createRallyServer(config: RallyServerConfig): RallyServer {
         return await handled;
       } catch (error) {
         return toErrorResponse(error);
+      }
+    },
+  };
+  return config.requestScope ? scoped(server, config.requestScope) : server;
+}
+
+/**
+ * Runs each request in a scope `open` makes: its ports receive the scope's
+ * `env`, and `close` runs once the request's response and every piece of
+ * work it handed to `waitUntil` have settled (the route's whole promise, a
+ * stream's tail, and work handed over from inside those), not before. The
+ * response never waits for it.
+ */
+function scoped(server: RallyServer, open: NonNullable<RallyServerConfig["requestScope"]>): RallyServer {
+  return {
+    async fetch(request, env = {}, ctx) {
+      const runtime = keepAlive(ctx);
+      const scope = open(env);
+      const work: Promise<unknown>[] = [];
+      const tracked = {
+        waitUntil(promise: Promise<unknown>) {
+          work.push(promise);
+          runtime(promise);
+        },
+      };
+      try {
+        return await server.fetch(request, scope.env, tracked);
+      } finally {
+        const closed = (async () => {
+          // Work handed over while earlier work ran is waited for too.
+          for (let seen = 0; seen < work.length; ) {
+            const batch = work.slice(seen);
+            seen = work.length;
+            await Promise.allSettled(batch);
+          }
+          await scope.close();
+        })().catch(() => undefined);
+        runtime(closed);
       }
     },
   };
@@ -100,14 +138,26 @@ export function bearerToken(request: Request): string | null {
  * the first 12 hex characters of the key's SHA-256, so logs never hold a key.
  */
 export function staticKeys(keys: (env: Env) => unknown): RallyServerConfig["authenticate"] {
+  // The configured keys' hashes, kept for the value they came from: the secret
+  // is the same on every request, so it is hashed once per isolate, and a
+  // changed secret is hashed afresh. A failed hash is not kept.
+  let hashed: { from: string; hashes: Promise<string[]> } | null = null;
+  const configuredHashes = (from: string): Promise<string[]> => {
+    if (hashed?.from === from) return hashed.hashes;
+    const listed = from.split(",").map((key) => key.trim()).filter((key) => key.length > 0);
+    const entry = { from, hashes: Promise.all(listed.map((key) => sha256Hex(key))) };
+    hashed = entry;
+    entry.hashes.catch(() => {
+      if (hashed === entry) hashed = null;
+    });
+    return entry.hashes;
+  };
   return async (request, env) => {
     const presented = bearerToken(request);
     if (!presented) return null;
-    const configured = String(keys(env) ?? "").split(",").map((key) => key.trim()).filter((key) => key.length > 0);
-    const presentedHash = await sha256Hex(presented);
-    for (const key of configured) {
-      if ((await sha256Hex(key)) === presentedHash) return { accountId: "self", keyId: presentedHash.slice(0, 12) };
-    }
-    return null;
+    const [presentedHash, configured] = await Promise.all([sha256Hex(presented), configuredHashes(String(keys(env) ?? ""))]);
+    // Hashes are compared, never the keys, so how long a comparison takes says
+    // nothing about a configured key's characters.
+    return configured.includes(presentedHash) ? { accountId: "self", keyId: presentedHash.slice(0, 12) } : null;
   };
 }

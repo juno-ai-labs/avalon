@@ -1,6 +1,7 @@
 import type { WorkerLoaderLike } from "../config";
 import { sha256Hex } from "../hash";
 import type { CodeOutcome, CodeRunner } from "../sessions/turn";
+import type { PendingCallRecord, ReceiptRecord } from "../store/types";
 import { refusalOutput } from "../tools";
 import { ENTRY_MODULE, ENTRY_SOURCE, PROGRAM_MODULE, wrapProgram } from "./entry";
 
@@ -45,6 +46,19 @@ export function createCodeRunner(loader: WorkerLoaderLike): CodeRunner {
         };
       }
 
+      // A child call's id is `${callId}_${position}_${hash}` and a hash has no
+      // underscore, so each earlier record is found by its id up to the last
+      // underscore: one lookup per call, the first record for a position kept.
+      type Earlier = { id: string; receipt: ReceiptRecord | null; pending: PendingCallRecord | null };
+      const earlierByPrefix = new Map<string, Earlier>();
+      for (const record of [
+        ...input.receipts.map((receipt): Earlier => ({ id: receipt.key, receipt, pending: null })),
+        ...input.pendingCalls.map((pending): Earlier => ({ id: pending.callId, receipt: null, pending })),
+      ]) {
+        const prefix = record.id.slice(0, record.id.lastIndexOf("_") + 1);
+        if (!earlierByPrefix.has(prefix)) earlierByPrefix.set(prefix, record);
+      }
+
       const waiting: { callId: string; name: string; arguments: string }[] = [];
       let inFlight = 0;
       let position = 0;
@@ -57,10 +71,7 @@ export function createCodeRunner(loader: WorkerLoaderLike): CodeRunner {
         const hash = (await sha256Hex(`${name}\u0000${args}`)).slice(0, 12);
         const prefix = `${input.callId}_${index}_`;
         const childCallId = `${prefix}${hash}`;
-        const earlier = [
-          ...input.receipts.map((receipt) => ({ id: receipt.key, receipt, pending: null })),
-          ...input.pendingCalls.map((pending) => ({ id: pending.callId, receipt: null, pending })),
-        ].find((record) => record.id.startsWith(prefix));
+        const earlier = earlierByPrefix.get(prefix);
         if (earlier && earlier.id !== childCallId) {
           mismatch = `Call ${index + 1} (\`${name}\`) differs from the same call when this program first ran. A program must make the same calls, in the same order, each time it runs.`;
           touch();

@@ -27,11 +27,26 @@ query, finds the key's account and its balance. An unknown or revoked key is
 a 401. A balance at or below zero is a 402 `insufficient_credits`, before any
 model call. Otherwise the request runs as that account.
 
+**One connection per request.** On Workers, the key check, the session store
+and the ledger debits of one request share one database connection, by
+founder decision (2026-12-17): the platform passes `postgresRequestScope` as
+the server's `requestScope`, and its ports find the request's connection
+with `postgresFor(env, url)`. The connection opens at the request's first
+statement and is closed after the response and every piece of work the
+request handed to `waitUntil`, without the response waiting. Each call had
+opened its own: seven for a session turn, three before its first byte. A
+console or webhook request gets one the same way. On Node the platform uses
+the server's shared pool.
+
 **A model call.** The server sends each call's provider cost to `usage.record`.
 The adapter inserts a `usage` ledger row keyed by the event's id and lowers
 the balance in the same statement. If the balance is then at or below zero it
 answers `{refuse: "insufficient_credits"}`, and the server stops the turn the
-way a budget does. The balance can go below zero, by the cost of the call that
+way a budget does. The call that finished an answer, one that made no tool
+call, is the exception (founder decision, 2026-12-17): the server debits it
+under `waitUntil` once the answer has been sent, so its refusal stops
+nothing, the answer reads `completed`, and the account's next request is
+refused at authentication. The balance can go below zero, by the cost of the call that
 crossed it: the call already happened. The cost is converted to micro-dollars
 with the server's `costToMicro` (nearest micro-dollar, half up), the
 conversion a session's usage and budget use, so a session's usage equals the
@@ -60,7 +75,10 @@ signature, the platform writes a `purchase` row for the gross amount and a
 credits $92.00. Both rows are keyed by the Checkout session id, so a retried
 delivery credits nothing. A completed session whose payment is not `paid` yet
 (a bank debit, say) credits nothing; Stripe's later
-`checkout.session.async_payment_succeeded` for it credits it, once. A session
+`checkout.session.async_payment_succeeded` for it credits it, once. The
+credit is one statement: the fee row and the balance change follow from the
+purchase row's insert, so a redelivery that inserts no purchase changes
+nothing. A session
 in a currency other than US dollars is refused with 400 `currency_not_usd`. A
 session whose account no longer exists credits nothing and answers 200, so
 Stripe stops retrying a delivery no retry could fix.
@@ -78,6 +96,10 @@ recent model calls from the ledger with tokens and cost. Checkout returns to
 `localStorage` and stored only as a hash. The page shows three states the PRD
 names: no key yet, no credit (requests will return 402), and Stripe not
 configured (purchases off with the reason; keys and usage still work).
+`/console/api/account` reads the token's account, balance, keys and latest
+ledger rows in one statement, each part scoped to the token's own account in
+the SQL; a sign-up writes the account, its zero balance and its sign-in token
+in one statement.
 
 ## Invariants
 
@@ -101,7 +123,8 @@ configured (purchases off with the reason; keys and usage still work).
   never 403, for another account's session on every route. Guard:
   `cross-account.test.ts`.
 - **Each model call is debited once, for the participant it acted for, and a
-  refusal stops the turn.** Guard: `usage.test.ts`, for a session turn and a
+  refusal stops the turn**, unless the call finished the answer, which is
+  debited after it is sent. Guard: `usage.test.ts`, for a session turn and a
   stateless call.
 - **A webhook credits only a paid, US-dollar session, signed within the
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
@@ -112,8 +135,9 @@ configured (purchases off with the reason; keys and usage still work).
 
 The platform owns accounts, keys, the ledger, Stripe and the console. It owns
 no API behavior: the server's ports are its only door. It shares the
-session store's Postgres database and connection pools (`openPostgres`) but
-not its tables. It does not handle refunds or disputes, and an asynchronous
+session store's Postgres database, its pools on Node and each request's one
+connection on Workers (`postgresRequestScope`, `postgresFor`), but not its
+tables. It does not handle refunds or disputes, and an asynchronous
 payment that fails credits nothing because only a paid session is credited.
 There is no refund code. A refund is written by hand, as one transaction that
 inserts the `refund` row and lowers the balance by the same amount, so the
@@ -170,7 +194,9 @@ API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `signWebhook`, which signs the way Stripe does. The files are
 `platform.test.ts` (acceptance 10 and the console), `cross-account.test.ts`,
 `usage.test.ts`, `stripe-webhook.test.ts`, `stripe-checkout-errors.test.ts`,
-`private-mcp.test.ts` and `platform-errors.test.ts`. `FakeStripe.refuseNext`
+`private-mcp.test.ts`, `platform-errors.test.ts`, `connections.test.ts` (runs
+as Workers, by its user agent, and counts one connection per request and one
+statement per console read, sign-up and credit) and `sign-in-timing.test.ts`. `FakeStripe.refuseNext`
 answers the next Checkout request with an error.
 
 Traps: queue a model step only for a request that will reach the model, or
@@ -181,7 +207,10 @@ the 402 answers first.
 
 ## Security and trust model
 
-Passwords are PBKDF2-SHA256 with a random salt. Console tokens and API keys
+Passwords are PBKDF2-SHA256 with a random salt. A sign-in for an unknown
+email verifies against `UNMATCHABLE_PASSWORD_HASH`, at the same cost, so how
+long a sign-in takes does not say whether an account exists; it had returned
+before hashing. Console tokens and API keys
 are 32 random bytes and stored hashed. The webhook trusts only a body whose
 HMAC matches the endpoint secret. The console sends its token as a bearer
 header rather than a cookie, so a cross-site form cannot act as the user.
@@ -218,4 +247,16 @@ signed-up user who pressed Buy would have seen it. A fourth review found the
 platform and the server each converting dollars to micro-dollars, so the
 platform now imports the server's `costToMicro`: one rounding rule for the
 ledger and the session budget. A call with no reported cost is recorded on
-its ledger row rather than priced, because no estimate has been decided.
+its ledger row rather than priced, because no estimate has been decided. A
+latency review counted a session turn's connections on Workers: the key
+check, each store call and each debit opened its own, seven in all. The
+founder chose one per request, shared through the server's `requestScope`
+port so the platform keeps using only public ports. The console's overview,
+a sign-up and a purchase credit were three to five round trips each and are
+now one statement each, keeping each balance change in the statement of its
+ledger row. The same review found a sign-in for an unknown email returning
+before the password hash, so its timing told whether an account existed; it
+now verifies against a hash nothing matches. The founder then chose to
+debit the call that finished an answer after the answer is sent, since a
+refusal could only relabel it; a turn's other calls, and the addressing
+decision before an answer, are still debited before the turn goes on.

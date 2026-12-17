@@ -45,7 +45,10 @@ export interface UsageEvent {
 export interface UsagePort {
   /**
    * Records a model call. Returning `{refuse: "insufficient_credits"}` stops
-   * the turn the way a budget does.
+   * the turn the way a budget does. The call that finished an answer (no tool
+   * calls) is recorded after the answer was sent, under `waitUntil`, so its
+   * refusal stops nothing: the answer reads completed (founder decision,
+   * 2026-12-17). Every call is still recorded once.
    */
   record(event: UsageEvent, env: Env): void | Promise<void | { refuse: "insufficient_credits" }>;
 }
@@ -83,9 +86,25 @@ export interface RallyServerConfig {
   upstream: (env: Env) => UpstreamConfig;
   /** Where sessions are kept. Without it the session routes answer 404 `sessions_not_configured`. */
   store?: (env: Env) => SessionStore;
+  /**
+   * Opens what one request's ports share, once per request and before
+   * `authenticate`, and returns the `env` every port receives for that
+   * request. `close` runs once the response and all work the request handed
+   * to `waitUntil` (a stream's tail, a debit after the answer) have settled;
+   * the response never waits for it. `postgresRequestScope` opens one
+   * database connection here on Workers, shared by the key check, the store
+   * and metering (founder decision, 2026-12-17).
+   */
+  requestScope?: (env: Env) => { env: Env; close(): Promise<void> | void };
   /** Where usage goes. Defaults to one structured log line per model call. */
   usage?: UsagePort;
-  /** A policy check before a tool call. It can rewrite arguments or refuse. */
+  /**
+   * A policy check before a tool call. It can rewrite arguments or refuse.
+   * The calls of one model step are checked concurrently: a session runs a
+   * step's MCP and function calls together, so this may be called again
+   * before an earlier call's check has returned. It must not depend on the
+   * order of calls within a step.
+   */
   beforeToolCall?: (call: ToolCallCheck, env: Env) => Promise<ToolCallDecision> | ToolCallDecision;
   /**
    * The key that encrypts MCP tokens above the store: 32 bytes, base64. Required
@@ -115,4 +134,10 @@ export interface RallyServerConfig {
    * refuses a value outside (0, 1].
    */
   compactAt?: number;
+  /**
+   * How long one MCP request may take, in milliseconds. Default
+   * `MCP_TIMEOUT_MS`, 30 seconds, by founder decision; a test sets a short
+   * one to reach the timeout.
+   */
+  mcpTimeoutMs?: number;
 }

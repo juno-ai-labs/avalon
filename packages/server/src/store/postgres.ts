@@ -3,6 +3,7 @@ import { mintId } from "../ids";
 import type {
   AppendInput,
   AppendResult,
+  CreatedSession,
   CredentialRecord,
   Lease,
   LoadedSession,
@@ -17,9 +18,10 @@ import type {
   ReleaseInput,
   ReleaseResult,
   RenewResult,
-  ScheduledWrite,
   SessionChanges,
+  SessionHead,
   SessionRecord,
+  SessionUpdate,
   SessionStore,
   StoredEvent,
   TurnRecord,
@@ -37,12 +39,24 @@ export interface PostgresStoreOptions {
   /**
    * `pool` keeps connections open between calls (Node, Bun, Deno). `client`
    * opens one connection per call, which is what Hyperdrive expects on Workers,
-   * where a connection cannot outlive the request that opened it.
+   * where a connection cannot outlive the request that opened it. A store
+   * given a request's own connection (`postgresRequestScope`) uses that
+   * instead, and this is not read.
    */
   connections?: "pool" | "client";
 }
 
 export const DEFAULT_LEASE_MS = 30_000;
+
+/**
+ * How long the Node pool keeps an idle connection, and how many it keeps
+ * however long they idle: 5 minutes and 1, by founder decision (2026-12-17).
+ * pg's default, 10 seconds and none, made a request after a quiet spell pay a
+ * new connection (a TCP and TLS handshake and Postgres's startup) before its
+ * first statement. The cost of keeping one is one idle backend per process.
+ */
+export const NODE_POOL_IDLE_MS = 300_000;
+export const NODE_POOL_MIN = 1;
 
 /** Postgres returns bigint as text by default; every bigint here fits a double. */
 const types = {
@@ -63,33 +77,17 @@ function isWorkers(): boolean {
   return typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
 }
 
-/**
- * A connection to Postgres in the shape the store uses: `run` for one or more
- * statements on one connection, `transaction` for statements that commit
- * together. Exported so an adapter beside the store (the hosted platform's
- * accounts and ledger) shares its pools and its Workers handling.
- */
-export function openPostgres(connectionString: string, mode: "pool" | "client" = isWorkers() ? "client" : "pool"): Db {
+/** A connection borrowed for one `run` or `transaction`, and how to give it back. */
+type Borrowed = { client: pg.ClientBase; release(): void };
+
+/** `run` and `transaction` over whatever lends a connection. */
+function dbOver(borrow: () => Promise<Borrowed>): Db {
   const withConnection = async <T>(fn: (client: pg.ClientBase) => Promise<T>): Promise<T> => {
-    if (mode === "client") {
-      const client = new pg.Client({ connectionString, types });
-      await client.connect();
-      try {
-        return await fn(client);
-      } finally {
-        await client.end().catch(() => undefined);
-      }
-    }
-    let pool = pools.get(connectionString);
-    if (!pool) {
-      pool = new pg.Pool({ connectionString, types });
-      pools.set(connectionString, pool);
-    }
-    const client = await pool.connect();
+    const { client, release } = await borrow();
     try {
       return await fn(client);
     } finally {
-      client.release();
+      release();
     }
   };
   const queryOn = (client: pg.ClientBase): Query => async (sql, params = []) =>
@@ -111,6 +109,92 @@ export function openPostgres(connectionString: string, mode: "pool" | "client" =
   };
 }
 
+function sharedPool(connectionString: string): pg.Pool {
+  let pool = pools.get(connectionString);
+  if (!pool) {
+    pool = new pg.Pool({ connectionString, types, idleTimeoutMillis: NODE_POOL_IDLE_MS, min: NODE_POOL_MIN });
+    pools.set(connectionString, pool);
+  }
+  return pool;
+}
+
+/**
+ * A connection to Postgres in the shape the store uses: `run` for one or more
+ * statements on one connection, `transaction` for statements that commit
+ * together. Exported so an adapter beside the store (the hosted platform's
+ * accounts and ledger) shares its pools and its Workers handling. In `client`
+ * mode each call opens its own connection; a request that makes several
+ * calls shares one through `postgresRequestScope` instead.
+ */
+export function openPostgres(connectionString: string, mode: "pool" | "client" = isWorkers() ? "client" : "pool"): Db {
+  if (mode === "client") {
+    return dbOver(async () => {
+      const client = new pg.Client({ connectionString, types });
+      await client.connect();
+      // Not awaited: the caller's answer does not wait on the goodbye.
+      return { client, release: () => void client.end().catch(() => undefined) };
+    });
+  }
+  return dbOver(async () => {
+    const client = await sharedPool(connectionString).connect();
+    return { client, release: () => client.release() };
+  });
+}
+
+/** One request's connection: opened by its first statement, ended by `close`. */
+export interface RequestDb extends Db {
+  close(): Promise<void>;
+}
+
+/**
+ * One connection for one request (Workers), by founder decision
+ * (2026-12-17): the hosted platform's key check, the store and metering
+ * share it, where each call had opened its own, three before a turn's first
+ * byte. A pool of at most one connection serializes what the request sends:
+ * a transaction has the connection to itself, and a lease renewal that comes
+ * due mid-transaction waits for its COMMIT rather than land inside it. Its
+ * idle timer is off; `close` ends it. In `pool` mode (Node) it is the shared
+ * pool, and `close` does nothing.
+ */
+export function openRequestPostgres(connectionString: string, mode: "pool" | "client" = isWorkers() ? "client" : "pool"): RequestDb {
+  if (mode === "pool") return { ...openPostgres(connectionString, "pool"), close: async () => undefined };
+  const pool = new pg.Pool({ connectionString, types, max: 1, idleTimeoutMillis: 0 });
+  return {
+    ...dbOver(async () => {
+      const client = await pool.connect();
+      return { client, release: () => client.release() };
+    }),
+    close: () => pool.end().catch(() => undefined),
+  };
+}
+
+/** Each request's connection, keyed by the `env` its scope gave the request. */
+const requestDbs = new WeakMap<object, Db>();
+
+/**
+ * A `requestScope` for `createRallyServer` that opens one Postgres connection
+ * per request on Workers (`openRequestPostgres`), for every port that finds
+ * its database with `postgresFor`. In `pool` mode it changes nothing.
+ */
+export function postgresRequestScope(
+  connectionString: (env: Record<string, unknown>) => string,
+  mode: "pool" | "client" = isWorkers() ? "client" : "pool",
+): (env: Record<string, unknown>) => { env: Record<string, unknown>; close(): Promise<void> } {
+  return (env) => {
+    if (mode === "pool") return { env, close: async () => undefined };
+    const db = openRequestPostgres(connectionString(env), mode);
+    // A copy per request: on Workers one `env` object serves every request in the isolate.
+    const scoped = { ...env };
+    requestDbs.set(scoped, db);
+    return { env: scoped, close: () => db.close() };
+  };
+}
+
+/** The request's own connection when `postgresRequestScope` opened one for this `env`, else `openPostgres`. */
+export function postgresFor(env: Record<string, unknown>, connectionString: string): Db {
+  return requestDbs.get(env) ?? openPostgres(connectionString);
+}
+
 /** Closes the pools `postgresStore` opened. For tests and scripts that exit. */
 export async function closePostgresPools(): Promise<void> {
   const open = [...pools.values()];
@@ -125,6 +209,15 @@ const NOW = "coalesce($1::bigint, (extract(epoch from clock_timestamp()) * 1000)
 const SHARED = "";
 
 const EVENT_JSON = `json_build_object('sequence', e.sequence, 'id', e.id, 'type', e.type, 'turn_id', e.turn_id, 'payload', e.payload, 'created_at', e.created_at)`;
+
+/**
+ * The current participants of the session `s`, in the order they joined, and
+ * among those who joined together by id in code point order (`COLLATE "C"`,
+ * UTF-8 byte order), whatever the database's locale: a create builds the
+ * same order from its input without reading it back.
+ */
+const PARTICIPANTS_JSON = `(SELECT coalesce(json_agg(json_build_object('id', p.id, 'name', p.name, 'instructions', p.instructions, 'tools', p.tools, 'metadata', p.metadata) ORDER BY p.joined_sequence, p.id COLLATE "C"), '[]')
+  FROM rally_participants p WHERE p.session_id = s.id AND p.left_sequence IS NULL)`;
 
 interface EventRow {
   sequence: number;
@@ -148,7 +241,23 @@ interface SessionRow {
   holder_turn_id: string | null;
   lease_token: string | null;
   lease_expires_at: number | null;
+  lease_read_through: number | null;
   created_at: number;
+}
+
+/** The session's row and its current participants. */
+interface HeadRow {
+  session: SessionRow;
+  participants: ParticipantRecord[];
+}
+
+function toHead(row: HeadRow): SessionHead {
+  return { session: toSession(row.session), participants: row.participants };
+}
+
+/** A credential entry as the credentials table stores it, its owner aside. */
+function credentialRow(credential: CredentialRecord) {
+  return { server_label: credential.serverLabel, server_url: credential.serverUrl, ciphertext: credential.ciphertext, tool_list: credential.toolList };
 }
 
 interface TurnRow {
@@ -344,6 +453,10 @@ interface Snapshot {
   duplicates: string[];
   /** Steers stored after the sequence the caller named, for `releaseTurn`. */
   steers: EventRow[];
+  /** The participant the caller named, removed or not, for the participant writes. */
+  participant: { left_sequence: number | null } | null;
+  /** The latest compaction's sequence, read only when the caller asked (`AppendInput.ifLatestCompaction`). */
+  latest_compaction?: number | null;
   now: number;
 }
 
@@ -352,12 +465,20 @@ interface Snapshot {
  * locking the session's row, so writes to one session are serial and writes
  * to different sessions never wait on each other.
  */
-export function postgresStore(connectionString: string, options: PostgresStoreOptions = {}): SessionStore {
-  const db = openPostgres(connectionString, options.connections);
+export function postgresStore(connection: string | Db, options: PostgresStoreOptions = {}): SessionStore {
+  const db = typeof connection === "string" ? openPostgres(connection, options.connections) : connection;
   const leaseMs = options.leaseMs ?? DEFAULT_LEASE_MS;
   const clock = () => options.clock?.() ?? null;
 
-  const lock = async (query: Query, accountId: string, sessionId: string, clientIds: string[] = [], steersAfter: number | null = null): Promise<Snapshot | null> => {
+  const lock = async (
+    query: Query,
+    accountId: string,
+    sessionId: string,
+    clientIds: string[] = [],
+    steersAfter: number | null = null,
+    participantId: string | null = null,
+    latestCompaction = false,
+  ): Promise<Snapshot | null> => {
     // The lock is its own statement. Under READ COMMITTED a statement reads
     // from a snapshot taken when it starts, so reads in the locking statement
     // would miss what the previous holder of the lock committed.
@@ -371,9 +492,11 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
          (SELECT coalesce(json_agg(k.client_id), '[]') FROM rally_client_events k WHERE k.session_id = s.id AND k.client_id = ANY($4::text[])) AS duplicates,
          (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
             WHERE e.session_id = s.id AND e.sequence > $5 AND e.type = 'session.item.done' AND e.payload->'item'->>'delivery' = 'steer') AS steers,
+         (SELECT json_build_object('left_sequence', p.left_sequence) FROM rally_participants p WHERE p.session_id = s.id AND p.id = $6) AS participant,
+         ${latestCompaction ? `(SELECT max(e.sequence) FROM rally_events e WHERE e.session_id = s.id AND e.type = 'session.compaction') AS latest_compaction,` : ""}
          ${NOW} AS now
        FROM rally_sessions s WHERE s.account_id = $2 AND s.id = $3`,
-      [clock(), accountId, sessionId, clientIds, steersAfter],
+      [clock(), accountId, sessionId, clientIds, steersAfter, participantId],
     );
     return row ?? null;
   };
@@ -381,7 +504,20 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
   const leaseHeld = (session: SessionRow, lease: Lease) =>
     session.holder_turn_id === lease.turnId && session.lease_token === lease.token;
 
-  /** Writes what a transaction decided, skipping empty statements. */
+  /**
+   * Writes what a transaction decided as one statement: a data-modifying CTE
+   * for each part present, and the session's row as the main statement. One
+   * round trip where each part was its own (an append that starts a turn
+   * went from 8 round trips to 5: BEGIN, the lock, the read, this, COMMIT).
+   *
+   * Every CTE runs against the snapshot the statement started with, so none
+   * sees a row a sibling inserts. That is why no statement here updates a
+   * row it also inserts: a new turn is inserted with the status it ends the
+   * write with (`handOver` and `cancelTurn` change the row in memory, never
+   * through `turnUpdates`), and only calls already waiting are settled.
+   * Writes to the same table touch disjoint rows: the credentials upserted
+   * are the ones kept, and the ones deleted are the rest.
+   */
   const flush = async (
     query: Query,
     sessionId: string,
@@ -393,69 +529,105 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       turnUpdates?: Map<string, Partial<TurnRow>>;
       newPending?: PendingRow[];
       pendingUpdates?: PendingUpdates;
+      /** A participant joined or updated (`put`, joining at `joinedSequence`), or left (`leave`, at `leftSequence`). */
+      participant?: { put: ParticipantRecord; joinedSequence: number } | { leave: string; leftSequence: number };
+      /** Replaces one participant's credential entries, or the agent's shared ones (`participantId` `''`). */
+      credentials?: { participantId: string; rows: CredentialRecord[]; now: number };
+      /** MCP receipts settled with this write (`AppendInput.settleReceipts`), at `now`. */
+      receipts?: { settles: { key: ReceiptKey; settlement: ReceiptSettlement }[]; now: number };
       session: Partial<SessionRow>;
     },
-  ) => {
-    await insertEvents(query, sessionId, writes.batch.rows);
+    /** Returns the session's row and its current participants as the write left them. */
+    returnHead = false,
+  ): Promise<HeadRow | null> => {
+    const params: unknown[] = [sessionId];
+    const param = (value: unknown, cast = "") => {
+      params.push(value);
+      return `$${params.length}${cast}`;
+    };
+    const json = (value: unknown) => param(JSON.stringify(value), "::jsonb");
+    const ctes: string[] = [];
+    const rows = writes.batch.rows;
+    if (rows.length > 0) {
+      ctes.push(`events AS (INSERT INTO rally_events (session_id, sequence, id, type, turn_id, payload, created_at)
+        SELECT $1, r.sequence, r.id, r.type, r.turn_id, r.payload, r.created_at
+        FROM jsonb_to_recordset(${json(rows)}) AS r(sequence bigint, id text, type text, turn_id text, payload jsonb, created_at bigint))`);
+    }
     if (writes.clientIds?.length) {
-      await query(
-        `INSERT INTO rally_client_events (session_id, client_id) SELECT $1, unnest($2::text[])`,
-        [sessionId, writes.clientIds],
-      );
+      ctes.push(`client_ids AS (INSERT INTO rally_client_events (session_id, client_id) SELECT $1, unnest(${param(writes.clientIds, "::text[]")}))`);
     }
     if (writes.newTurns?.length) {
-      await query(
-        `INSERT INTO rally_turns (session_id, id, status, on_behalf_of, message_id, message_sequence, agent, usage, cancel_requested, created_at)
-         SELECT $1, r.id, r.status, r.on_behalf_of, r.message_id, r.message_sequence, r.agent, r.usage, r.cancel_requested, r.created_at
-         FROM jsonb_to_recordset($2::jsonb) AS r(id text, status text, on_behalf_of text, message_id text, message_sequence bigint, agent jsonb, usage jsonb, cancel_requested boolean, created_at bigint)`,
-        [sessionId, JSON.stringify(writes.newTurns)],
-      );
+      ctes.push(`new_turns AS (INSERT INTO rally_turns (session_id, id, status, on_behalf_of, message_id, message_sequence, agent, usage, cancel_requested, created_at)
+        SELECT $1, r.id, r.status, r.on_behalf_of, r.message_id, r.message_sequence, r.agent, r.usage, r.cancel_requested, r.created_at
+        FROM jsonb_to_recordset(${json(writes.newTurns)}) AS r(id text, status text, on_behalf_of text, message_id text, message_sequence bigint, agent jsonb, usage jsonb, cancel_requested boolean, created_at bigint))`);
     }
     if (writes.turnUpdates?.size) {
-      const rows = [...writes.turnUpdates].map(([id, changes]) => ({ id, ...changes }));
-      await query(
-        `UPDATE rally_turns t SET
-           status = coalesce(r.status, t.status),
-           usage = coalesce(r.usage, t.usage),
-           cancel_requested = coalesce(r.cancel_requested, t.cancel_requested)
-         FROM jsonb_to_recordset($2::jsonb) AS r(id text, status text, usage jsonb, cancel_requested boolean)
-         WHERE t.session_id = $1 AND t.id = r.id`,
-        [sessionId, JSON.stringify(rows)],
-      );
+      const changed = [...writes.turnUpdates].map(([id, changes]) => ({ id, ...changes }));
+      ctes.push(`turn_updates AS (UPDATE rally_turns t SET
+          status = coalesce(r.status, t.status),
+          usage = coalesce(r.usage, t.usage),
+          cancel_requested = coalesce(r.cancel_requested, t.cancel_requested)
+        FROM jsonb_to_recordset(${json(changed)}) AS r(id text, status text, usage jsonb, cancel_requested boolean)
+        WHERE t.session_id = $1 AND t.id = r.id)`);
     }
     if (writes.newPending?.length) {
-      await query(
-        `INSERT INTO rally_pending_calls (session_id, id, call_id, turn_id, name, arguments, on_behalf_of, parent_id, status, output, is_error, emitted_at)
-         SELECT $1, r.id, r.call_id, r.turn_id, r.name, r.arguments, r.on_behalf_of, r.parent_id, r.status, r.output, r.is_error, r.emitted_at
-         FROM jsonb_to_recordset($2::jsonb) AS r(id text, call_id text, turn_id text, name text, arguments text, on_behalf_of text, parent_id text, status text, output jsonb, is_error boolean, emitted_at bigint)`,
-        [sessionId, JSON.stringify(writes.newPending)],
-      );
+      ctes.push(`new_pending AS (INSERT INTO rally_pending_calls (session_id, id, call_id, turn_id, name, arguments, on_behalf_of, parent_id, status, output, is_error, emitted_at)
+        SELECT $1, r.id, r.call_id, r.turn_id, r.name, r.arguments, r.on_behalf_of, r.parent_id, r.status, r.output, r.is_error, r.emitted_at
+        FROM jsonb_to_recordset(${json(writes.newPending)}) AS r(id text, call_id text, turn_id text, name text, arguments text, on_behalf_of text, parent_id text, status text, output jsonb, is_error boolean, emitted_at bigint))`);
     }
     if (writes.pendingUpdates?.size) {
-      const rows = [...writes.pendingUpdates.values()];
-      await query(
-        `UPDATE rally_pending_calls c SET
-           status = r.status,
-           output = coalesce(r.output, c.output),
-           is_error = coalesce(r.is_error, c.is_error)
-         FROM jsonb_to_recordset($2::jsonb) AS r(id text, status text, output jsonb, is_error boolean)
-         WHERE c.session_id = $1 AND c.id = r.id`,
-        [sessionId, JSON.stringify(rows)],
-      );
+      ctes.push(`pending_updates AS (UPDATE rally_pending_calls c SET
+          status = r.status,
+          output = coalesce(r.output, c.output),
+          is_error = coalesce(r.is_error, c.is_error)
+        FROM jsonb_to_recordset(${json([...writes.pendingUpdates.values()])}) AS r(id text, status text, output jsonb, is_error boolean)
+        WHERE c.session_id = $1 AND c.id = r.id)`);
+    }
+    if (writes.receipts?.settles.length) {
+      const settled = writes.receipts.settles.map(({ key, settlement }) => ({ turn_id: key.turnId, key: key.key, status: settlement.status, result: settlement.result ?? null }));
+      ctes.push(`receipts AS (UPDATE rally_tool_receipts r SET status = x.status, result = x.result, settled_at = ${param(writes.receipts.now)}
+        FROM jsonb_to_recordset(${json(settled)}) AS x(turn_id text, key text, status text, result jsonb)
+        WHERE r.session_id = $1 AND r.turn_id = x.turn_id AND r.key = x.key)`);
+    }
+    const participant = writes.participant;
+    if (participant && "put" in participant) {
+      const { put } = participant;
+      ctes.push(`participant AS (INSERT INTO rally_participants (session_id, id, name, instructions, tools, metadata, joined_sequence, left_sequence)
+        VALUES ($1, ${param(put.id)}, ${param(put.name)}, ${param(put.instructions)}, ${json(put.tools)}, ${json(put.metadata)}, ${param(participant.joinedSequence)}, NULL)
+        ON CONFLICT (session_id, id) DO UPDATE SET name = excluded.name, instructions = excluded.instructions,
+          tools = excluded.tools, metadata = excluded.metadata, left_sequence = NULL,
+          joined_sequence = CASE WHEN rally_participants.left_sequence IS NULL THEN rally_participants.joined_sequence ELSE excluded.joined_sequence END)`);
+    } else if (participant) {
+      ctes.push(`participant AS (UPDATE rally_participants SET left_sequence = ${param(participant.leftSequence)}
+        WHERE session_id = $1 AND id = ${param(participant.leave)} AND left_sequence IS NULL)`);
+    }
+    const credentials = writes.credentials;
+    if (credentials) {
+      const owner = param(credentials.participantId);
+      if (credentials.rows.length > 0) {
+        ctes.push(`credentials_put AS (INSERT INTO rally_credentials (session_id, participant_id, server_label, server_url, ciphertext, tool_list, updated_at)
+          SELECT $1, ${owner}, r.server_label, r.server_url, r.ciphertext, r.tool_list, ${param(credentials.now)}
+          FROM jsonb_to_recordset(${json(credentials.rows.map(credentialRow))}) AS r(server_label text, server_url text, ciphertext text, tool_list jsonb)
+          ON CONFLICT (session_id, participant_id, server_label) DO UPDATE SET server_url = excluded.server_url,
+            ciphertext = excluded.ciphertext, tool_list = excluded.tool_list, updated_at = excluded.updated_at)`);
+      }
+      ctes.push(`credentials_drop AS (DELETE FROM rally_credentials WHERE session_id = $1 AND participant_id = ${owner}
+        AND NOT (server_label = ANY(${param(credentials.rows.map((row) => row.serverLabel), "::text[]")})))`);
     }
     const session = { ...writes.session, last_sequence: writes.batch.sequence };
-    const columns = Object.keys(session) as (keyof SessionRow)[];
-    const assignments = columns.map((column, index) => {
-      const json = column === "usage_by_participant_micro" || column === "agent" || column === "metadata";
-      return `${column} = $${index + 2}${json ? "::jsonb" : ""}`;
+    const assignments = (Object.keys(session) as (keyof SessionRow)[]).map((column) => {
+      const value = session[column];
+      return `${column} = ${value !== null && typeof value === "object" ? json(value) : param(value)}`;
     });
-    await query(
-      `UPDATE rally_sessions SET ${assignments.join(", ")} WHERE id = $1`,
-      [sessionId, ...columns.map((column) => {
-        const value = session[column];
-        return value !== null && typeof value === "object" ? JSON.stringify(value) : value;
-      })],
+    // The participants read the statement's snapshot: no CTE here changes
+    // one when a head is asked for (`update`), and the lock keeps every other
+    // participant write out until this transaction commits.
+    const [head] = await query<HeadRow>(
+      `${ctes.length > 0 ? `WITH ${ctes.join(",\n")}\n` : ""}UPDATE rally_sessions s SET ${assignments.join(", ")} WHERE s.id = $1
+       ${returnHead ? `RETURNING row_to_json(s) AS session, ${PARTICIPANTS_JSON} AS participants` : ""}`,
+      params,
     );
+    return head ?? null;
   };
 
   /**
@@ -515,37 +687,53 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
   };
 
   return {
-    async create(input: NewSession) {
-      await db.transaction(async (query) => {
-        const [{ now }] = (await query<{ now: number }>(`SELECT ${NOW} AS now`, [clock()])) as [{ now: number }];
-        const batch = new EventBatch(0, now);
-        for (const item of input.items) {
-          batch.add({ type: "session.item.done", turn_id: null, item: { ...item, imported: true } });
-        }
-        await query(
-          `INSERT INTO rally_sessions (id, account_id, status, agent, budget_limit_micro, metadata, last_sequence, created_at)
-           VALUES ($1, $2, 'idle', $3::jsonb, $4, $5::jsonb, $6, $7)`,
-          [input.id, input.accountId, JSON.stringify(input.agent), input.budgetLimitMicro, JSON.stringify(input.metadata), batch.sequence, now],
-        );
-        if (input.participants.length > 0) {
-          await query(
-            `INSERT INTO rally_participants (session_id, id, name, instructions, tools, metadata, joined_sequence)
-             SELECT $1, r.id, r.name, r.instructions, r.tools, r.metadata, 0
-             FROM jsonb_to_recordset($2::jsonb) AS r(id text, name text, instructions text, tools jsonb, metadata jsonb)`,
-            [input.id, JSON.stringify(input.participants)],
-          );
-        }
-        await insertCredentials(query, input.id, input.credentials, now);
-        await insertEvents(query, input.id, batch.rows);
-      });
+    async create(input: NewSession): Promise<CreatedSession> {
+      // One statement, so it commits as one: the clock is read once (`n`),
+      // and the roster, credentials and events reference a session row the
+      // same statement inserts, which their foreign keys check at its end.
+      const batch = new EventBatch(0, 0);
+      for (const item of input.items) {
+        batch.add({ type: "session.item.done", turn_id: null, item: { ...item, imported: true } });
+      }
+      const [row] = await db.run((query) =>
+        query<{ created_at: number }>(
+          `WITH n AS (SELECT ${NOW} AS now),
+           s AS (INSERT INTO rally_sessions (id, account_id, status, agent, budget_limit_micro, metadata, last_sequence, created_at)
+             SELECT $2, $3, 'idle', $4::jsonb, $5, $6::jsonb, $7, n.now FROM n RETURNING created_at),
+           p AS (INSERT INTO rally_participants (session_id, id, name, instructions, tools, metadata, joined_sequence)
+             SELECT $2, r.id, r.name, r.instructions, r.tools, r.metadata, 0
+             FROM jsonb_to_recordset($8::jsonb) AS r(id text, name text, instructions text, tools jsonb, metadata jsonb)),
+           k AS (INSERT INTO rally_credentials (session_id, participant_id, server_label, server_url, ciphertext, tool_list, updated_at)
+             SELECT $2, r.participant_id, r.server_label, r.server_url, r.ciphertext, r.tool_list, n.now
+             FROM n, jsonb_to_recordset($9::jsonb) AS r(participant_id text, server_label text, server_url text, ciphertext text, tool_list jsonb)),
+           e AS (INSERT INTO rally_events (session_id, sequence, id, type, turn_id, payload, created_at)
+             SELECT $2, r.sequence, r.id, r.type, r.turn_id, r.payload, n.now
+             FROM n, jsonb_to_recordset($10::jsonb) AS r(sequence bigint, id text, type text, turn_id text, payload jsonb))
+           SELECT created_at FROM s`,
+          [
+            clock(),
+            input.id,
+            input.accountId,
+            JSON.stringify(input.agent),
+            input.budgetLimitMicro,
+            JSON.stringify(input.metadata),
+            batch.sequence,
+            JSON.stringify(input.participants),
+            JSON.stringify(input.credentials.map((credential) => ({ participant_id: credential.participantId ?? SHARED, ...credentialRow(credential) }))),
+            JSON.stringify(batch.rows),
+          ],
+        ),
+      );
+      return { createdAt: row!.created_at, lastSequence: batch.sequence };
     },
 
     async load(accountId, sessionId, clientIds = []) {
       const [row] = await db.run((query) =>
         query<{
           session: SessionRow | null;
-          participants: { id: string; name: string; instructions: string | null; tools: Record<string, unknown>[]; metadata: Record<string, unknown> }[];
+          participants: ParticipantRecord[];
           credentials: { participant_id: string; server_label: string; server_url: string; tool_list: unknown[] | null }[];
+          compaction: EventRow | null;
           items: EventRow[];
           holder: TurnRow | null;
           queued: TurnRow[];
@@ -554,44 +742,53 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           stored: string[];
           now: number;
         }>(
+          // The latest compaction is one row from its partial index, read
+          // once (MATERIALIZED); the items are a range of the primary key
+          // from its `from_sequence`. Reading every compaction to find the
+          // latest, and every event to filter, cost a compacted session of
+          // 20,000 events 60 ms where this costs 1.4 (measured, 2026-12-17).
           `WITH s AS (SELECT * FROM rally_sessions WHERE account_id = $2 AND id = $3),
-           c AS (SELECT max(e.sequence) AS at FROM rally_events e JOIN s ON e.session_id = s.id WHERE e.type = 'session.compaction'),
-           cmp AS (SELECT c.at, coalesce((SELECT (e.payload->>'from_sequence')::bigint FROM rally_events e JOIN s ON e.session_id = s.id WHERE e.sequence = c.at), c.at, 0) AS from_sequence FROM c)
+           cmp AS MATERIALIZED (
+             SELECT e.sequence, e.id, e.type, e.turn_id, e.payload, e.created_at FROM rally_events e JOIN s ON e.session_id = s.id
+             WHERE e.type = 'session.compaction' ORDER BY e.sequence DESC LIMIT 1)
            SELECT
-             (SELECT row_to_json(s) FROM s) AS session,
-             (SELECT coalesce(json_agg(json_build_object('id', p.id, 'name', p.name, 'instructions', p.instructions, 'tools', p.tools, 'metadata', p.metadata) ORDER BY p.joined_sequence, p.id), '[]')
-                FROM rally_participants p JOIN s ON p.session_id = s.id WHERE p.left_sequence IS NULL) AS participants,
+             row_to_json(s) AS session,
+             ${PARTICIPANTS_JSON} AS participants,
              (SELECT coalesce(json_agg(json_build_object('participant_id', k.participant_id, 'server_label', k.server_label, 'server_url', k.server_url, 'tool_list', k.tool_list)), '[]')
-                FROM rally_credentials k JOIN s ON k.session_id = s.id) AS credentials,
-             (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.type = 'session.compaction' DESC, e.sequence), '[]')
-                FROM rally_events e JOIN s ON e.session_id = s.id CROSS JOIN cmp
-                WHERE (e.type = 'session.item.done' AND e.sequence >= cmp.from_sequence) OR e.sequence = cmp.at) AS items,
-             (SELECT row_to_json(t) FROM rally_turns t JOIN s ON t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
-             (SELECT coalesce(json_agg(t ORDER BY t.message_sequence, t.created_at), '[]') FROM rally_turns t JOIN s ON t.session_id = s.id WHERE t.status = 'queued') AS queued,
-             (SELECT coalesce(json_agg(pc ORDER BY pc.emitted_at, pc.id), '[]') FROM rally_pending_calls pc JOIN s ON pc.session_id = s.id
-                WHERE pc.status = 'waiting' OR pc.turn_id = s.holder_turn_id) AS pending,
-             (SELECT coalesce(json_agg(r ORDER BY r.created_at, r.key), '[]') FROM rally_tool_receipts r JOIN s ON r.session_id = s.id WHERE r.turn_id = s.holder_turn_id) AS receipts,
-             (SELECT coalesce(json_agg(k.client_id), '[]') FROM rally_client_events k JOIN s ON k.session_id = s.id WHERE k.client_id = ANY($4::text[])) AS stored,
-             ${NOW} AS now`,
+                FROM rally_credentials k WHERE k.session_id = s.id) AS credentials,
+             (SELECT ${EVENT_JSON} FROM cmp e) AS compaction,
+             (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
+                WHERE e.session_id = s.id AND e.type = 'session.item.done'
+                  AND e.sequence >= coalesce((SELECT coalesce((cmp.payload->>'from_sequence')::bigint, cmp.sequence) FROM cmp), 0)) AS items,
+             (SELECT row_to_json(t) FROM rally_turns t WHERE t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
+             (SELECT coalesce(json_agg(t ORDER BY t.message_sequence, t.created_at), '[]') FROM rally_turns t WHERE t.session_id = s.id AND t.status = 'queued') AS queued,
+             (SELECT coalesce(json_agg(pc ORDER BY pc.emitted_at, pc.id), '[]') FROM rally_pending_calls pc
+                WHERE pc.session_id = s.id AND (pc.status = 'waiting' OR pc.turn_id = s.holder_turn_id)) AS pending,
+             (SELECT coalesce(json_agg(r ORDER BY r.created_at, r.key), '[]') FROM rally_tool_receipts r WHERE r.session_id = s.id AND r.turn_id = s.holder_turn_id) AS receipts,
+             (SELECT coalesce(json_agg(k.client_id), '[]') FROM rally_client_events k WHERE k.session_id = s.id AND k.client_id = ANY($4::text[])) AS stored,
+             ${NOW} AS now
+           FROM (SELECT 1) AS one LEFT JOIN s ON true`,
           [clock(), accountId, sessionId, clientIds],
         ),
       );
       if (!row?.session) return null;
+      const item = (event: EventRow) => ({
+        ...(event.payload.item as Record<string, unknown>),
+        ...(event.type === "session.compaction" ? { type: "compaction" } : {}),
+        sequence: event.sequence,
+        turn_id: event.turn_id,
+      });
       const loaded: LoadedSession = {
         session: toSession(row.session),
-        participants: row.participants.map((participant) => ({ ...participant })),
+        participants: row.participants,
         credentials: row.credentials.map((credential) => ({
           participantId: credential.participant_id === SHARED ? null : credential.participant_id,
           serverLabel: credential.server_label,
           serverUrl: credential.server_url,
           toolList: credential.tool_list,
         })),
-        items: row.items.map((event) => ({
-          ...(event.payload.item as Record<string, unknown>),
-          ...(event.type === "session.compaction" ? { type: "compaction" } : {}),
-          sequence: event.sequence,
-          turn_id: event.turn_id,
-        })),
+        // The compaction's summary first, then the items from its `from_sequence` on (guarantee 13).
+        items: [...(row.compaction ? [item(row.compaction)] : []), ...row.items.map(item)] as LoadedSession["items"],
         holder: row.holder ? toTurn(row.holder) : null,
         queued: row.queued.map(toTurn),
         pendingCalls: row.pending.map(toPending),
@@ -610,20 +807,28 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       return loaded;
     },
 
+    async loadHead(accountId, sessionId) {
+      const [row] = await db.run((query) =>
+        query<HeadRow>(`SELECT row_to_json(s) AS session, ${PARTICIPANTS_JSON} AS participants FROM rally_sessions s WHERE s.account_id = $1 AND s.id = $2`, [accountId, sessionId]),
+      );
+      return row ? toHead(row) : null;
+    },
+
     async append(accountId, sessionId, input: AppendInput): Promise<AppendResult> {
       const clientIds = input.entries.map((entry) => entry.clientId).filter((id): id is string => typeof id === "string");
       return db.transaction(async (query) => {
-        const snapshot = await lock(query, accountId, sessionId, clientIds);
-        if (!snapshot || (input.lease && !leaseHeld(snapshot.session, input.lease))) {
-          return {
-            written: false,
-            events: [],
-            duplicates: [],
-            granted: null,
-            usageTotalMicro: snapshot?.session.usage_cost_micro ?? 0,
-            budgetLimitMicro: snapshot?.session.budget_limit_micro ?? null,
-          };
-        }
+        const snapshot = await lock(query, accountId, sessionId, clientIds, null, null, input.ifLatestCompaction !== undefined);
+        const refused = () => ({
+          written: false,
+          events: [],
+          duplicates: [],
+          granted: null,
+          usageTotalMicro: snapshot?.session.usage_cost_micro ?? 0,
+          budgetLimitMicro: snapshot?.session.budget_limit_micro ?? null,
+        });
+        if (!snapshot || (input.lease && !leaseHeld(snapshot.session, input.lease))) return refused();
+        // Read under the lock, so a compaction written meanwhile is seen. Only a compaction asks.
+        if (input.ifLatestCompaction !== undefined && (snapshot.latest_compaction == null ? null : Number(snapshot.latest_compaction)) !== input.ifLatestCompaction) return refused();
         const { session, now } = snapshot;
         let holder = snapshot.holder;
         const queued = [...snapshot.queued];
@@ -640,6 +845,8 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         // Repair: what time settled since the caller's read, checked again under the lock.
         const interrupt = input.repair?.interruptTurnId;
         if (interrupt && holder?.id === interrupt && holder.status === "in_progress" && (session.lease_expires_at ?? 0) <= now) {
+          // Steers after the turn's recorded read-through, not after its last
+          // event: a turn writes events without reading the steers stored before them.
           const [repaired] = await query<{ unknown: string[]; steers: EventRow[] }>(
             `WITH marked AS (
                UPDATE rally_tool_receipts SET status = 'unknown', settled_at = $3
@@ -647,14 +854,14 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
              SELECT (SELECT coalesce(json_agg(call_id), '[]') FROM marked) AS unknown,
                (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
                   WHERE e.session_id = $1 AND e.type = 'session.item.done' AND e.payload->'item'->>'delivery' = 'steer'
-                    AND e.sequence > (SELECT coalesce(max(sequence), 0) FROM rally_events WHERE session_id = $1 AND turn_id = $2)) AS steers`,
-            [sessionId, interrupt, now],
+                    AND e.sequence > $4) AS steers`,
+            [sessionId, interrupt, now, session.lease_read_through],
           );
           turnUpdates.set(holder.id, { status: "interrupted" });
           batch.add({ type: "session.turn.interrupted", turn_id: holder.id, usage: holder.usage, call_ids: repaired!.unknown });
-          // A steer that joined the turn after its last stored event, when the
-          // request running it was already gone, was never read: it is queued
-          // as its own turn, as a release queues one (unless the turn was cancelled).
+          // A steer that joined the turn after its last read, when the request
+          // running it was already gone, was never read: it is queued as its
+          // own turn, as a release queues one (unless the turn was cancelled).
           const requeued = holder.cancel_requested ? null : requeueSteers(batch, repaired!.steers, holder.on_behalf_of, session.agent, now);
           if (requeued) {
             newTurns.push(requeued);
@@ -723,8 +930,11 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
             if (target) cancelTurn(target);
           }
           // A steer joins the running turn only if, under the lock, that turn
-          // is running for its author; otherwise it is queued as its own turn.
-          const steers = entry.steer !== undefined && holder?.status === "in_progress" && holder.on_behalf_of === entry.steer.author;
+          // is running for its author and not cancelled, by an earlier write or
+          // an earlier entry of this one; otherwise it is queued as its own
+          // turn. A cancelled turn queues no steer at its release.
+          const steers = entry.steer !== undefined && holder?.status === "in_progress" && holder.on_behalf_of === entry.steer.author
+            && !holder.cancel_requested && !turnUpdates.get(holder.id)?.cancel_requested;
           const events = steers ? entry.steer!.events : entry.events;
           const newTurn = steers ? undefined : entry.turn;
           let first: number | null = null;
@@ -791,12 +1001,25 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
 
         // A free session's status follows its budget whatever spent it: a
         // decision's cost, a lease-less cost, or an interrupt (design step 4).
-        const statusChanged = holder?.id !== session.holder_turn_id || holder?.status !== snapshot.holder?.status;
+        // So a write that leaves no holder always settles the status; one
+        // that leaves a holder settles it when the holder or its state moved.
+        const statusChanged = !holder || holder.id !== session.holder_turn_id || holder.status !== snapshot.holder?.status;
         if (statusChanged || granted) {
           sessionChanges.status = settleStatus(batch, session.status, holder, [...waiting, ...newPending], atBudget(session, sessionChanges.usage_cost_micro));
         }
         Object.assign(sessionChanges, sessionLease);
-        await flush(query, sessionId, { batch, clientIds: accepted, newTurns, turnUpdates, newPending, pendingUpdates, session: sessionChanges });
+        // A turn granted here will have read everything this write stored.
+        if (granted) sessionChanges.lease_read_through = batch.sequence;
+        await flush(query, sessionId, {
+          batch,
+          clientIds: accepted,
+          newTurns,
+          turnUpdates,
+          newPending,
+          pendingUpdates,
+          ...(input.settleReceipts?.length ? { receipts: { settles: input.settleReceipts, now } } : {}),
+          session: sessionChanges,
+        });
         return {
           written: true,
           events: batch.events,
@@ -808,24 +1031,26 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       });
     },
 
-    async renewTurn(accountId, sessionId, lease, afterSequence): Promise<RenewResult> {
+    async renewTurn(accountId, sessionId, lease, afterSequence, readThrough = afterSequence): Promise<RenewResult> {
       return db.run(async (query) => {
         // Two statements, as `lock` is two: the update waits for a write that
         // holds the row (a cancel, a steer), and a read in the same statement
-        // would see the snapshot taken before that write committed.
-        const renewed = await query(
-          `UPDATE rally_sessions SET lease_expires_at = ${NOW} + $6
-           WHERE account_id = $2 AND id = $3 AND holder_turn_id = $4 AND lease_token = $5 RETURNING id`,
-          [clock(), accountId, sessionId, lease.turnId, lease.token, leaseMs],
+        // would see the snapshot taken before that write committed. The
+        // update records the turn's read-through for an interrupt repair, and
+        // returns the limit as it stands after any write it waited on.
+        const [renewed] = await query<{ budget_limit_micro: number | null }>(
+          `UPDATE rally_sessions SET lease_expires_at = ${NOW} + $6, lease_read_through = $7
+           WHERE account_id = $2 AND id = $3 AND holder_turn_id = $4 AND lease_token = $5 RETURNING budget_limit_micro`,
+          [clock(), accountId, sessionId, lease.turnId, lease.token, leaseMs, readThrough],
         );
-        if (renewed.length === 0) return { held: false, cancelRequested: false, events: [] };
+        if (!renewed) return { held: false, cancelRequested: false, events: [], budgetLimitMicro: null };
         const [row] = await query<{ cancel: boolean; events: EventRow[] }>(
           `SELECT coalesce((SELECT cancel_requested FROM rally_turns WHERE session_id = $1 AND id = $2), false) AS cancel,
              (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
                 WHERE e.session_id = $1 AND e.sequence > $3 AND e.type <> 'session.compaction') AS events`,
           [sessionId, lease.turnId, afterSequence],
         );
-        return { held: true, cancelRequested: row?.cancel ?? false, events: (row?.events ?? []).map(toEvent) };
+        return { held: true, cancelRequested: row?.cancel ?? false, events: (row?.events ?? []).map(toEvent), budgetLimitMicro: renewed.budget_limit_micro };
       });
     },
 
@@ -901,6 +1126,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
           }
         }
         sessionChanges.status = settleStatus(batch, session.status, holder, [...snapshot.waiting, ...newPending], budgetReached);
+        if (next) sessionChanges.lease_read_through = batch.sequence;
         await flush(query, sessionId, { batch, turnUpdates, newTurns, newPending, session: sessionChanges });
         return { released: true, events: batch.events, next };
       });
@@ -922,7 +1148,7 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
       return row.events.map(toEvent);
     },
 
-    async update(accountId, sessionId, changes: SessionChanges): Promise<ScheduledWrite | null> {
+    async update(accountId, sessionId, changes: SessionChanges): Promise<SessionUpdate | null> {
       return db.transaction(async (query) => {
         const snapshot = await lock(query, accountId, sessionId);
         if (!snapshot) return null;
@@ -937,10 +1163,6 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         const atLimit = limit !== null && session.usage_cost_micro >= limit;
         const budgetReached = atLimit || (changes.budgetLimitMicro === undefined && session.status === "budget_reached");
         if (changes.budgetLimitMicro !== undefined) sessionChanges.budget_limit_micro = changes.budgetLimitMicro;
-        if (changes.credentials) {
-          await query(`DELETE FROM rally_credentials WHERE session_id = $1 AND participant_id = $2`, [sessionId, SHARED]);
-          await insertCredentials(query, sessionId, changes.credentials, now);
-        }
         // A raised budget frees the session: the queue it held moves now, not at the next message.
         const turnUpdates = new Map<string, Partial<TurnRow>>();
         const handed = snapshot.holder || budgetReached ? null : handOver(batch, [...snapshot.queued], turnUpdates, now);
@@ -948,8 +1170,14 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         if (handed || (!snapshot.holder && budgetReached !== (session.status === "budget_reached"))) {
           sessionChanges.status = settleStatus(batch, session.status, handed?.turn ?? snapshot.holder, snapshot.waiting, budgetReached);
         }
-        await flush(query, sessionId, { batch, turnUpdates, session: sessionChanges });
-        return { events: batch.events, granted: handed?.lease ?? null };
+        if (handed) sessionChanges.lease_read_through = batch.sequence;
+        const head = await flush(query, sessionId, {
+          batch,
+          turnUpdates,
+          ...(changes.credentials ? { credentials: { participantId: SHARED, rows: changes.credentials, now } } : {}),
+          session: sessionChanges,
+        }, true);
+        return { events: batch.events, granted: handed?.lease ?? null, head: toHead(head!) };
       });
     },
 
@@ -962,42 +1190,27 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
 
     async putParticipant(accountId, sessionId, participant: ParticipantRecord, credentials: CredentialRecord[]) {
       return db.transaction(async (query) => {
-        const snapshot = await lock(query, accountId, sessionId);
+        const snapshot = await lock(query, accountId, sessionId, [], null, participant.id);
         if (!snapshot) return null;
         const { session, now } = snapshot;
         const batch = new EventBatch(session.last_sequence, now);
-        const [existing] = await query<{ left_sequence: number | null }>(
-          `SELECT left_sequence FROM rally_participants WHERE session_id = $1 AND id = $2`,
-          [sessionId, participant.id],
-        );
-        const joining = !existing || existing.left_sequence !== null;
-        await query(
-          `INSERT INTO rally_participants (session_id, id, name, instructions, tools, metadata, joined_sequence, left_sequence)
-           VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, NULL)
-           ON CONFLICT (session_id, id) DO UPDATE SET name = excluded.name, instructions = excluded.instructions,
-             tools = excluded.tools, metadata = excluded.metadata, left_sequence = NULL,
-             joined_sequence = CASE WHEN rally_participants.left_sequence IS NULL THEN rally_participants.joined_sequence ELSE excluded.joined_sequence END`,
-          [sessionId, participant.id, participant.name, participant.instructions, JSON.stringify(participant.tools), JSON.stringify(participant.metadata), session.last_sequence + 1],
-        );
-        await query(`DELETE FROM rally_credentials WHERE session_id = $1 AND participant_id = $2`, [sessionId, participant.id]);
-        await insertCredentials(query, sessionId, credentials, now);
+        const joining = !snapshot.participant || snapshot.participant.left_sequence !== null;
         batch.add({ type: joining ? "session.participant.joined" : "session.participant.updated", turn_id: null, participant });
-        await flush(query, sessionId, { batch, session: {} });
+        await flush(query, sessionId, {
+          batch,
+          participant: { put: participant, joinedSequence: session.last_sequence + 1 },
+          credentials: { participantId: participant.id, rows: credentials, now },
+          session: {},
+        });
         return batch.events;
       });
     },
 
     async removeParticipant(accountId, sessionId, participantId) {
       return db.transaction(async (query) => {
-        const snapshot = await lock(query, accountId, sessionId);
-        if (!snapshot) return null;
+        const snapshot = await lock(query, accountId, sessionId, [], null, participantId);
+        if (!snapshot || !snapshot.participant || snapshot.participant.left_sequence !== null) return null;
         const { session, now } = snapshot;
-        const left = await query(
-          `UPDATE rally_participants SET left_sequence = $3 WHERE session_id = $1 AND id = $2 AND left_sequence IS NULL RETURNING id`,
-          [sessionId, participantId, session.last_sequence + 1],
-        );
-        if (left.length === 0) return null;
-        await query(`DELETE FROM rally_credentials WHERE session_id = $1 AND participant_id = $2`, [sessionId, participantId]);
         const batch = new EventBatch(session.last_sequence, now);
         batch.add({ type: "session.participant.left", turn_id: null, participant: { id: participantId } });
         const turnUpdates = new Map<string, Partial<TurnRow>>();
@@ -1034,7 +1247,15 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
         if (holder !== snapshot.holder || (!holder && session.status !== (budgetReached ? "budget_reached" : "idle"))) {
           sessionChanges.status = settleStatus(batch, session.status, holder, [], budgetReached);
         }
-        await flush(query, sessionId, { batch, turnUpdates, pendingUpdates, session: sessionChanges });
+        if (handed) sessionChanges.lease_read_through = batch.sequence;
+        await flush(query, sessionId, {
+          batch,
+          turnUpdates,
+          pendingUpdates,
+          participant: { leave: participantId, leftSequence: session.last_sequence + 1 },
+          credentials: { participantId, rows: [], now },
+          session: sessionChanges,
+        });
         return { events: batch.events, granted: handed?.lease ?? null };
       });
     },
@@ -1064,24 +1285,25 @@ export function postgresStore(connectionString: string, options: PostgresStoreOp
 
     async startReceipt(accountId, sessionId, lease, receipt: ReceiptStart) {
       if (receipt.turnId !== lease.turnId) return false;
-      return db.transaction(async (query) => {
-        // FOR SHARE, not FOR UPDATE: it waits for any write that holds the
-        // row, such as an interrupt marking this turn's receipts `unknown`,
-        // and then reads the lease that write left; but a program's calls
-        // made together share it and do not wait on one another.
-        const held = await query(
-          `SELECT 1 FROM rally_sessions WHERE account_id = $1 AND id = $2 AND holder_turn_id = $3 AND lease_token = $4 FOR SHARE`,
-          [accountId, sessionId, lease.turnId, lease.token],
-        );
-        if (held.length === 0) return false;
-        const rows = await query(
-          `INSERT INTO rally_tool_receipts (session_id, turn_id, key, kind, call_id, name, status, created_at)
-           VALUES ($2, $3, $4, $5, $6, $7, 'started', ${NOW})
+      // One statement. The lease is checked on the session's row taken FOR
+      // SHARE, which waits for any write that holds the row, such as an
+      // interrupt marking this turn's receipts `unknown`. Postgres then checks
+      // the row's latest version against the lease again (READ COMMITTED
+      // re-evaluates a locked row's WHERE after the wait), so a lease the
+      // write took away yields no row and the insert writes nothing. FOR
+      // SHARE, not FOR UPDATE: a program's calls made together share the
+      // lock and do not wait on one another.
+      const rows = await db.run((query) =>
+        query(
+          `WITH held AS (
+             SELECT 1 FROM rally_sessions WHERE account_id = $2 AND id = $3 AND holder_turn_id = $4 AND lease_token = $5 FOR SHARE)
+           INSERT INTO rally_tool_receipts (session_id, turn_id, key, kind, call_id, name, status, created_at)
+           SELECT $3, $4, $6, $7, $8, $9, 'started', ${NOW} FROM held
            ON CONFLICT DO NOTHING RETURNING key`,
-          [clock(), sessionId, receipt.turnId, receipt.key, receipt.kind, receipt.callId, receipt.name],
-        );
-        return rows.length > 0;
-      });
+          [clock(), accountId, sessionId, lease.turnId, lease.token, receipt.key, receipt.kind, receipt.callId, receipt.name],
+        ),
+      );
+      return rows.length > 0;
     },
 
     async settleReceipt(accountId, sessionId, key: ReceiptKey, settlement: ReceiptSettlement) {
@@ -1117,34 +1339,4 @@ function addCost(session: SessionRow, cost: { costMicro: number; participant: st
     };
   }
   return changes;
-}
-
-async function insertCredentials(query: Query, sessionId: string, credentials: CredentialRecord[], now: number): Promise<void> {
-  if (credentials.length === 0) return;
-  await query(
-    `INSERT INTO rally_credentials (session_id, participant_id, server_label, server_url, ciphertext, tool_list, updated_at)
-     SELECT $1, r.participant_id, r.server_label, r.server_url, r.ciphertext, r.tool_list, $3
-     FROM jsonb_to_recordset($2::jsonb) AS r(participant_id text, server_label text, server_url text, ciphertext text, tool_list jsonb)`,
-    [
-      sessionId,
-      JSON.stringify(credentials.map((credential) => ({
-        participant_id: credential.participantId ?? SHARED,
-        server_label: credential.serverLabel,
-        server_url: credential.serverUrl,
-        ciphertext: credential.ciphertext,
-        tool_list: credential.toolList,
-      }))),
-      now,
-    ],
-  );
-}
-
-async function insertEvents(query: Query, sessionId: string, rows: EventRow[]): Promise<void> {
-  if (rows.length === 0) return;
-  await query(
-    `INSERT INTO rally_events (session_id, sequence, id, type, turn_id, payload, created_at)
-     SELECT $1, r.sequence, r.id, r.type, r.turn_id, r.payload, r.created_at
-     FROM jsonb_to_recordset($2::jsonb) AS r(sequence bigint, id text, type text, turn_id text, payload jsonb, created_at bigint)`,
-    [sessionId, JSON.stringify(rows)],
-  );
 }

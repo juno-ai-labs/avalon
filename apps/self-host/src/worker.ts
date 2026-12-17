@@ -1,6 +1,8 @@
 import type { Env, RallyServer, RallyServerConfig, WorkerLoaderLike } from "@rally/server";
 import { createRallyServer, staticKeys } from "@rally/server";
-import { postgresStore } from "@rally/server/postgres";
+import { postgresFor, postgresRequestScope, postgresStore } from "@rally/server/postgres";
+
+const databaseUrl = (env: Env) => String((env.HYPERDRIVE as { connectionString?: string } | undefined)?.connectionString ?? env.DATABASE_URL);
 
 const config: RallyServerConfig = {
   authenticate: staticKeys((env) => env.RALLY_API_KEYS),
@@ -8,7 +10,9 @@ const config: RallyServerConfig = {
     baseUrl: String(env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1"),
     apiKey: String(env.OPENROUTER_API_KEY),
   }),
-  store: (env) => postgresStore(String((env.HYPERDRIVE as { connectionString?: string } | undefined)?.connectionString ?? env.DATABASE_URL)),
+  // One connection per request, shared by every store call the request makes.
+  requestScope: postgresRequestScope(databaseUrl),
+  store: (env) => postgresStore(postgresFor(env, databaseUrl(env))),
   credentialKey: (env) => env.RALLY_CREDENTIAL_KEY as string | undefined,
   codeLoader: (env) => env.LOADER as WorkerLoaderLike | undefined,
 };

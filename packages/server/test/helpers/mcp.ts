@@ -4,10 +4,20 @@ import type { Server } from "node:http";
 /**
  * A test MCP server over Streamable HTTP. `whoami` answers with the bearer
  * token the call carried, so a test sees whose credential Rally used;
- * `add` adds two numbers. Every `tools/call` is counted.
+ * `add` adds two numbers. Every `tools/call` is counted, and every request's
+ * method is recorded in the order it arrived.
  */
 export class EchoMcpServer {
   readonly calls: { name: string; authorization: string | null }[] = [];
+  /** Every request's JSON-RPC method, as it arrived. */
+  readonly requests: string[] = [];
+  /**
+   * Holds the answer to every request of these methods until its promise
+   * settles; one that never settles is a server that never answers.
+   */
+  hold: Record<string, Promise<unknown>> = {};
+  /** Requests of each method that arrived and are not yet answered. */
+  readonly open: Record<string, number> = {};
   /** Set to make every request answer this status. */
   failWith: number | null = null;
   /** Set to answer every `tools/call` with a 307 to this URL. */
@@ -19,13 +29,20 @@ export class EchoMcpServer {
     this.server = createServer((request, response) => {
       const chunks: Buffer[] = [];
       request.on("data", (chunk: Buffer) => chunks.push(chunk));
-      request.on("end", () => {
+      request.on("end", () => void (async () => {
         if (this.failWith !== null) {
           response.writeHead(this.failWith);
           response.end();
           return;
         }
         const message = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { id?: number; method: string; params?: { name?: string; arguments?: Record<string, number> } };
+        this.requests.push(message.method);
+        const held = this.hold[message.method];
+        if (held) {
+          this.open[message.method] = (this.open[message.method] ?? 0) + 1;
+          await held;
+          this.open[message.method]! -= 1;
+        }
         const reply = (result: unknown) => {
           response.writeHead(200, { "content-type": "application/json", "mcp-session-id": "test-session" });
           response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
@@ -65,7 +82,7 @@ export class EchoMcpServer {
           default:
             reply({});
         }
-      });
+      })());
     });
     await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
     const address = this.server.address();

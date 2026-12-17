@@ -1,7 +1,7 @@
 import type { AnyTool, Item } from "@rally/contracts";
 import type { RequestContext } from "../context";
-import { recordUsage } from "../context";
-import { failureBody, logIfUnexpected } from "../errors";
+import { recordUsage, recordUsageLater } from "../context";
+import { failureBody, logIfUnexpected, logUnexpectedError } from "../errors";
 import { mintId } from "../ids";
 import type { CallResult, LoopCall, LoopResult } from "../loop";
 import { runLoop } from "../loop";
@@ -10,11 +10,14 @@ import { emptyUsage } from "../upstream";
 import { withoutForgedAttribution } from "../attribution";
 import { renderForModel } from "../room";
 import type {
+  CredentialRecord,
   LoadedSession,
   Lease,
   NewEvent,
   PendingCallRecord,
+  ReceiptKey,
   ReceiptRecord,
+  ReceiptSettlement,
   RenewResult,
   SessionStore,
   StoredEvent,
@@ -93,10 +96,13 @@ interface McpTool {
  * session is idle, waiting on the developer, or the lease is lost
  * (design steps 5 to 7).
  */
-export async function carryTurns(run: TurnRun, lease: Lease, state: TurnState, codeRunner: CodeRunner | null): Promise<void> {
+export async function carryTurns(run: TurnRun, lease: Lease, state: TurnState, codeRunner: CodeRunner | null, listing: ToolListing | null = null): Promise<void> {
   let current: { lease: Lease; state: TurnState } | null = { lease, state };
+  // The request's own listing serves its first turn; a turn handed over after it lists what its load still lacks.
+  let prelisted = listing;
   while (current) {
-    const next = await runTurn(run, current.lease, current.state, codeRunner);
+    const next = await runTurn(run, current.lease, current.state, codeRunner, prelisted);
+    prelisted = null;
     if (!next) return;
     const loaded = await run.store.load(run.context.caller.accountId, run.sessionId);
     if (!loaded?.holder || loaded.holder.id !== next.turnId) return;
@@ -118,7 +124,7 @@ export function stateFromLoaded(loaded: LoadedSession, turn: TurnRecord): TurnSt
 }
 
 /** Runs one turn and releases it. Returns the next turn's lease when the release handed one over. */
-async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner: CodeRunner | null): Promise<Lease | null> {
+async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner: CodeRunner | null, prelisted: ToolListing | null): Promise<Lease | null> {
   const { context, store, sessionId, sink } = run;
   const accountId = context.caller.accountId;
   const { turn } = state;
@@ -153,6 +159,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       return;
     }
     if (renewal.cancelRequested) cancelRequested = true;
+    // A budget changed while no append ran, such as during a long model call, reaches the turn here.
+    limitMicro = renewal.budgetLimitMicro;
     for (const event of renewal.events) {
       if (event.sequence <= after) continue;
       after = event.sequence;
@@ -163,7 +171,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     }
   };
   const timer = setInterval(() => {
-    void store.renewTurn(accountId, sessionId, lease, after).then(absorb, () => undefined);
+    void store.renewTurn(accountId, sessionId, lease, after, readThrough()).then(absorb, () => undefined);
   }, renewMs);
 
   /** Every amount below is whole micro-dollars, added and compared as integers; `usage.cost` is its dollars for the wire. */
@@ -187,18 +195,41 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   let lastCall = null as { input_tokens: number; output_tokens: number } | null;
   const handedOut: Item[] = [];
   const handedOutIds = new Set<string>();
-  /** Appends under the lease with the cost not yet written. `seen` false keeps the events from the caller: the server's own record, a compaction. */
+  /**
+   * Items the model finished that are not yet stored: a step's message waits
+   * for the step's calls, to be stored with them in one append, and the
+   * answer waits for the release, which stores it with the turn's end.
+   */
+  const held: Item[] = [];
+  /**
+   * The answer's debit (founder decision, 2026-12-17): sent to the usage port
+   * once the turn's end has been sent, so on a request's one connection the
+   * release does not queue behind the ledger's statements.
+   */
+  const debits: Parameters<typeof recordUsageLater>[1][] = [];
+  /** MCP calls already shown live as started, so the loop does not show them again. */
+  const announced = new Set<string>();
+  /** Receipts settled in memory, by the id of the item that reports the call: written with that item's append. */
+  const unsettled = new Map<string, { key: ReceiptKey; settlement: ReceiptSettlement }>();
+  /** Appends under the lease with the cost not yet written, settling the receipts of the calls it reports. `seen` false keeps the events from the caller. */
   const append = async (events: NewEvent[], seen = true): Promise<StoredEvent[]> => {
+    const settling: string[] = [];
+    for (const event of events) {
+      const id = (event.item as { id?: unknown } | undefined)?.id;
+      if (typeof id === "string" && unsettled.has(id)) settling.push(id);
+    }
     const result = await store.append(accountId, sessionId, {
       entries: [{ events }],
       lease,
       ...(unflushedMicro > 0 ? { addCost: { costMicro: unflushedMicro, participant: acting } } : {}),
+      ...(settling.length > 0 ? { settleReceipts: settling.map((id) => unsettled.get(id)!) } : {}),
     });
     if (!result.written) {
       lost = true;
       controller.abort();
       throw new LostLease();
     }
+    for (const id of settling) unsettled.delete(id);
     unflushedMicro = 0;
     sessionMicro = result.usageTotalMicro;
     limitMicro = result.budgetLimitMicro;
@@ -208,30 +239,45 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (seen) await sink.stored(result.events);
     return result.events;
   };
+  const itemDone = (item: Item): NewEvent => ({ type: "session.item.done", turn_id: turn.id, item });
+  /** Stores what the model finished and the turn has not: before a steer joins, or a caller who left stops the turn. */
+  const flushHeld = async (seen = true) => {
+    if (held.length > 0) await append(held.splice(0).map(itemDone), seen);
+  };
+  /**
+   * Settles, each on its own and without the lease, the receipts of calls
+   * whose item was never stored: the turn lost its lease or failed before.
+   * The call ran, so its receipt says how it ended rather than `unknown`.
+   */
+  const settleLeft = async () => {
+    const left = [...unsettled.values()];
+    unsettled.clear();
+    await Promise.all(left.map(({ key, settlement }) => store.settleReceipt(accountId, sessionId, key, settlement).catch(() => undefined)));
+  };
 
   /**
-   * The client for an owner's entry. A call reads the credential at call time,
-   * so a token replaced mid-turn takes effect at the next call (design, "MCP
-   * calls and tokens"); the client, and its MCP session, is kept only while
-   * the stored ciphertext is the one it was made from.
+   * The client for an owner's entry, from the credential a call read. A call
+   * reads the credential at call time, so a token replaced mid-turn takes
+   * effect at the next call (design, "MCP calls and tokens"); the client, and
+   * its MCP session, is kept only while the stored ciphertext is the one it
+   * was made from. It is kept as a promise, set before anything is awaited,
+   * so calls made together share one client and one handshake; a client
+   * that could not be made is forgotten. The turn's listing made some
+   * already.
    */
-  const mcpClients = new Map<string, { ciphertext: string | null; serverUrl: string; client: McpClient }>();
-  const clientFor = async (owner: string | null, label: string): Promise<McpClient | null> => {
-    const credential = await store.getCredential(accountId, sessionId, owner, label);
-    if (!credential) return null;
-    const key = `${owner ?? ""}\u0000${label}`;
-    const cached = mcpClients.get(key);
+  const mcpClients = new Map<string, CachedClient>();
+  let listing: ToolListing | null = null;
+  const cachedClient = (key: string) => mcpClients.get(key) ?? listing?.clients.get(key);
+  const clientFrom = (credential: CredentialRecord): Promise<McpClient> => {
+    const key = credentialKey(credential.participantId, credential.serverLabel);
+    const cached = cachedClient(key);
     if (cached && cached.ciphertext === credential.ciphertext && cached.serverUrl === credential.serverUrl) return cached.client;
-    const secret = await openSecret(credential.ciphertext, context.config.credentialKey?.(context.env), {
-      accountId,
-      sessionId,
-      owner,
-      serverLabel: label,
-      serverUrl: credential.serverUrl,
+    const entry = openClient(context, sessionId, credential, signal);
+    mcpClients.set(key, entry);
+    entry.client.catch(() => {
+      if (mcpClients.get(key) === entry) mcpClients.delete(key);
     });
-    const client = new McpClient(credential.serverUrl, secretHeaders(secret), signal);
-    mcpClients.set(key, { ciphertext: credential.ciphertext, serverUrl: credential.serverUrl, client });
-    return client;
+    return entry.client;
   };
 
   /**
@@ -274,9 +320,17 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       stopReason = "budget_reached";
       early = { status: "incomplete", output: [], pending: [], usage: emptyUsage(), incompleteReason: "budget_reached" };
     }
-    const mcpTools = early
-      ? { definitions: [], byName: new Map<string, McpTool>() }
-      : await listMcpTools({ state, catalog, agentTools: agent.tools ?? [], names, clientFor, store, accountId, sessionId });
+    // The context window, looked up beside the turn's model calls when the
+    // session may compact, and read only after the release.
+    const window = early || context.config.compactAt === undefined ? null : context.upstream.contextLength(agent.model);
+    if (!early) {
+      // The request's own listing, started at its load, follows this turn's stop too.
+      prelisted?.follow(signal);
+      listing = startToolListing({ context, store, sessionId, credentials: state.credentials, signal, reuse: prelisted });
+    }
+    const mcpTools = listing
+      ? await listMcpTools({ state, catalog, agentTools: agent.tools ?? [], names, listing })
+      : { definitions: [], byName: new Map<string, McpTool>() };
     const codeAvailable = catalog.code && codeRunner !== null;
     const upstreamTools: Record<string, unknown>[] = [...upstreamFunctionTools(catalog, names), ...mcpTools.definitions];
     if (codeAvailable) upstreamTools.push(codeToolDefinition(upstreamTools));
@@ -312,7 +366,12 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       output: withoutForgedAttribution(refusalOutput(code, message)),
     });
 
-    /** A direct or program call to an MCP tool: authorized, receipted, and made now. */
+    /**
+     * A direct or program call to an MCP tool: authorized, receipted, and made
+     * now. Calls of one step run together, so `beforeToolCall` may see them
+     * at once. Its receipt's settlement is written with the item that reports
+     * it (`unsettled`).
+     */
     const callMcp = async (callId: string, name: string, rawArgs: string, tool: McpTool, parentId?: string): Promise<{ item: Item; output: string; isError: boolean } | { refused: string; message: string }> => {
       const verdict = authorize(tool.entry, acting, names);
       if (!verdict.allowed) {
@@ -349,20 +408,36 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         const error = refusalOutput("invalid_arguments", `The arguments for \`${name}\` are not valid JSON. Fix them and call again.`);
         return { item: { ...base, output: null, error }, output: error, isError: true };
       }
-      const client = await clientFor(owner, tool.label);
-      if (!client) {
-        return { refused: "tool_belongs_to_another_participant", message: refusalMessage("tool_belongs_to_another_participant", { tool: name, owners: ownerNames(tool.entry.owners, names), speaker }) };
-      }
       // Keyed by an id Rally controls: an upstream may reuse a call id within
       // one turn. A program's call has one already (its position in the
       // program); a direct call uses its item's id.
       const receiptKey = { turnId: turn.id, key: parentId ? callId : String(base.id) };
-      if (!(await store.startReceipt(accountId, sessionId, lease, { ...receiptKey, kind: "mcp", callId, name }))) {
-        throw new LostLease();
+      // The credential is read at call time, beside the receipt's write: one round trip for both.
+      const [credential, started] = await Promise.all([
+        store.getCredential(accountId, sessionId, owner, tool.label),
+        store.startReceipt(accountId, sessionId, lease, { ...receiptKey, kind: "mcp", callId, name }),
+      ]);
+      if (!started) throw new LostLease();
+      const notRun = () => store.settleReceipt(accountId, sessionId, receiptKey, { status: "not_run", result: null });
+      if (!credential) {
+        // The entry went while the turn ran, so the call never ran.
+        await notRun();
+        return { refused: "tool_belongs_to_another_participant", message: refusalMessage("tool_belongs_to_another_participant", { tool: name, owners: ownerNames(tool.entry.owners, names), speaker }) };
       }
+      let client: McpClient;
+      try {
+        client = await clientFrom(credential);
+      } catch (error) {
+        await notRun().catch(() => undefined);
+        throw error;
+      }
+      const settle = (settlement: ReceiptSettlement) => unsettled.set(String(base.id), { key: receiptKey, settlement });
+      // Shown live as it starts, once: the loop does not announce it again.
+      announced.add(String(base.id));
+      await sink.live("session.item.added", { turn_id: turn.id, item: { ...base, status: "in_progress", output: null, error: null } });
       try {
         const result = await client.callTool(tool.tool, parsed);
-        await store.settleReceipt(accountId, sessionId, receiptKey, { status: result.isError ? "failed" : "succeeded", result: { output: result.output, isError: result.isError } });
+        settle({ status: result.isError ? "failed" : "succeeded", result: { output: result.output, isError: result.isError } });
         return {
           item: { ...base, output: result.isError ? null : result.output, error: result.isError ? result.output : null },
           output: result.output,
@@ -370,6 +445,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         };
       } catch (error) {
         if (!(error instanceof McpFailure)) throw error;
+        if (error.timedOut) console.warn(JSON.stringify({ event: "rally_mcp_timeout", server_label: tool.label, phase: "call", kind: error.kind }));
         let code: string;
         let status: "not_run" | "unknown" | "failed";
         if (error.kind === "unreachable") {
@@ -384,11 +460,11 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           await append([{ type: "session.credential.rejected", turn_id: turn.id, participant_id: owner, server_label: tool.label }]);
         } else {
           const output = refusalOutput("mcp_error", `The \`${tool.label}\` server returned an error for \`${name}\`: ${error.message}`);
-          await store.settleReceipt(accountId, sessionId, receiptKey, { status: "failed", result: { output, isError: true } });
+          settle({ status: "failed", result: { output, isError: true } });
           return { item: { ...base, output: null, error: output }, output, isError: true };
         }
         const output = refusalOutput(code, refusalMessage(code, { tool: name, speaker, server: tool.label }));
-        await store.settleReceipt(accountId, sessionId, receiptKey, { status, result: { output, isError: true } });
+        settle({ status, result: { output, isError: true } });
         return { item: { ...base, output: null, error: output }, output, isError: true };
       }
     };
@@ -436,8 +512,6 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       }
       const result = await disposeFunction(call.callId, call.name, call.arguments);
       if ("refused" in result) return refuse(call, result.refused, result.message);
-      handedOutIds.add(String(result.item.id));
-      handedOut.push(result.item);
       return { visible: [result.item], pending: [result.item] };
     };
 
@@ -466,7 +540,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       // Each function call as the gateway decided it, with beforeToolCall's arguments, handed out as is.
       const decided = new Map<string, Item>();
       const refusedInProgram = async (childCallId: string, name: string, args: string, code: string, message: string) => {
-        await append([{ type: "session.item.done", turn_id: turn.id, item: refusedItem(childCallId, name, args, code, message, callId) }]);
+        await append([{ type: "session.item.done", turn_id: turn.id, item: refusedItem(childCallId, name, args, code, message, programId) }]);
         return { output: refusalOutput(code, message), isError: true };
       };
       const gateway: ToolGateway = {
@@ -481,12 +555,12 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           }
           const mcp = mcpTools.byName.get(name);
           if (mcp) {
-            const result = await callMcp(childCallId, name, args, mcp, callId);
+            const result = await callMcp(childCallId, name, args, mcp, programId);
             if ("refused" in result) return refusedInProgram(childCallId, name, args, result.refused, result.message);
             await append([{ type: "session.item.done", turn_id: turn.id, item: result.item }]);
             return { output: result.output, isError: result.isError };
           }
-          const result = await disposeFunction(childCallId, name, args, callId);
+          const result = await disposeFunction(childCallId, name, args, programId);
           if ("refused" in result) return refusedInProgram(childCallId, name, args, result.refused, result.message);
           decided.set(childCallId, result.item);
           return { pending: true };
@@ -519,7 +593,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         return {
           returned: {
             type: "rally:code_call",
-            id: mintId("code"),
+            id: programId,
             call_id: callId,
             status: "completed",
             code,
@@ -529,10 +603,6 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           },
           output,
         };
-      }
-      for (const item of waiting) {
-        handedOutIds.add(String(item.id));
-        handedOut.push(item);
       }
       return { waiting };
     };
@@ -551,14 +621,45 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       return { visible: [open, ...outcome.waiting], pending: outcome.waiting };
     };
 
+    /** Calls the developer must run, recorded in the model's call order for the release. */
+    const handOut = (items: Item[]) => {
+      for (const item of items) {
+        handedOutIds.add(String(item.id));
+        handedOut.push(item);
+      }
+    };
+    const isProgram = (call: LoopCall) => call.name === CODE_TOOL_NAME && codeAvailable && codeRunner !== null;
+    /**
+     * Starts the MCP handshake for a call the model has begun, while it is
+     * still writing the arguments: once per server entry, and only for a
+     * call the acting participant may make. The call itself reads the
+     * credential again and reports any failure, so this one is dropped.
+     */
+    const prewarmed = new Set<string>();
+    const prewarm = (item: Item) => {
+      const tool = mcpTools.byName.get(String(item.name));
+      if (!tool) return;
+      const verdict = authorize(tool.entry, acting, names);
+      if (!verdict.allowed) return;
+      const owner = verdict.credential === "participant" ? acting : null;
+      const key = credentialKey(owner, tool.label);
+      if (prewarmed.has(key) || cachedClient(key)) return;
+      prewarmed.add(key);
+      void (async () => {
+        const credential = await store.getCredential(accountId, sessionId, owner, tool.label);
+        if (credential) await (await clientFrom(credential)).ready();
+      })().catch(() => undefined);
+    };
+
     // A turn resumed after its program's function results arrived runs the program again first.
     const open = codeRunner && !early ? openProgram(state.items, turn.id) : null;
     let resumed: LoopResult | null = null;
     if (open) {
       const outcome = await runProgram(open.code, open.callId, open.id);
       if ("returned" in outcome) {
-        await append([{ type: "session.item.done", turn_id: turn.id, item: outcome.returned }]);
+        await append([itemDone(outcome.returned)]);
       } else {
+        handOut(outcome.waiting);
         resumed = { status: "requires_action", output: outcome.waiting, pending: outcome.waiting, usage: emptyUsage() };
       }
     }
@@ -571,23 +672,40 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       signal,
       hooks: {
         dispose: async (calls) => {
-          const results: CallResult[] = [];
-          // Serial, so a program's receipts and this turn's appends keep one order.
-          for (const call of calls) results.push(await dispose(call));
+          // A step's calls run together, each authorized, checked and
+          // receipted on its own. Its programs run one after another, so their
+          // receipts and appends keep one order. Every call is let finish
+          // before a failure is reported, so none outlives the turn.
+          let programs: Promise<unknown> = Promise.resolve();
+          const outcomes = await Promise.allSettled(calls.map((call) => {
+            if (!isProgram(call)) return dispose(call);
+            const run = programs.then(() => dispose(call));
+            programs = run.catch(() => undefined);
+            return run;
+          }));
+          const failed = outcomes.find((outcome) => outcome.status === "rejected");
+          if (failed) throw failed.reason;
+          const results = outcomes.map((outcome) => (outcome as PromiseFulfilledResult<CallResult>).value);
+          for (const result of results) handOut(result.pending ?? []);
           return results;
         },
         onItemAdded: async (item) => {
-          if (handedOutIds.has(String(item.id))) return;
+          if (handedOutIds.has(String(item.id)) || announced.has(String(item.id))) return;
           await sink.live("session.item.added", { turn_id: turn.id, item: item.type === "message" ? { ...item, content: [] } : item });
         },
         onTextDelta: async (itemId, _contentIndex, delta) => {
           await sink.live("session.turn.output_text.delta", { turn_id: turn.id, item_id: itemId, delta });
         },
         onItemDone: async (item) => {
-          if (handedOutIds.has(String(item.id))) return;
-          await append([{ type: "session.item.done", turn_id: turn.id, item }]);
+          if (!handedOutIds.has(String(item.id))) held.push(item);
         },
-        afterModelCall: async (step) => {
+        // A step's items in one append: what the model wrote before its calls, then what each call became, in its order.
+        onItemsDone: async (items) => {
+          const done = [...held.splice(0), ...items.filter((item) => !handedOutIds.has(String(item.id)))];
+          if (done.length > 0) await append(done.map(itemDone));
+        },
+        onCallAdded: prewarm,
+        afterModelCall: async (step, { final }) => {
           lastCall = { input_tokens: step.input_tokens, output_tokens: step.output_tokens };
           const stepMicro = costToMicro(step.cost);
           usageMicro += stepMicro;
@@ -595,8 +713,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           usage.input_tokens += step.input_tokens;
           usage.output_tokens += step.output_tokens;
           unflushedMicro += stepMicro;
-          const verdict = await recordUsage(context, {
-            kind: "inference",
+          const event = {
+            kind: "inference" as const,
             model: step.model,
             cost: step.cost,
             costMissing: step.cost_missing,
@@ -605,8 +723,12 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
             participant: acting,
             sessionId,
             turnId: turn.id,
-          });
-          if (verdict === "stop") {
+          };
+          // The answer's own debit runs after the release (founder decision,
+          // 2026-12-17): its verdict could only relabel a finished answer. The
+          // session's usage and budget above and below stay exact.
+          if (final) debits.push(event);
+          else if ((await recordUsage(context, event)) === "stop") {
             stopReason = "insufficient_credits";
             return "stop";
           }
@@ -630,64 +752,53 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     // `beforeStep` runs only before another step, so a steer or a cancel that
     // arrived during the turn's last step is read here, once, before the turn
     // is settled. A steer is a next step for its author's own message (PRD,
-    // "Sending a message"); a cancel ends the turn as cancelled.
-    while (result.status !== "stopped" && stopReason === null) {
-      absorb(await store.renewTurn(accountId, sessionId, lease, after));
+    // "Sending a message"); a cancel ends the turn as cancelled. A turn that
+    // stopped at the budget after a full answer reads the limit here too: a
+    // budget raised after its last append leaves the answer complete.
+    while (result.status !== "stopped" && (stopReason === null || (stopReason === "budget_reached" && result.answered))) {
+      absorb(await store.renewTurn(accountId, sessionId, lease, after, readThrough()));
       if (lost) throw new LostLease();
       if (cancelRequested) {
         result = { ...result, status: "stopped" };
         break;
       }
+      if (stopReason === "budget_reached") {
+        if (limitMicro !== null && sessionMicro + unflushedMicro >= limitMicro) break;
+        stopReason = null;
+        result = { status: "completed", output: result.output, pending: [], usage: result.usage };
+      }
       if (result.status !== "completed" || steer.length === 0) break;
+      // A steer takes the turn another model call: not past a budget this
+      // renewal lowered. The turn stops at it as a call that reached it does.
+      if (limitMicro !== null && sessionMicro + unflushedMicro >= limitMicro) {
+        stopReason = "budget_reached";
+        result = { status: "incomplete", output: result.output, pending: [], usage: result.usage, incompleteReason: "budget_reached", answered: true };
+        break;
+      }
+      // The answer so far is stored before the steer joins it, in the order the model reads.
+      await flushHeld();
       state.items.push(...steer.splice(0));
       result = await loopFrom(renderInput().input);
     }
     // Only a turn that answered compacts: not one that failed, was cancelled,
     // waits on the developer, or stopped at the budget or out of credit. It
-    // runs after the answer and before the release, so the turn's lease
-    // keeps renewing and fences the write; a steer read meanwhile is queued
-    // at the release as any late steer is.
-    if (result.status === "completed" && stopReason === null && lastCall && (limitMicro === null || sessionMicro + unflushedMicro < limitMicro)) {
-      await compactIfDue({
-        context,
-        store,
-        sessionId,
-        turnId: turn.id,
-        model: agent.model,
-        instructions: agent.instructions,
-        lastCall,
-        // A model call like any other: metered once, owed by the session and
-        // its acting participant, and a refusal holds the queue.
-        meter: async (step, model) => {
-          unflushedMicro += costToMicro(step.cost);
-          const verdict = await recordUsage(context, {
-            kind: "compaction",
-            model,
-            cost: step.cost,
-            costMissing: step.cost_missing,
-            inputTokens: step.input_tokens,
-            outputTokens: step.output_tokens,
-            participant: acting,
-            sessionId,
-            turnId: turn.id,
-          });
-          if (verdict === "stop") stopReason = "insufficient_credits";
-        },
-        write: async (event) => {
-          await append([event], false);
-        },
-      });
-    }
+    // runs after the release, under `waitUntil`, so neither the turn's end
+    // nor the next queued turn waits on the summary; a compare-and-set on the
+    // latest compaction fences the write in place of the lease.
+    const compacts = window !== null && result.status === "completed" && stopReason === null && lastCall !== null
+      && (limitMicro === null || sessionMicro + unflushedMicro < limitMicro);
     clearInterval(timer);
     const turnUsage = { ...usage, participant: acting };
     const addCost = unflushedMicro > 0 ? { costMicro: unflushedMicro, participant: acting } : undefined;
+    // The answer is stored by the release, with the turn's end: one write, not two.
+    const answer = held.splice(0).map(itemDone);
     let release;
     if (result.status === "requires_action") {
       release = await store.releaseTurn(accountId, sessionId, lease, {
         status: "requires_action",
         readThrough: readThrough(),
         usage,
-        events: handedOut.map((item) => ({ type: "session.item.done", turn_id: turn.id, item })),
+        events: [...answer, ...handedOut.map(itemDone)],
         waiting: {
           pendingCalls: handedOut.map((item) => ({
             id: String(item.id),
@@ -699,6 +810,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
             parentId: typeof item.parent_id === "string" ? item.parent_id : null,
           })),
         },
+        // A turn the store settles cancelled here instead of waiting frees
+        // the session; with its caller gone it must not hand the queue over.
+        // A turn that does wait keeps the session, and the flag is moot.
+        ...stopFlags(),
         ...(addCost ? { addCost } : {}),
       });
     } else {
@@ -707,7 +822,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         status: ended.status,
         readThrough: readThrough(),
         usage,
-        events: [{ type: `session.turn.${ended.status}`, turn_id: turn.id, usage: turnUsage, ...ended.extra }],
+        events: [...answer, { type: `session.turn.${ended.status}`, turn_id: turn.id, usage: turnUsage, ...ended.extra }],
         ...stopFlags(),
         ...(addCost ? { addCost } : {}),
       });
@@ -717,15 +832,33 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       return null;
     }
     unflushedMicro = 0;
+    if (compacts) {
+      context.waitUntil(compactIfDue({
+        context,
+        store,
+        sessionId,
+        turnId: turn.id,
+        model: agent.model,
+        instructions: agent.instructions,
+        lastCall: lastCall!,
+        window: window!,
+        participant: acting,
+      }).catch(logUnexpectedError));
+    }
     await sink.stored(release.events);
     return release.next;
   } catch (error) {
     clearInterval(timer);
+    // A call that ran and whose item was not stored still settles its receipt.
+    await settleLeft();
     if (lost || error instanceof LostLease || context.signal.aborted) {
       // A failure Rally did not expect still reaches the log, though nobody is answered.
       if (!lost && !(error instanceof LostLease)) logIfUnexpected(error, signal.reason);
-      // No events are written: the lease lapses and the next request reports
-      // the turn interrupted. The cost is owed all the same.
+      // The turn is not released: the lease lapses and the next request
+      // reports it interrupted. What the model finished before the caller
+      // left is stored, as it was before the turn noticed; the cost is owed
+      // all the same.
+      if (!lost && !(error instanceof LostLease)) await flushHeld(false).catch(() => undefined);
       await oweCost();
       return null;
     }
@@ -736,7 +869,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       status: "failed",
       readThrough: readThrough(),
       usage,
-      events: [{ type: "session.turn.failed", turn_id: turn.id, usage: { ...usage, participant: acting }, error: failure }],
+      events: [...held.splice(0).map(itemDone), { type: "session.turn.failed", turn_id: turn.id, usage: { ...usage, participant: acting }, error: failure }],
       // A failed call can still be the one that spent the last credit or the budget.
       ...stopFlags(),
       ...(unflushedMicro > 0 ? { addCost: { costMicro: unflushedMicro, participant: acting } } : {}),
@@ -750,6 +883,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   } finally {
     clearInterval(timer);
     context.signal.removeEventListener("abort", onCallerGone);
+    for (const event of debits.splice(0)) recordUsageLater(context, event);
   }
 }
 
@@ -788,24 +922,141 @@ function codeToolDefinition(tools: Record<string, unknown>[]): Record<string, un
   };
 }
 
-interface ListInput {
+/** A client for one credential entry, kept with what it was made from. */
+interface CachedClient {
+  ciphertext: string | null;
+  serverUrl: string;
+  client: Promise<McpClient>;
+}
+
+/** One entry's key, the owner (none for the agent's shared entry) and its server label. */
+function credentialKey(owner: string | null, label: string): string {
+  return `${owner ?? ""}\u0000${label}`;
+}
+
+/** Opens a credential's token and makes a client with it, under `signal` and the MCP timeout. */
+function openClient(context: RequestContext, sessionId: string, credential: CredentialRecord, signal: AbortSignal): CachedClient {
+  const client = (async () => {
+    const secret = await openSecret(credential.ciphertext, context.config.credentialKey?.(context.env), {
+      accountId: context.caller.accountId,
+      sessionId,
+      owner: credential.participantId,
+      serverLabel: credential.serverLabel,
+      serverUrl: credential.serverUrl,
+    });
+    return new McpClient(credential.serverUrl, secretHeaders(secret), signal, context.config.mcpTimeoutMs);
+  })();
+  return { ciphertext: credential.ciphertext, serverUrl: credential.serverUrl, client };
+}
+
+/** One entry's listing: its tools, `failed` when the server is left out of the turn, or an error Rally did not expect. */
+type ListOutcome = { tools: McpToolDefinition[] } | { failed: true } | { error: unknown };
+
+/**
+ * The tool lists of a session's entries that have none cached, being
+ * fetched together. Started where it costs the first byte nothing: an events
+ * request starts it at its load, beside its addressing decision and its
+ * write; a session's create and a participant's join start it after
+ * answering, to warm the cache. Each list is cached on its entry under
+ * `waitUntil`, never awaited before the model is called.
+ */
+export interface ToolListing {
+  /** Each uncached entry's listing, by `credentialKey`. */
+  lists: Map<string, Promise<ListOutcome>>;
+  /** The clients the listing made, by `credentialKey`, for a turn to reuse with their MCP sessions. */
+  clients: Map<string, CachedClient>;
+  /** Settles once every list has, and every list's cache write. */
+  done: Promise<void>;
+  /** Stops the listing when `signal` aborts, as well as when the signal it started under does. */
+  follow(signal: AbortSignal): void;
+}
+
+/**
+ * Lists every entry in `credentials` whose tools are not cached, all at once,
+ * reusing what `reuse` already started. A failure leaves that server out
+ * (`rally_mcp_list_failed`) and is not cached, so the next turn tries again
+ * (design, "MCP calls and tokens"). Each list reads its entry's credential
+ * when it starts, so it uses the token stored then.
+ */
+export function startToolListing(input: {
+  context: RequestContext;
+  store: SessionStore;
+  sessionId: string;
+  credentials: readonly Omit<CredentialRecord, "ciphertext">[];
+  signal?: AbortSignal;
+  reuse?: ToolListing | null;
+}): ToolListing {
+  const { context, store, sessionId } = input;
+  const accountId = context.caller.accountId;
+  const controller = new AbortController();
+  const follow = (signal: AbortSignal) => {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", () => controller.abort(), { once: true });
+  };
+  if (input.signal) follow(input.signal);
+  const lists = new Map(input.reuse?.lists);
+  const clients = input.reuse?.clients ?? new Map<string, CachedClient>();
+  const writes: Promise<unknown>[] = input.reuse ? [input.reuse.done] : [];
+  for (const credential of input.credentials) {
+    const key = credentialKey(credential.participantId, credential.serverLabel);
+    if (credential.toolList !== null || lists.has(key)) continue;
+    lists.set(key, (async (): Promise<ListOutcome> => {
+      try {
+        const stored = await store.getCredential(accountId, sessionId, credential.participantId, credential.serverLabel);
+        if (!stored) return { tools: [] };
+        const entry = openClient(context, sessionId, stored, controller.signal);
+        clients.set(key, entry);
+        const tools = await (await entry.client).listTools();
+        const cached = store.putToolList(accountId, sessionId, credential.participantId, credential.serverLabel, tools).catch(() => undefined);
+        writes.push(cached);
+        context.waitUntil(cached);
+        return { tools };
+      } catch (error) {
+        clients.delete(key);
+        if (controller.signal.aborted) return { failed: true };
+        if (error instanceof McpFailure) {
+          console.warn(JSON.stringify({
+            event: "rally_mcp_list_failed",
+            server_label: credential.serverLabel,
+            kind: error.kind,
+            ...(error.timedOut ? { timed_out: true } : {}),
+          }));
+          return { failed: true };
+        }
+        return { error };
+      }
+    })());
+  }
+  const done = Promise.allSettled([...lists.values()]).then(() => Promise.allSettled(writes)).then(() => undefined);
+  return { lists, clients, done, follow };
+}
+
+/**
+ * Warms a session's tool lists after a write that added entries (a create, a
+ * participant's join): the first turn then reads them from the cache. Runs
+ * after the response, under `waitUntil`.
+ */
+export function warmToolLists(context: RequestContext, store: SessionStore, sessionId: string, credentials: readonly CredentialRecord[]): void {
+  if (credentials.length === 0) return;
+  const listing = startToolListing({ context, store, sessionId, credentials: credentials.map((credential) => ({ ...credential, toolList: null })) });
+  context.waitUntil(listing.done);
+}
+
+/**
+ * Each MCP server's tools, from the lists cached on its entries and, for an
+ * entry with none, from the turn's listing, in the catalog's order.
+ */
+async function listMcpTools(input: {
   state: TurnState;
   catalog: ToolCatalog;
   agentTools: readonly AnyTool[];
   names: Map<string, string>;
-  clientFor: (owner: string | null, label: string) => Promise<McpClient | null>;
-  store: SessionStore;
-  accountId: string;
-  sessionId: string;
-}
-
-/**
- * Each MCP server's tools, from the lists cached on its entries. An entry
- * with no list yet is listed now and cached; a listing that fails leaves
- * that server out of this turn and is tried again at the next (design, "MCP
- * calls and tokens").
- */
-async function listMcpTools(input: ListInput): Promise<{ definitions: Record<string, unknown>[]; byName: Map<string, McpTool> }> {
+  listing: ToolListing;
+}): Promise<{ definitions: Record<string, unknown>[]; byName: Map<string, McpTool> }> {
+  const outcomes = new Map<string, ListOutcome>();
+  await Promise.all([...input.listing.lists].map(async ([key, list]) => {
+    outcomes.set(key, await list);
+  }));
   const definitions: Record<string, unknown>[] = [];
   const byName = new Map<string, McpTool>();
   for (const [label, entry] of input.catalog.mcp) {
@@ -813,17 +1064,10 @@ async function listMcpTools(input: ListInput): Promise<{ definitions: Record<str
     for (const credential of input.state.credentials.filter((candidate) => candidate.serverLabel === label)) {
       let list = credential.toolList as McpToolDefinition[] | null;
       if (list === null) {
-        try {
-          const client = await input.clientFor(credential.participantId, label);
-          list = client ? await client.listTools() : [];
-          await input.store.putToolList(input.accountId, input.sessionId, credential.participantId, label, list);
-        } catch (error) {
-          if (error instanceof McpFailure) {
-            console.warn(JSON.stringify({ event: "rally_mcp_list_failed", server_label: label, kind: error.kind }));
-            continue;
-          }
-          throw error;
-        }
+        const outcome = outcomes.get(credentialKey(credential.participantId, label));
+        if (!outcome || "failed" in outcome) continue;
+        if ("error" in outcome) throw outcome.error;
+        list = outcome.tools;
       }
       const allowed = allowedTools(credential.participantId === null ? input.agentTools : ownerTools(input.state, credential.participantId), label);
       for (const tool of list) {

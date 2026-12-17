@@ -4,7 +4,9 @@ Rally is an open source inference and agent API for conversations with two or
 more people and one agent. Each person can bring their own tools and
 credentials beside the ones the agent shares, and every tool call is checked
 against the person whose message started it. A message one person says to
-another gets no reply; a message to the agent gets one.
+another gets no reply; a message to the agent gets one. Deciding which is a
+model call of its own before the answer starts; an app whose agent answers
+every message sets `addressing.mode: "always"` and skips it and its latency.
 
 It comes in two shapes:
 

@@ -21,7 +21,25 @@ function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
-async function importKey(secret: string | undefined): Promise<CryptoKey> {
+/**
+ * Imported keys by their base64 text. The key is the deployment's, the same
+ * for every request, and not extractable, so importing it once per isolate
+ * saves the import on every seal and open. A failed import is not kept.
+ */
+const imported = new Map<string, Promise<CryptoKey>>();
+
+function importKey(secret: string | undefined): Promise<CryptoKey> {
+  const known = secret ? imported.get(secret) : undefined;
+  if (known) return known;
+  const key = importKeyOnce(secret);
+  if (secret) {
+    imported.set(secret, key);
+    key.catch(() => imported.delete(secret));
+  }
+  return key;
+}
+
+async function importKeyOnce(secret: string | undefined): Promise<CryptoKey> {
   if (!secret) {
     throw new RallyError(
       500,

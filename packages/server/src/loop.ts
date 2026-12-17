@@ -32,12 +32,22 @@ export interface LoopHooks {
   onTextDelta(itemId: string, contentIndex: number, delta: string): Promise<void>;
   onItemDone(item: Item): Promise<void>;
   /**
+   * The items a step's calls became, together and in the model's call order,
+   * each already announced by `onItemAdded`. Without it, each goes to
+   * `onItemDone` in turn.
+   */
+  onItemsDone?(items: Item[]): Promise<void>;
+  /** When the model starts a function call, before its arguments arrive. Not awaited. */
+  onCallAdded?(item: Item): void;
+  /**
    * After each model call the upstream reported a final response for, whether
    * it completed, was incomplete or failed: the one place a call is metered.
-   * `stop` ends the loop (a budget or zero credit).
+   * `stop` ends the loop (a budget or zero credit). `final` is set when the
+   * call answered (completed or incomplete) without calling a tool, so no
+   * step follows it: its verdict could change only how the answer reads.
    */
-  afterModelCall(usage: UpstreamUsage & { model: string }): Promise<"continue" | "stop">;
-  /** When a model call's first event arrives: the upstream accepted the call. */
+  afterModelCall(usage: UpstreamUsage & { model: string }, step: { final: boolean }): Promise<"continue" | "stop">;
+  /** When the upstream accepts a model call, at its headers, before its first event. */
   onModelCallStarted?(): void;
   /** Before each model call after the first: a cancel, or steer messages to add. */
   beforeStep?(): Promise<{ stop?: boolean; input?: Record<string, unknown>[] }>;
@@ -61,6 +71,12 @@ export interface LoopResult {
   pending: Item[];
   usage: UpstreamUsage;
   incompleteReason?: string;
+  /**
+   * Set when `afterModelCall` stopped the loop after a step that answered in
+   * full, calling no tool: nothing was cut short, so a caller that finds the
+   * stop no longer applies may settle the answer as complete.
+   */
+  answered?: true;
 }
 
 /**
@@ -85,12 +101,8 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
       if (before.input) upstreamInput.push(...before.input);
     }
     const calls: LoopCall[] = [];
-    const read = { started: false, failure: null as { error: unknown } | null };
+    const read = { failure: null as { error: unknown } | null };
     const onEvent = async (event: UpstreamEvent): Promise<void> => {
-      if (!read.started) {
-        read.started = true;
-        input.hooks.onModelCallStarted?.();
-      }
       // The caller is gone or a hook failed: read on for the usage, send nothing.
       if (read.failure || input.signal.aborted) return;
       try {
@@ -99,11 +111,14 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
         read.failure = { error };
       }
     };
-    const call = await readModelCall(input.upstream.responses({ ...input.body, input: upstreamInput }), {
+    const opened = input.hooks.onModelCallStarted ? { onOpen: () => input.hooks.onModelCallStarted!() } : {};
+    const call = await readModelCall(input.upstream.responses({ ...input.body, input: upstreamInput }, opened), {
       model: String(input.body.model),
       onEvent,
     });
-    const verdict = call.response === null ? "continue" : await input.hooks.afterModelCall({ ...call.usage, model: call.model });
+    // Final: the call answered, completed or incomplete, and called no tool.
+    const answered = calls.length === 0 && (call.status === "completed" || call.status === "incomplete");
+    const verdict = call.response === null ? "continue" : await input.hooks.afterModelCall({ ...call.usage, model: call.model }, { final: answered });
     addUsage(usage, call.usage);
     if (read.failure) throw read.failure.error;
     input.signal.throwIfAborted();
@@ -113,7 +128,14 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
     upstreamInput.push(...finalOutput);
 
     if (verdict === "stop") {
-      return { status: "incomplete", output, pending: [], usage, incompleteReason: "insufficient_credits" };
+      return {
+        status: "incomplete",
+        output,
+        pending: [],
+        usage,
+        incompleteReason: "insufficient_credits",
+        ...(calls.length === 0 && call.status === "completed" ? { answered: true as const } : {}),
+      };
     }
     if (calls.length === 0) {
       if (call.status === "incomplete") {
@@ -133,12 +155,12 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
       }
       if (result.pending) pending.push(...result.pending);
     });
-    for (const result of results) {
-      for (const item of result.visible) {
-        await input.hooks.onItemAdded(item);
-        await input.hooks.onItemDone(item);
-      }
+    const visible = results.flatMap((result) => result.visible);
+    for (const item of visible) {
+      await input.hooks.onItemAdded(item);
+      if (!input.hooks.onItemsDone) await input.hooks.onItemDone(item);
     }
+    if (input.hooks.onItemsDone) await input.hooks.onItemsDone(visible);
     if (pending.length > 0) return { status: "requires_action", output, pending, usage };
   }
 }
@@ -149,6 +171,7 @@ async function deliver(event: UpstreamEvent, calls: LoopCall[], output: Item[], 
     case "response.output_item.added": {
       const item = event.item as Item | undefined;
       if (item?.type === "message") await hooks.onItemAdded(item);
+      if (item?.type === "function_call") hooks.onCallAdded?.(item);
       return;
     }
     case "response.output_text.delta": {

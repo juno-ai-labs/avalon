@@ -62,4 +62,35 @@ describe("a session at its budget", () => {
     expect(queued).toMatchObject({ on_behalf_of: "p_maya", behind: null });
     expect(carried.at(-1)!.type).toBe("session.budget_reached");
   });
+
+  it("is marked budget_reached when its limit is lowered below what a free session spent", async () => {
+    const { rally, upstream, id } = await setUp(1);
+    upstream.queue({ text: "Done.", cost: 0.2 });
+    expect((await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, go.", reply: "always" }])).at(-1)!.type).toBe("session.idle");
+
+    const lowered = await rally.json<{ status: string; events: Event[] }>(`/v1/sessions/${id}`, { body: { budget: { limit: 0.1 } } });
+    expect(lowered.status).toBe(200);
+    expect(lowered.body.status).toBe("budget_reached");
+    expect(lowered.body.events.map((event) => event.type)).toEqual(["session.budget_reached"]);
+  });
+
+  it("is marked budget_reached, and starts no queued turn, when the author of a turn waiting at the budget leaves", async () => {
+    const { rally, upstream, id } = await setUp(1);
+    const runSql = { type: "function", name: "run_sql", parameters: { type: "object", properties: {} } };
+    expect((await rally.json(`/v1/sessions/${id}/participants/p_maya`, { method: "PUT", body: { name: "Maya", tools: [runSql] } })).status).toBe(200);
+    upstream.queue({ calls: [{ name: "run_sql" }], cost: 0.2 });
+    expect((await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, run it.", reply: "always" }])).at(-1)!.type).toBe("session.requires_action");
+    expect(types(await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, mine.", reply: "always" }]))).toContain("session.turn.queued");
+    // Lowered while the turn waits: the session stays held, so its status waits for the turn to end.
+    expect((await rally.json(`/v1/sessions/${id}`, { body: { budget: { limit: 0.1 } } })).body).toMatchObject({ status: "requires_action" });
+
+    const removed = await rally.json<{ events: Event[] }>(`/v1/sessions/${id}/participants/p_maya`, { method: "DELETE" });
+    expect(removed.status).toBe(200);
+    expect(types(removed.body.events).filter((type) => type !== "session.item.done")).toEqual(["session.participant.left", "session.turn.cancelled", "session.budget_reached"]);
+    const read = await rally.json<{ status: string }>(`/v1/sessions/${id}`);
+    expect(read.body.status).toBe("budget_reached");
+    expect(upstream.responses).toHaveLength(1);
+  });
 });
+
+const types = (events: Event[]) => events.map((event) => event.type);

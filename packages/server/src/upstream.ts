@@ -65,10 +65,15 @@ export class Upstream {
    * has started whether or not anyone reads it, and only a call read to its
    * end reports what it cost, so a caller going away never cuts one short
    * (`readModelCall`). The request's own `max_output_tokens` bounds it.
+   *
+   * `onOpen` runs once the upstream has accepted the call (a 2xx with a
+   * body), before its first event: the status is known at its headers, and
+   * a streamed request answers 200 then rather than at the first event.
    */
-  async *responses(body: Record<string, unknown>): AsyncGenerator<UpstreamEvent> {
+  async *responses(body: Record<string, unknown>, options: { onOpen?: () => void } = {}): AsyncGenerator<UpstreamEvent> {
     const response = await this.post("/responses", { ...body, stream: true }, "text/event-stream");
     if (!response.body) throw new UpstreamError(502, "empty_body", "The upstream returned no body.");
+    options.onOpen?.();
     for await (const event of readSse(response.body)) {
       if (event.data === "[DONE]") return;
       let parsed: unknown;
@@ -98,9 +103,10 @@ export class Upstream {
    * The model's context window in tokens, from OpenRouter's catalog entry for
    * it (`GET /model/{author}/{slug}`, its `context_length`). A routing variant
    * such as `:nitro` is looked up as its base model, which is what the catalog
-   * lists. Only session compaction reads it, after a turn's answer, so it is
-   * never on the path to the first byte, and it is not cached: one small
-   * request per check. Reports why there is no number rather than throwing,
+   * lists. Only session compaction reads it: a turn starts the lookup beside
+   * its first model call and reads it after the turn is released, so it is
+   * never on the path to the first byte or to the turn's end, and it is not
+   * cached: one small request per turn. Reports why there is no number rather than throwing,
    * so a caller skips compaction and the turn is unchanged.
    */
   async contextLength(model: string): Promise<{ tokens: number } | { skipped: ContextLengthSkip; status?: number }> {

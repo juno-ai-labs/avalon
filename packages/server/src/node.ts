@@ -1,6 +1,24 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
+import { Agent, setGlobalDispatcher } from "undici";
+
+/**
+ * How long Node's `fetch` keeps an idle connection to the upstream open: 60
+ * seconds, by founder decision (2026-12-17). Node's own default is 4 seconds
+ * when the server sends no Keep-Alive hint, so a developer who paused longer
+ * than that between requests paid a new TCP and TLS handshake to OpenRouter
+ * before the model call. Workers keeps its own connections and is unaffected.
+ */
+export const UPSTREAM_KEEP_ALIVE_MS = 60_000;
+
+/**
+ * Makes every `fetch` in this process keep idle connections for
+ * `UPSTREAM_KEEP_ALIVE_MS`. Process-wide, so a Node entry calls it once at start.
+ */
+export function keepUpstreamAlive(): void {
+  setGlobalDispatcher(new Agent({ keepAliveTimeout: UPSTREAM_KEEP_ALIVE_MS }));
+}
 
 export type FetchHandler = (request: Request) => Promise<Response> | Response;
 

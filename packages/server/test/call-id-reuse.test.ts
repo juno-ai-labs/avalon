@@ -60,7 +60,8 @@ describe("an upstream that reuses a call id in a later turn", () => {
     second.queue(program, { text: "Done." });
 
     const mayas = await post(rally, id, [ask("p_maya")]);
-    expect(mayas.find((event) => event.item?.type === "mcp_call")!.item).toMatchObject({ output: "Bearer maya-token", parent_id: "call_1_0" });
+    const mayasProgram = mayas.find((event) => event.item?.type === "rally:code_call")!.item!;
+    expect(mayas.find((event) => event.item?.type === "mcp_call")!.item).toMatchObject({ output: "Bearer maya-token", parent_id: mayasProgram.id });
     useSecond();
     const theos = await post(rally, id, [ask("p_theo")]);
 

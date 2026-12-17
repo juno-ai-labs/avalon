@@ -1,6 +1,9 @@
 import { createRallyServer, staticKeys } from "@rally/server";
-import { serveNode } from "@rally/server/node";
+import { keepUpstreamAlive, serveNode } from "@rally/server/node";
 import { postgresStore } from "@rally/server/postgres";
+
+// Idle connections to the upstream are kept 60 seconds, not Node's 4.
+keepUpstreamAlive();
 
 // The same server on Node. Code Mode needs Cloudflare's Worker Loader, so it is absent here.
 const rally = createRallyServer({

@@ -142,7 +142,8 @@ describe("a turn settled at its release", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const { rally, upstream } = await setUp({ store });
     const id = await createSession(rally);
-    upstream.queue({ text: "Never stored." });
+    // A refused call is stored by the turn's own append; an answer is stored by its release.
+    upstream.queue({ calls: [{ name: "no_such_tool" }] });
 
     const events = await post(rally, id, [ask("p_maya", "Atlas, hi.")]);
     expect(events.find((event) => event.type === "session.turn.failed")!.error).toEqual({ code: "internal_error", message: "The turn failed." });

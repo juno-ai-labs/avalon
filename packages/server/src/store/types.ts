@@ -8,7 +8,13 @@ import type { Item, SessionStatus, TurnStatus } from "@rally/contracts";
  * them; a self-hoster runs that suite against a store of their own.
  */
 export interface SessionStore {
-  create(input: NewSession): Promise<void>;
+  /**
+   * Stores a new session, as one write, and returns what only the store
+   * knows about it: its creation time and last sequence. Everything else in
+   * the session's view is what the caller passed, so a create needs no read
+   * back: the caller builds the view `load` would give from its own input.
+   */
+  create(input: NewSession): Promise<CreatedSession>;
   /**
    * One round trip: the session and everything a request needs to run it.
    * With `clientIds`, also which of them are already stored, so a retried
@@ -16,14 +22,27 @@ export interface SessionStore {
    */
   load(accountId: string, sessionId: string, clientIds?: string[]): Promise<LoadedSession | null>;
   /**
+   * One round trip: the session's row and its current participants, without
+   * the transcript, for a request that only shows or checks the session.
+   */
+  loadHead(accountId: string, sessionId: string): Promise<SessionHead | null>;
+  /**
    * One transaction: applies the repair, assigns sequences, stores events, new
    * turns and pending calls, answers waiting calls, stores each entry's client
    * id, and hands the session to the next turn. With `lease`, writes nothing
-   * unless that lease is current.
+   * unless that lease is current; with `ifLatestCompaction`, nothing unless
+   * the latest compaction is the one named.
    */
   append(accountId: string, sessionId: string, input: AppendInput): Promise<AppendResult>;
-  /** Extends the lease. Reports whether it is still held, and any cancel or steer. */
-  renewTurn(accountId: string, sessionId: string, lease: Lease, afterSequence: number): Promise<RenewResult>;
+  /**
+   * Extends the lease. Reports whether it is still held, any cancel or
+   * steer stored after `afterSequence`, and the budget. Records `readThrough`
+   * (default `afterSequence`), the sequence through which the turn gave its
+   * author's steers to the model: an interrupt repair queues a turn for any
+   * steer after it, as `releaseTurn` does for its own `readThrough`. A grant
+   * records the grant's last sequence until the turn's first renewal.
+   */
+  renewTurn(accountId: string, sessionId: string, lease: Lease, afterSequence: number, readThrough?: number): Promise<RenewResult>;
   /**
    * Ends the holder's turn. Hands the session to the oldest queued turn, or
    * with `waiting` keeps the turn as the holder with no lease, or with
@@ -33,8 +52,11 @@ export interface SessionStore {
    */
   releaseTurn(accountId: string, sessionId: string, lease: Lease, input: ReleaseInput): Promise<ReleaseResult>;
   listEvents(accountId: string, sessionId: string, after: number, limit: number | null): Promise<StoredEvent[] | null>;
-  /** Applies the changes, then hands a free session to the oldest queued turn, as `append` does. */
-  update(accountId: string, sessionId: string, changes: SessionChanges): Promise<ScheduledWrite | null>;
+  /**
+   * Applies the changes, then hands a free session to the oldest queued turn,
+   * as `append` does. Returns the session's head as the write left it.
+   */
+  update(accountId: string, sessionId: string, changes: SessionChanges): Promise<SessionUpdate | null>;
   delete(accountId: string, sessionId: string): Promise<boolean>;
   /** Adds or replaces a participant with their credential entries, as a whole. */
   putParticipant(accountId: string, sessionId: string, participant: ParticipantRecord, credentials: CredentialRecord[]): Promise<StoredEvent[] | null>;
@@ -73,6 +95,20 @@ export interface NewSession {
   credentials: CredentialRecord[];
   /** Seeded transcript items, stored as `session.item.done` with `imported: true`. */
   items: Item[];
+}
+
+/** What `create` stored that its input does not say. */
+export interface CreatedSession {
+  /** The store's clock when the session was created, in milliseconds since the epoch. */
+  createdAt: number;
+  /** The sequence of the last imported item, or 0. */
+  lastSequence: number;
+}
+
+/** A session's row and its current participants, in the order `load` returns them. */
+export interface SessionHead {
+  session: SessionRecord;
+  participants: ParticipantRecord[];
 }
 
 export interface ParticipantRecord {
@@ -182,7 +218,10 @@ export interface SessionRecord {
 
 export interface LoadedSession {
   session: SessionRecord;
-  /** Current participants: those not removed. */
+  /**
+   * Current participants: those not removed, in the order they joined, and
+   * by id among those who joined together (the roster a session was created with).
+   */
   participants: ParticipantRecord[];
   /** Credential entries without ciphertext, with their cached tool lists. */
   credentials: Omit<CredentialRecord, "ciphertext">[];
@@ -281,17 +320,37 @@ export interface AppendInput {
   addCost?: { costMicro: number; participant: string | null };
   /** When true, hand the session to the next turn if it is free. */
   schedule?: boolean;
+  /**
+   * MCP receipts this write settles, in the same transaction as the items
+   * that report the calls: an MCP call costs its receipt's start and this
+   * write, not a third round trip. Settled only if the write is.
+   */
+  settleReceipts?: { key: ReceiptKey; settlement: ReceiptSettlement }[];
+  /**
+   * Write only if the session's latest `session.compaction` is still this one
+   * (its sequence, null for none), checked under the lock. It fences a
+   * compaction written after its turn was released, which no lease can: a
+   * later compaction already written wins, and this one writes nothing.
+   */
+  ifLatestCompaction?: number | null;
 }
 
 export interface AppendResult {
-  /** False when `lease` was given and is no longer current: nothing was written. */
+  /**
+   * False when `lease` was given and is no longer current, or
+   * `ifLatestCompaction` no longer names the latest compaction: nothing was written.
+   */
   written: boolean;
   events: StoredEvent[];
   /** Client ids that were already stored and skipped. */
   duplicates: string[];
   /** The turn this request now holds, with its lease. */
   granted: Lease | null;
-  /** The session's usage after this write, in micro-dollars. */
+  /**
+   * The session's usage after this write, in micro-dollars: exactly the
+   * stored total, this write's `addCost` included. A running turn checks its
+   * budget against it.
+   */
   usageTotalMicro: number;
   /**
    * The session's budget as this write found it, in micro-dollars: a running
@@ -306,6 +365,11 @@ export interface RenewResult {
   cancelRequested: boolean;
   /** Events others appended after the given sequence. */
   events: StoredEvent[];
+  /**
+   * The session's budget, in micro-dollars, as of the renewal: a running
+   * turn refreshes its limit from it, as from an append. Null when not held.
+   */
+  budgetLimitMicro: number | null;
 }
 
 export interface ReleaseInput {
@@ -348,6 +412,11 @@ export interface ScheduledWrite {
   events: StoredEvent[];
   /** The oldest queued turn, now held under a new lease, when the write left the session free. */
   granted: Lease | null;
+}
+
+export interface SessionUpdate extends ScheduledWrite {
+  /** The session's row and participants as this write left them, before any turn it granted runs. */
+  head: SessionHead;
 }
 
 export interface SessionChanges {

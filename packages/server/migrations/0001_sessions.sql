@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS rally_sessions (
   holder_turn_id text,
   lease_token text,
   lease_expires_at bigint,
+  -- The sequence through which the running turn gave its author's steers to
+  -- the model: set when a turn is granted the session, advanced by each
+  -- renewal. An interrupt repair queues a turn for the steers after it.
+  lease_read_through bigint,
   created_at bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS rally_sessions_account ON rally_sessions (account_id);
@@ -56,6 +60,8 @@ CREATE TABLE IF NOT EXISTS rally_events (
   created_at bigint NOT NULL,
   PRIMARY KEY (session_id, sequence)
 );
+-- The latest compaction, which bounds what `load` reads, without walking the log.
+CREATE INDEX IF NOT EXISTS rally_events_compaction ON rally_events (session_id, sequence DESC) WHERE type = 'session.compaction';
 
 -- Every client event id a write accepted, whether or not its entry stored an
 -- event: a respond or a cancel stores none, and its retry must still be found.
@@ -98,6 +104,8 @@ CREATE TABLE IF NOT EXISTS rally_pending_calls (
   emitted_at bigint NOT NULL,
   PRIMARY KEY (session_id, id)
 );
+-- The calls a session still waits on, read under the lock by every write.
+CREATE INDEX IF NOT EXISTS rally_pending_calls_waiting ON rally_pending_calls (session_id) WHERE status = 'waiting';
 
 CREATE TABLE IF NOT EXISTS rally_tool_receipts (
   session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
