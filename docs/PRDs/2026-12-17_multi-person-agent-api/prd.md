@@ -131,8 +131,10 @@ first evidence will be whether developers send requests.
    structured elicitation.** Deferred. They may return as hosted tools a
    developer turns on in a session's tool list.
 6. **MCP and Code Mode in the stateless shape.** Stateless requests take
-   function tools only. Deferred: a stateless request has nowhere to keep a
-   credential or a program's receipts.
+   function tools only. Deferred. In a session Rally runs the tools, so it
+   can run a program that calls them; in a stateless request the developer
+   runs every tool, and Rally has nowhere to keep a credential or a
+   program's receipts.
 7. **Bring your own model key on the hosted platform.** Deferred. Self-hosters
    always use their own upstream key.
 8. **A markup on tokens.** Rejected. The fee is on credit purchases, as at
@@ -719,7 +721,7 @@ No flag. Each surface ships to everyone when it merges.
    change. `packages/bind` becomes MIT here.
 2. **Prove the loop in a request.** Run the Bind kernel with in-memory ports
    inside one `fetch` call, with no Durable Object. Everything after this
-   step rests on it (open question 11), so it comes before any other build
+   step rests on it (open question 9), so it comes before any other build
    work.
 3. **The server package and the stateless endpoint.** `createRallyServer`,
    `POST /v1/responses` with participants, authors, addressing and personal
@@ -786,46 +788,43 @@ design if wrong.
    stateful Responses with a conversation id, the stateful half is redrawn.
 2. **"Always go through the developer"** is read as: no participant ever
    holds a Rally credential (non-goal 3).
-3. **Code Mode** is read as: in sessions only, calling MCP tools only.
-4. **The decision model** is read as: reached through OpenRouter's Decisions
-   API, and the Azure route goes (decision 11).
 
 Undecided, and what each answer changes.
 
-5. **Existing customers.** Notice, export, refunds and the shutdown date.
+3. **Existing customers.** Notice, export, refunds and the shutdown date.
    Blocks deleting the deployed product and its data; does not block
    repository work.
-6. **Licence of what a developer imports.** Bind is to be MIT. The wire
+4. **Licence of what a developer imports.** Bind is to be MIT. The wire
    schemas and any client types are imported into closed products, which the
    AGPL does not suit. Recommended: MIT for those too, AGPL or commercial for
    the server.
-7. **Does the hosted platform limit which OpenRouter models a developer may
+5. **Does the hosted platform limit which OpenRouter models a developer may
    name?** An open list means any tool-capable model; a list is a support
    promise.
-8. **Is Code Mode metered?** Each program loads a Dynamic Worker that
+6. **Is Code Mode metered?** Each program loads a Dynamic Worker that
    Cloudflare bills. Either the cost is debited from credits or Juno carries
    it.
-9. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
+7. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
    compacted transcript has to keep who said what. Until this is designed
    Rally is a client-compatible superset, not a certified one.
-10. **Region.** Where the hosted database lives, and whether any early
+8. **Region.** Where the hosted database lives, and whether any early
     customer needs sessions kept in another region.
-11. **Bind in a request.** Both shapes now need the loop kernel to run with
+9. **Bind in a request.** Both shapes now need the loop kernel to run with
     in-memory ports inside one request. Believed workable from reading
     `RunHarnessInput`; not proven by running it. Blocks the build: rollout
     step 2 settles it first.
-12. **Which Postgres.** The provider for the hosted database. It has to be
+10. **Which Postgres.** The provider for the hosted database. It has to be
     reachable through Hyperdrive.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
 Each guard is written open until its number is given.
 
-13. The fee on a credit purchase.
-14. How long a turn waits for a function result before
+11. The fee on a credit purchase.
+12. How long a turn waits for a function result before
     `tool_result_not_received`, if it stops waiting at all.
-15. How long a session with no activity is kept, if it is ever removed.
-16. The largest roster, request body and tool list accepted.
-17. How long a turn's lease lasts and how often the running request renews
+13. How long a session with no activity is kept, if it is ever removed.
+14. The largest roster, request body and tool list accepted.
+15. How long a turn's lease lasts and how often the running request renews
     it. This bounds how long a dropped turn holds up the queue, and how soon
     a cancel takes effect.
