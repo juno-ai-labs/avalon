@@ -143,6 +143,7 @@ Every item is a Responses item. Rally adds:
 | `mcp_call` | `credential`: `"participant"` or `"shared"`, the entry whose token the call used. |
 | `compaction` | The Open Responses item, `{"type": "compaction", "id": "cmp_...", "encrypted_content": "..."}`, made by `POST /v1/responses/compact`. Rally reads back only its own. |
 | new: `rally:no_reply` | `{"type": "rally:no_reply", "id": "nr_...", "reason": "people" \| "unclear" \| "forced"}`. Round-trips as input. |
+| new: `rally:refused_call` | `{"type": "rally:refused_call", "id": "rc_...", "call_id", "name", "arguments", "on_behalf_of", "code"}`. A call Rally answered itself with a refusal. It is not a `function_call`, so a client loop never runs it. Round-trips as input, and Rally gives it back to the model as the call and its refusal. |
 | new: `rally:code_call` | `{"type": "rally:code_call", "id", "code", "output", "status", "on_behalf_of"}`. The calls a program made follow it as `mcp_call` and `function_call` items with `parent_id`. |
 
 ### Usage
@@ -222,9 +223,13 @@ From the OpenAI SDK the Rally fields go in `extra_body`.
            "participant": "p_maya"}}
 ```
 
-A refused personal call appears in `output` as its `function_call` and a
-`function_call_output` holding the refusal, so the developer's transcript
-shows what happened, followed by the model's message to the room.
+A refused personal call appears in `output` as one `rally:refused_call`
+item, followed by the model's message to the room. It is never a
+`function_call` item and never a `response.function_call_arguments` stream
+event, so an ordinary Responses tool loop, which runs every `function_call`
+it gets, cannot run it. The developer keeps the item in their transcript, and
+on the next request the model sees that it already tried. The same item is
+used in sessions.
 
 ### Streaming
 
@@ -365,22 +370,27 @@ There is no per-session process. Each request is handled by a stateless
 
 1. **Load.** One read returns the session, its participants, the transcript
    since the last compaction, any turn in flight and any pending calls.
-2. **Repair.** If the turn holding the session is running and its lease has
-   expired, mark it `interrupted` and name its unsettled tool receipts. A
-   turn that is waiting on the developer has no lease and is never
-   interrupted this way. On an events request,
-   a waiting function call emitted more than 60 seconds ago, by the store's
-   clock, is answered with `tool_result_not_received`.
-3. **Append.** Store the request's events and decide addressing. A
-   people-only message ends here.
-4. **Take the turn.** For a message that needs a turn, one transaction
-   creates the turn and takes the session if no turn holds it. A session is
-   held by a running turn with a live lease, and by a waiting turn with no
-   lease at all. If it is held, the turn is stored as `queued`, the request emits
-   `session.turn.queued` and ends. When the message's `reply` is `always`,
-   no decision is asked for, and steps 3 and 4 are one transaction. So a
-   turn costs one read and one or two writes before the conversation model
-   is called.
+2. **Repair.** Work out, without writing, what time has settled. If the turn
+   holding the session is running and its lease has expired, it is
+   `interrupted`, with its unsettled tool receipts named. A turn that is
+   waiting on the developer has no lease and is never interrupted this way.
+   On an events request, a waiting function call emitted more than 60
+   seconds ago, by the store's clock, is answered with
+   `tool_result_not_received`.
+3. **Decide.** Ask the decision model about the request's messages, one
+   question per message in one call. A message with `reply` of `always` or
+   `never` asks nothing. Nothing is stored yet.
+4. **Write.** One transaction stores the repair, the request's events and
+   the decisions, and for each message for the agent creates its turn. Then,
+   in the same transaction, the session goes to whichever turn is next: the
+   waiting turn if repair or this request answered its last call, else the
+   oldest queued turn if repair ended the holder, else the new turn if no
+   turn holds the session. A session is held by a running turn with a live
+   lease, and by a waiting turn with no lease at all. A turn that does not
+   get the session is stored as `queued` and the request emits
+   `session.turn.queued`. If the request holds no turn after this write, it
+   returns its events and ends. So a turn costs one read and one write
+   before the conversation model is called.
 5. **Run.** The holder runs the loop, appending each finished item and
    streaming deltas to its caller. It renews the lease on a timer (proposed:
    a 30 second lease renewed every 5 seconds; PRD open question 2). Each
@@ -392,9 +402,20 @@ There is no per-session process. Each request is handled by a stateless
 7. **Wait on the developer.** A function call ends the request with the turn
    in `requires_action`. In the same transaction the lease is cleared and
    the turn stays the session's holder, so nothing is running, nothing
-   expires, and no other turn can start. The `session.input.tool_result`
-   request gives the waiting turn a new lease and resumes at step 5. So does any events request that finds every
-   waiting call answered or overtime.
+   expires, and no other turn can start. The events request that answers
+   the last waiting call, with a result or by finding it overtime, gives the
+   turn a new lease in its step 4 write and resumes it at step 5, whatever
+   else that request carries.
+
+A message is accepted when the step 4 write commits, and takes its sequence
+then. A message and its turn are stored together, so an accepted message for
+the agent always has a turn, running or queued, and turns queue in the order
+of their messages' sequences. A request dropped before step 4 stored nothing
+and acknowledged nothing; the client sends it again with the same client
+event id. Rejected: storing the message before asking the decision model, so
+others see it a decision sooner. It costs a second write, and a request
+dropped between the two writes leaves an accepted message with no turn, or
+lets a later message's turn start first.
 
 The lease carries a token. An append made with a token that is no longer
 current writes nothing, so a holder that lost its lease cannot write after
@@ -585,8 +606,7 @@ contract.
 | --- | --- |
 | `create(session)` | Inserts a session with its participants and seeded items. |
 | `load(accountId, sessionId)` | Step 1 above, in one round trip. |
-| `append(accountId, sessionId, events, {lease?})` | Assigns sequences and stores events, turns and pending calls. Returns the new sequences and anything others appended since the caller last read. |
-| `takeTurn(accountId, sessionId, turnId)` | Takes the session and returns a lease token if no turn holds it, or if this same turn holds it and is waiting. Otherwise stores the turn as queued. |
+| `append(accountId, sessionId, events, {lease?, repair?, turns?})` | Step 4 above, or a running turn's append. One transaction applies the repair, assigns sequences, stores events, new turns and pending calls, and hands the session to the next turn as step 4 says, returning its lease token. Returns the new sequences and anything others appended since the caller last read. |
 | `renewTurn(accountId, sessionId, lease)` | Extends the lease. Returns whether it is still held and whether a cancel was asked for. |
 | `releaseTurn(accountId, sessionId, lease, {waiting?})` | Releases the session, or returns the next queued turn and keeps it. With `waiting`, clears the lease and leaves the turn as the holder. |
 | `listEvents(accountId, sessionId, after, limit)` | The cursor read. |
@@ -602,11 +622,13 @@ and a self-hoster runs it against a store of their own.
 3. A client event id appended twice is stored once.
 4. A turn is never lost between a release and a queueing: either the release
    sees the queued turn, or the request that queued it takes the lease.
+   Queued turns run in the order of their messages' sequences.
 5. At most one turn holds a session, running or waiting.
 6. No read or write succeeds without the session's account id. Every method
    takes it.
 7. A turn waiting on the developer holds the session with no lease: no other
    turn starts, and it is not marked interrupted however long it waits.
+8. A message for the agent and its turn are stored in one transaction.
 
 Rally ships one store, for Postgres, where each guarantee is one
 transaction. From Workers it is reached through Hyperdrive, which keeps

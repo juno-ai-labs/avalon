@@ -113,10 +113,9 @@ first evidence will be whether developers send requests.
     key check, upstream key, database and usage sink, and takes upgrades with
     a package update.
 11. A session costs nothing to start or wake. Before the conversation model
-    is called, a turn makes one read and at most two small writes to the
-    store, and starts no per-session process. It is one write when the reply
-    is forced, and two when addressing is decided, because the message is
-    stored before the decision model is asked.
+    is called, a turn makes one read and one small write to the store, and
+    starts no per-session process. Addressing is decided before the write,
+    so the message and its turn are stored together.
 12. The repository contains the API, its hosted platform and nothing of the
     old product. Every package is under one dual licence: AGPL-3.0 or
     commercial.
@@ -257,7 +256,8 @@ mention and `never` otherwise, and pays for no decisions.
 personal, on every turn. When it calls a personal tool in a turn that acts
 for someone else, Rally does not return the call to the developer. It answers
 the call itself with a refusal that names the owner, and the model tells the
-room. When the acting participant owns the tool, the `function_call` item is
+room. The output carries a `rally:refused_call` item in its place, which is
+not a `function_call`, so no client loop runs it. When the acting participant owns the tool, the `function_call` item is
 returned with `on_behalf_of` set, and the developer runs it as that person.
 
 **Compacting.** `POST /v1/responses/compact` takes `model`, `input`,
@@ -298,9 +298,10 @@ applies to turns that start after it; a running turn keeps the copy it began
 with.
 
 **Sending a message.** The developer posts a `session.input.message` event
-with the participant's id as `author`. Rally appends it to the transcript,
-gives it the next sequence number, and decides addressing as in the stateless
-shape. Each message may carry its own `reply` of `auto`, `always` or `never`.
+with the participant's id as `author`. Rally decides addressing as in the
+stateless shape, then in one write appends the message with the next
+sequence number and starts or queues its turn. A message is accepted only
+with its turn, so turns run in the order of their messages. Each message may carry its own `reply` of `auto`, `always` or `never`.
 
 - If the message is for people, Rally appends a `rally:no_reply` item and
   starts nothing. The message is stored without waiting for a running turn.
@@ -925,8 +926,9 @@ Hosted spend stops for one account by revoking its keys.
 3. A follow-up request that includes the earlier `rally:no_reply` item and a
    question about what Maya said gets an answer that uses her message.
 4. Maya's personal function tool: in her turn the call is returned with
-   `on_behalf_of: "p_maya"`. In Theo's turn it is not returned, and the reply
-   tells Theo that Maya can ask.
+   `on_behalf_of: "p_maya"`. In Theo's turn the output and the stream hold no
+   `function_call` for it, only a `rally:refused_call`, and the reply tells
+   Theo that Maya can ask.
 5. A session with Maya and Theo each bringing the same MCP server with their
    own token, against a test server that echoes the bearer: each call carries
    the acting participant's token, and a participant with no token is
@@ -939,10 +941,9 @@ Hosted spend stops for one account by revoking its keys.
    second turn's events arrive on the first request.
 8. A request closed mid-turn leaves the turn `interrupted`. The next request
    reports it, and `GET .../events?after=` yields every stored event once.
-9. A session turn started with `reply: "always"` makes one store read and
-   one store write before the conversation model is called. With addressing
-   decided it makes one read and two writes. Both are counted in a test
-   against the store.
+9. A session turn makes one store read and one store write before the
+   conversation model is called, with `reply: "always"` and with addressing
+   decided. Both are counted in a test against the store.
 10. On the hosted platform, a $100.00 purchase raises the balance by $92.00,
     a request lowers it by `usage.cost`, and a zero balance returns 402.
 11. The self-host template, deployed to a fresh Cloudflare account with
@@ -980,11 +981,11 @@ Undecided, and what each answer changes.
    - The cost of a database that is always on. Goal 11 rules out a database
      that sleeps and has to wake for the first request.
    - The cost of the write load. By this design a turn is about one
-     transaction for the message, one to take the turn, one per finished
+     transaction for the message and its turn, one per finished
      item, one lease renewal for each interval the turn runs, and one to
      release. Most are small inserts into one table.
    - Whether it is reached through Hyperdrive with the transaction
-     behavior the store's seven guarantees need.
+     behavior the store's eight guarantees need.
    - A region where the Worker can be placed beside the database.
 
    Blocks the hosted platform, not the server package: the Postgres adapter
