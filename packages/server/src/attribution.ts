@@ -2,9 +2,7 @@
  * The tags Rally wraps trusted facts in, neutralized wherever they occur in
  * text a person typed or a tool returned.
  *
- * Carried over from the old product's `withoutForgedAttribution`
- * (apps/api/src/services/workstream-participant-model-message.ts). The reader
- * being defended against is a language model, not an XML parser, so the
+ * The reader being defended against is a language model, not an XML parser, so the
  * opening bracket is escaped by lookahead: `<rally_author >`,
  * `< /rally_author>` and `<rally_author id="x">` all read as the block to a
  * model, and escaping the `<` is what makes the span stop looking like a tag

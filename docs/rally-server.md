@@ -200,6 +200,18 @@ itself: on the hosted platform they must be public addresses
 Tokens are encrypted above the store with a key the store never sees, and
 bound to the row and server they belong to.
 
+Rally's own cryptography is symmetric or a hash: AES-256-GCM for tokens,
+SHA-256 for key hashes, HMAC-SHA256 and PBKDF2-SHA256 on the hosted platform.
+At these sizes a quantum computer halves their strength at most, which leaves
+about 128 bits, so they need no change. The only public-key cryptography on
+any path is TLS, and Rally sets no TLS version, cipher or key-exchange group
+anywhere, the SDKs included: a pinned group would switch off the hybrid
+post-quantum key exchange (`X25519MLKEM768`) each runtime now offers by
+default. Node must be 22.20 or later for that default (the first 22.x release
+with OpenSSL 3.5); the self-host README covers Workers and Postgres. Rally
+does not reject clients or origins that cannot do post-quantum key exchange:
+developers' MCP servers are any host, and many cannot yet.
+
 ## Changelog
 
 ### 2026-12-17 — The server replaces the Canvases and Sidekicks product
@@ -221,3 +233,11 @@ version for leaving out the echoed settings and the token details. Rejected:
 reading the settings back from the upstream's final response, which a
 `rally:no_reply` result never has; echoing the request with the Responses
 defaults gives every result one source.
+
+The room preamble is sent in parts, each only once the conversation needs it,
+because an API's prompt is paid for by every developer's every call. And
+after the December 2026 statements that AI models had found weaknesses in
+some public-key cryptography (not in NIST's post-quantum standards), Node
+22.20 became the minimum, so every Node hop offers post-quantum key exchange;
+rejecting peers that cannot do it was rejected, because MCP servers are any
+host.

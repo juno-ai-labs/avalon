@@ -26,6 +26,8 @@ export class FakeUpstream {
   /** Answers for the decision model, by question key. Default: every message is for the agent. */
   decide: (body: Record<string, unknown>) => Record<string, string> = (body) =>
     Object.fromEntries(Object.keys(body.questions as object).map((key) => [key, "agent"]));
+  /** What the model says once the queue is empty. */
+  fallback: Script = () => ({ text: "ok" });
   /** The usage the decision model reports. */
   decisionUsage: Record<string, unknown> = { input_tokens: 50, output_tokens: 2, cost: 0.0001 };
   private server: Server | null = null;
@@ -89,7 +91,7 @@ export class FakeUpstream {
     }
     if (request.url !== "/responses") return { status: 404, headers: {}, body: "" };
     this.responses.push(body);
-    const script = this.steps.shift() ?? (() => ({ text: "ok" }));
+    const script = this.steps.shift() ?? this.fallback;
     const step = script(body);
     return { status: 200, headers: { "content-type": "text/event-stream" }, body: this.stream(body, step) };
   }

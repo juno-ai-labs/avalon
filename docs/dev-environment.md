@@ -11,7 +11,9 @@ assumes is described in [the sandbox environment](sandbox.md).
 
 ## Prerequisites
 
-- **Node.js 22 or newer.**
+- **Node.js 22.20 or newer.** 22.20 is the first 22.x release that bundles
+  OpenSSL 3.5, whose TLS offers post-quantum key exchange by default; see
+  [the server's trust model](rally-server.md#security-and-trust-model).
 - **pnpm 11.13.1**, pinned by `packageManager`. Run `corepack enable` once and
   Corepack honors the pin.
 - **Postgres 16 or newer** installed locally, for `pnpm db:start`. The script

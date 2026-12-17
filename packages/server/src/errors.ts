@@ -51,12 +51,9 @@ export function fromZodError(error: z.ZodError, prefix = ""): RallyError {
   const first = error.issues[0];
   const path = [prefix, first ? describeZodPath(first.path) : ""].filter((part) => part !== "").join(".");
   const param = path === "" ? null : path;
-  return new RallyError(
-    400,
-    "invalid_field",
-    `${param ?? "body"}: ${describeZodIssues(error)}`,
-    param,
-  );
+  // Each described issue starts with its own path, so the message repeats
+  // only the prefix the issues do not carry.
+  return new RallyError(400, "invalid_field", `${prefix === "" ? "" : `${prefix}.`}${describeZodIssues(error)}`, param);
 }
 
 export function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}): Response {

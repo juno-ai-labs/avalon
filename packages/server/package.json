@@ -21,7 +21,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "live": "tsx scripts/live-acceptance.ts",
-    "migrate": "tsx --env-file-if-exists=../../.env.local scripts/migrate.ts"
+    "migrate": "tsx --env-file-if-exists=../../.env.local scripts/migrate.ts",
+    "sdk-test-server": "tsx scripts/sdk-test-server.ts"
   },
   "dependencies": {
     "@rally/contracts": "workspace:*",

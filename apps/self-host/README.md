@@ -25,6 +25,24 @@ configuration object, and take upgrades by updating `@rally/server`.
 Code Mode uses the `worker_loaders` binding. Remove it to run without Code
 Mode; sessions that ask for it are then refused with `code_mode_unavailable`.
 
+## Post-quantum TLS
+
+Every hop is TLS, and Rally pins no TLS version or key-exchange group, so each
+runtime's default applies. Those defaults offer the hybrid post-quantum key
+exchange `X25519MLKEM768`, which protects traffic recorded today from being
+decrypted by a quantum computer later:
+
+- **Node** offers it from 22.20, the first 22.x release with OpenSSL 3.5. Run
+  the newest 22.x or later.
+- **Cloudflare Workers** offer it on inbound requests and on `fetch()` to any
+  origin that supports it. Hyperdrive's own link to your database is not yet
+  post-quantum; that part is Cloudflare's to finish.
+- **Your Postgres** negotiates it only if its server allows it. A managed
+  provider may do so already. On Postgres 18 you run yourself, built against
+  OpenSSL 3.5 or later, set
+  `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`; keep the classical groups
+  so older clients still connect.
+
 ## On Node
 
 Set `DATABASE_URL`, `RALLY_API_KEYS`, `OPENROUTER_API_KEY` and

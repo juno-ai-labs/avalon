@@ -42,6 +42,16 @@ messages returned to the developer's code are not prompts.
 | The addressing question and its four answers | `CRITERIA` and `decideAddressing` in `packages/server/src/addressing.ts` | The decision model ([`jev-best-practices.md`](jev-best-practices.md)) |
 | The summary instructions | `SUMMARY_INSTRUCTIONS` in `packages/server/src/compact.ts` | The model that writes a compaction summary |
 
+**Rally adds nothing to a conversation that has no roster.** A request
+without `participants` reaches the model with the developer's instructions
+only. A multi-person conversation gets the room preamble's first part, and
+each other part (messages said to the room, tools that belong to someone, a
+person's own instructions) only once the conversation has what it explains.
+Each condition reads the roster or the history, which only grows, never who
+is speaking this turn, so the instructions are the same from turn to turn and
+the provider's prompt cache holds. A new rule joins the preamble the same way:
+as a part with its own condition, not as a line every conversation pays for.
+
 **One prompt is one piece of text a model receives as a unit.** Variants chosen
 by request state, such as a refusal with or without a person to tell, share one
 function.

@@ -16,3 +16,13 @@ coverage/
 # full checkout of this repository, created and removed by the harness, never
 # something to commit.
 .claude/worktrees/
+
+# SDK build output and local environments, one line per toolchain.
+sdks/python/.venv/
+sdks/python/**/__pycache__/
+sdks/python/.pytest_cache/
+sdks/python/.mypy_cache/
+sdks/python/.ruff_cache/
+sdks/rust/target/
+sdks/ruby/vendor/
+sdks/ruby/.bundle/

@@ -24,7 +24,7 @@ platform with prepaid credits.
 
 ## Run it
 
-Node.js 22 or newer and the pnpm version pinned in `package.json`.
+Node.js 22.20 or newer and the pnpm version pinned in `package.json`.
 
 ```sh
 corepack enable
