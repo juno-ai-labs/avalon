@@ -90,8 +90,8 @@ export interface RallyServerConfig {
    */
   allowPrivateMcpAddresses?: boolean;
   /**
-   * How often a running turn renews its lease, in milliseconds. Proposed 5
-   * seconds, not yet confirmed (PRD open question 2). The lease's own length
+   * How often a running turn renews its lease, in milliseconds. Default 5
+   * seconds (founder decision, PRD open question 2). The lease's own length
    * is the store's.
    */
   turnLeaseRenewMs?: number;

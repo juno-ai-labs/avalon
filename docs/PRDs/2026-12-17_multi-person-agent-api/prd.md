@@ -983,13 +983,19 @@ Undecided, and what each answer changes.
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
 
-2. **The turn lease.** The founder asked for a recommendation. Proposed: a
-   lease of 30 seconds, renewed every 5 seconds by the request that runs the
-   turn. A dropped request then holds up the session's queue for at most 30
-   seconds, a cancel takes effect within 5, the lease survives four missed
-   renewals in a row, and each running turn costs one small write every 5
-   seconds. Not yet confirmed.
+2. **The turn lease.** Answered on 2026-12-17: the founder accepted the
+   recommendation of a lease of 30 seconds, renewed every 5 seconds by the
+   request that runs the turn. A dropped request then holds up the session's
+   queue for at most 30 seconds, a cancel takes effect within 5, the lease
+   survives four missed renewals in a row, and each running turn costs one
+   small write every 5 seconds. The founder also accepted Code Mode's quiet
+   window of 25 milliseconds.
 
 Settled on 2026-12-17 and recorded above: the fee (8%), the wait for a
 function result (60 seconds), how long an idle session is kept (until
-deleted), and size caps (none in this version).
+deleted), size caps (none in this version), the turn lease and Code Mode's
+quiet window.
+
+Still the team's to set, for the hosted platform: a minimum password length,
+how long a console sign-in lasts, and a sign-up rate limit. Until then there
+is none of each.

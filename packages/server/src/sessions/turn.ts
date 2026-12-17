@@ -23,7 +23,7 @@ import type { McpToolDefinition } from "./mcp";
 import { McpClient, McpFailure, mcpFunctionName } from "./mcp";
 import type { EventSink } from "./sink";
 
-/** Proposed: renew the lease every 5 seconds (PRD open question 2). */
+/** Renew the lease every 5 seconds (founder decision, PRD open question 2). */
 export const DEFAULT_RENEW_MS = 5_000;
 
 /** What a turn runs against: the session as the request knows it. */

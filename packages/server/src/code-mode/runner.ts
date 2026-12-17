@@ -9,7 +9,7 @@ import { ENTRY_MODULE, ENTRY_SOURCE, PROGRAM_MODULE, wrapProgram } from "./entry
  * function calls are left, for the program to start another call before it
  * ends the run and hands the waiting calls out. Calls a program starts
  * together, as in `Promise.all`, reach the host within a few milliseconds of
- * each other; this only has to cover that.
+ * each other; this only has to cover that. 25 ms is a founder decision.
  */
 const QUIET_MS = 25;
 

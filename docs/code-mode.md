@@ -71,9 +71,10 @@ refused with `code_mode_unavailable`.
   the model sees it.
 - **The program changes between runs.** `program_changed`, as above.
 - **No loader.** `code_mode_unavailable` at session creation or update.
-- **`QUIET_MS` is a guess** sized to how fast parallel calls reach the host,
-  not a measured number. If it is too short, parallel function calls are
-  handed out in two batches rather than one; nothing is lost.
+- **`QUIET_MS` is 25 ms by founder decision**, sized to how fast parallel
+  calls reach the host rather than measured. If it is too short, parallel
+  function calls are handed out in two batches rather than one; nothing is
+  lost.
 - **CPU and memory** are Worker Loader's own limits. Rally sets none.
 
 ## Testing

@@ -72,8 +72,8 @@ waits.
    queued behind it, streaming their events. Otherwise it returns
    `session.turn.queued` and the holder's request carries the new turn.
 
-A running turn renews its lease every `turnLeaseRenewMs` (proposed 5
-seconds). It appends each finished item as it goes. When the model calls a
+A running turn renews its lease every `turnLeaseRenewMs` (5 seconds by
+default). It appends each finished item as it goes. When the model calls a
 function tool, the turn releases with `waiting`: the session stays held by
 that turn with no lease, and the request that posts the last result takes it
 back and resumes.
@@ -163,9 +163,9 @@ There is no class to extend. A deployment passes functions and objects to
   running it again.
 - **No store configured.** Session routes answer `404 sessions_not_configured`;
   the stateless endpoint works.
-- **Numbers.** The lease (proposed 30 seconds) and its renewal (proposed 5
-  seconds) are not yet confirmed by the team (PRD open question 2). There are
-  no size caps by founder decision.
+- **Numbers.** The lease is 30 seconds and is renewed every 5 seconds, by
+  founder decision (PRD open question 2). There are no size caps by founder
+  decision.
 
 ## Testing
 

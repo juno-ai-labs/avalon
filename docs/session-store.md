@@ -80,8 +80,8 @@ ledger tables live in the same database but are not part of the store (see
   half written, because each guarantee is one transaction.
 - **A turn's process dies.** Its lease expires; the next request marks the
   turn `interrupted` and reports it.
-- **Lease length.** `DEFAULT_LEASE_MS` is 30 seconds, proposed and not yet
-  confirmed by the team (PRD open question 2). Sessions are kept forever by
+- **Lease length.** `DEFAULT_LEASE_MS` is 30 seconds, by founder decision
+  (PRD open question 2). Sessions are kept forever by
   founder decision; there is no expiry job.
 
 ## Testing
