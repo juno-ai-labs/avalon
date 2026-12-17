@@ -512,7 +512,7 @@ Proposed layout. The clearing change lists each path it removes.
 | Path | Licence | Holds |
 | --- | --- | --- |
 | `packages/bind` | MIT | The loop kernel, as now. |
-| `packages/contracts` | open question 3 in the PRD | The wire schemas and the OpenAPI document generated from them. |
+| `packages/contracts` | open question 2 in the PRD | The wire schemas and the OpenAPI document generated from them. |
 | `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and the Postgres adapter, the MCP client, addressing, Code Mode, metering. |
 | `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, Hyperdrive binding. |
 | `apps/platform` | AGPL or commercial | The hosted Worker: accounts, keys, credit ledger, Stripe webhook, console API. |

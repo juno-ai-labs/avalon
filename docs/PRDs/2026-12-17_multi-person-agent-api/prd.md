@@ -602,7 +602,11 @@ None yet.
       signal one request from another without a Durable Object, so the
       waiting request would poll the store.
     - *Rally calling a URL the developer hosts.* That is what an MCP server
-      already is.
+      already is. OpenRouter, OpenAI and Anthropic all hand a function
+      call back to the caller and wait for its result
+      ([research](research.md#what-developers-now-expect-whichever-shape)).
+      The founder confirmed on 2026-12-17 that "parallel calls to the
+      developer backend" means calls handed back on the response.
 
     What a future change has to respect: a program that calls a function
     tool must give the same calls on every run. `code-mode.md` records that
@@ -755,7 +759,7 @@ No flag. Each surface ships to everyone when it merges.
    change. `packages/bind` becomes MIT here.
 2. **Prove the loop in a request.** Run the Bind kernel with in-memory ports
    inside one `fetch` call, with no Durable Object. Everything after this
-   step rests on it (open question 8), so it comes before any other build
+   step rests on it (open question 7), so it comes before any other build
    work.
 3. **The server package and the stateless endpoint.** `createRallyServer`,
    `POST /v1/responses` with participants, authors, addressing and personal
@@ -818,50 +822,42 @@ team's decision and is not scheduled here.
 
 ## Open questions
 
-One reading of the founder's direction that this PRD assumed.
-
-1. **How a program reaches the developer's backend.** "Parallel calls to the
-   developer backend" is read as function calls handed back on the response,
-   several at once, and answered with `session.input.tool_result` (decision
-   17). If it meant Rally calling an endpoint the developer hosts, function
-   tools gain a URL and a signing scheme.
-
 Undecided, and what each answer changes.
 
-2. **Existing customers.** Notice, export, refunds and the shutdown date.
+1. **Existing customers.** Notice, export, refunds and the shutdown date.
    Blocks deleting the deployed product and its data; does not block
    repository work.
-3. **Licence of what a developer imports.** Bind is to be MIT. The wire
+2. **Licence of what a developer imports.** Bind is to be MIT. The wire
    schemas and any client types are imported into closed products, which the
    AGPL does not suit. Recommended: MIT for those too, AGPL or commercial for
    the server.
-4. **Does the hosted platform limit which OpenRouter models a developer may
+3. **Does the hosted platform limit which OpenRouter models a developer may
    name?** An open list means any tool-capable model; a list is a support
    promise.
-5. **Is Code Mode metered?** Each program loads a Dynamic Worker that
+4. **Is Code Mode metered?** Each program loads a Dynamic Worker that
    Cloudflare bills. Either the cost is debited from credits or Juno carries
    it.
-6. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
+5. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
    compacted transcript has to keep who said what. Until this is designed
    Rally is a client-compatible superset, not a certified one.
-7. **Region.** Where the hosted database lives, and whether any early
-    customer needs sessions kept in another region.
-8. **Bind in a request.** Both shapes now need the loop kernel to run with
-    in-memory ports inside one request. Believed workable from reading
-    `RunHarnessInput`; not proven by running it. Blocks the build: rollout
-    step 2 settles it first.
-9. **Which Postgres.** The provider for the hosted database. It has to be
-    reachable through Hyperdrive.
+6. **Region.** Where the hosted database lives, and whether any early
+   customer needs sessions kept in another region.
+7. **Bind in a request.** Both shapes now need the loop kernel to run with
+   in-memory ports inside one request. Believed workable from reading
+   `RunHarnessInput`; not proven by running it. Blocks the build: rollout
+   step 2 settles it first.
+8. **Which Postgres.** The provider for the hosted database. It has to be
+   reachable through Hyperdrive.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
 Each guard is written open until its number is given.
 
-10. The fee on a credit purchase.
-11. How long a turn waits for a function result before
+9. The fee on a credit purchase.
+10. How long a turn waits for a function result before
     `tool_result_not_received`, if it stops waiting at all.
-12. How long a session with no activity is kept, if it is ever removed.
-13. The largest roster, request body and tool list accepted.
-14. How long a turn's lease lasts and how often the running request renews
+11. How long a session with no activity is kept, if it is ever removed.
+12. The largest roster, request body and tool list accepted.
+13. How long a turn's lease lasts and how often the running request renews
     it. This bounds how long a dropped turn holds up the queue, and how soon
     a cancel takes effect.
