@@ -18,6 +18,7 @@ import type {
   TerminalSandboxState,
 } from "../src/services/terminal/daytona-provider";
 import { compileTerminalNetworkPolicy } from "../src/services/terminal/network-policy";
+import { TerminalProviderError } from "../src/services/terminal/provider-contract";
 import type { TerminalPortFactory } from "../src/services/terminal/object-port";
 import { preRetirementProductSqliteDatabase, sqliteD1 } from "./helpers/sqlite-d1";
 import { createTestEnv } from "./helpers/cloudflare-test";
@@ -162,6 +163,18 @@ function observeProviderState(
     id,
     name: requested,
     state,
+    domainAllowList: compileTerminalNetworkPolicy("trusted_only", []).effectiveDomains,
+  }));
+}
+
+/** What Daytona reports for a sandbox whose archive has not finished. */
+function observeArchiving(provider: TerminalSandboxProvider): void {
+  vi.mocked(provider.getSandbox).mockImplementation(async (requested) => ({
+    id: "sandbox-1",
+    name: requested,
+    state: "starting",
+    providerState: "archiving",
+    startable: true,
     domainAllowList: compileTerminalNetworkPolicy("trusted_only", []).effectiveDomains,
   }));
 }
@@ -688,6 +701,44 @@ describe("Terminal sandbox coordinator", () => {
       objectStore,
       "SELECT sandbox_id FROM terminal_workspace WHERE id = 1",
     )).toEqual({ sandbox_id: "sandbox-1" });
+  });
+
+  it("starts a sandbox stuck mid-archive instead of waiting for the archive to settle", async () => {
+    const { objectStore, env, provider, clock } = fixture();
+    const coordinator = new TerminalSandboxCoordinator(env, testTerminalPortFactory(objectStore), testResourcePortFactory(objectStore), provider, clock);
+    await coordinator.acquire(context());
+    workstreamObjectRun(objectStore, "UPDATE terminal_workspace SET lifecycle_state = 'stopped' WHERE id = 1");
+    observeArchiving(provider);
+
+    await expect(coordinator.acquire(context()))
+      .resolves.toMatchObject({ providerSandboxId: "sandbox-1", generation: 1, state: "running" });
+    expect(provider.startSandbox).toHaveBeenCalledWith(
+      "sandbox-1",
+      expect.objectContaining({ deadlineAtMs: expect.any(Number) }),
+    );
+    expect(provider.deleteSandbox).not.toHaveBeenCalled();
+    expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state FROM terminal_workspace WHERE id = 1"))
+      .toEqual({ lifecycle_state: "running" });
+  });
+
+  it("keeps a sandbox stuck mid-archive and names its state when the provider refuses the start", async () => {
+    const { objectStore, env, provider, clock } = fixture();
+    const coordinator = new TerminalSandboxCoordinator(env, testTerminalPortFactory(objectStore), testResourcePortFactory(objectStore), provider, clock);
+    await coordinator.acquire(context());
+    workstreamObjectRun(objectStore, "UPDATE terminal_workspace SET lifecycle_state = 'stopped' WHERE id = 1");
+    observeArchiving(provider);
+    vi.mocked(provider.startSandbox).mockRejectedValueOnce(
+      new TerminalProviderError("Sandbox sandbox-1 is in state archiving", "DaytonaConflictError:409"),
+    );
+
+    await expect(coordinator.acquire(context())).rejects.toMatchObject({
+      code: "sandbox_unavailable",
+      message: expect.stringContaining("provider state: archiving"),
+    });
+    expect(provider.deleteSandbox).not.toHaveBeenCalled();
+    expect(provider.createSandbox).toHaveBeenCalledOnce();
+    expect(workstreamObjectGet(objectStore, "SELECT lifecycle_state, sandbox_id, generation FROM terminal_workspace WHERE id = 1"))
+      .toEqual({ lifecycle_state: "stopped", sandbox_id: "sandbox-1", generation: 1 });
   });
 
   it("preserves missing metadata before applying a changed network policy", async () => {

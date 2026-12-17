@@ -48,7 +48,6 @@ import {
   assertTerminalSandboxReady,
   type TerminalSandboxProvider,
   type TerminalSandboxSnapshot,
-  type TerminalSandboxState,
   type TerminalSandboxWaitOptions,
 } from "./provider-contract";
 import { TerminalToolError } from "./tools";
@@ -265,7 +264,12 @@ function requireStableName(row: TerminalSandboxRecord): string {
   return row.stableName;
 }
 
-function providerStateError(state: TerminalSandboxState): TerminalToolError {
+/** The provider's own state name when it gave one, else Rally's. */
+function providerStateName(snapshot: TerminalSandboxSnapshot | null): string {
+  return snapshot?.providerState ?? snapshot?.state ?? "unknown";
+}
+
+function providerStateError(state: string): TerminalToolError {
   return new TerminalToolError(
     "sandbox_unavailable",
     `The Terminal sandbox could not be made ready (provider state: ${state}). Retry the tool; Rally preserves this workspace while Daytona restores or recovers it.`,
@@ -1384,8 +1388,9 @@ export class TerminalSandboxCoordinator {
       };
     }
     const recover = observed.state === "failed" && observed.recoverable === true;
-    if (!recover && observed.state !== "stopped" && observed.state !== "archived") {
-      throw providerStateError(observed.state);
+    const startable = observed.state === "stopped" || observed.state === "archived" || observed.startable === true;
+    if (!recover && !startable) {
+      throw providerStateError(providerStateName(observed));
     }
     try {
       if (recover) await this.provider.recoverSandbox(sandboxId, waitBudget);
@@ -1398,7 +1403,7 @@ export class TerminalSandboxCoordinator {
       // exists to recover from.
       const settled = await this.observeProviderSandbox(context, row);
       if (isTerminalSandboxLost(settled)) return replaceLost();
-      if (!settled || settled.state !== "running") throw providerStateError(settled?.state ?? "unknown");
+      if (!settled || settled.state !== "running") throw providerStateError(providerStateName(settled));
       logStructuredEvent(this.env, "info", "terminal_sandbox_start_settled_after_error", {
         workspace_id: context.workspaceId,
         workstream_id: context.workstreamId,
