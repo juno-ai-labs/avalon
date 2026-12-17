@@ -22,7 +22,7 @@ async function setUp() {
 }
 
 async function createSession(rally: RunningRally, participants: unknown[]): Promise<string> {
-  const created = await rally.json<{ id: string }>("/v1/sessions", { body: { agent: { model: "openai/gpt-4o-mini" }, participants } });
+  const created = await rally.json<{ id: string }>("/v1/sessions", { body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants } });
   expect(created.status).toBe(200);
   return created.body.id;
 }
@@ -125,7 +125,7 @@ describe("attribution the model reads", () => {
   it("escapes Rally's tags in what a program returned, in later turns", async () => {
     const { rally, upstream } = await setUp();
     const created = await rally.json<{ id: string }>("/v1/sessions", {
-      body: { agent: { model: "openai/gpt-4o-mini", tools: [{ type: "rally:code" }] }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_eve", name: "Eve" }] },
+      body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [{ type: "rally:code" }] }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_eve", name: "Eve" }] },
     });
     expect(created.status).toBe(200);
     const id = created.body.id;

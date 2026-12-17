@@ -30,7 +30,7 @@ it("reports a session call and a decision the upstream gave no cost for as missi
   const rally = await startRally({ upstream, config: { usage: { record: (event) => void recorded.push(event) } } });
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
   });
   upstream.decisionUsage = { input_tokens: 50, output_tokens: 2 };
   upstream.queue({ text: "A secret answer.", usage: { cost: undefined } }, { text: "Priced.", cost: 0.02 });
@@ -47,7 +47,7 @@ it("reports a session call and a decision the upstream gave no cost for as missi
   ]);
   expect(costMissingLines()).toEqual([
     expect.objectContaining({ kind: "decision", model: "typesafe/jev-1.14", session_id: created.body.id, input_tokens: 50, output_tokens: 2 }),
-    expect.objectContaining({ kind: "inference", model: "openai/gpt-4o-mini", session_id: created.body.id, turn_id: turnId, input_tokens: 10, output_tokens: 5 }),
+    expect.objectContaining({ kind: "inference", model: "deepseek/deepseek-v4.1-flash-1214", session_id: created.body.id, turn_id: turnId, input_tokens: 10, output_tokens: 5 }),
   ]);
   expect(JSON.stringify(costMissingLines())).not.toContain("secret");
 

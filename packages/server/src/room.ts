@@ -52,6 +52,27 @@ export function trailingMessages(items: readonly Item[]): { item: Item; index: n
   return out;
 }
 
+/**
+ * A session's items in the order a turn's model reads them. Items are stored
+ * in the order they were written, so a message sent while an earlier turn was
+ * running sits before that turn's output, though that turn never read it: a
+ * message for the agent starts its own turn, and only a steer joins a running
+ * one (a steer is stored as it is read, so it is never moved). The turn that
+ * answers the message comes later, and its model input would end with the
+ * earlier turn's answer rather than the message it answers, which some models
+ * refuse ("assistant prefill") and every model misreads. So every item of
+ * another turn stored after `messageSequence`, the message that started
+ * `turnId`, moves to just before that message.
+ */
+export function readingOrder<T extends Item & { sequence: number }>(items: readonly T[], turnId: string, messageSequence: number): T[] {
+  const earlier = items.filter((item) => item.sequence > messageSequence && typeof item.turn_id === "string" && item.turn_id !== turnId);
+  if (earlier.length === 0) return [...items];
+  const moved = new Set(earlier);
+  const rest = items.filter((item) => !moved.has(item));
+  const at = rest.findIndex((item) => item.sequence >= messageSequence);
+  return at === -1 ? [...rest, ...earlier] : [...rest.slice(0, at), ...earlier, ...rest.slice(at)];
+}
+
 export interface RenderInput {
   items: readonly Item[];
   participants: readonly { id: string; name: string; instructions?: string | undefined; tools?: readonly unknown[] | undefined }[];

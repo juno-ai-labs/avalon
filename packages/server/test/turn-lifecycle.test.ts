@@ -30,7 +30,7 @@ async function setUp(options: { store?: SessionStore; renewMs?: number } = {}) {
 }
 
 async function createSession(rally: RunningRally, body: Record<string, unknown> = {}): Promise<string> {
-  const created = await rally.json<{ id: string }>("/v1/sessions", { body: { agent: { model: "openai/gpt-4o-mini" }, participants: [maya, theo], ...body } });
+  const created = await rally.json<{ id: string }>("/v1/sessions", { body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [maya, theo], ...body } });
   expect(created.status).toBe(200);
   return created.body.id;
 }
@@ -81,7 +81,7 @@ describe("a turn that ends without its caller", () => {
         body: JSON.stringify(body),
         ...(signal ? { signal } : {}),
       }), {});
-    const created = (await (await call("/v1/sessions", { agent: { model: "openai/gpt-4o-mini" }, participants: [maya] })).json()) as { id: string };
+    const created = (await (await call("/v1/sessions", { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [maya] })).json()) as { id: string };
     const left = new AbortController();
     left.abort();
 
@@ -114,7 +114,7 @@ describe("a turn settled at its release", () => {
 
   it("fails a turn whose tools conflict and frees the session", async () => {
     const { rally, upstream } = await setUp();
-    const id = await createSession(rally, { agent: { model: "openai/gpt-4o-mini", tools: [fn("lookup", "Looks it up in the team wiki.")] } });
+    const id = await createSession(rally, { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [fn("lookup", "Looks it up in the team wiki.")] } });
     const answering = latch();
     upstream.queue({ text: "One.", hold: answering.promise });
     const first = post(rally, id, [ask("p_maya", "Atlas, one.")]);
@@ -123,7 +123,7 @@ describe("a turn settled at its release", () => {
     // `lookup` goes, and Theo defines a `lookup` of his own.
     const queued = await post(rally, id, [ask("p_theo", "Atlas, two.")]);
     const theosTurn = queued.find((event) => event.type === "session.turn.queued")!.turn_id;
-    expect((await rally.json(`/v1/sessions/${id}`, { body: { agent: { model: "openai/gpt-4o-mini", tools: [] } } })).status).toBe(200);
+    expect((await rally.json(`/v1/sessions/${id}`, { body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [] } } })).status).toBe(200);
     expect((await rally.json(`/v1/sessions/${id}/participants/p_theo`, { method: "PUT", body: { name: "Theo", tools: [fn("lookup", "Looks it up in Theo's notes.")] } })).status).toBe(200);
     answering.open();
 

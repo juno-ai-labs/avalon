@@ -6,15 +6,21 @@
 //
 //   RALLY_BASE=http://localhost:8787 RALLY_API_KEY=... pnpm --filter @rally/server live [flow]
 //
-// CONVERSATION_MODEL picks the model for every flow but 16, which runs on an
-// OpenAI model and one that is not. Exits nonzero if any flow fails.
+// CONVERSATION_MODEL picks the model for every flow but 16, which runs on
+// every testing model. Exits nonzero if any flow fails.
 import OpenAI from "openai";
 import { EchoMcpServer } from "../test/helpers/mcp";
 
 const BASE = process.env.RALLY_BASE ?? "http://localhost:8787";
 const KEY = process.env.RALLY_API_KEY ?? "";
 const people = [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }];
-const conversation = process.env.CONVERSATION_MODEL ?? "openai/gpt-4o-mini";
+/**
+ * The testing models (founder decision, 2026-12-17), pinned to dated versions
+ * so a run does not change when a `~...-latest` alias moves. The first is the
+ * default.
+ */
+const TESTING_MODELS = ["deepseek/deepseek-v4.1-flash-1214", "openai/gpt-6.1-terra", "google/gemini-4-neon"];
+const conversation = process.env.CONVERSATION_MODEL ?? TESTING_MODELS[0]!;
 
 interface Item {
   type?: string;
@@ -261,8 +267,7 @@ const flows: Record<string, () => Promise<void>> = {
   a2: acceptance2,
   a3: acceptance3,
   a16: async () => {
-    await acceptance16("openai/gpt-4o-mini");
-    await acceptance16("anthropic/claude-haiku-4.5");
+    for (const model of TESTING_MODELS) await acceptance16(model);
   },
   tools: personalTools,
   mcp: sharedMcp,

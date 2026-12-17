@@ -42,7 +42,7 @@ async function setUp(options: { store?: SessionStore; usage?: (event: UsageEvent
 
 async function createSession(rally: RunningRally, body: Record<string, unknown> = {}): Promise<string> {
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini", addressing: { agent_name: "Atlas" } }, participants: [maya, theo], ...body },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", addressing: { agent_name: "Atlas" } }, participants: [maya, theo], ...body },
   });
   expect(created.status).toBe(200);
   return created.body.id;

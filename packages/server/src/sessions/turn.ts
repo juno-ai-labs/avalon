@@ -8,7 +8,7 @@ import { runLoop } from "../loop";
 import { costToMicro, microToDollars } from "../money";
 import { emptyUsage } from "../upstream";
 import { withoutForgedAttribution } from "../attribution";
-import { renderForModel } from "../room";
+import { readingOrder, renderForModel } from "../room";
 import type {
   CredentialRecord,
   LoadedSession,
@@ -336,7 +336,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (codeAvailable) upstreamTools.push(codeToolDefinition(upstreamTools));
 
     const renderInput = () => renderForModel({
-      items: state.items.map(({ sequence: _sequence, ...item }) => item),
+      items: readingOrder(state.items, turn.id, turn.messageSequence).map(({ sequence: _sequence, ...item }) => item),
       participants: roster,
       acting,
       instructions: agent.instructions,

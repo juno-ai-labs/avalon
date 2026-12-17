@@ -40,9 +40,11 @@ live`) is not a test. It runs the PRD's model-dependent acceptance (2, 3 and
 16) and the model-usability checks against a running server and real
 OpenRouter models, so it spends money and its answers vary from run to run.
 Run it after changing any text the model reads: the room instructions, a tool
-note, a refusal sentence, the compaction prompt. Run it on at least two model
-families (`CONVERSATION_MODEL`), more than once, and record the result in the
-PRD's `state.md`. [`writing-prompts.md`](writing-prompts.md) has the wording it
+note, a refusal sentence, the compaction prompt. The testing models are
+`deepseek/deepseek-v4.1-flash-1214` (the default), `openai/gpt-6.1-terra` and
+`google/gemini-4-neon`, pinned to dated versions so a run does not drift when
+an alias moves. Run it on each (`CONVERSATION_MODEL`), more than once, and
+record the result in the PRD's `state.md`. [`writing-prompts.md`](writing-prompts.md) has the wording it
 has already caught.
 
 `pnpm test` runs every workspace package's `test` script at once, the

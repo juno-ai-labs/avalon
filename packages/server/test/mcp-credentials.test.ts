@@ -63,7 +63,7 @@ async function credentialRows(sessionId: string): Promise<{ participant_id: stri
   return result.rows;
 }
 
-const agent = { model: "openai/gpt-4o-mini", instructions: "You help a team.", addressing: { agent_name: "Atlas" } };
+const agent = { model: "deepseek/deepseek-v4.1-flash-1214", instructions: "You help a team.", addressing: { agent_name: "Atlas" } };
 
 describe("MCP tokens and header values are write-only", () => {
   it("never returns a token or a header value, from any route or stream, and stores neither in plaintext", async () => {

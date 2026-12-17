@@ -28,7 +28,7 @@ it("logs a refusal inside a program as a rally:refused_call once, and asks befor
   const fn = (name: string) => ({ type: "function", name, parameters: { type: "object", properties: {} } });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
     body: {
-      agent: { model: "openai/gpt-4o-mini", tools: [{ type: "rally:code" }, fn("lookup")] },
+      agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [{ type: "rally:code" }, fn("lookup")] },
       participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo", tools: [fn("theo_notes")] }],
     },
   });

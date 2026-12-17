@@ -64,7 +64,7 @@ it("emits a program's two function calls together and replays its MCP call from 
   const fn = (name: string) => ({ type: "function", name, parameters: { type: "object", properties: {} } });
   const created = await call("/v1/sessions", {
     agent: {
-      model: "openai/gpt-4o-mini",
+      model: "deepseek/deepseek-v4.1-flash-1214",
       tools: [{ type: "rally:code" }, { type: "mcp", server_label: "echo", server_url: mcp.url, authorization: "shared-token" }, fn("lookup_a"), fn("lookup_b")],
     },
     participants: [{ id: "p_maya", name: "Maya" }],
@@ -104,7 +104,7 @@ it("runs the entry's contract in the isolate, and logs a refusal inside a progra
   upstream.queue({ calls: [{ name: "code_execute", arguments: { code: program } }] }, { text: "Found it." });
   const fn = (name: string) => ({ type: "function", name, parameters: { type: "object", properties: {} } });
   const created = await call("/v1/sessions", {
-    agent: { model: "openai/gpt-4o-mini", tools: [{ type: "rally:code" }, fn("lookup")] },
+    agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [{ type: "rally:code" }, fn("lookup")] },
     participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo", tools: [fn("theo_notes")] }],
   });
   expect(created.status).toBe(200);

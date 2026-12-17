@@ -33,7 +33,7 @@ it("keeps an upstream 429 a 429 on a streamed request, in Rally's words, logging
   const { upstream, rally } = await setUp();
   upstream.queue({ refuse: { status: 429, code: "rate_limit_exceeded", message: UPSTREAM_WORDS } });
 
-  const response = await rally.request("/v1/responses", { body: { model: "openai/gpt-4o-mini", input: "Hello", stream: true }, stream: true });
+  const response = await rally.request("/v1/responses", { body: { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello", stream: true }, stream: true });
   const text = await response.text();
 
   expect(response.status).toBe(429);
@@ -68,7 +68,7 @@ it("keeps an upstream 404, 413 and 422 a 400, and its 401, 402, 403 and 5xx a 50
 
   const answered: [number, number, string][] = [];
   for (const status of statuses) {
-    const response = await rally.json<{ error: { code: string } }>("/v1/responses", { body: { model: "openai/gpt-4o-mini", input: "Hello" } });
+    const response = await rally.json<{ error: { code: string } }>("/v1/responses", { body: { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello" } });
     answered.push([status, response.status, response.body.error.code]);
   }
 
@@ -95,7 +95,7 @@ it("names a provider's code only when it is code-shaped: an object falls back to
 
   const messages: string[] = [];
   for (let index = 0; index < 3; index += 1) {
-    const response = await rally.json<{ error: { message: string } }>("/v1/responses", { body: { model: "openai/gpt-4o-mini", input: "Hello" } });
+    const response = await rally.json<{ error: { message: string } }>("/v1/responses", { body: { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello" } });
     messages.push(response.body.error.message);
   }
 
@@ -111,7 +111,7 @@ it("names a failed stream's object-valued code by Rally's fallback, not as [obje
   const { upstream, rally } = await setUp();
   upstream.queue({ text: "Half", fail: { code: { kind: "overloaded" } as unknown as string, message: UPSTREAM_WORDS } });
 
-  const response = await rally.json<{ error: { message: string } }>("/v1/responses", { body: { model: "openai/gpt-4o-mini", input: "Hello" } });
+  const response = await rally.json<{ error: { message: string } }>("/v1/responses", { body: { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello" } });
 
   expect(response.status).toBe(502);
   expect(response.body.error.message).toBe("The upstream failed (response_failed).");
@@ -121,7 +121,7 @@ it("fails a started stream with the upstream's code and none of its words", asyn
   const { upstream, rally } = await setUp();
   upstream.queue({ text: "Half", fail: { code: "server_error", message: UPSTREAM_WORDS } });
 
-  const events = await readEvents(await rally.request("/v1/responses", { body: { model: "openai/gpt-4o-mini", input: "Hello", stream: true }, stream: true }));
+  const events = await readEvents(await rally.request("/v1/responses", { body: { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello", stream: true }, stream: true }));
 
   expect(events.at(-1)?.event).toBe("response.failed");
   expect((events.at(-1)?.data.response as { error: unknown }).error).toEqual({ code: "upstream_error", message: "The upstream failed (server_error)." });
@@ -130,7 +130,7 @@ it("fails a started stream with the upstream's code and none of its words", asyn
 it("keeps the upstream's words out of a session's event log", async () => {
   const { upstream, rally } = await setUp();
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
   });
   upstream.queue({ text: "Half", fail: { code: "server_error", message: UPSTREAM_WORDS } });
 
@@ -160,7 +160,7 @@ it("logs an unexpected failure of a started stream by name, never by its message
   // `response.completed` (founder decision, 2026-12-17).
   upstream.queue({ calls: [{ name: "lookup" }] });
 
-  const events = await readEvents(await rally.request("/v1/responses", { body: { model: "openai/gpt-4o-mini", input: "Hello", stream: true }, stream: true }));
+  const events = await readEvents(await rally.request("/v1/responses", { body: { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello", stream: true }, stream: true }));
 
   expect((events.at(-1)?.data.response as { error: unknown }).error).toEqual({ code: "internal_error", message: "Rally failed while handling this request." });
   const line = JSON.parse(logged(error)) as Record<string, unknown>;

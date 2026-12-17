@@ -17,7 +17,7 @@ async function setUp(store: SessionStore) {
   const rally = await startRally({ upstream, store });
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
   });
   expect(created.status).toBe(200);
   return { upstream, rally, id: created.body.id };

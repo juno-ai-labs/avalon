@@ -161,6 +161,17 @@ When the model calls a function tool, the turn releases with `waiting`: the
 session stays held by that turn with no lease, and the request that posts
 the last result takes it back and resumes.
 
+A turn reads the session's items in the order they could have been read, not
+the order they were stored (`readingOrder` in `room.ts`). A message sent
+while an earlier turn runs is stored before that turn's answer, though that
+turn never read it: it starts its own turn, which queues. Its turn moves the
+earlier turn's items stored after its message to just before the message, so
+the model input ends with the message it answers. In log order the input
+ended with the earlier answer, which Gemini refuses as "assistant prefill"
+(400) and which other models read as the message already answered. A steer is
+stored as the turn reads it and is never moved. A later turn's history still
+keeps the earlier misorder, since a past turn's first message is not loaded.
+
 ### How a session compacts
 
 A session compacts when `compactAt` is set (`RALLY_COMPACT_AT` in the
@@ -701,4 +712,9 @@ and one with a step of three MCP calls from 59 to 25. Rejected: overlapping the 
 decision's debit with the answer call (the founder kept it before), and
 caching an MCP session id across turns, a design change. Anything changing
 this must keep a step's items in call order, every call metered once, and
-the compaction write fenced.
+the compaction write fenced. The live run on the founder's testing models
+(DeepSeek V4.1 Flash, GPT-6.1 Terra, Gemini 4 Neon) then found a queued
+turn's model input ending with the earlier turn's answer, which Gemini
+refuses; a turn now reads the items in the order they could have been read
+(above). Rejected: storing a queued message after the answer it waited on,
+which would give up storing a message and its turn together.

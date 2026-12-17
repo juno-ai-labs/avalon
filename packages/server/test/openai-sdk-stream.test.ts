@@ -33,7 +33,7 @@ const tools = [{ type: "function" as const, name: "get_weather", parameters: { t
 /** A stateless request in auto mode, with Rally's fields beside the SDK's. */
 function roomRequest(content: string) {
   return {
-    model: "openai/gpt-4o-mini",
+    model: "deepseek/deepseek-v4.1-flash-1214",
     input: [{ role: "user" as const, content, author: "p_maya" }],
     tools,
     participants,

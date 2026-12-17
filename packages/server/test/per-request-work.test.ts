@@ -35,7 +35,7 @@ describe("per-request work", () => {
     for (const name of ["first", "second"]) {
       const created = await rally.json("/v1/sessions", {
         body: {
-          agent: { model: "openai/gpt-4o-mini", tools: [mcp(`${name}-shared`, "token-a")] },
+          agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [mcp(`${name}-shared`, "token-a")] },
           participants: [{ id: "maya", name: "Maya", tools: [mcp(`${name}-maya`, "token-b")] }],
         },
       });
@@ -70,7 +70,7 @@ describe("per-request work", () => {
       },
     });
     const refused = await rally.json<{ error: { code: string } }>("/v1/sessions", {
-      body: { agent: { model: "openai/gpt-4o-mini" } },
+      body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" } },
       key: "rk_wrong",
     });
     expect(refused).toEqual({ status: 401, body: { error: expect.objectContaining({ code: "invalid_api_key" }) } });

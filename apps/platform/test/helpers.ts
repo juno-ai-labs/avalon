@@ -163,7 +163,7 @@ export async function startPlatform(overrides: Partial<PlatformConfig> = {}): Pr
       return fetch(`${base}/v1/responses`, {
         method: "POST",
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-        body: JSON.stringify({ model: "openai/gpt-4o-mini", input: "Hi" }),
+        body: JSON.stringify({ model: "deepseek/deepseek-v4.1-flash-1214", input: "Hi" }),
       });
     },
     async close() {

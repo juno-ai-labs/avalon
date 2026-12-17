@@ -695,5 +695,19 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         assert(next.written, "a compaction over the latest was not written");
       },
     },
+    {
+      name: "18. load returns each item with its event's turn id, null for a person's message",
+      async check() {
+        const store = makeStore();
+        const { accountId, sessionId } = await newSession(store);
+        const asked = messageEntry("Atlas, a line about the sea.");
+        await store.append(accountId, sessionId, { entries: [asked] });
+        const turnId = asked.turn!.id;
+        await store.append(accountId, sessionId, { entries: [{ events: [{ type: "session.item.done", turn_id: turnId, item: { type: "message", role: "assistant", content: "The sea is wide." } }] }] });
+        const loaded = await store.load(accountId, sessionId);
+        const turns = (loaded?.items ?? []).map((item) => item.turn_id ?? null);
+        assert(JSON.stringify(turns) === JSON.stringify([null, turnId]), `load read turn ids ${JSON.stringify(turns)}`);
+      },
+    },
   ];
 }

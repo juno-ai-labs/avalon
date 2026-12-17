@@ -20,7 +20,7 @@ async function setUp() {
 }
 
 async function createSession(rally: RunningRally, body: Record<string, unknown>): Promise<string> {
-  const created = await rally.json<{ id: string }>("/v1/sessions", { body: { agent: { model: "openai/gpt-4o-mini" }, ...body } });
+  const created = await rally.json<{ id: string }>("/v1/sessions", { body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, ...body } });
   expect(created.status).toBe(200);
   return created.body.id;
 }
@@ -41,7 +41,7 @@ describe("MCP calls", () => {
     const { rally, upstream, mcp } = await setUp();
     const id = await createSession(rally, {
       agent: {
-        model: "openai/gpt-4o-mini",
+        model: "deepseek/deepseek-v4.1-flash-1214",
         tools: [{ type: "mcp", server_label: "echo", server_url: mcp.url, authorization: "shared-token", allowed_tools: ["whoami"] }],
       },
       participants: [

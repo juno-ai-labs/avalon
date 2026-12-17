@@ -36,7 +36,7 @@ it("replays a program's MCP call that failed before reaching a receipt from the 
   const created = await rally.json<{ id: string }>("/v1/sessions", {
     body: {
       agent: {
-        model: "openai/gpt-4o-mini",
+        model: "deepseek/deepseek-v4.1-flash-1214",
         tools: [
           { type: "rally:code" },
           { type: "mcp", server_label: "echo", server_url: mcp.url, authorization: "shared-token" },

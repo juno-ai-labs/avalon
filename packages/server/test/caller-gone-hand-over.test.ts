@@ -54,7 +54,7 @@ const message = (author: string, content: string, reply = "always") => ({ events
 
 describe("a turn that ends after its caller left", () => {
   it("leaves the next queued turn for the next request rather than starting it for nobody", async () => {
-    const { upstream, paused, events, post } = await setUp({ model: "openai/gpt-4o-mini" });
+    const { upstream, paused, events, post } = await setUp({ model: "deepseek/deepseek-v4.1-flash-1214" });
     upstream.queue({ text: "Here is yours, Maya." }, { text: "Here is yours, Theo." });
     const mayasCaller = new AbortController();
     const mayas = post(message("p_maya", "Atlas, mine first."), mayasCaller.signal);
@@ -73,7 +73,7 @@ describe("a turn that ends after its caller left", () => {
 
   it("leaves the next queued turn for the next request when its release would have waited but a cancel settles it", async () => {
     const runSql = { type: "function", name: "run_sql", parameters: { type: "object", properties: {} } };
-    const { upstream, paused, events, post } = await setUp({ model: "openai/gpt-4o-mini", tools: [runSql] });
+    const { upstream, paused, events, post } = await setUp({ model: "deepseek/deepseek-v4.1-flash-1214", tools: [runSql] });
     upstream.queue({ calls: [{ name: "run_sql" }] }, { text: "Here is yours, Theo." });
     const mayasCaller = new AbortController();
     const mayas = post(message("p_maya", "Atlas, run it."), mayasCaller.signal);

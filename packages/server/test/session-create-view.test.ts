@@ -18,7 +18,7 @@ describe("creating a session", () => {
 
     const created = await rally.json<Record<string, unknown> & { id: string }>("/v1/sessions", {
       body: {
-        agent: { model: "openai/gpt-4o-mini", instructions: "You help a team.", addressing: { agent_name: "Atlas" } },
+        agent: { model: "deepseek/deepseek-v4.1-flash-1214", instructions: "You help a team.", addressing: { agent_name: "Atlas" } },
         // Out of order: a read lists those who joined together by id, in code point order.
         participants: [
           { id: "p_\u{1F600}", name: "Grin" },

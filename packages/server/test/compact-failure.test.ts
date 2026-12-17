@@ -23,7 +23,7 @@ async function compact(step: Parameters<FakeUpstream["queue"]>[0]) {
   upstream.queue(step);
   const response = await rally.json<Record<string, unknown>>("/v1/responses/compact", {
     body: {
-      model: "anthropic/claude-haiku-4.5",
+      model: "openai/gpt-6.1-terra",
       input: [
         { role: "user", content: "Write the Q3 report." },
         { type: "message", role: "assistant", content: [{ type: "output_text", text: "Q3 revenue was 4.2M." }] },

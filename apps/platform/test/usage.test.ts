@@ -21,7 +21,7 @@ async function usageRows(token: string) {
 
 async function openSession(account: Account): Promise<string> {
   const created = await platform.api<{ id: string }>(account.key, "/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
   });
   expect(created.status).toBe(200);
   return created.body.id;
@@ -69,7 +69,7 @@ describe("the platform's usage adapter", () => {
     platform.upstream.queue({ text: "Done.", cost: 0.25 });
     const response = await platform.api(ada.key, "/v1/responses", {
       body: {
-        model: "openai/gpt-4o-mini",
+        model: "deepseek/deepseek-v4.1-flash-1214",
         participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }],
         addressing: { mode: "always" },
         input: [{ role: "user", author: "p_theo", content: "Atlas, go." }],
@@ -93,7 +93,7 @@ describe("the platform's usage adapter", () => {
       new Request(`${platform.base}/v1/responses`, {
         method: "POST",
         headers: { authorization: `Bearer ${ada.key}`, "content-type": "application/json" },
-        body: JSON.stringify({ model: "openai/gpt-4o-mini", input: "Hello", stream: true }),
+        body: JSON.stringify({ model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello", stream: true }),
         signal: controller.signal,
       }),
       {},

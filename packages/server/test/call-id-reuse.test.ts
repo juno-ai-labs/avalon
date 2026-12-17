@@ -47,7 +47,7 @@ describe("an upstream that reuses a call id in a later turn", () => {
     running.push({ stop: () => mcp.stop() });
     const created = await rally.json<{ id: string }>("/v1/sessions", {
       body: {
-        agent: { model: "openai/gpt-4o-mini", tools: [{ type: "rally:code" }] },
+        agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [{ type: "rally:code" }] },
         participants: [
           { id: "p_maya", name: "Maya", tools: [{ type: "mcp", server_label: "echo", server_url: mcp.url, authorization: "maya-token" }] },
           { id: "p_theo", name: "Theo" },
@@ -81,7 +81,7 @@ describe("an upstream that reuses a call id in a later turn", () => {
     const { rally, first, second, useSecond } = await setUp(false);
     const created = await rally.json<{ id: string }>("/v1/sessions", {
       body: {
-        agent: { model: "openai/gpt-4o-mini" },
+        agent: { model: "deepseek/deepseek-v4.1-flash-1214" },
         participants: [{ id: "p_maya", name: "Maya", tools: [{ type: "function", name: "run_sql", parameters: { type: "object", properties: {} } }] }],
       },
     });

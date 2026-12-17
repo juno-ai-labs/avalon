@@ -16,7 +16,7 @@ it("returns 500 events and has_more when the caller names no limit", async () =>
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const items = Array.from({ length: 501 }, (_, index) => ({ role: "user", author: "p_maya", content: `note ${index}` }));
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }], items },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }], items },
   });
   expect(created.status).toBe(200);
 

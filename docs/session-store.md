@@ -10,7 +10,7 @@ for Postgres.
 | Path | Responsibility |
 | --- | --- |
 | `packages/server/src/store/types.ts` | `SessionStore` and its records. The public contract: a change is a major version. |
-| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the seventeen guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
+| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the eighteen guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
 | `packages/server/src/store/postgres.ts` | `postgresStore`; `openPostgres`, the connection helper the hosted platform shares; `postgresRequestScope` and `postgresFor`, one connection per request on Workers. |
 | `packages/server/migrations/` | The schema. The authority for every table below. |
 | `packages/server/src/store/migrate.ts`, `scripts/migrate.ts` | `migratePostgres`: applies migrations under an advisory lock. |
@@ -213,7 +213,7 @@ turn opened seven, three before its first byte.
 
 ## Invariants
 
-The seventeen guarantees, each a check in `suite.ts`:
+The eighteen guarantees, each a check in `suite.ts`:
 
 1. Sequences in a session are unique and increase.
 2. A stale lease writes, renews, releases and starts receipts for nothing.
@@ -260,11 +260,15 @@ The seventeen guarantees, each a check in `suite.ts`:
     write; an append refused for a stale lease settles nothing.
 17. A compaction appended with `ifLatestCompaction` is written only if the
     session's latest compaction is still the one named, its cost included.
+18. `load` returns each item with its event's `turn_id`, null for a person's
+    message. A turn reads by it which earlier turn's answer goes before the
+    message it never read (`readingOrder` in `rally-server.md`).
 
 Breaking any of them breaks a user-visible rule: a lost turn, an unanswered steer, two agents
 answering at once, a duplicate message, one account reading another's
 conversation, a session the upstream refuses for good, or a compacted
-session that forgets what it was still owed. The guard for each is its check in the suite, run against
+session that forgets what it was still owed, or a queued turn whose model
+input ends with another turn's answer. The guard for each is its check in the suite, run against
 Postgres by `packages/server/test/store-suite.test.ts`. The suite proved it
 can fail: it caught the READ COMMITTED snapshot bug above. Each account check
 in guarantee 6 was proved by dropping that method's account filter.
@@ -410,4 +414,7 @@ left its append with no lease to fence it, so it names the latest compaction
 its read saw and the store compares that under the lock (guarantee 17), in
 the lock's read rather than a statement of its own. Rejected: gating every
 CTE of the write on that compare, which would complicate every write for one
-off the answer's path.
+off the answer's path. Guarantee 18 records a field the Postgres store already returned: a queued
+turn now relies on it to put the earlier turn's answer before the message
+it answers, so a store that dropped it would send that turn's model a
+transcript ending with the wrong answer.

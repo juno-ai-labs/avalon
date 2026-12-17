@@ -137,7 +137,7 @@ it("meters a model call that failed after the upstream charged for it", async ()
   const { json } = await serve(metered);
   metered.upstream.queue({ text: "Half an answer", fail: { code: "server_error", message: "The provider fell over." }, cost: 0.003 });
 
-  const response = await json<{ error: { code: string } }>("/v1/responses", { model: "openai/gpt-4o-mini", input: "Hello" });
+  const response = await json<{ error: { code: string } }>("/v1/responses", { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello" });
 
   expect(response.status).toBe(502);
   expect(response.body.error.code).toBe("upstream_error");
@@ -151,7 +151,7 @@ it("meters a stateless model call once when the caller walks away mid-stream, an
   metered.upstream.queue({ text: "Let me check.", delayMs: 300, cost: 0.004, calls: [{ name: "theo_notes" }] });
 
   await abandonAfterFirstDelta(request, "/v1/responses", {
-    model: "openai/gpt-4o-mini",
+    model: "deepseek/deepseek-v4.1-flash-1214",
     participants: [participants[0], { ...participants[1], tools: [{ type: "function", name: "theo_notes", parameters: { type: "object", properties: {} } }] }],
     addressing: { mode: "always" },
     input: [{ role: "user", author: "p_maya", content: "Atlas, read Theo's notes." }],
@@ -171,7 +171,7 @@ it("meters the call when the caller stopped reading before walking away", async 
   // More than the sockets buffer, so Rally's next write is waiting for the caller when it leaves.
   metered.upstream.queue({ text: "x".repeat(6_000_000), cost: 0.006 });
 
-  await abandonAfterFirstDelta(request, "/v1/responses", { model: "openai/gpt-4o-mini", input: "Hello", stream: true }, 1500);
+  await abandonAfterFirstDelta(request, "/v1/responses", { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello", stream: true }, 1500);
   await metered.settled();
 
   expect(metered.recorded).toMatchObject([{ kind: "inference", cost: 0.006 }]);
@@ -180,7 +180,7 @@ it("meters the call when the caller stopped reading before walking away", async 
 it("meters a session turn's model call when the caller walks away mid-stream", async () => {
   const metered = await setUp();
   const { request, json } = await serve(metered);
-  const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "openai/gpt-4o-mini" }, participants });
+  const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants });
   metered.upstream.queue({ text: "A long answer that takes a while.", delayMs: 300, cost: 0.005 });
 
   await abandonAfterFirstDelta(request, `/v1/sessions/${created.body.id}/events`, {
@@ -197,7 +197,7 @@ it("meters a session turn's model call when the caller walks away mid-stream", a
 it("stops before the conversation model when the addressing decision spends the last credit", async () => {
   const metered = await setUp((event) => (event.kind === "decision" ? { refuse: "insufficient_credits" } : undefined));
   const { request, json } = await serve(metered);
-  const body = { model: "openai/gpt-4o-mini", participants, input: [{ role: "user", author: "p_maya", content: "Atlas, what is the plan?" }] };
+  const body = { model: "deepseek/deepseek-v4.1-flash-1214", participants, input: [{ role: "user", author: "p_maya", content: "Atlas, what is the plan?" }] };
 
   const answered = await json("/v1/responses", body);
   const streamed = await readEvents(await request("/v1/responses", { ...body, stream: true }, { stream: true }));
@@ -215,7 +215,7 @@ it("hands a streamed call to the runtime's waitUntil, so on Workers it is metere
   metered.upstream.queue({ text: "A long answer that takes a while.", delayMs: 300, cost: 0.004 });
   const controller = new AbortController();
 
-  const response = await direct(metered, "/v1/responses", { model: "openai/gpt-4o-mini", input: "Hello", stream: true }, controller.signal);
+  const response = await direct(metered, "/v1/responses", { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello", stream: true }, controller.signal);
   controller.abort();
   await response.body?.cancel();
   await metered.settled();
@@ -229,7 +229,7 @@ it("hands a non-streamed request's call to waitUntil, so on Workers it is metere
   metered.upstream.queue({ text: "A long answer.", hold, cost: 0.004 });
   const controller = new AbortController();
 
-  const answered = direct(metered, "/v1/responses", { model: "openai/gpt-4o-mini", input: "Hello" }, controller.signal);
+  const answered = direct(metered, "/v1/responses", { model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello" }, controller.signal);
   await vi.waitFor(() => expect(metered.upstream.responses).toHaveLength(1));
   controller.abort();
   release();
@@ -242,7 +242,7 @@ it("hands a non-streamed request's call to waitUntil, so on Workers it is metere
 it("hands a JSON-mode session turn to waitUntil, so on Workers its call is metered after the caller leaves", async () => {
   const metered = await setUp();
   const { json } = await serve(metered);
-  const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "openai/gpt-4o-mini" }, participants });
+  const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants });
   const { hold, release } = gate();
   metered.upstream.queue({ text: "A long answer.", hold, cost: 0.005 });
   const controller = new AbortController();
@@ -277,7 +277,7 @@ describe("the log of a usage port's failure", () => {
       throw new TypeError("ledger write failed for postgres://ledger:hunter2@db");
     });
     const { json } = await serve(metered);
-    const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "openai/gpt-4o-mini" }, participants });
+    const created = await json<{ id: string }>("/v1/sessions", { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants });
     const { hold, release } = gate();
     metered.upstream.queue({ text: "A long answer.", hold, cost: 0.005 });
     const controller = new AbortController();

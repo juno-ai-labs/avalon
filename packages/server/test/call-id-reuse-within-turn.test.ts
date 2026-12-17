@@ -23,7 +23,7 @@ async function setUp(agentTools: Record<string, unknown>[], mayasTools: (mcpUrl:
   const rally = await startRally({ upstream, config: { codeLoader: () => inProcessLoader() } });
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() }, { stop: () => mcp.stop() });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini", tools: agentTools }, participants: [{ id: "p_maya", name: "Maya", tools: mayasTools(mcp.url) }] },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: agentTools }, participants: [{ id: "p_maya", name: "Maya", tools: mayasTools(mcp.url) }] },
   });
   expect(created.status).toBe(200);
   return { upstream, mcp, rally, id: created.body.id };

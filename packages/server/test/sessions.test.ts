@@ -30,7 +30,7 @@ const theo = { id: "p_theo", name: "Theo" };
 
 async function createSession(rally: RunningRally, body: Record<string, unknown> = {}): Promise<string> {
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini", instructions: "You help a team.", addressing: { agent_name: "Atlas" } }, participants: [maya, theo], ...body },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", instructions: "You help a team.", addressing: { agent_name: "Atlas" } }, participants: [maya, theo], ...body },
   });
   expect(created.status).toBe(200);
   return created.body.id;
@@ -322,13 +322,13 @@ describe("sessions", () => {
   it("names a rejected field without echoing a key the caller chose", async () => {
     const { rally } = await setUp();
     const response = await rally.json<{ error: { code: string; param: string; message: string } }>("/v1/sessions", {
-      body: { agent: { model: "openai/gpt-4o-mini" }, metadata: { "maya@example.com": 1 }, participants: "Maya" },
+      body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, metadata: { "maya@example.com": 1 }, participants: "Maya" },
     });
     expect(response.status).toBe(400);
     expect(response.body.error).toMatchObject({ code: "invalid_field", param: "participants" });
     const keyed = await rally.json<{ error: { code: string; param: string; message: string } }>("/v1/sessions", {
       body: {
-        agent: { model: "openai/gpt-4o-mini" },
+        agent: { model: "deepseek/deepseek-v4.1-flash-1214" },
         participants: [{ id: "p_maya", name: "Maya", metadata: { ok: 1 }, tools: [{ type: "mcp", server_label: "echo", server_url: "https://example.com/mcp", headers: { "x-maya-at-example": 5 } }] }],
       },
     });

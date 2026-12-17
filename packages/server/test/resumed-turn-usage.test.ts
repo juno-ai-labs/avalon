@@ -23,7 +23,7 @@ async function setUp(budget: number | null) {
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
     body: {
-      agent: { model: "openai/gpt-4o-mini" },
+      agent: { model: "deepseek/deepseek-v4.1-flash-1214" },
       participants: [{ id: "p_maya", name: "Maya", tools: [runSql] }, { id: "p_theo", name: "Theo" }],
       ...(budget === null ? {} : { budget: { limit: budget } }),
     },

@@ -226,7 +226,9 @@ export interface LoadedSession {
   /** Credential entries without ciphertext, with their cached tool lists. */
   credentials: Omit<CredentialRecord, "ciphertext">[];
   /**
-   * The transcript the model reads, each item with its sequence. With no
+   * The transcript the model reads, each item with its sequence and its
+   * event's `turn_id` (null for a person's message), by which a turn puts an
+   * earlier turn's answer before the message it never read. With no
    * compaction, every item in sequence order. After a `session.compaction`
    * event, its `compaction` item first, then every item from its
    * `from_sequence` on, in sequence order, and nothing older

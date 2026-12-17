@@ -17,7 +17,7 @@ import { FakeUpstream } from "./helpers/upstream";
 
 type Event = Record<string, unknown> & { type: string; item?: Record<string, unknown> };
 
-const MODEL = "openai/gpt-4o-mini";
+const MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const maya = {
   id: "p_maya",
   name: "Maya",

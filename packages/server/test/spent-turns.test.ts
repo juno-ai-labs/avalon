@@ -27,7 +27,7 @@ async function setUp(usage?: (event: UsageEvent) => { refuse: "insufficient_cred
 
 async function createSession(rally: RunningRally, budget: number | null = null): Promise<string> {
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [maya, { id: "p_theo", name: "Theo" }], ...(budget === null ? {} : { budget: { limit: budget } }) },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [maya, { id: "p_theo", name: "Theo" }], ...(budget === null ? {} : { budget: { limit: budget } }) },
   });
   expect(created.status).toBe(200);
   return created.body.id;

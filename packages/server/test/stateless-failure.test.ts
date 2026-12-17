@@ -30,7 +30,7 @@ it("reports what a failed stream was charged for and what it showed, on response
 
   const events = await readEvents(await rally.request("/v1/responses", {
     body: {
-      model: "openai/gpt-4o-mini",
+      model: "deepseek/deepseek-v4.1-flash-1214",
       participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }],
       addressing: { mode: "always" },
       input: [{ role: "user", author: "p_maya", content: "Atlas, draft it." }],
@@ -66,7 +66,7 @@ async function direct(record: (event: UsageEvent) => void) {
     rally.fetch(new Request("http://rally.test/v1/responses", {
       method: "POST",
       headers: { authorization: `Bearer ${API_KEY}`, "content-type": "application/json" },
-      body: JSON.stringify({ model: "openai/gpt-4o-mini", input: "Hello", stream }),
+      body: JSON.stringify({ model: "deepseek/deepseek-v4.1-flash-1214", input: "Hello", stream }),
       signal: controller.signal,
     }), {}, { waitUntil: (work: Promise<unknown>) => void kept.push(work) });
   /** Leaves once the model call is open, then lets it finish. */

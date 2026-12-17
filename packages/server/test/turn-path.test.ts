@@ -19,7 +19,7 @@ import { FakeUpstream } from "./helpers/upstream";
 type Event = Record<string, unknown> & { type: string; item?: Record<string, unknown> };
 type Recorded = UsageEvent & { held: boolean };
 
-const MODEL = "openai/gpt-4o-mini";
+const MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const never = new Promise<never>(() => undefined);
 
 const running: { stop(): Promise<void> }[] = [];

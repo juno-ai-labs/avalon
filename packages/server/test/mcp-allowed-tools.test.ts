@@ -20,16 +20,16 @@ it("refuses allowed_tools.read_only on an agent's or a participant's MCP server,
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
 
   const onAgent = await rally.json<{ error: unknown }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini", tools: [{ ...server, allowed_tools: { read_only: true } }] } },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [{ ...server, allowed_tools: { read_only: true } }] } },
   });
   const onParticipant = await rally.json<{ error: unknown }>("/v1/sessions", {
     body: {
-      agent: { model: "openai/gpt-4o-mini" },
+      agent: { model: "deepseek/deepseek-v4.1-flash-1214" },
       participants: [{ id: "p_maya", name: "Maya", tools: [{ ...server, allowed_tools: { tool_names: ["lookup"], read_only: false } }] }],
     },
   });
   const byName = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini", tools: [{ ...server, allowed_tools: { tool_names: ["lookup"] } }] } },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [{ ...server, allowed_tools: { tool_names: ["lookup"] } }] } },
   });
 
   expect(onAgent.status).toBe(400);
@@ -49,7 +49,7 @@ it("names the field in a participant's own body when a PUT sends allowed_tools.r
   const rally = await startRally({ upstream });
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }] },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }] },
   });
 
   const put = await rally.json<{ error: unknown }>(`/v1/sessions/${created.body.id}/participants/p_theo`, {
@@ -67,12 +67,12 @@ it("names the field the caller sent when a session update or a PUT conflicts wit
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const lookup = (description: string) => ({ type: "function", name: "lookup", description, parameters: { type: "object", properties: {} } });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
-    body: { agent: { model: "openai/gpt-4o-mini", tools: [server] }, participants: [{ id: "p_maya", name: "Maya", tools: [lookup("Maya's lookup.")] }] },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [server] }, participants: [{ id: "p_maya", name: "Maya", tools: [lookup("Maya's lookup.")] }] },
   });
   expect(created.status).toBe(200);
 
   const updated = await rally.json<{ error: unknown }>(`/v1/sessions/${created.body.id}`, {
-    body: { agent: { model: "openai/gpt-4o-mini", tools: [server, lookup("The agent's lookup.")] } },
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214", tools: [server, lookup("The agent's lookup.")] } },
   });
   expect(updated.status).toBe(400);
   expect(updated.body.error).toEqual({

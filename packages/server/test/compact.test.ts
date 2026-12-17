@@ -27,7 +27,7 @@ it("compacts a room transcript and keeps Theo's unanswered message as the actor 
   ];
   upstream.queue({ text: "Maya asked for the Q3 revenue report: 4.2M, up 8%. Theo and Maya chatted." });
   const compacted = await rally.json<{ output: Record<string, unknown>[] }>("/v1/responses/compact", {
-    body: { model: "anthropic/claude-haiku-4.5", participants, input },
+    body: { model: "openai/gpt-6.1-terra", participants, input },
   });
   expect(compacted.status).toBe(200);
   expect(compacted.body.output.map((item) => item.type)).toEqual(["compaction", "message"]);
@@ -36,7 +36,7 @@ it("compacts a room transcript and keeps Theo's unanswered message as the actor 
 
   upstream.queue({ text: "Shorter: 4.2M, up 8%." });
   await rally.json("/v1/responses", {
-    body: { model: "anthropic/claude-haiku-4.5", participants, addressing: { mode: "always" }, input: [...compacted.body.output, { role: "user", author: "p_theo", content: "Atlas, what did Maya ask for?" }] },
+    body: { model: "openai/gpt-6.1-terra", participants, addressing: { mode: "always" }, input: [...compacted.body.output, { role: "user", author: "p_theo", content: "Atlas, what did Maya ask for?" }] },
   });
   const sent = upstream.responses[1]!;
   expect(String(sent.instructions)).toContain("<rally_summary>");

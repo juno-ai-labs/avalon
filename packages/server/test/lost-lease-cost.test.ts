@@ -29,7 +29,7 @@ describe("a turn whose release finds its lease lost", () => {
     const rally = await startRally({ upstream, store: paused.store, config: { turnLeaseRenewMs: 600_000 } });
     running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
     const created = await rally.json<{ id: string }>("/v1/sessions", {
-      body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }], budget: { limit: 0.2 } },
+      body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }], budget: { limit: 0.2 } },
     });
     const id = created.body.id;
 

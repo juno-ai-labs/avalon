@@ -40,7 +40,7 @@ describe("the hosted platform on Workers", () => {
     expect([stateless.connects, stateless.ends]).toEqual([1, 1]);
 
     const created = await onWire(() =>
-      platform.api<{ id: string }>(account.key, "/v1/sessions", { body: { agent: { model: "openai/gpt-4o-mini" }, participants: [{ id: "p_maya", name: "Maya" }] } }),
+      platform.api<{ id: string }>(account.key, "/v1/sessions", { body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }] } }),
     );
     // The key check and the create's one statement.
     expect([created.result.status, created.statements, created.connects, created.ends]).toEqual([200, ["SELECT", "WITH"], 1, 1]);
