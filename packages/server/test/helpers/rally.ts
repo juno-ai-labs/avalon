@@ -1,7 +1,7 @@
 import type { Server } from "node:http";
 import { inject } from "vitest";
 import type { RallyServerConfig } from "../../src/config";
-import { serveNode } from "../../src/node";
+import { drainNode, serveNode } from "../../src/node";
 import { postgresStore } from "../../src/store/postgres";
 import type { PostgresStoreOptions } from "../../src/store/postgres";
 import type { SessionStore } from "../../src/store/types";
@@ -18,6 +18,8 @@ export interface RunningRally {
   request(path: string, init?: { method?: string; body?: unknown; key?: string; stream?: boolean }): Promise<Response>;
   json<T = Record<string, unknown>>(path: string, init?: { method?: string; body?: unknown; key?: string }): Promise<{ status: number; body: T }>;
   close(): Promise<void>;
+  /** Stops the server as a SIGTERM does on Node: see `drainNode`. */
+  drain(): Promise<void>;
 }
 
 export function testStore(options: PostgresStoreOptions = {}): SessionStore {
@@ -40,7 +42,7 @@ export async function startRally(input: {
     usage: { record: () => undefined },
     ...input.config,
   });
-  const server: Server = await serveNode((request) => rally.fetch(request, {}), { port: 0, hostname: "127.0.0.1" });
+  const server: Server = await serveNode((request, ctx) => rally.fetch(request, {}, ctx), { port: 0, hostname: "127.0.0.1" });
   const address = server.address();
   const url = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
   const request = (path: string, init: { method?: string; body?: unknown; key?: string; stream?: boolean } = {}) =>
@@ -61,6 +63,7 @@ export async function startRally(input: {
       const response = await request(path, init);
       return { status: response.status, body: (await response.json()) as T };
     },
+    drain: () => drainNode(server),
     close: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();

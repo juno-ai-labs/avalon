@@ -20,23 +20,58 @@ export function keepUpstreamAlive(): void {
   setGlobalDispatcher(new Agent({ keepAliveTimeout: UPSTREAM_KEEP_ALIVE_MS }));
 }
 
-export type FetchHandler = (request: Request) => Promise<Response> | Response;
+/** What Workers passes as `ctx`: work handed to `waitUntil` outlives the response. */
+export interface NodeContext {
+  waitUntil(work: Promise<unknown>): void;
+}
+
+export type FetchHandler = (request: Request, ctx: NodeContext) => Promise<Response> | Response;
+
+/** Each server's responses and `waitUntil` work not yet settled, for `drainNode`. */
+const unsettled = new WeakMap<Server, Set<Promise<unknown>>>();
 
 /**
  * Serves a `fetch` handler with Node's HTTP server, so the same Rally server
  * runs on Node as on Workers. The request's signal aborts when the client
- * goes away, which is how a running turn notices a dropped connection.
+ * goes away, which is how a running turn notices a dropped connection. Pass
+ * `ctx` on to the Rally server: its `waitUntil` is what `drainNode` waits for.
  */
 export function serveNode(handler: FetchHandler, options: { port: number; hostname?: string }): Promise<Server> {
+  const work = new Set<Promise<unknown>>();
+  const track = (promise: Promise<unknown>) => {
+    const settled = promise.then(() => undefined, () => undefined);
+    work.add(settled);
+    void settled.then(() => work.delete(settled));
+  };
+  const ctx: NodeContext = { waitUntil: track };
   const server = createServer((incoming, outgoing) => {
-    void respond(handler, incoming, outgoing);
+    track(respond(handler, ctx, incoming, outgoing));
   });
+  unsettled.set(server, work);
   return new Promise((resolve) => {
     server.listen(options.port, options.hostname ?? "0.0.0.0", () => resolve(server));
   });
 }
 
-async function respond(handler: FetchHandler, incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
+/**
+ * Stops a `serveNode` server the way a host's redeploy asks (SIGTERM): it
+ * takes no new connection, closes idle ones, and resolves once every response
+ * has ended and every piece of work handed to `waitUntil` has settled, so a
+ * running turn finishes and is released rather than left to be reported
+ * interrupted. It waits as long as that takes; the host's own grace period,
+ * after which it kills the process, is the bound.
+ */
+export async function drainNode(server: Server): Promise<void> {
+  const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+  server.closeIdleConnections();
+  const work = unsettled.get(server) ?? new Set();
+  while (work.size > 0) await Promise.all(work);
+  // A keep-alive connection that served a response since is idle now.
+  server.closeIdleConnections();
+  await closed;
+}
+
+async function respond(handler: FetchHandler, ctx: NodeContext, incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> {
   const controller = new AbortController();
   outgoing.on("close", () => {
     if (!outgoing.writableFinished) controller.abort();
@@ -56,7 +91,7 @@ async function respond(handler: FetchHandler, incoming: IncomingMessage, outgoin
   } as RequestInit);
   let response: Response;
   try {
-    response = await handler(request);
+    response = await handler(request, ctx);
   } catch {
     outgoing.statusCode = 500;
     outgoing.end();

@@ -10,6 +10,8 @@
     "dev:node": "tsx --env-file-if-exists=../../.env.local src/node.ts",
     "deploy": "wrangler deploy",
     "build": "wrangler deploy --dry-run --outdir dist",
+    "build:node": "pnpm dlx esbuild@0.28.2 src/node.ts src/migrate.ts --bundle --platform=node --target=node22 --format=esm --outdir=dist/node --out-extension:.js=.mjs --external:pg-native --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
+    "start": "RALLY_MIGRATIONS_DIR=../../packages/server/migrations node dist/node/migrate.mjs && node dist/node/node.mjs",
     "migrate": "pnpm --filter @rally/server migrate",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"

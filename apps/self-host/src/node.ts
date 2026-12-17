@@ -1,6 +1,6 @@
 import { createRallyServer, staticKeys } from "@rally/server";
-import { keepUpstreamAlive, serveNode } from "@rally/server/node";
-import { postgresStore } from "@rally/server/postgres";
+import { drainNode, keepUpstreamAlive, serveNode } from "@rally/server/node";
+import { closePostgresPools, postgresStore, postgresUrl } from "@rally/server/postgres";
 
 // Idle connections to the upstream are kept 60 seconds, not Node's 4.
 keepUpstreamAlive();
@@ -12,7 +12,8 @@ const rally = createRallyServer({
     baseUrl: process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
     apiKey: String(process.env.OPENROUTER_API_KEY),
   }),
-  store: () => postgresStore(String(process.env.DATABASE_URL)),
+  // DATABASE_URL: any Postgres connection string.
+  store: () => postgresStore(postgresUrl(process.env)),
   credentialKey: () => process.env.RALLY_CREDENTIAL_KEY,
   allowPrivateMcpAddresses: process.env.RALLY_ALLOW_PRIVATE_MCP === "true",
   // Unset, sessions never compact; a value that is not a share in (0, 1] stops the server at start.
@@ -20,5 +21,14 @@ const rally = createRallyServer({
 });
 
 const port = Number(process.env.PORT ?? 8787);
-await serveNode((request) => rally.fetch(request, process.env as Record<string, unknown>), { port });
+const server = await serveNode((request, ctx) => rally.fetch(request, process.env as Record<string, unknown>, ctx), { port });
 console.log(`Rally is listening on http://localhost:${port}`);
+
+// A host stopping or redeploying the server sends SIGTERM: running turns
+// finish and release before the process exits.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    console.log(JSON.stringify({ event: "rally_draining", signal }));
+    void drainNode(server).then(closePostgresPools).then(() => process.exit(0));
+  });
+}

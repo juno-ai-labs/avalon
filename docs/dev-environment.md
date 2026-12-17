@@ -94,19 +94,22 @@ pnpm dev
 ```
 
 `pnpm dev` runs `wrangler dev` in `apps/self-host` against its `wrangler.jsonc`:
-the Worker at `src/worker.ts`, a Hyperdrive binding, and a Worker Loader, so
-Code Mode runs here. In local mode, Hyperdrive connects straight to the
-binding's `localConnectionString`, the local cluster on port 54329.
-
-Wrangler refuses a Hyperdrive connection string with no password (`You must
-provide a password`), so the checked-in `localConnectionString` carries
-`postgres`. The local cluster uses trust auth and accepts any password.
+the Worker at `src/worker.ts` and a Worker Loader, so Code Mode runs here. The
+template's Hyperdrive binding is commented out, so the Worker reaches Postgres
+through `DATABASE_URL`.
 
 `wrangler dev` does not read `.env.local`. Its secrets go in
 `apps/self-host/.dev.vars`, which is gitignored, one `KEY=value` per line:
-`RALLY_API_KEYS`, `OPENROUTER_API_KEY`, `RALLY_CREDENTIAL_KEY`, and
+`DATABASE_URL=postgres://postgres@127.0.0.1:54329/postgres`, `RALLY_API_KEYS`,
+`OPENROUTER_API_KEY`, `RALLY_CREDENTIAL_KEY`, and
 `RALLY_ALLOW_PRIVATE_MCP=true` if your MCP servers are on private addresses. For
 a quick check, `pnpm dev -- --var RALLY_API_KEYS:<key>` sets one without a file.
+
+To try the Hyperdrive path, uncomment the binding: in local mode it connects
+straight to its `localConnectionString`, the local cluster. Wrangler refuses a
+Hyperdrive connection string with no password (`You must provide a password`),
+so that string carries `postgres`; the local cluster uses trust auth and
+accepts any password.
 
 Wrangler also listens on 8787 by default. To run it beside `pnpm dev:node`, pass
 `--port` and `--inspector-port`.
@@ -145,7 +148,7 @@ console is at its root. It reads `DATABASE_URL`, `OPENROUTER_API_KEY`, and
 | Migrate the store | `pnpm db:migrate` |
 | Migrate the platform | `pnpm --filter @rally/platform migrate` |
 | Server on Node | `pnpm dev:node` |
-| Server on Workers | `pnpm dev` (see [step 5](#5-run-the-server-on-workers-locally) for the Hyperdrive string) |
+| Server on Workers | `pnpm dev` (see [step 5](#5-run-the-server-on-workers-locally) for `.dev.vars`) |
 | Platform on Node | `pnpm dev:platform` |
 | Lint / typecheck / build | `pnpm lint`, `pnpm typecheck`, `pnpm build` |
 | Tests | `pnpm test`, `pnpm test:scripts` |

@@ -1,8 +1,9 @@
-// The Rally API on Cloudflare Workers, with Postgres behind Hyperdrive.
+// The Rally API on Cloudflare Workers.
 // Secrets, set with `wrangler secret put`:
 //   RALLY_API_KEYS        comma-separated API keys your backend sends
 //   OPENROUTER_API_KEY    the upstream for every model call
 //   RALLY_CREDENTIAL_KEY  32 random bytes, base64: encrypts MCP tokens at rest
+//   DATABASE_URL          your Postgres connection string, unless you use Hyperdrive below
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "rally",
@@ -14,14 +15,19 @@
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
   // Run beside the database: a turn makes several round trips to it.
   "placement": { "region": "aws:us-east-1" },
-  "hyperdrive": [
-    {
-      "binding": "HYPERDRIVE",
-      // `wrangler hyperdrive create rally --connection-string=<direct Postgres URL> --caching-disabled`
-      "id": "<your-hyperdrive-id>",
-      "localConnectionString": "postgres://postgres:postgres@127.0.0.1:54329/postgres"
-    }
-  ],
+  // Postgres is DATABASE_URL, a direct connection, unless this binding is
+  // here. Hyperdrive keeps warm connections beside the database, so each
+  // request skips the TCP, TLS and login round trips a direct one pays. To use
+  // it, run `wrangler hyperdrive create rally --connection-string=<direct
+  // Postgres URL> --caching-disabled` (caching must stay off: a cached read
+  // would serve a session's old state) and uncomment this with its id.
+  // "hyperdrive": [
+  //   {
+  //     "binding": "HYPERDRIVE",
+  //     "id": "<your-hyperdrive-id>",
+  //     "localConnectionString": "postgres://postgres:postgres@127.0.0.1:54329/postgres"
+  //   }
+  // ],
   // Code Mode runs the model's programs here. Remove it to run without Code Mode.
   "worker_loaders": [{ "binding": "LOADER" }],
   "observability": { "enabled": true }

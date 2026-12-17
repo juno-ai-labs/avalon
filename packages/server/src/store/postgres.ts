@@ -1,4 +1,5 @@
 import pg from "pg";
+import { RallyError } from "../errors";
 import { mintId } from "../ids";
 import type {
   AppendInput,
@@ -188,6 +189,20 @@ export function postgresRequestScope(
     requestDbs.set(scoped, db);
     return { env: scoped, close: () => db.close() };
   };
+}
+
+/**
+ * Where a deployment's Postgres is: the Hyperdrive binding `HYPERDRIVE` when
+ * the Worker has one, else `DATABASE_URL`, a direct connection string, which
+ * also serves Node. Hyperdrive keeps warm connections near the database, so a
+ * request skips the TCP, TLS and login round trips a direct connection pays;
+ * either works. Neither set is a 500 that names both.
+ */
+export function postgresUrl(env: Record<string, unknown>): string {
+  const hyperdrive = (env.HYPERDRIVE as { connectionString?: unknown } | undefined)?.connectionString;
+  const url = typeof hyperdrive === "string" ? hyperdrive : env.DATABASE_URL;
+  if (typeof url === "string" && url !== "") return url;
+  throw new RallyError(500, "database_not_configured", "This deployment has no database: set DATABASE_URL, or bind a Hyperdrive configuration as HYPERDRIVE.");
 }
 
 /** The request's own connection when `postgresRequestScope` opened one for this `env`, else `openPostgres`. */

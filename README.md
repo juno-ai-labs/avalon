@@ -49,9 +49,8 @@ curl http://localhost:8787/v1/responses \
   }'
 ```
 
-To deploy on Cloudflare Workers with Postgres behind Hyperdrive, see
-[`apps/self-host`](apps/self-host/wrangler.jsonc) and the
-[development guide](docs/dev-environment.md).
+To run it yourself, with Docker (on Railway, Render or any host), on Node, or
+on Cloudflare Workers, follow [`apps/self-host`](apps/self-host/README.md).
 
 ## Repository
 

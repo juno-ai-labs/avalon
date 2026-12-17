@@ -32,7 +32,7 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/sessions/credentials.ts` | `sealSecret` and `openSecret`: AES-GCM over MCP tokens, above the store. |
 | `packages/server/src/sessions/definitions.ts` | Splitting tool definitions from their tokens, and the session and participant views. |
 | `packages/server/src/sessions/sink.ts` | Writing a request's events as server-sent events or one JSON list. |
-| `packages/server/src/node.ts` | `serveNode`, which serves the handler with Node's HTTP server, and `keepUpstreamAlive`, which keeps Node's idle upstream connections 60 seconds. |
+| `packages/server/src/node.ts` | `serveNode`, which serves the handler with Node's HTTP server and gives it a `waitUntil`; `drainNode`, which stops taking requests and waits for every response and `waitUntil` to settle; and `keepUpstreamAlive`, which keeps Node's idle upstream connections 60 seconds. |
 | `packages/server/src/store/` | The session store: see [session-store.md](session-store.md). |
 | `packages/server/src/code-mode/` | Code Mode: see [code-mode.md](code-mode.md). |
 | `packages/contracts/src/api.ts` | The wire schemas both shapes parse with. |
@@ -437,6 +437,15 @@ There is no class to extend. A deployment passes functions and objects to
 `createRallyServer`; anything that needs a binding or secret is a function of
 `env`, so one configuration works on Workers and on Node.
 
+Postgres is reached by a connection string, and `postgresUrl(env)` in
+`store/postgres.ts` picks it: a Hyperdrive binding named `HYPERDRIVE` when one
+is bound, else `DATABASE_URL`. Hyperdrive is one way in, not a requirement;
+the self-host Worker, the Node entry and the Docker image all run on a direct
+URL. On Node, `serveNode` passes the handler a `waitUntil`, so the work a
+Worker defers after a response (a debit, a compaction, closing a request's
+connection) runs there too, and `drainNode` lets a SIGTERM finish it before
+the process exits.
+
 ## Failure modes and limits
 
 - **Upstream fails.** A stateless request answers `429 rate_limited`, `400
@@ -509,6 +518,13 @@ There is no class to extend. A deployment passes functions and objects to
   running it again.
 - **No store configured.** Session routes answer `404 sessions_not_configured`;
   the stateless endpoint works.
+- **No database configured.** A deployment whose store reads `postgresUrl`
+  with neither `HYPERDRIVE` nor `DATABASE_URL` set answers
+  `500 database_not_configured`, naming both.
+- **Shutdown on Node.** On SIGTERM or SIGINT the Node entries stop taking
+  requests and wait for running responses and their `waitUntil` work, with no
+  deadline of their own: the host's grace period is the limit. A turn the
+  host kills mid-answer is reported `interrupted` once its lease lapses.
 - **Numbers.** The lease is 30 seconds and is renewed every 5 seconds, by
   founder decision (PRD open question 2). One MCP request may take 30
   seconds, by founder decision (2026-12-17). There are no size caps by founder
@@ -726,3 +742,15 @@ refuses; a turn now reads the items in the order they could have been read
 message after the answer it waited on, which would give up storing a
 message and its turn together; and moving only the current turn's message,
 which left later turns reading the earlier answer as a reply to it.
+
+Self-hosters asked to run Rally without Cloudflare. Hyperdrive was the only
+way the Worker found its database, so `postgresUrl` makes it one choice
+beside a direct `DATABASE_URL`, preferred when bound because it saves the
+connection round trips. A root `Dockerfile` builds the Node entry for any
+container host, applying migrations at start since the migration runner
+takes a lock. Node had dropped every `waitUntil` (`ctx` was absent), so a
+deferred debit or connection close ran only by luck; `serveNode` now gives
+one and `drainNode` waits for it on shutdown. Rejected: a shutdown deadline
+in Rally, which would be a guessed number, when every host already has a
+grace period. Anything changing this must keep deferred work awaited before
+a Node process exits.

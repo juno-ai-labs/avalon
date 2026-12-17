@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
-import { keepUpstreamAlive, serveNode } from "@rally/server/node";
+import { drainNode, keepUpstreamAlive, serveNode } from "@rally/server/node";
+import { closePostgresPools } from "@rally/server/postgres";
 import { platformConfig } from "./config";
 import { createPlatform } from "./platform";
 
@@ -24,5 +25,8 @@ async function consoleFile(request: Request): Promise<Response> {
 keepUpstreamAlive();
 const platform = createPlatform({ ...platformConfig, assets: consoleFile });
 const port = Number(process.env.PORT ?? 8788);
-await serveNode((request) => platform.fetch(request, process.env as Record<string, unknown>), { port });
+const server = await serveNode((request, ctx) => platform.fetch(request, process.env as Record<string, unknown>, ctx), { port });
 console.log(`The Rally platform is listening on http://localhost:${port}`);
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => void drainNode(server).then(closePostgresPools).then(() => process.exit(0)));
+}

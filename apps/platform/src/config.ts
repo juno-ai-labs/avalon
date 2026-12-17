@@ -1,4 +1,5 @@
 import type { Env, WorkerLoaderLike } from "@rally/server";
+import { postgresUrl } from "@rally/server/postgres";
 import type { PlatformConfig } from "./platform";
 
 /**
@@ -10,8 +11,7 @@ import type { PlatformConfig } from "./platform";
  *   STRIPE_WEBHOOK_SECRET  the signing secret of the Checkout webhook endpoint
  */
 export const platformConfig: Omit<PlatformConfig, "assets"> = {
-  databaseUrl: (env) =>
-    String((env.HYPERDRIVE as { connectionString?: string } | undefined)?.connectionString ?? env.DATABASE_URL),
+  databaseUrl: postgresUrl,
   upstream: (env) => ({
     baseUrl: String(env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1"),
     apiKey: String(env.OPENROUTER_API_KEY),
