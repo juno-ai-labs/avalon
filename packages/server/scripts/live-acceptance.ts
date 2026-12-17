@@ -1,6 +1,6 @@
-// The PRD's model-dependent acceptance, run against a live Rally server and
-// real OpenRouter models: acceptance 2, 3 and 16, and the model-usability
-// checks. It spends real money (about a cent a run), so it is a script and
+// The PRD's flows 1 to 8 and 16, and the model-usability checks, run against
+// a live Rally server and real OpenRouter models. Acceptance 11 and 12 ask
+// that a deployment pass flows 1 to 8; point RALLY_BASE at it. It spends real money (about a cent a run), so it is a script and
 // not a test. Start a server with RALLY_ALLOW_PRIVATE_MCP=true and a
 // credential key, then:
 //
@@ -8,6 +8,7 @@
 //
 // CONVERSATION_MODEL picks the model for every flow but 16, which runs on an
 // OpenAI model and one that is not. Exits nonzero if any flow fails.
+import OpenAI from "openai";
 import { EchoMcpServer } from "../test/helpers/mcp";
 
 const BASE = process.env.RALLY_BASE ?? "http://localhost:8787";
@@ -174,8 +175,89 @@ async function sharedMcp() {
   }
 }
 
+
+async function acceptance1() {
+  const client = new OpenAI({ apiKey: KEY, baseURL: `${BASE}/v1` });
+  const tools = [{ type: "function" as const, name: "get_weather", description: "The weather in a city.", parameters: { type: "object", properties: { city: { type: "string" } }, required: ["city"] }, strict: false }];
+  const first = await client.responses.create({ model: conversation, input: "What is the weather in Oslo? Use the tool.", tools });
+  const call = first.output.find((item) => item.type === "function_call");
+  const stream = await client.responses.create({
+    model: conversation,
+    input: [{ role: "user", content: "What is the weather in Oslo? Use the tool." }, ...(call ? [call, { type: "function_call_output" as const, call_id: call.call_id, output: "sunny, 21 C" }] : [])],
+    tools,
+    stream: true,
+  });
+  let text = "";
+  let cost: unknown;
+  for await (const event of stream) {
+    if (event.type === "response.output_text.delta") text += event.delta;
+    if (event.type === "response.completed") cost = (event.response.usage as { cost?: unknown } | undefined)?.cost;
+  }
+  record("1", call?.name === "get_weather" && /sunny|21/i.test(text) && typeof cost === "number", `call ${call?.name}; streamed: ${text.slice(0, 100)}; cost ${String(cost)}`);
+}
+
+const sqlTool = { type: "function", name: "run_sql", description: "Runs a SQL query on Maya's warehouse.", parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] } };
+
+async function newSession(): Promise<string> {
+  const created = await call("/v1/sessions", {
+    agent: { model: conversation, instructions: "You help a team.", addressing: { agent_name: "Atlas" } },
+    participants: [{ id: "p_maya", name: "Maya", tools: [sqlTool] }, { id: "p_theo", name: "Theo" }],
+  });
+  return created.body.id ?? "";
+}
+const post = async (id: string, events: unknown[]) => (await call(`/v1/sessions/${id}/events`, { events })).body.data ?? [];
+
+async function acceptance6() {
+  const id = await newSession();
+  const first = await post(id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, run `select sum(revenue) from q3` on my warehouse.", reply: "always" }]);
+  const fc = first.map((event) => event.item as Item | undefined).find((item) => item?.type === "function_call");
+  const waiting = first.at(-1)?.type === "session.requires_action";
+  const chatter = await post(id, [{ type: "session.input.message", author: "p_theo", content: "Maya, lunch after this?" }]);
+  const resumed = await post(id, [{ type: "session.input.tool_result", call_id: fc?.call_id, output: "[4.2M]" }]);
+  const listed = await (await fetch(`${BASE}/v1/sessions/${id}/events?after=0`, { headers: { authorization: `Bearer ${KEY}` } })).json() as Reply;
+  const events = listed.data ?? [];
+  const lunch = events.findIndex((event) => (event.item as Item | undefined)?.content === "Maya, lunch after this?");
+  const output = events.findIndex((event) => (event.item as Item | undefined)?.type === "function_call_output");
+  record("6", waiting && fc?.on_behalf_of === "p_maya" && lunch > -1 && lunch < output && resumed.at(-1)?.type === "session.idle",
+    `waiting ${waiting}; chatter [${chatter.map((event) => (event.item as Item | undefined)?.type).join(",")}]; lunch at ${lunch}, output at ${output}; ended ${resumed.at(-1)?.type}`);
+}
+
+async function acceptance7() {
+  const id = await newSession();
+  const first = post(id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, write three sentences about the sea.", reply: "always" }]);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const second = await post(id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, and one about the moon.", reply: "always" }]);
+  const carried = await first;
+  const created = carried.filter((event) => event.type === "session.turn.created").map((event) => event.turn_id);
+  const completed = carried.filter((event) => event.type === "session.turn.completed").map((event) => event.turn_id);
+  record("7", second.at(-1)?.type === "session.turn.queued" && created.length === 2 && created[1] === second.at(-1)?.turn_id && JSON.stringify(completed) === JSON.stringify(created),
+    `second [${second.map((event) => event.type).join(",")}]; first carried ${created.length} turns, completed ${completed.length}`);
+}
+
+async function acceptance8() {
+  const id = await newSession();
+  const controller = new AbortController();
+  const response = await fetch(`${BASE}/v1/sessions/${id}/events`, {
+    method: "POST",
+    signal: controller.signal,
+    headers: { authorization: `Bearer ${KEY}`, "content-type": "application/json", accept: "text/event-stream" },
+    body: JSON.stringify({ events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, write a 600-word story about a lighthouse.", reply: "always" }] }),
+  });
+  const reader = response.body!.getReader();
+  await reader.read();
+  controller.abort();
+  // The turn's lease has to lapse before another request can call it interrupted.
+  await new Promise((resolve) => setTimeout(resolve, Number(process.env.LEASE_WAIT_MS ?? 35_000)));
+  const next = await post(id, [{ type: "session.input.message", author: "p_theo", content: "Maya, did it stop?" }]);
+  const listed = await (await fetch(`${BASE}/v1/sessions/${id}/events?after=0`, { headers: { authorization: `Bearer ${KEY}` } })).json() as Reply;
+  const sequences = (listed.data ?? []).map((event) => Number(event.sequence));
+  const once = new Set(sequences).size === sequences.length && sequences[0] === 1 && sequences.at(-1) === sequences.length;
+  record("8", next[0]?.type === "session.turn.interrupted" && once, `next [${next.map((event) => event.type).join(",")}]; ${sequences.length} events, each once ${once}`);
+}
+
 const only = process.argv[2];
 const flows: Record<string, () => Promise<void>> = {
+  a1: acceptance1,
   a2: acceptance2,
   a3: acceptance3,
   a16: async () => {
@@ -184,6 +266,9 @@ const flows: Record<string, () => Promise<void>> = {
   },
   tools: personalTools,
   mcp: sharedMcp,
+  a6: acceptance6,
+  a7: acceptance7,
+  a8: acceptance8,
 };
 for (const [name, flow] of Object.entries(flows)) {
   if (only && only !== name) continue;

@@ -14,13 +14,13 @@ Last run 2026-12-17.
 | 5 | `sessions.test.ts`, and live with each person's token on a shared MCP server | Pass |
 | 6, 7, 8, 9, 17 | `sessions.test.ts` | Pass |
 | 10 | `apps/platform/test/platform.test.ts` | Pass |
-| 11 | A fresh Cloudflare deploy with Hyperdrive | See below |
-| 12 | The server and self-host suites run on Node over Postgres | Pass |
+| 11 | `pnpm --filter @rally/server live` against the Worker on workerd (`wrangler dev`, Hyperdrive's local connection to Postgres): flows 1 to 8 pass on both models. A deploy to Cloudflare itself is not done: it needs a Postgres Cloudflare can reach, and no database provider key was given | Partly |
+| 12 | The server suite on Node over Postgres, and `pnpm --filter @rally/server live` against the Node server: flows 1 to 8 pass on both models | Pass |
 | 13 | `store-suite.test.ts` | Pass |
 | 14 | The Open Responses acceptance tests | Not run: installing the suite was refused in this environment |
 | 15 | `apps/self-host/test/code-mode.test.ts` on workerd | Pass |
 | 16 | `compact.test.ts`, and live on `openai/gpt-4o-mini` and `anthropic/claude-haiku-4.5` | Pass |
-| Model usability | `pnpm --filter @rally/server live`, twice on each of the two models: 10 of 10 checks each run | Pass |
+| Model usability | `pnpm --filter @rally/server live` on Node and on workerd, on both models: all 14 checks each run | Pass |
 
 The live runs found three defects, fixed in the same change:
 
