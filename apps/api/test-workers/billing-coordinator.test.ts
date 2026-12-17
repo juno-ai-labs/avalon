@@ -235,22 +235,25 @@ it('settles each Organization without waiting for another Organization to finish
   await runInDurableObject(env.BILLING_COORDINATORS.getByName(`global:billing:${OTHER}`), (instance) => {
     Object.defineProperty(instance, 'env', { value: testEnv(), configurable: true });
   });
-  // The first subscription read holds until the other Organization's arrives,
-  // or gives up after a while so a one-at-a-time sweep finishes and fails here
-  // instead of timing out.
-  const inFlight = new Set<string>();
-  let overlapped = false;
+  // Every subscription read is held on one barrier, so both Organizations'
+  // reads are provably in flight together before either returns. A
+  // one-at-a-time sweep never sends the second read while the first is held.
+  const held = new Set<string>();
   let release: () => void = () => {};
-  const bothStarted = new Promise<void>((resolve) => { release = resolve; });
+  const barrier = new Promise<void>((resolve) => { release = resolve; });
   vi.stubGlobal('fetch', async (url: string) => {
     const customer = /subscriptions\?customer=(cus_\d)/.exec(url)?.[1];
-    if (!customer) return Response.json({ data: [], has_more: false });
-    inFlight.add(customer);
-    if (inFlight.size === 2) { overlapped = true; release(); }
-    await Promise.race([bothStarted, new Promise((resolve) => setTimeout(resolve, 2_000))]);
-    inFlight.delete(customer);
+    if (customer) {
+      held.add(customer);
+      await barrier;
+    }
     return Response.json({ data: [], has_more: false });
   });
-  await settleBillingAccounts(testEnv());
-  expect(overlapped).toBe(true);
+  const sweep = settleBillingAccounts(testEnv());
+  try {
+    await expect.poll(() => [...held].sort(), { timeout: waitBudget() }).toEqual(['cus_1', 'cus_2']);
+  } finally {
+    release();
+    await sweep;
+  }
 });
