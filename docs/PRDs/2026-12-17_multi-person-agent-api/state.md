@@ -14,7 +14,7 @@ Last run 2026-12-17.
 | 5 | `sessions.test.ts`, and live with each person's token on a shared MCP server | Pass |
 | 6, 7, 8, 9, 17 | `sessions.test.ts` | Pass |
 | 10 | `apps/platform/test/platform.test.ts` | Pass |
-| 11 | `pnpm --filter @rally/server live` against the Worker on workerd (`wrangler dev`, Hyperdrive's local connection to Postgres): flows 1 to 8 pass on both models. A deploy to Cloudflare itself is not done: the deploy token cannot create the tunnel to a reachable Postgres or its DNS record (see Not done) | Partly |
+| 11 | Deployed on 2026-12-17: the self-host Worker on Cloudflare, over Hyperdrive (caching off) to a PlanetScale Postgres, migrated through Hyperdrive. `pnpm --filter @rally/server live` against the deployed URL on both models: every flow passes except two. The shared-MCP check starts its MCP server on the test machine's localhost, which a deployed Worker cannot reach. Flow 8 passes on `anthropic/claude-haiku-4.5` and fails on `openai/gpt-4o-mini`; see Not done | Partly |
 | 12 | The server suite on Node over Postgres, and `pnpm --filter @rally/server live` against the Node server: flows 1 to 8 pass on both models | Pass |
 | 13 | `store-suite.test.ts` | Pass |
 | 14 | The Open Responses compliance suite (`bun run test:compliance`) against the self-host server on Node, on `openai/gpt-4o-mini` and `anthropic/claude-haiku-4.5`: all 10 HTTP tests pass. The 7 WebSocket tests fail: Rally has no WebSocket mode, and the PRD never asks for one (non-goal 3 rules out sockets for end users; a socket for developer backends was not considered) | Run and recorded, as the item asks |
@@ -43,12 +43,17 @@ The live runs found three defects, fixed in the same change:
 
 ## Not done
 
-- **Acceptance 11 on Cloudflare itself.** A token with edit rights was added
-  on 2026-12-17, but it lacks Cloudflare Tunnel and Zone DNS edit: creating
-  the tunnel and its DNS record both return `Authentication error`. The
-  deploy runs once the token has those two as well as Access edit: a tunnel
-  from a Postgres to Cloudflare, Hyperdrive over it, the self-host Worker,
-  then `pnpm --filter @rally/server live` against the deployed URL.
+- **Flow 8 on a fast model.** Acceptance 8 says a request closed mid-turn
+  leaves the turn `interrupted`. On the deployed Worker, `openai/gpt-4o-mini`
+  finishes the flow's 600-word answer within the 30 seconds `waitUntil`
+  allows after the caller leaves, so the turn reaches its release and
+  completes, as "The caller goes away mid-turn" in
+  [`rally-server.md`](../../rally-server.md) describes; the next request then
+  has no interrupted turn to report. Every event is still stored once. Either
+  the acceptance wording or the flow (a turn that cannot finish within the
+  30 seconds) is the founder's to change.
+- **The shared-MCP check against a deployed Worker.** It needs an MCP server
+  the Worker can reach on a public address.
 
 ## The old product's Cloudflare resources
 
