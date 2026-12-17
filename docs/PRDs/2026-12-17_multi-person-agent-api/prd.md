@@ -229,7 +229,9 @@ Rally adds four things, each optional:
 **Who the turn acts for.** Rally looks at the user messages after the last
 output item in `input`. The acting participant is the author of the newest
 one addressed to the agent. A developer who wants one turn per message sends
-one request per message.
+one request per message. When the request continues a turn, because its
+last item is the output of a function call, the turn still acts for the
+participant named in that call's `on_behalf_of`, whoever has spoken since.
 
 **When the agent stays silent.** With two or more participants and
 `mode: "auto"` (the default in that case), Rally asks the decision model who
@@ -809,7 +811,8 @@ stable code and a sentence that includes the next action.
 | `tool_needs_a_participant` | A personal tool was called in a turn with no acting participant. | "`{tool}` is a personal tool and no person started this turn. Do not call it again. Say that one of its owners, {owners}, has to ask." |
 | `credential_rejected` | The MCP server refused the token. | "The `{server}` server rejected {speaker}'s credential. Do not call it again in this turn. Tell {speaker} to reconnect `{server}`." |
 | `tool_result_not_received` | No result was posted within 60 seconds of the call. | "No result arrived for `{tool}`. It may or may not have run. Do not call it again. Tell the room the outcome is unknown." |
-| `mcp_server_unreachable` | The server did not answer. | "The `{server}` server could not be reached, so nothing ran. You may try once more; if it fails again, tell {speaker}." |
+| `mcp_server_unreachable` | The connection failed before the call was sent: the name did not resolve, or the connection or its TLS was refused. | "The `{server}` server could not be reached, so nothing ran. You may try once more; if it fails again, tell {speaker}." |
+| `mcp_call_outcome_unknown` | The call was sent and no answer came back: the connection dropped or the server stopped responding. | "The `{server}` server did not answer after `{tool}` was sent. It may or may not have run. Do not call it again. Tell {speaker} the outcome is unknown." |
 
 **What a developer sees while it works.** Item events as each item starts and
 finishes, text deltas, each tool call with `on_behalf_of`, and the turn's

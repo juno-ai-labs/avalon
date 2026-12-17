@@ -181,7 +181,13 @@ From the OpenAI SDK the Rally fields go in `extra_body`.
    message, a function call or output, or a `rally:no_reply`). These are the
    trailing messages.
 3. If the last item is a `function_call_output`, this is a continuation: skip
-   addressing and keep the acting participant of the newest user message.
+   addressing. The acting participant is the `on_behalf_of` of the
+   `function_call` item that output answers, which Rally set when it
+   returned the call. It is not worked out again from the messages: a person
+   may have spoken to the room since, and the turn is not theirs. When the
+   request has `participants`, a `function_call` item being continued must
+   carry `on_behalf_of`, a participant id or `null`; without it the request
+   is a 400 (`invalid_field`) naming the item.
 4. Otherwise decide addressing for the trailing messages, in one Decisions
    call with one question per message.
 5. If none is for the agent, return `rally:no_reply`.
@@ -459,6 +465,11 @@ that writes; here it covers every program that calls a function tool.
   entry for that `server_label`, else the agent's entry, else refusal
   (`tool_belongs_to_another_participant`, or `tool_needs_a_participant` when
   no one is acting). It never uses another participant's entry.
+- A call that fails before it is sent (the name does not resolve, the
+  connection or its TLS is refused) is refused with `mcp_server_unreachable`
+  and its receipt is settled as not run. A call that was sent and got no
+  answer is refused with `mcp_call_outcome_unknown` and its receipt is
+  settled as unknown. Only the first tells the model it may try again.
 - A 401 or 403 from the server refuses the call with `credential_rejected`
   and emits `session.credential.rejected`. The next call with a replaced
   token proceeds.
