@@ -16,7 +16,7 @@
       "binding": "HYPERDRIVE",
       // `wrangler hyperdrive create rally --connection-string=<direct Postgres URL> --caching-disabled`
       "id": "<your-hyperdrive-id>",
-      "localConnectionString": "postgres://postgres@127.0.0.1:54329/postgres"
+      "localConnectionString": "postgres://postgres:postgres@127.0.0.1:54329/postgres"
     }
   ],
   // Code Mode runs the model's programs here. Remove it to run without Code Mode.

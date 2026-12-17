@@ -1,634 +1,292 @@
 # JEV best practices
 
-JEV is most useful when an application can state a small decision precisely:
-give it semantically named state, ask one bounded question, and make every
-answer mean something operational. Treat its confidence as a routing signal to
-calibrate against real outcomes, not as correctness by definition.
+JEV is TypeSafe's family of decision models. Rally reaches it through
+OpenRouter's Decisions API to decide addressing: whether each message in a
+room expects the agent to act. JEV is most useful when an application can state
+a small decision precisely: give it named state, ask one bounded question, and
+make every answer mean something the code acts on.
 
-This guide covers designing and optimizing JEV requests. Rally's addressing
-classifier is the worked example because it has a 153-case production replay,
-an independently adjudicated hard subset, prompt ablations, a held-out repeat,
-and a measured fallback. [`agent-harness.md`](agent-harness.md) owns the shipped
-runtime. The committed content-free
-`packages/agent-harness/evals/addressing/baseline-2026-09-16.json` records the
-aggregate baseline; case-level reports are ephemeral protected-scratch output.
-[Deciding what should be a JEV request](#deciding-what-should-be-a-jev-request)
-says which decisions in this tree are candidates and which are deliberately
-not, and [Adding another classifier](#adding-another-classifier) is the order
-of work for the next one.
+This guide covers designing and measuring a JEV request. Its lessons come from
+evaluations of the earlier product's addressing classifier and semantic trigger
+gate. Those corpora, numbers and evaluation tools described the deleted product
+and are in git history. They measured a different request from the one Rally
+sends now, so read them as lessons, not as a baseline for today's classifier.
 
-## Optimize the whole application request
+## What Rally sends today
 
-For JEV, “the prompt” is not one string. The application-controlled contract is
-the complete `state`, `questions`, primitive types, choice criteria, and model
-alias sent to TypeSafe. Preserve and compare that whole request. A report that
-shows only the question text cannot explain whether an improvement came from
-wording, better state, different choice names, or additional context.
+`decideAddressing` in `packages/server/src/addressing.ts` makes one call to
+`Upstream.decisions` (`packages/server/src/upstream.ts`, `POST /decisions`) for
+all the trailing messages of a request, with one question per message:
 
-During an authorized evaluation, the protected scratch artifacts contain the
-full application-supplied JEV request and input state used for each case. They
-do not contain or claim to reproduce any internal provider instructions
-TypeSafe does not expose. Delete those artifacts with the raw corpus after
-recording content-free aggregate evidence.
+- **Model.** The request's `addressing.model`, else the deployment's
+  `decisionModel`, else `DEFAULT_DECISION_MODEL` (`typesafe/jev-1.14`). The
+  model the response names is recorded on the addressing result.
+- **State.** `agent_name`, `people`, `recent_messages` (the last
+  `MAX_RECENT_MESSAGES` before the first message judged) and
+  `messages_to_judge`, each message center-truncated to
+  `MAX_RECENT_MESSAGE_CHARACTERS`.
+- **Question.** "Who is expected to act on `messages_to_judge.message_N.text`
+  now?", with a focus rule that limits context to resolving references, the
+  addressee, or a continuation.
+- **Answers.** `agent`, `people`, `both` and `unclear`, each one description
+  string in `CRITERIA` with its includes and excludes. They carry over the
+  meaning of the earlier product's four answers under names that do not mention
+  Rally.
+- **Mapping.** `agent` and `both` reply; `people` does not; `unclear` replies
+  only when the item before the message is the agent's own output.
+- **Fallback.** The code reads only the choice, not a confidence. A missing or
+  refused answer counts as `agent`. A failed call makes every message `agent`,
+  marks the result `fallback`, and logs `rally_addressing_fallback` with the
+  error's name and the upstream's code. A failed decision means the agent
+  replies, because an unwanted reply is seen at once and a missing one looks
+  like a slow agent (PRD key design decision 16).
+
+## Optimize the whole request
+
+For JEV, "the prompt" is not one string. The application controls the whole
+`state`, the questions, the answer names and criteria, and the model. Keep and
+compare that whole request. A report that shows only the question text cannot
+say whether a gain came from wording, better state, different answer names, or
+more context.
 
 ## Start with the decision contract
 
-Write the downstream action before writing the JEV question. A useful contract
-answers four things:
+Write the downstream action before the question. Answer four things:
 
-1. What entity is being judged?
-2. Which outcomes are operationally distinct?
+1. What is being judged?
+2. Which outcomes lead to different actions?
 3. What evidence separates adjacent outcomes?
-4. What happens when confidence is insufficient?
+4. What happens when the answer is missing or unsure?
 
-If two answers lead to the same action, combine them. If one answer can lead to
+If two answers lead to the same action, merge them. If one answer can lead to
 two incompatible actions, split it. Do not ask JEV to discover the product
-policy: encode that policy in the question and criteria.
-
-For Rally addressing, the operational decision is who should act now. The
-four-way contract is therefore `rally_should_act`, `people_only`,
-`rally_and_people_should_act`, or `no_clear_request`. Labels such as `yes`, `no`,
-`positive`, and `other` would hide the meaning JEV needs to distinguish.
+policy: write the policy into the question and criteria. Addressing asks who
+should act now, so its answers name actors, not `yes` and `no`.
 
 ## Choose the right primitive
 
 Use **Choice** when the application needs one member of a closed set and each
-member has a distinct meaning. Choice is the default for routing, policy,
-intent, ownership, and lifecycle decisions.
+member means something different. It is the default for routing, policy,
+intent and ownership.
 
-Use **Noul** when the product genuinely needs a scalar degree of one concept,
-such as how strongly a message asks an AI agent to act. Noul is useful for
-ranking or thresholding a single semantic axis. It is a poor substitute for a
-multi-class policy when the negative side combines several different states.
+Use **Noul** only when the product needs a scalar degree of one concept. It is
+a poor stand-in for a multi-class policy when the negative side merges several
+different states. Addressing is not a degree of "agent work": people talking to
+each other, a social reaction, real ambiguity, and work split between the agent
+and a person are different policies.
 
-Rally's data illustrates the distinction. The simple Noul question “Does this
-ask or imply an AI Agent to do work?” reached 73.47% binary accuracy at a `0.5`
-threshold and 78.91% at its best observed threshold of `0.65`. The baseline
-Choice reached 82.99% on the comparable binary overlay, while the optimized
-Choice reached 92.16% binary accuracy across the full 153 cases. Addressing is
-not merely a degree of “agent work”: human coordination, social reactions,
-genuine ambiguity, and independently assigned human-plus-agent work are
-different policies.
+**A yes-or-no decision is not automatically a Noul.** With a Choice the label
+carries the decision, and a threshold below the answer's own confidence changes
+little. With a Noul the scalar *is* the decision, so its threshold curve has a
+peak and then a cliff, and a later edit "towards safety" can cost a large share
+of recall. Prefer the primitive whose failure you will notice.
 
-**A boolean-looking decision is not automatically a Noul, and the threshold curve
-is a reason on its own.** The semantic trigger gate asks whether one event
-satisfies one written condition, which is a yes-or-no question underneath, so it
-was measured both ways over 274 cases. The best Noul tied the winning Choice on
-the product objective and lost on three counts: worse calibration on the fire
-decision, eight points less three-class accuracy because one scalar cannot say "no
-event of this kind could settle this", and the shape of its threshold curve. For a
-Choice the label carries the decision and the curve is flat from `0` to `0.5`; for
-a Noul the scalar *is* the decision, so the curve has a peak and then a cliff —
-0.860 at `0.5`, 0.787 at `0.7`, 0.613 at `0.8`. A later well-meaning edit towards
-safety costs a third of the recall on the Noul and nothing on the Choice. Prefer
-the primitive whose failure you will notice. A **hybrid** that keeps the scalar and
-adds a second Choice for judgeability is available and cost-free at runtime — both
-questions answer in one round trip — but it did not recover the third class here:
-its second question claimed events that could in fact settle their condition.
-
-Do not decompose one mutually dependent decision into independent questions
-without evidence. Rally's two-question decomposition — whether Rally should act
-and whether people should act — scored 25.93% four-class accuracy on the
-development split even though its binary accuracy looked much healthier. The
-two answers lost the shared boundary that one Choice question expressed.
+Do not split one coupled decision into independent questions without evidence.
+Two questions ("should the agent act?" and "should people act?") lose the
+boundary one Choice expresses, and their answers can combine into a joint
+answer that makes no sense.
 
 ## Model the state explicitly
 
-JEV performed best when the request named the state it was reasoning over.
-Prefer a small object with stable semantic fields over a prose transcript or a
-bag of hints.
+JEV does best when the request names the state it reasons over. Prefer a small
+object with stable, meaningful fields over a prose transcript.
 
-The addressing request separates three roles:
+- Put the subject of the decision in its own field. Addressing puts each
+  message to judge under `messages_to_judge`, apart from `recent_messages`.
+- Separate the input being judged, application facts, and history, so the
+  question can say how each may be used.
+- Derive structural facts in code when the application knows them better than
+  the model does.
+- Name fields for meaning, not storage: `people`, not `participant_rows`.
+- Include only fields that can change the answer. Each extra field is one more
+  signal the model may over-weight.
+- Keep the shape the same in evaluation and production. A comparison is invalid
+  if one candidate also gets better state.
 
-```json
-{
-  "current_message": {
-    "text": "input.message",
-    "explicitly_addresses_rally": "input.addressesRally",
-    "mentioned_people": "input.humanMentions",
-    "mentioned_connectors": "input.connectorMentions"
-  },
-  "current_agent_state": {
-    "task_active": "input.activeTask"
-  },
-  "conversation_context": {
-    "recent_messages": "input.recentMessages"
-  }
-}
-```
-
-Apply these rules:
-
-- Put the subject of the decision in its own field. Do not make JEV infer which
-  message, record, or event is current.
-- Separate current input, application state, and historical context. This lets
-  the question say exactly how each may be used.
-- Derive structural facts upstream when the application knows them more
-  reliably than the model. Resolved mentions and an explicit product-address
-  flag are better inputs than asking JEV to rediscover markup conventions.
-- Use names that describe meaning, not storage. `mentioned_people` is useful;
-  `mention_rows_v2` leaks implementation detail without improving the decision.
-- Include only fields that can change the answer. Every extra field is another
-  signal JEV can over-weight.
-- Keep the shape and types stable across evaluation and production. A prompt
-  comparison is invalid if one candidate also receives better state.
-
-State should preserve the source content exactly when wording matters. Derived
-fields augment the source; they do not replace it.
+Keep the source text when wording matters. Derived fields add to it; they do
+not replace it.
 
 ## Write Choice questions for boundaries
 
-A strong Choice definition has three layers:
+A strong Choice has a **question** (the one decision), a **focus** (what to
+judge and the narrow role of context), and an instruction to pick one. Each
+answer then carries its meaning, what it includes, and the nearest cases it
+excludes. OpenRouter's Decisions API takes each criterion as one string, so
+`CRITERIA` writes the three parts as "Includes:" and "Excludes:" sentences.
 
-- **Question:** the single decision in plain language.
-- **Focus:** what to judge and the limited role of context.
-- **Decision:** an explicit instruction to choose one outcome.
+Spend the words at the boundaries, not on easy examples. The line between
+`agent` and `both` is that doing work about, for, or involving a person does not
+give that person an action of their own. That exclusion prevents a common false
+`both`.
 
-Each criterion then carries:
+Keep criteria symmetric. If one answer lists acknowledgements and FYIs as
+negative evidence, the competing answer claims them positively, as `people`
+does.
 
-- **Meaning:** the positive definition.
-- **Include:** representative situations that belong.
-- **Exclude:** the nearest confusing situations that do not.
+Keep the catch-all narrow. `unclear` means the actor cannot be determined
+(gibberish, an unresolvable fragment, conflicting evidence). It does not mean
+the model feels unsure.
 
-Rally's winning instruction is:
+## Optimize by ablation, not accumulation
 
-```json
-{
-  "question": "Who is expected to act on `current_message.text` now?",
-  "focus": "Judge the current message. Use `conversation_context.recent_messages` only to resolve references, implied addressee, or continuation.",
-  "decision": "Choose exactly one actor pattern."
-}
-```
+Change one idea at a time and keep every candidate's exact request.
 
-The most important prose lives at boundaries, not in long lists of easy
-examples. For example, the distinction between `rally_should_act` and
-`rally_and_people_should_act` is that mentioning, discussing, or doing work for
-a person does not give that person an independent action. That exclusion
-prevents a common false `both` classification.
-
-Keep criteria symmetric. If one option describes acknowledgements and FYIs as
-negative evidence, the competing option should claim those cases positively.
-Do not leave a gap for the model to resolve differently from run to run.
-
-Make catch-all outcomes narrow. `no_clear_request` means the actor genuinely
-cannot be determined because the input is conflicting, gibberish, or an
-unresolvable fragment. It does not mean “the model feels unsure.” Ordinary
-uncertainty belongs in confidence; semantic ambiguity belongs in the choice.
-
-## Optimize by ablation, not prompt accumulation
-
-Change one representational idea at a time and preserve every candidate's exact
-request. Rally used this sequence on a deterministic 27-case development split:
-
-| Candidate | Change | Four-class accuracy | Binary accuracy | p75 latency |
-| --- | --- | ---: | ---: | ---: |
-| Semantic | One compact prose question and string criteria | 51.85% | 74.07% | 290 ms |
-| Structured | Named question/focus/decision and meaning/use/not-for | 74.07% | 77.78% | 256 ms |
-| State | Structured criteria plus named application state | 81.48% | 88.89% | 244 ms |
-| Decomposed | Two independent Choice questions | 25.93% | 81.48% | 275 ms |
-
-This does not prove that more structure always wins. It shows which change won
-for this decision and corpus. Keep a compact candidate in the comparison so the
-team can see when additional wording stops buying accuracy.
-
-Use this loop:
-
-1. Freeze the task definition and label mapping.
-2. Preserve a production-shaped corpus, including repeated cases when
-   production frequency matters.
-3. Create a deterministic development/holdout split before tuning.
-4. Establish the smallest reasonable baseline.
-5. Make one change: state shape, choice names, boundary wording, context, or
+1. Freeze the task definition and the label mapping.
+2. Keep a corpus shaped like production, with repeats where frequency matters.
+3. Split development from holdout, deterministically, before tuning.
+4. Establish the smallest reasonable baseline, and keep a compact candidate in
+   every comparison.
+5. Make one change: state shape, answer names, boundary wording, context, or
    decomposition.
-6. Inspect the confusion matrix and individual regressions, not only aggregate
-   accuracy.
-7. Keep changes that fix a recurring error class rather than one memorable row.
-8. Run the winner once on untouched holdout data, then repeat the identical
-   request to check stability.
-9. Choose the confidence policy and fallback only after the primary request is
-   frozen.
+6. Read the confusion matrix and the individual regressions, not only the
+   aggregate.
+7. Keep changes that fix a recurring class of error, not one memorable row.
+8. Run the winner once on untouched holdout, then repeat the identical request.
+9. Choose the fallback policy only after the request is frozen.
 
-Do not tune on the full corpus and call the result generalization. Rally tuned
-on 27 deterministically selected hard cases and evaluated on an untouched
-126-case holdout. The winning request scored 91.27% on that holdout and produced
-identical classifications on a second holdout run.
-
-| Scope | Cases | Four-class accuracy | Binary accuracy |
-| --- | ---: | ---: | ---: |
-| Full optimized run | 153 | 89.54% | 92.16% |
-| Untouched holdout | 126 | 91.27% | 92.86% |
-| Identical holdout repeat | 126 | 91.27% | 92.86% |
-
-**Do not assume that repeat is free.** Addressing's holdout repeat reproduced its
-classifications exactly; the semantic trigger's did not. Repeating six candidates
-three times there moved three-class accuracy by 1.4 points at the median and 4.1
-at worst, which is larger than most of the differences a generation produces. So
-measure the floor first, on repeats of the candidates you already have, and then
-read every later comparison against it: **a difference smaller than a candidate's
-own spread across its repeats is not a difference.** One run of eleven candidates
-is a story about that run, and the cheapest way to find out which of the two
-regimes a decision is in is to repeat the baseline before ranking anything
-against it.
-
-The [premature-stop prompt experiment](../packages/agent-harness/evals/premature-stop/README.md#prompt-optimization-at-070)
-held its stop-acceptance threshold at 0.70 and repeated baseline plus three
-variants on development. The development winner saved one extra check, but
-missed a required reprompt in both holdout repeats; baseline missed none. The
-candidate made an incorrect result judgment more confident, bypassing the
-fallback. Keep baseline: optimize the operational decision, including confidence,
-not label agreement alone. This reused holdout is a regression comparison,
-not a fresh generalization test.
+**Repeats are not free.** Some decisions reproduce exactly on a repeat; others
+move by more than most of the differences a round of tuning produces. Measure
+that floor first by repeating the baseline. **A difference smaller than a
+candidate's own spread across its repeats is not a difference.**
 
 ## Build ground truth that can disagree with production
 
-The [premature-stop suite](../packages/agent-harness/evals/premature-stop/README.md)
-compares 120 real thread/breakout cases with 60 synthetic cases using a dedicated
-Choice question. Its October 21 baseline shows why classifier accuracy and the
-downstream action need separate scores: 95% real label agreement still missed
-the one eligible real recovery and triggered a continuation on a blocked task.
-The labels are Codex-authored, and the corrected run reuses an inspected holdout.
-The user's preferred tradeoff now favors a verification reprompt over missed
-work: uncertainty fallback catches 18/19 needed reprompts, while checking once
-at every eligible stop catches 19/19 by construction. This removes JEV's veto
-over that first check, with extra verification turns measured as overhead. The
-main-model verification turn still needs an outcome evaluation; replaying the
-gate does not demonstrate completed tasks. Preserve source-linked context,
-authoritative lifecycle state, the one-use recovery marker, fixture revisions,
-and provider failures in future evaluations of this decision.
+A historical production answer is a regression label, not the correct answer.
+Keep it to see whether behavior changed, and add an independent judgment for
+correctness. Keep the two distinguishable.
 
-The subsequent 0.70 confidence sweep and repeated prompt comparison selected
-baseline plus uncertainty fallback for the
-[production completion check](agent-harness.md#completion-verification-before-stopping).
-The host enforces lifecycle exclusions and persists one verification nudge per
-execution. Production and evaluation share the same question and decision
-mapping. Integration tests prove the loop continues and persists its marker;
-they do not establish live-model recovery success.
+Record for each case: the raw input and structured state, the exact question
+and criteria, the requested and returned model, the answer and any confidence,
+latency and token usage, the production and independent labels, and whether it
+was excluded and why.
 
-Historical production output is a regression label, not automatically the
-correct answer. Keep it because it tells whether behavior changed, but add an
-independent adjudication layer for correctness.
+Keep duplicates when measuring expected production behavior; dedupe only for a
+separate diagnostic view. Check class support: a strong aggregate says nothing
+about a class with one or two cases. Add targeted cases before changing a
+sparse class's boundary.
 
-Rally's corpus contains 153 retained calls, 152 production labels, and 54
-independent GPT-Sol medium adjudications. The accuracy overlay uses the Sol
-judgment where one exists and the production label elsewhere. This makes the
-remaining uncertainty explicit instead of relabeling all historical behavior
-as truth.
+## Score the decision, not the label
 
-Record at least:
+A correct answer the gate then discards is a miss in production, and accuracy
+cannot see that. Write the cost of each error before ranking anything.
 
-- the raw input and structured state;
-- the exact question and criteria;
-- requested and resolved JEV model versions;
-- answer, confidence, and returned probabilities;
-- latency and token usage;
-- production label and independent label separately;
-- whether a result was excluded and why.
+- **The direction of the asymmetry is the product's.** Ask what sits behind the
+  gate before pricing its errors. Addressing's fallback is to reply, because
+  the product chose an unwanted reply over a missing one.
+- **Derive the decision rule from the costs.** With `p` the chance the positive
+  answer is right and `c`, `f`, `m` the weights on a correct decision, a false
+  positive and a miss, acting beats not acting when
+  `p > (c − f) / (2c − f − m)`. A reported confidence is not `p` and is usually
+  not calibrated, so the operating point still comes from a sweep; the derived
+  number says which way a sweep result can be trusted.
+- **Sweep through one implementation of the gate's rule.** Two copies of the
+  rule in one sweep will disagree, and the table will look plausible.
+- **Keep per-case answers**, so a stored run can be re-scored under new costs
+  without calling the provider again.
 
-Preserve duplicates when measuring expected production behavior. Deduplicate
-only for a separate diagnostic view, otherwise a rare sentence can count as
-much as a recurring user pattern.
+Asking the negative question ("should this be ignored?") to change which way
+uncertainty falls is worth trying. It was tried, and it made the model worse at
+the discrimination itself, not only at the threshold.
 
-Class support matters. Rally's overlay has 79 `agent_action`, 67 `human_only`,
-one `both`, and six `uncertain` cases. The strong aggregate result does not
-establish reliable performance for the two sparse classes. Add targeted cases
-before changing those boundaries or interpreting their per-class metrics.
+## Calibrate confidence before using it
 
-## Calibrate confidence as an operational signal
+The shipped addressing call does not threshold on confidence. If a future gate
+does:
 
-Confidence is useful when it separates correct from incorrect cases in the
-actual distribution. It is not proof that the selected answer is correct.
-
-The premature-stop eval's exploratory confidence sweep illustrates the direction
-of the threshold. Requiring confidence above 0.70 before accepting an answer or
-blocker as a reason to stop caught 19/19 needed reprompts with 13 extra checks,
-compared with 18/19 and eight extras at 0.50. Always checking caused 106 extras.
-Lowering the original unfinished-label acceptance threshold could not catch the
-confidently wrong answer/result label. The sweep reuses inspected cases and has
-only one real positive. Production now adopts the baseline at 0.70 under the
-recall-first policy: uncertainty or judge failure triggers one verification
-turn. This is an operational threshold, not a calibrated probability of
-completion, and still needs validation on new thread families. See the suite's
-[confidence sweep](../packages/agent-harness/evals/premature-stop/README.md#confidence-sweep).
-
-For the optimized Rally Choice, mean confidence was 0.848 on correct cases and
-0.586 on incorrect cases. That separation supports a fallback policy, but the
-overlap means no threshold eliminates errors.
-
-Evaluate confidence with:
-
-- accuracy by confidence bin;
-- coverage and accuracy at each candidate threshold;
-- correct and incorrect mean confidence;
-- Brier score or another calibration error for binary decisions;
-- per-class behavior, because one global threshold can hide a weak class;
-- cascade accuracy, latency, and cost after fallback, not the primary in
-  isolation.
-
-State threshold semantics exactly. Rally accepts JEV only when confidence is
-strictly greater than `0.5`; a result equal to `0.5` falls back. That boundary is
-covered by a regression test. Avoid `>=` in one service and `>` in another.
-
-Choose a threshold against product loss, not the accuracy maximum alone. A
-false invocation and a missed invocation have different costs, and fallback
-coverage adds latency. The selected Rally threshold routes 20 of 153 measured
-cases to fallback. Raising it may improve primary precision while making more
-messages pay the fallback's multi-second latency.
-
-**Score the decision, not the label, and write the price list down before
-ranking anything.** A candidate that answers correctly at a confidence the gate
-rejects is a miss in production, and accuracy cannot see that: on the semantic
-trigger corpus the accuracy winner had fifteen unwanted fires and the accuracy
-loser shipped. Two rules came out of getting this wrong twice.
-
-- **The direction of the asymmetry is the product's, not a tuning knob.** That
-  gate's first objective charged a false fire double a miss, reasoning that an
-  unwanted fire starts an agent run. What it missed is what the run *does*: it
-  opens with a capable model that decides for itself whether there is anything to
-  act on, so the unwanted fire costs one session and the miss costs the request.
-  The whole ranking was backwards. Ask what is behind the gate before pricing its
-  errors, and keep the weights in one named place so the ranking can be
-  re-derived rather than re-run.
-- **Sweep the threshold through one implementation of the gate's own rule.** The
-  same sweep read that rule twice, once for the fires and once for the misses, and
-  the second copy applied the Choice rule to a Noul — which pinned its missed
-  count to a fixed verdict and printed its recall as flat across the whole sweep.
-  A threshold recommendation nearly came out of that table. The number a
-  classifier's gate is set to is exactly as trustworthy as the code that drew the
-  curve.
-
-The per-case answers are worth keeping for the same reason: a stored run can be
-re-scored under a new price list without calling the provider, which is what makes
-"what would this have ranked under the corrected objective" a minute's work rather
-than a re-run with fresh sampling noise on top.
-
-**A price list fixes the decision rule, so derive it before arguing about the
-threshold.** Writing `p` for the probability the classifier's positive answer is
-right and `c`, `f`, `m` for the weights on a correct decision, a false positive and
-a miss, acting beats not acting when `p > (c − f) / (2c − f − m)`. Rally's semantic
-trigger gate prices those at 1, 0 and −2, so its optimal gate fires whenever a
-calibrated P(match) exceeds **0.25** and never lower. That number settles an
-argument that otherwise has no floor: "a miss is expensive, so err towards acting"
-is true, and it stops being true at one in four, because below that the cases being
-picked up are mostly negatives and three cheap errors cost as much as the expensive
-one they avoid. The confidence a Choice reports is not `p` and is usually not
-calibrated, so the operating point still comes from a sweep — but the derived
-number tells you which direction a sweep result can be trusted in.
-
-**Inverting the question to change which way uncertainty falls is worth trying and
-did not work here.** A positive question fires on a confident yes, so every
-hesitant right answer is scored as the expensive error. Asking the negative
-question instead — "should this be ignored?", refusing only on a confident yes —
-inverts that, and on the semantic trigger corpus it did exactly what it was
-designed to do: misses fell to near zero and recall reached 99%. It lost anyway,
-for two reasons worth knowing in advance. The bill was 60 to 75 unwanted
-invocations per 151 cases, which is what firing at P(match) ≈ 0.05 costs against a
-derived floor of 0.25. And the negation **damaged the label itself**: compared at a
-threshold of zero, where the fall-through is inactive and only the question
-differs, three-class accuracy fell 10 to 16 points and the fire-decision Brier
-roughly doubled. The model is worse at the discrimination when asked to find a
-reason to refuse than when asked to find a reason to act, and that is not a wording
-problem another generation fixes.
+- Measure accuracy by confidence bin, coverage and accuracy at each threshold,
+  mean confidence on correct and incorrect cases, and per-class behavior.
+- State the threshold's equality exactly (`>` or `>=`) and test the boundary.
+- Choose the threshold against product cost and the latency of whatever handles
+  the cases below it, not the accuracy maximum.
 
 ## Measure latency end to end
 
-JEV reports provider evaluation time, but the user pays end-to-end request
-latency. Record both and do not substitute one for the other.
+The caller pays end-to-end latency, not the provider's evaluation time. Record
+both. Report p50, p75, p90 and p95; keep the maximum as diagnostic evidence
+only; count first-attempt failures and recovered retries separately. Run
+provider comparisons one at a time unless concurrency is the subject.
 
-For the optimized 153-case run, JEV end-to-end latency was approximately 219 ms
-p50, 262 ms p75, 322 ms p90, and 346 ms p95. The unchanged 126-case holdout
-repeat was approximately 214 ms p50, 267 ms p75, and 306 ms p90. These are
-observations from `jev-1.13.0`, not permanent service guarantees.
+## Treat the fallback as part of the decision
 
-Report:
-
-- p50 for the common path;
-- p75 because it is sensitive to a fallback added to a meaningful minority;
-- p90 and p95 for user-visible tail behavior;
-- maximum as diagnostic evidence, not a planning percentile;
-- first-attempt failures and recovered retries separately;
-- total cascade latency for routed cases.
-
-Run provider comparisons sequentially unless concurrency is itself the subject
-of the experiment. Otherwise one candidate's throttling changes another's
-latency. Keep the state and question bytes identical across repeated trials.
-
-## Design the fallback as part of the classifier
-
-A confidence fallback is not an exception handler bolted onto JEV. It is the
-second stage of one decision system and must be evaluated on the exact cases it
-will receive.
-
-- Evaluate fallback accuracy on the low-confidence subset, not the full corpus.
-- Measure cascade accuracy and end-to-end latency, including the JEV call that
-  happened first.
-- Pin model, provider, reasoning level, and provider fallback behavior when the
-  benchmark compared an exact route.
-- Treat malformed output, HTTP failure, and confidence below the threshold as
-  distinct diagnostics even if all reach the same fallback.
-- Bound the primary stage independently so a stuck connection cannot make the
-  fallback unreachable. Keep caller cancellation distinct from that owned
-  deadline: cancellation terminates work; the deadline permits failover.
-- Define a terminal local floor for simultaneous provider failure when the
-  classifier gates durable user input. Remote availability must not decide
-  whether the product retains the user's message.
-- Keep the JEV request fixed while selecting a fallback; otherwise the routed
-  subset moves and the comparison is no longer like-for-like.
-
-Rally uses `deepseek/deepseek-v4-flash-0731` at low reasoning through the exact
-`wafer/fast` endpoint. For that selected route, OpenRouter model and provider
-fallback are disabled, so it cannot silently use an unmeasured provider. A
-deliberate model-routing override is a new candidate and needs its own
-evaluation.
+- Evaluate a fallback on the cases it will receive, not the full corpus.
+- Keep malformed output, HTTP failure, and a missing answer distinct in the
+  logs, even when they reach the same fallback.
+- Decide once who retries. A retry inside the client and another around the
+  call multiply calls and latency.
+- Keep the caller's cancellation distinct from any deadline the call owns:
+  cancellation stops the work; a deadline allows the fallback. The decisions
+  call has no deadline of its own today, and adding one is a limit whose number
+  is the team's ([`adding-security-defensive-and-other-limits.md`](adding-security-defensive-and-other-limits.md)).
+- Keep the JEV request fixed while choosing a fallback, or the population it
+  serves moves.
 
 ## Production integration
 
-Validate the response before mapping it into product decisions. A schema error
-must name the rejected field without logging the rejected value. Record the
-requested alias (`jev-latest`) and resolved model (`jev-1.13.0` in the measured
-run), because an alias can move even when application code does not.
+Check the response before mapping it to a product decision, and name the field
+that failed without logging its value. Record the model the response names,
+because an alias can move while the code does not. Never log the API key or
+copy a provider's response body into an error message: the request and response
+can carry what people said.
 
-For each request, capture:
-
-- provider and model;
-- stable trace and inference request IDs;
-- request and terminal timestamps;
-- success or a field-specific failure code;
-- input/output token counts when returned;
-- confidence, probabilities, and mapped product decision;
-- whether and why fallback ran.
-
-Never log the API key or turn a provider response body into an unrestricted
-error message. The exact request and response may contain user content; archive
-them only through the same access-controlled inference path used for other
-model calls. Production replay corpora remain in access-controlled scratch
-storage and are passed explicitly to the eval; Git contains only synthetic
-fixtures and content-free aggregates.
-
-Report provider success separately from conditional agreement. A candidate
-that is perfect on 99 completed calls and fails the hundredth is not 100%
-accurate end to end. Bind reports, judge output, and combined matrices to the
-corpus SHA-256 (and the judge to its exact source-report SHA-256) so stale
-artifacts cannot form a plausible result.
-
-Decide retry ownership once. A retry inside the JEV client and a retry around
-the entire cascade can multiply calls and latency. Record first-attempt success
-separately from recovery so a healthy-looking final success rate cannot hide a
-degrading primary.
+Report provider success apart from agreement. A candidate that is right on 99
+completed calls and fails the hundredth is not 100% accurate end to end.
 
 ## Common failure patterns
 
-- **Vague labels:** `yes` and `no` make the question carry all semantics and
-  make downstream traces hard to read. Use action-shaped names.
-- **Context without a focus rule:** history starts competing with the current
-  item. Say that context exists only to resolve references, addressee, or
-  continuation.
-- **Examples without exclusions:** the easy center of each class is clear while
-  adjacent boundaries remain undefined.
-- **An overloaded negative class:** a Noul score cannot preserve distinctions
-  the product needs later.
-- **An overloaded uncertain class:** low confidence is treated as a semantic
-  outcome, hiding calibration problems.
-- **Independent questions for coupled outcomes:** individually plausible
-  answers combine into an invalid or poorly calibrated joint decision.
-- **Prompt accumulation:** every failure adds another sentence until criteria
-  contradict or dilute one another. Cluster errors and replace a boundary rule.
-- **Tuning on production labels alone:** the new request is rewarded for
-  reproducing old mistakes.
-- **Reporting only average latency or accuracy:** class collapse and tail costs
-  disappear.
-- **Changing primary and fallback together:** the fallback is tested on a
-  different routed population from the one it will serve.
-
-## Review checklist
-
-- [ ] The downstream action and cost of each error are written first.
-- [ ] Choice is used for a closed policy decision; Noul is used only for one
-      genuine scalar concept.
-- [ ] State separates the current subject, application facts, and context.
-- [ ] Field and choice names carry domain meaning rather than implementation
-      names.
-- [ ] Every Choice criterion has a meaning plus include/exclude boundaries.
-- [ ] Context has an explicit, narrow role.
-- [ ] Ambiguity is separated from low confidence.
-- [ ] Development and holdout cases were split before tuning.
-- [ ] Production labels and independent judgments remain distinguishable.
-- [ ] Confusion matrices and sparse-class support accompany aggregate accuracy.
-- [ ] Confidence is calibrated against correctness and cascade cost.
-- [ ] Threshold equality semantics are explicit and tested.
-- [ ] End-to-end latency and provider evaluation time are reported separately.
-- [ ] The exact winning request is repeated on untouched holdout data.
-- [ ] Requested and resolved JEV versions are recorded.
-- [ ] Schema, HTTP, retry, and fallback outcomes are observable without leaking
-      credentials or rejected values.
+- **Vague labels.** `yes` and `no` put all the meaning in the question.
+- **Context without a focus rule.** History starts competing with the message
+  being judged.
+- **Examples without exclusions.** The center of each class is clear and the
+  boundaries are not.
+- **An overloaded catch-all.** Low confidence is treated as an outcome.
+- **Independent questions for coupled outcomes.**
+- **Prompt accumulation.** Each failure adds a sentence until the criteria
+  contradict each other. Cluster errors and replace a boundary rule instead.
+- **Tuning on production labels alone.** The new request is rewarded for
+  repeating old mistakes.
+- **Changing the request and the fallback together.**
 
 ## Deciding what should be a JEV request
 
-Today's JEV callers are message addressing, the semantic trigger gate
-([`semantic-activity-triggers.md`](semantic-activity-triggers.md)), completion
-verification and message continuation, all built on the two transport
-primitives in `packages/agent-harness/src/jev/`: a JEV request (`client.ts`,
-`questions.ts`), which owns the URL, the transport, the envelope schema, the
-field-named schema rejection and the owned deadline and knows nothing about any
-one decision, and a confidence cascade (`cascade.ts`), which returns which stage
-answered. Every other model-backed decision runs through
-`runStructuredInference`. A new caller adds a state shape and a question, not a
-transport. Each caller's question, and any fixed text its state carries for the judge
-to read, is a prompt: it lives in
-[`packages/prompts/harness/`](../packages/prompts/harness/)
-(or the sending package's folder of `@rally/prompts`), one file per question
-with its closed set of choices, per
-[`writing-prompts.md`](writing-prompts.md#where-a-prompt-lives).
+A decision is a candidate when all five hold:
 
-A decision is a candidate when all five are true. The first two are
-[the decision contract](#start-with-the-decision-contract); the last three are
-what makes a *replacement* worth its cost rather than just a plausible fit.
+1. **One bounded question.** The answer is one of a closed set, or one scalar.
+2. **Outcomes lead to different actions**, and the cost of confusing two of them
+   fits in a sentence.
+3. **The state can be named** in a small object the application already has.
+4. **The current path has a problem.** It spends a large generative call on a
+   coarse gate, it has no confidence signal, it reads a self-reported one, or
+   the decision is not being made at all.
+5. **There is a way to be wrong we would notice**: a corpus that could disagree
+   with what ships.
 
-1. **One bounded question.** The answer is a member of a closed set, or one
-   genuine scalar. Not a paragraph, not a plan, not a list of objects.
-2. **Operationally distinct outcomes.** Each answer leads to a different action,
-   and the cost of confusing two of them is writable in a sentence.
-3. **The state is nameable.** The evidence fits in a small object of stable
-   semantic fields the application already has, without an unbounded graph walk.
-4. **Something is wrong with the current path.** It spends a large generative
-   call on a coarse gate, it has no confidence signal at all, it reads a
-   self-reported one, or the decision is not being made at all.
-5. **There is a way to be wrong that we would notice.** A corpus exists, or can
-   be built from data we already retain, that could disagree with the shipped
-   behavior.
+A decision that fails (3) is not a JEV decision. One that fails (4) is working;
+leave it alone. One that fails (5) can be built, but the first version is a
+guess and must be easy to reverse.
 
-A decision that fails (3) is not a JEV decision. A decision that fails (4) is
-working; leave it alone. A decision that fails (5) can still be built, but the
-first version is a guess and must be reversible.
+Some decisions look like candidates and are not:
 
-### Considered and rejected
-
-Each is more attractive than it deserves to be.
-
-- **Per-instance digestibility.** "Would a person who was away for a day want
-  this read back to them?" is a JEV question in the abstract, and it is answered
-  by a static per-event-type declaration in each connector manifest
-  ([`connectors.md`](connectors.md#declaring-what-a-digest-may-read)). The declaration
-  is a *contract*, not a cached judgment: it is reviewable in one place and is
-  the reason a connector author has to think about volume before shipping an
-  event type. The retired contextual-routing gate also showed that `digestible`
-  encodes three different noes and only one of them is about relevance
-  ([its retirement record](connectors.md#retired-documents)), so a per-instance
-  classifier would answer a different question from the field it replaced.
-- **Adding a confidence field to a generative call instead.** Asking an existing
-  `runStructuredInference` call for a number alongside its answer and
-  thresholding on it. This tree already ran the experiment: contextual routing's
-  only quality control was "a constant compared against a number the model made
-  up about its own answer". A provider-computed confidence over a closed choice
-  set is a different object from a self-report; a self-reported number is not a
-  cheap first version of one, it is the thing that failed.
-- **Replacing the external-event predicate.** The deterministic matcher is
-  intentionally total, fails closed on missing values, and its strict schemas
-  make illegal operator/value pairs unrepresentable. A semantic classifier
-  belongs *after* it, never instead of it: the predicate is what keeps the
-  classifier's population small enough to afford and its state small enough to
-  name.
-- **The correctable-argument classifier.** `classifyAttemptError` decides
-  whether a rejected tool call is the model's fault or a provider's by reading
-  whether the arguments fail the declared schema or a code-authored refinement.
-  That is structural knowledge the code has for certain; asking a model would
-  replace a fact with an opinion.
-- **Attachment kind.** `classifyAttachmentKind` reads MIME type and filename.
-  Deterministic, cheap, and its failures are wrong icons.
-- **Addressing's heuristic floor.** Keep it local and deterministic. It exists
-  so that two remote providers being down cannot decide whether Rally retains a
-  member's message, and every new JEV stage needs to ask the same question about
-  its own terminal floor.
-- **Compaction, wake-ups, connector admission.** Token arithmetic, clocks,
-  and sender authorization. Nothing semantic is being decided.
+- **A confidence field on a generative call.** A number a model reports about
+  its own answer is not a provider-computed confidence over a closed set. It is
+  not a cheap first version of one.
+- **A deterministic filter.** A rule that is total and fails closed belongs
+  before a classifier, never replaced by one: it keeps the classifier's
+  population small and its state nameable.
+- **Facts the code already knows.** Whether arguments match a schema, a file's
+  type, a token count, a clock, who is authorized. Asking a model replaces a
+  fact with an opinion.
 
 ## Adding another classifier
 
-In order; the first classifier already paid for the lesson in each step.
-
-1. Write the downstream action and the cost of each error before the question
-   ([the contract](#start-with-the-decision-contract)).
-2. Build the corpus, split development from holdout *before* tuning, and keep the
-   production label and any independent adjudication distinguishable.
-3. Ablate one representational idea at a time, preserving each candidate's whole
-   request, and keep a compact candidate in the comparison.
-4. Choose the confidence policy and the fallback only after the request is
-   frozen, and state the threshold's equality semantics in a test.
-5. Give the new classifier its own directory under
-   `packages/agent-harness/evals/`, shaped like `evals/addressing/`: a
-   caller-supplied corpus that is never committed, a content-safe synthetic
-   fixture for smoke-testing the runner, a committed content-free aggregate
-   baseline, and reports bound to the corpus hash.
-6. Log one outcome row per cascade with the stage that answered, and capture the
-   request and response through the same access-controlled inference path as
-   every other model call.
+1. Write the downstream action and the cost of each error first.
+2. Build the corpus, split development from holdout before tuning, and keep
+   production and independent labels apart.
+3. Ablate one idea at a time, keeping each candidate's whole request.
+4. Choose the fallback after the request is frozen, and test its boundary.
+5. Keep corpora that hold what people said out of git. Commit only synthetic
+   fixtures and content-free aggregates, tied to the corpus hash.
+6. Log one outcome per call, naming which path answered (model or fallback).
 7. Record the *why* in the changelog of the document that owns the mechanism.
 
-## Rally evidence
-
-The numbers in this guide were derived from ephemeral, owner-only evaluation
-artifacts and summarized in the committed content-free baseline. Raw case-level
-artifacts are deliberately not retained in the repository: they contain
-customer inputs and production identifiers. A future comparison must rerun the
-versioned evaluator against a fresh authorized export, inspect the protected
-scratch reports, record only content-free aggregates, and delete the scratch
-directory when finished.
+The question and its answers are a prompt, held to
+[`writing-prompts.md`](writing-prompts.md#classifier-prompts).

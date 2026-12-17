@@ -89,6 +89,11 @@ export class UpstreamError extends Error {
 export function toErrorResponse(error: unknown): Response {
   if (error instanceof RallyError) return error.toResponse();
   if (error instanceof UpstreamError) return error.toRallyError().toResponse();
-  console.error(JSON.stringify({ event: "rally_unhandled_error", name: error instanceof Error ? error.name : typeof error }));
+  // The reason goes to the server's own log, never to the caller.
+  console.error(JSON.stringify({
+    event: "rally_unhandled_error",
+    name: error instanceof Error ? error.name : typeof error,
+    message: error instanceof Error ? error.message : String(error),
+  }));
   return new RallyError(500, "internal_error", "Rally failed while handling this request.").toResponse();
 }

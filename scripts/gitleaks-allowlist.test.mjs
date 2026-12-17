@@ -51,8 +51,7 @@ function allowlistRegexes(source) {
 }
 
 test("the placeholder PEM exception admits only a short alphabetic body", () => {
-  // Source templates (`${…}` interpolations) are separate exceptions, tested below.
-  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("PRIVATE KEY") && !pattern.includes(String.raw`\$\{`));
+  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("PRIVATE KEY"));
   assert.equal(patterns.length, 1);
   const allowlist = new RegExp(patterns[0], "u");
 
@@ -79,111 +78,12 @@ test("the placeholder PEM exception admits only a short alphabetic body", () => 
   assert.match(String.raw`-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----`, allowlist);
 });
 
-test("the generated-key template exception admits only the interpolation source", () => {
-  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("PRIVATE KEY") && pattern.includes("pkcs8\\}"));
+test("the test credential key exception admits exactly one value", () => {
+  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("AAECAw"));
   assert.equal(patterns.length, 1);
   const allowlist = new RegExp(patterns[0], "u");
-  // Built from parts so this file does not itself read as a key to Gitleaks.
-  const pem = (body) => ["-----BEGIN PRIVATE", " KEY-----\\n", body, "\\n-----END PRIVATE KEY-----"].join("");
-  // The source line a test writes around a key it generates at run time.
-  assert.match(pem("${" + "pkcs8}"), allowlist);
-  // Never the key itself, once interpolated.
-  assert.doesNotMatch(pem(`${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ".repeat(4)}0+/=`), allowlist);
-  assert.doesNotMatch(pem("pkcs8"), allowlist);
-});
-
-test("the Access audience exception admits exactly one reviewed identifier", () => {
-  const patterns = allowlistRegexes(config).filter((pattern) => /^\^[0-9a-f]{64}\$$/u.test(pattern));
-  assert.equal(patterns.length, 1);
-  const allowlist = new RegExp(patterns[0], "u");
-
-  // What it is for: the migration tracker's Cloudflare Access Application
-  // Audience tag, which the default `generic-api-key` rule flags because the
-  // variable name contains `access` and the value is 64 high-entropy
-  // characters. An AUD tag is an identifier — the `aud` claim of every
-  // assertion Access mints for that application — and holding it grants
-  // nothing; minting an assertion the Worker accepts needs the team's signing
-  // key.
-  const reviewed = "3be03aa107462e6a4f7dce1320cd32d15acabfb7e9ad3d64926965a81fab07e4";
-  assert.match(reviewed, allowlist);
-
-  // The bound the comment beside it claims: pinned to that one literal, not to
-  // its shape. This is what stops the exception from becoming "any hex-encoded
-  // key anywhere in the repository".
-  assert.doesNotMatch("8dd38792dd9ed8b1320addd09502d0ff14799ed0af143900e493b493a5240bac", allowlist);
-  assert.doesNotMatch(`${reviewed.slice(0, 63)}0`, allowlist);
-  // Anchored at both ends, so it cannot be reached by embedding the reviewed
-  // value inside a longer secret.
-  assert.doesNotMatch(`${reviewed}a`, allowlist);
-  assert.doesNotMatch(`a${reviewed}`, allowlist);
-  assert.doesNotMatch(reviewed.slice(0, 63), allowlist);
-});
-
-
-test("the Granola fixture exception admits only the encoded synthetic phrase", () => {
-  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("whsec_"));
-  assert.equal(patterns.length, 1);
-  const allowlist = new RegExp(patterns[0], "u");
-  const fixture = `whsec_${Buffer.from("provider-issued-secret").toString("base64")}`;
-  assert.match(fixture, allowlist);
-  assert.doesNotMatch(`whsec_${Buffer.from("different-provider-secret").toString("base64")}`, allowlist);
-  assert.doesNotMatch(`${fixture}a`, allowlist);
-  assert.doesNotMatch(`a${fixture}`, allowlist);
-  assert.doesNotMatch(fixture.slice(0, -1), allowlist);
-});
-
-
-test("the generated PEM exception admits source interpolation but no key material", () => {
-  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("exportKey"));
-  assert.equal(patterns.length, 1);
-  const allowlist = new RegExp(patterns[0], "u");
-  const source = readFileSync(new URL("../apps/api/test/push-payload.test.ts", import.meta.url), "utf8");
-  assert.match(source, allowlist);
-  // CI pins Gitleaks 8.18, whose PEM match ends one hyphen early.
-  assert.match(source.replace("END PRIVATE KEY-----", "END PRIVATE KEY----"), allowlist);
-  const material = Buffer.from("ephemeral key material").toString("base64");
-  const withKeyMaterial = source.replace("${Buffer.from(await crypto.subtle.exportKey('pkcs8', keys.privateKey)).toString('base64')}", material);
-  assert.doesNotMatch(withKeyMaterial, allowlist);
-});
-
-test("the invitation fixture exception admits exactly one dead value", () => {
-  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("inv_"));
-  assert.equal(patterns.length, 1);
-  const allowlist = new RegExp(patterns[0], "u");
-
-  // What it is for: one `inv_` fixture that two renderer tests carried before
-  // they were rewritten to build the shape out of a padded sentence. The scan
-  // reads the whole commit range, so the commit that introduced it keeps being
-  // found after the tree is clean.
-  const fixture = "inv_Nf3Qpx8Kd1ZrLm7Ty2Vb4Hs6Wg0Jc9Ae5Ru1Ok3Xi2";
-  assert.match(fixture, allowlist);
-
-  // What it must never admit: any other token of this shape. A real one is 43
-  // base64url characters of `crypto.getRandomValues`, and an `inv_` shape
-  // exception would hide every invitation ever minted.
-  assert.doesNotMatch("inv_Qz4Wne9Lf2YsMk8Ux3Vc5Jt7Hd1Kb0Bg6Sv2Pl4Mi3", allowlist);
-  assert.doesNotMatch(`${fixture}a`, allowlist);
-  assert.doesNotMatch(`a${fixture}`, allowlist);
-  assert.doesNotMatch(fixture.slice(0, -1), allowlist);
-  assert.doesNotMatch(fixture.slice(4), allowlist);
-});
-
-test("the PostHog exception admits exactly the public project token", () => {
-  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("phc_"));
-  assert.equal(patterns.length, 1);
-  const allowlist = new RegExp(patterns[0], "u");
-
-  // What it is for: the project's `phc_` ingestion token, which PostHog's
-  // browser SDK carries in page source and which can only send events.
-  const reviewed = "phc_DdHrRpgL7QujHkP4dMRaWyiBJZ94pNxAVuAv4Eurk3FR";
-  assert.match(reviewed, allowlist);
-
-  // What it must never admit: another project's token, a personal API key
-  // (`phx_`, which reads and writes the whole organization), or the reviewed
-  // value embedded in or cut from a longer secret.
-  assert.doesNotMatch("phc_Qz4Wne9Lf2YsMk8Ux3Vc5Jt7Hd1Kb0Bg6Sv2Pl4Mi3Ab", allowlist);
-  assert.doesNotMatch(`phx_${reviewed.slice(4)}`, allowlist);
-  assert.doesNotMatch(`${reviewed}a`, allowlist);
-  assert.doesNotMatch(`a${reviewed}`, allowlist);
-  assert.doesNotMatch(reviewed.slice(0, -1), allowlist);
+  assert.match("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", allowlist);
+  // Anchored at both ends: the value inside a longer secret, or one character off, is not admitted.
+  assert.doesNotMatch("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8x", allowlist);
+  assert.doesNotMatch("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9", allowlist);
 });

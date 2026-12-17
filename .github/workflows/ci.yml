@@ -14,60 +14,33 @@ jobs:
   checks:
     name: verify / ${{ matrix.name }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: lint
             command: pnpm lint
-          - name: typecheck-and-build-invariants
-            command: >-
-              pnpm typecheck &&
-              pnpm --filter @rally/api build &&
-              pnpm --filter @rally/api build:telemetry &&
-              pnpm --filter @rally/api check:telemetry-startup-boundary &&
-              pnpm --filter @rally/api check:object-startup-boundary &&
-              pnpm --filter @rally/api build:ashby &&
-              pnpm --filter @rally/api build:pricing &&
-              pnpm --filter @rally/api build:artifacts &&
-              pnpm --filter @rally/desktop test:release
-          - name: mobile-export
-            command: pnpm --filter @rally/mobile build
-          - name: desktop-tests-1-of-n
-            command: pnpm --filter @rally/desktop exec vitest run --shard=1/2
-          - name: desktop-tests-2-of-n
-            command: pnpm --filter @rally/desktop exec vitest run --shard=2/2
-          - name: api-tests-1-of-n
-            command: pnpm --filter @rally/api exec vitest run --shard=1/4
-          - name: api-tests-2-of-n
-            command: pnpm --filter @rally/api exec vitest run --shard=2/4
-          - name: api-tests-3-of-n
-            command: pnpm --filter @rally/api exec vitest run --shard=3/4
-          - name: api-tests-4-of-n
-            command: pnpm --filter @rally/api exec vitest run --shard=4/4
-          - name: api-tests-workers-1-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=1/8
-          - name: api-tests-workers-2-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=2/8
-          - name: api-tests-workers-3-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=3/8
-          - name: api-tests-workers-4-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=4/8
-          - name: api-tests-workers-5-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=5/8
-          - name: api-tests-workers-6-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=6/8
-          - name: api-tests-workers-7-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=7/8
-          - name: api-tests-workers-8-of-n
-            command: pnpm --filter @rally/api exec vitest run --config vitest.workers.config.ts --shard=8/8
-          - name: crash-symbolicator-container
-            command: pnpm --filter @rally/api test:crash-symbolicator-container
-          - name: remaining-tests
-            command: >-
-              pnpm --filter '!@rally/desktop' --filter '!@rally/api' --recursive --if-present test &&
-              pnpm test:scripts
+          - name: typecheck-and-build
+            command: pnpm typecheck && pnpm build
+          - name: tests
+            command: pnpm test && pnpm test:scripts
+    # The tests run against a real Postgres. Each package's global setup
+    # creates and migrates its own database on this server.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres@localhost:5432/postgres
     steps:
       - name: Check out the revision
         uses: actions/checkout@v5
@@ -87,58 +60,8 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
 
-      # The symbolicator image compiles `minidump-stackwalk` from source, which
-      # costs about three and a half minutes and depends on nothing in this
-      # repository. `install: true` points the plain `docker build` the lane's
-      # own script runs at this cache-capable `docker-container` builder, so the
-      # warm-up below and that build share one BuildKit cache.
-      - name: Use a cache-capable container builder
-        if: matrix.name == 'crash-symbolicator-container'
-        uses: docker/setup-buildx-action@v3
-        with:
-          install: true
-
-      # This step is the only thing that touches the shared cache: it imports
-      # the compiled layer, rebuilds it when the Dockerfile has moved, and
-      # exports it again. The build that follows names no cache and resolves
-      # every layer from the builder's now-warm local cache.
-      #
-      # `load: true` is what makes that possible, and it is not incidental. A
-      # remote cache import is lazy: it resolves cache keys without fetching the
-      # layers behind them, and BuildKit keeps that only for the solve it was
-      # imported for. A `type=cacheonly` warm-up therefore left nothing a later,
-      # separate `docker build` could reuse — it reported every vertex CACHED in
-      # 2.4s and the lane then recompiled the crate from scratch anyway.
-      # Materializing the image forces the layers down and into the builder's
-      # local cache, which is the state the next build actually hits. The tag is
-      # a side effect; nothing consumes it.
-      #
-      # It has to be an action rather than a `docker buildx build` line. The
-      # `type=gha` backend authenticates with `ACTIONS_RUNTIME_TOKEN`, which the
-      # runner injects into JavaScript actions and never into a `run:` step, so
-      # driving the cache from the lane's script imported and exported nothing.
-      - name: Warm the symbolicator image cache
-        if: matrix.name == 'crash-symbolicator-container'
-        uses: docker/build-push-action@v6
-        with:
-          context: apps/api/crash-symbolicator
-          platforms: linux/amd64
-          load: true
-          tags: avalon-crash-symbolicator:warm
-          cache-from: type=gha,scope=crash-symbolicator
-          cache-to: type=gha,mode=max,scope=crash-symbolicator
-
       - name: Run ${{ matrix.name }}
         run: ${{ matrix.command }}
-
-      - name: Preserve Worker startup evidence
-        if: ${{ always() && matrix.name == 'typecheck-and-build-invariants' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: telemetry-worker-startup-${{ github.sha }}
-          if-no-files-found: warn
-          retention-days: 7
-          path: apps/api/dist-telemetry/startup.cpuprofile
 
   # Keep one stable required check while the expensive work fans out above.
   # `always()` makes this job report a failure instead of being skipped when a

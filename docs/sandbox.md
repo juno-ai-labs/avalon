@@ -7,29 +7,28 @@ version parity we expect against CI and production. For the day-to-day commands
 that bring the application up inside it, read
 [the development environment guide](dev-environment.md).
 
-Set up one environment. Rally needs no database server, so unlike a
-PostgreSQL-backed project there is no second environment to maintain.
+Set up one environment. Rally needs Postgres, but not a separate database
+service: the image ships Postgres 16 (`/usr/lib/postgresql/16`), and
+`scripts/local-postgres.mjs` runs a throwaway cluster from it inside the
+container.
 
 ### Network access
 
 `Full`.
 
-The Worker talks to a long list of provider APIs, and a restricted policy denies
-each of them at the CONNECT tunnel with an opaque `403`, which surfaces as an
-unrelated-looking client error rather than a network message. If the policy must
-be narrowed, the hosts Rally actually reaches are:
+A restricted policy denies a host at the CONNECT tunnel with an opaque `403`,
+which surfaces as an unrelated-looking client error rather than a network
+message. If the policy must be narrowed, the hosts Rally reaches are:
 
 | Host | Used by |
 | --- | --- |
 | `registry.npmjs.org` | `pnpm install` |
-| `github.com`, `objects.githubusercontent.com` | Electron binary download during `pnpm install` |
-| `api.cloudflare.com` | `wrangler` remote bindings, deploys, remote D1 |
-| `openrouter.ai` | Agent harness inference |
-| `api.firecrawl.dev` | Agent web search and page reading |
-| `*.openai.azure.com` | Realtime dictation |
-| `api.linear.app`, `slack.com`, `api.github.com`, `api.notion.com`, `www.googleapis.com`, `oauth2.googleapis.com` | Connectors |
+| `openrouter.ai` | Model calls from a locally run server, when a key is set |
+| `api.cloudflare.com` | `wrangler` deploys and remote resources |
+| MCP servers you point a session at | The server's MCP client |
 
-A local-only session — the common case — needs only the first two rows.
+A local-only session, the common case, needs only the first row. The tests reach
+no outside host: OpenRouter, MCP servers, and Stripe are local doubles.
 
 ### Environment variables
 
@@ -37,31 +36,22 @@ A local-only session — the common case — needs only the first two rows.
 BASH_ENV=/etc/profile.d/zz-avalon-noproxy.sh
 ```
 
-Provider keys are optional and only required when a session must reach a real
-provider. Add them here rather than committing them:
+A provider key is optional and needed only when a session must reach the real
+provider. Add it here rather than committing it:
 
 ```env
 OPENROUTER_API_KEY=***
-FIRECRAWL_API_KEY=***
 ```
 
-`pnpm env:sync` generates its own development signing and encryption material,
-so no secret is required to run the API, the database, or the desktop client
-locally.
+No secret from this environment is needed to run the tests, the database, or a
+server locally; the keys a local server needs are ones you make up in `.env.local`.
 
-Keys set here reach the Workers through `scripts/session-start.sh`, which runs
-`scripts/seed-sandbox-env.mjs` to fill every blank assignment in `.env.example`
-from the environment as it seeds `.env.local`. `sync-dev-env.mjs` reads only
-`.env.local`, so a variable that is set in the environment but blank in that file
-never reaches `apps/api/.dev.vars.*` — and would overwrite a working value there
-on the next sync. Adding a provider key to this environment therefore needs no
-change to the hook, but it does need the variable to exist in `.env.example`.
-
-A value is written only when it reads back unchanged through the line-based
-parser in `sync-dev-env.mjs`. A multi-line value such as a GitHub App PEM, or one
-wrapped in quotes, cannot be represented there at all, so it is **skipped with a
-warning in the session log** rather than written in a mangled form that parses
-cleanly and is no longer the key. Those belong in `.env.local` directly.
+The Node scripts (`pnpm dev:node`, `pnpm dev:platform`, the migrations) load
+`.env.local` with `--env-file-if-exists`, and a variable already in the process
+environment wins over the file, so a key set here reaches them with no further
+step. `wrangler dev` reads neither: it takes secrets from
+`apps/self-host/.dev.vars`
+([the development environment guide](dev-environment.md#5-run-the-server-on-workers-locally)).
 
 ### Setup script
 
@@ -77,21 +67,8 @@ corepack prepare pnpm@11.13.1 --activate
 # -E is required to pass proxy info to apt-get.
 sudo -E apt-get update
 
-# Headless Electron. The standard image already carries Xvfb and most of these
-# libraries; the install is a cheap safety net for a barer base image. `unzip`
-# is needed only when the Electron binary has to be unpacked by hand.
-sudo -E apt-get install -y --no-install-recommends \
-  xvfb unzip libnss3 libdrm2 libgbm1 libxcomposite1 libxdamage1 libxfixes3 \
-  libxrandr2 libxkbcommon0 libpango-1.0-0 libcairo2 libatspi2.0-0
-
-# `scripts/generate-brand-assets.py` renders flat brand assets and resizes
-# supplied app artwork into previews with Pillow. It is not in the base image, and
-# PEP 668 marks the system interpreter externally managed — there is no virtual
-# environment here and one script is not worth one.
-sudo -E pip3 install --break-system-packages pillow
-
 # Route the hosts whose clients break on the proxy's CONNECT tunnel around it.
-# `undici` — which Node, wrangler, and Electron's installer all use — aborts
+# `undici`, which Node's fetch and wrangler both use, aborts
 # mid-stream on that tunnel with an internal assertion, while a direct TLS dial
 # to the same host succeeds because the proxy CA is trusted. HTTPS_PROXY stays
 # set, so everything else keeps the proxy and its injected auth. See
@@ -123,28 +100,27 @@ fi
 . /etc/profile.d/zz-avalon-noproxy.sh
 ```
 
-Dependency installation, environment sync, migrations, and the seed are
-deliberately **not** in this script. They belong to the repository checkout
-rather than the image, and `scripts/session-start.sh` runs them through the
-`SessionStart` hook on every session.
-
-Playwright is already installed globally on the image and is the supported way
-to drive the desktop client; it attaches to a running Electron process over the
-Chrome DevTools Protocol and needs no browser download. Do not install Puppeteer.
+Dependency installation and starting Postgres are deliberately **not** in this
+script. They belong to the repository checkout rather than the image, and
+`scripts/session-start.sh` runs them (`pnpm install --frozen-lockfile`, then
+`pnpm db:start`) through the `SessionStart` hook in `.claude/settings.json` on
+every session. Its log is `/tmp/rally-session-start.log`.
 
 ## Version parity
 
-Snapshot taken 2026-08-10. Only the major Node version and the exact pnpm
+Snapshot taken 2026-12-17. Only the major Node version and the exact pnpm
 version are parity requirements; the rest tracks the lockfile.
 
 | | Production / CI | Sandbox |
 | --- | --- | --- |
-| Node.js | 22 (`engines`, `setup-node`) | 22.22.2 |
+| Node.js | 22 (`engines`, `setup-node`) | 22.23.5 |
 | pnpm | 11.13.1 (`packageManager`, `pnpm/action-setup`) | 10.33.0 on the image, 11.13.1 after `corepack prepare` |
-| wrangler | from the lockfile (4.118.0) | same |
+| wrangler | from the lockfile (4.173.1) | same |
 | workerd | from the lockfile | same |
-| Electron | 43.2.0 | same, Linux x64 build instead of macOS |
+| Postgres | 17 (the `postgres:17` service in `ci.yml`) | 16 from the image, through `pnpm db:start` |
 
-CI runs the same `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:scripts`,
-and both Wrangler dry-run builds, all of which pass in the sandbox. The macOS
-desktop packaging, signing, and notarization jobs have no sandbox equivalent.
+CI runs `pnpm lint`, `pnpm typecheck && pnpm build` (the build is both Wrangler
+dry-run bundles), and `pnpm test && pnpm test:scripts` against its Postgres
+service. All of them run in the sandbox. The Postgres major differs:
+`local-postgres.mjs` accepts 16 or later, so a migration that needs a feature
+new in 17 passes CI and fails here.

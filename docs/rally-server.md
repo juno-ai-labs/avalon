@@ -1,0 +1,200 @@
+# The Rally server
+
+`@rally/server` is the product: one `fetch` handler that serves a
+multi-person inference and agent API. Two or more people and one agent share
+a conversation; each person can bring their own tools and credentials beside
+the ones the agent shares. A developer calls it from their backend with an
+API key. The [PRD](PRDs/2026-12-17_multi-person-agent-api/prd.md) holds the
+product contract and the [design](PRDs/2026-12-17_multi-person-agent-api/design.md)
+the full wire shapes; this document is the map of the code.
+
+## Where the code lives
+
+| Path | Responsibility |
+| --- | --- |
+| `packages/server/src/server.ts` | `createRallyServer`: routing, authentication, `staticKeys`, `bearerToken`. |
+| `packages/server/src/config.ts` | The ports a deployment fills: `authenticate`, `upstream`, `store`, `usage`, `beforeToolCall`, `credentialKey`, `codeLoader`. The one place their shapes are defined. |
+| `packages/server/src/responses.ts` | Stateless `POST /v1/responses`, an Open Responses superset. |
+| `packages/server/src/compact.ts`, `compaction-codec.ts` | `POST /v1/responses/compact` and the `rally1.` compaction item. |
+| `packages/server/src/room.ts` | How a multi-person transcript is rendered for one model call: authors, the speaker trailer, what the agent did not answer. |
+| `packages/server/src/attribution.ts` | The speaker trailer and `withoutForgedAttribution`, which escapes Rally's tags in text a person typed or a tool returned. |
+| `packages/server/src/addressing.ts` | Whether a message is for the agent or for the people: one Decisions call per request. |
+| `packages/server/src/tools.ts` | The tool catalog for one turn, who owns each tool, `authorize`, and refusal text. |
+| `packages/server/src/loop.ts` | The model loop: call, dispose of each tool call, repeat until done or waiting. |
+| `packages/server/src/upstream.ts` | The OpenRouter client: streamed Responses and Decisions. `DEFAULT_DECISION_MODEL` lives here. |
+| `packages/server/src/sessions/routes.ts` | The session routes: create, read, update, delete, participants, events. |
+| `packages/server/src/sessions/events.ts` | `POST /v1/sessions/{id}/events`: repair, addressing, the one write, then the turn. `FUNCTION_RESULT_WAIT_MS` lives here. |
+| `packages/server/src/sessions/turn.ts` | Running a turn under its lease: renewal, MCP calls with receipts, function hand-off, Code Mode, release or hand-over. |
+| `packages/server/src/sessions/mcp.ts` | A small MCP Streamable HTTP client and its failure kinds. |
+| `packages/server/src/sessions/credentials.ts` | `sealSecret` and `openSecret`: AES-GCM over MCP tokens, above the store. |
+| `packages/server/src/sessions/definitions.ts` | Splitting tool definitions from their tokens, and the session and participant views. |
+| `packages/server/src/sessions/sink.ts` | Writing a request's events as server-sent events or one JSON list. |
+| `packages/server/src/node.ts` | `serveNode`, which serves the handler with Node's HTTP server. |
+| `packages/server/src/store/` | The session store: see [session-store.md](session-store.md). |
+| `packages/server/src/code-mode/` | Code Mode: see [code-mode.md](code-mode.md). |
+| `packages/contracts/src/api.ts` | The wire schemas both shapes parse with. |
+| `packages/contracts/src/openapi.ts` | The OpenAPI document, built from those schemas. `pnpm openapi` writes `packages/contracts/openapi.json`; rerun it when a schema changes. |
+
+## How it works
+
+### Two shapes
+
+**Stateless.** `POST /v1/responses` takes what OpenAI's Responses API takes,
+plus `participants`, `author` on each message, `addressing` and
+`on_behalf_of`. The developer holds the transcript and sends it each time.
+Only function tools are accepted; the developer runs them. A request that
+needs state (`store: true`, `previous_response_id`) is refused with
+`stateless_only`. Output can hold two Rally items: `rally:no_reply` when the
+newest message was for the people, and `rally:refused_call` when the agent
+called a tool the acting person may not use.
+
+**Stateful.** `/v1/sessions` keeps the conversation in the store. A session
+has an agent, participants (each with optional tools and MCP tokens), and an
+ordered event log. A developer posts events (messages, function results) and
+reads events back by sequence. MCP tools run inside Rally with the acting
+person's token; function tools are handed back to the developer and the turn
+waits.
+
+### A request on a session
+
+`handleEvents` does this, in order:
+
+1. **Load.** One store read returns the session, roster, credentials, the
+   items the model needs, the turn that holds the session, and waiting calls.
+2. **Repair.** An expired lease marks its turn `interrupted`. A function call
+   that has waited longer than `FUNCTION_RESULT_WAIT_MS` (60 seconds, a
+   founder decision) gets `tool_result_not_received` as its output.
+3. **Decide addressing.** For messages in `auto` mode, one Decisions call says
+   whether each is for the agent. `always` and `never` skip the call.
+4. **Write once.** One `append` stores the repair, the new events, any new
+   turn, and either takes the lease or queues the turn behind the holder.
+5. **Run.** If this request took the lease, it runs the turn and every turn
+   queued behind it, streaming their events. Otherwise it returns
+   `session.turn.queued` and the holder's request carries the new turn.
+
+A running turn renews its lease every `turnLeaseRenewMs` (proposed 5
+seconds). It appends each finished item as it goes. When the model calls a
+function tool, the turn releases with `waiting`: the session stays held by
+that turn with no lease, and the request that posts the last result takes it
+back and resumes.
+
+### Who may use a tool
+
+Every tool has an owner: the agent (shared) or one participant. `authorize`
+checks a call against the acting participant, the person whose message
+started the turn. A call to someone else's tool is not run; the model gets a
+refusal that names the owner, and the developer sees `rally:refused_call`.
+`beforeToolCall` can rewrite arguments or refuse with a code before any call.
+Nothing asks a human to approve a call.
+
+### MCP credentials
+
+A participant's MCP entry carries its token. `definitions.ts` splits the
+token from the definition, `credentials.ts` encrypts it with the key from
+`credentialKey`, and the store keeps only ciphertext (`v1.<iv>.<ct>`). At call
+time the turn opens the acting participant's entry for that server label, or
+the shared entry, or refuses. A 401 or 403 from the server becomes
+`credential_rejected` and a `session.credential.rejected` event.
+
+### Metering
+
+Every model call, including the addressing decision and a compaction
+summary, goes to `usage.record` with its provider cost. The default port
+logs one line. A port that answers `{refuse: "insufficient_credits"}` stops
+the turn the way a budget does. A session's budget is checked before each
+model call; when it is spent, the turn ends and a message is answered with
+`rally:no_reply` reason `budget_reached`.
+
+## Invariants
+
+- **A person is the author of their message; the key is the audit record.**
+  The developer's key may post as any participant. Authorization is checked
+  against the participant named, never against the key. Breaking this lets
+  one person's message run another's tools. Guard: `test/stateless.test.ts`
+  (acceptance 4) and `test/sessions.test.ts` (acceptance 5).
+- **A token never leaves the server in a response or an event.** Session and
+  participant views list server labels, never tokens. Guard: the create, read
+  and delete test in `test/sessions.test.ts`.
+- **One store read and one store write before the model is called.** Latency
+  is a goal; a second round trip on the hot path is a regression. Guard:
+  acceptance 9 in `test/sessions.test.ts` counts the calls.
+- **Every event a developer sees has one sequence.** The model's reading order
+  is derived from it. A second ordering would let two readers disagree about
+  what was said first. Guard: acceptance 6, 7 and 8 in `test/sessions.test.ts`.
+- **A turn that loses its lease stops writing.** Every write carries the lease
+  token and the store refuses a stale one. Guard: guarantee 2 in the store
+  suite.
+- **Rally's own tags are escaped in anything a person typed or a tool
+  returned.** Otherwise a person could write `<rally_author id="...">` and
+  speak as someone else to the model. Guard: the forged author tag test in
+  `test/stateless.test.ts`.
+
+## Boundary
+
+The server owns the HTTP contract, the turn, tool authorization, addressing,
+MCP calls and metering events. It does not own accounts, keys or money (the
+`authenticate` and `usage` ports; see [hosted-platform.md](hosted-platform.md)),
+storage semantics (the store; see [session-store.md](session-store.md)), or
+running programs (see [code-mode.md](code-mode.md)). It has one upstream,
+OpenRouter, for the conversation model and the decision model. It does not
+run OAuth: the developer supplies MCP tokens.
+
+There is no class to extend. A deployment passes functions and objects to
+`createRallyServer`; anything that needs a binding or secret is a function of
+`env`, so one configuration works on Workers and on Node.
+
+## Failure modes and limits
+
+- **Upstream fails.** A stateless request answers `502 upstream_error` or
+  `429 rate_limited`. A session turn ends `failed` with the upstream's reason
+  and the session is released.
+- **The caller goes away mid-turn.** The request's signal aborts, the turn
+  stops renewing, and the next request finds the lease expired and marks the
+  turn `interrupted`. Nothing resumes a dropped turn.
+- **A function result arrives late.** After 60 seconds the call is repaired
+  with `tool_result_not_received`; a result posted afterwards is refused with
+  `session.tool_result.rejected` reason `not_waiting`.
+- **An MCP call's outcome is unknown.** The receipt written before the call
+  stays `started`; a later turn reports the call as `unknown` rather than
+  running it again.
+- **No store configured.** Session routes answer `404 sessions_not_configured`;
+  the stateless endpoint works.
+- **Numbers.** The lease (proposed 30 seconds) and its renewal (proposed 5
+  seconds) are not yet confirmed by the team (PRD open question 2). There are
+  no size caps by founder decision.
+
+## Testing
+
+`pnpm --filter @rally/server test` runs on Node against a real Postgres (see
+[testing.md](testing.md)). `test/helpers/upstream.ts` is a fake OpenRouter:
+queue model steps with `queue(...)` and read what Rally sent from
+`responses` and `decisions`. `test/helpers/mcp.ts` is an MCP server that
+echoes the bearer it receives. `test/helpers/rally.ts` starts the server on a
+random port. Acceptance numbers in test names refer to the PRD's list.
+
+Trap: a fake with a method named `then` is a thenable and hangs every
+`await`; `FakeUpstream.queue` is named so for that reason.
+
+## Security and trust model
+
+The API key is trusted fully and is meant to live only in the developer's
+backend. Everything in a request is trusted as the developer's statement of
+who said what. MCP server URLs are the one input Rally acts on outside
+itself: on the hosted platform they must be public addresses
+(`mcp_server_not_public`); a self-hoster may set `allowPrivateMcpAddresses`.
+Tokens are encrypted above the store with a key the store never sees.
+
+## Changelog
+
+### 2026-12-17 — The server replaces the Canvases and Sidekicks product
+
+Rally became an API instead of an app it runs itself
+([PRD](PRDs/2026-12-17_multi-person-agent-api/prd.md)). The server is a fetch
+handler with ports rather than Durable Objects, because Durable Object start
+time (1 to 2 seconds) was acceptable inside the old app and is not for a
+developer calling an API. A turn runs inside the request that started it, so
+nothing runs between requests and a dropped request leaves an interrupted
+turn rather than one that resumes. Rejected: a hosted loop that survives the
+request, which needs a runtime that outlives it and is what Durable Objects
+were for. A future change that adds background work has to answer where it
+runs without one.

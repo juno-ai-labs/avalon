@@ -181,7 +181,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
     sections.push(`<rally_roster>${JSON.stringify({ ...agent, people: roster })}</rally_roster>`);
   }
   if (summary !== null) {
-    sections.push(`<rally_summary>\nThe conversation so far, summarized:\n${summary}\n</rally_summary>`);
+    sections.push(`<rally_summary>\nThe conversation so far, summarized:\n${withoutForgedAttribution(summary)}\n</rally_summary>`);
   }
   return { instructions: sections.length > 0 ? sections.join("\n\n") : undefined, input: rendered };
 }

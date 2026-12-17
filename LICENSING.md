@@ -22,19 +22,10 @@ The SPDX expression for first-party code is
   Labs or Juno Labs, the Rally mark, or other brand assets, including those in
   [`assets/brand/`](assets/brand/). A fork or hosted copy must use its own name
   and mark.
-- **Third-party code and assets.** Files that carry their own license stay under
-  that license:
-  - [`apps/mobile/modules/rally-crash-reporter/`](apps/mobile/modules/rally-crash-reporter/LICENSE):
-    MIT, derived from Expo.
-  - `packages/ui/src/fonts/`: Geist Mono, under the SIL Open Font License in
-    [`OFL.txt`](packages/ui/src/fonts/OFL.txt) beside it.
-  - `apps/site/src/fonts/`: Geist, Geist Mono and Instrument Serif, under the
-    SIL Open Font License texts in [`apps/site/public/fonts/`](apps/site/public/fonts/).
-  - `.agents/skills/rally-motion/kit/fonts/`: Geist Mono, Inter and Inter Tight,
-    under the SIL Open Font License texts beside them.
-  - `patches/`: changes to upstream packages, each under the license of the
-    package it patches.
-  - All dependencies installed by the package manager.
+- **Third-party code and assets.** Every dependency installed by the package
+  manager stays under its own license. No third-party files are copied into
+  this tree today; one that is must keep its license file beside it and be
+  listed here.
 
 ## Keeping the tree consistent
 

@@ -20,7 +20,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "migrate": "tsx scripts/migrate.ts"
+    "migrate": "tsx --env-file-if-exists=../../.env.local scripts/migrate.ts"
   },
   "dependencies": {
     "@rally/contracts": "workspace:*",

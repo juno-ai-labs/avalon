@@ -6,39 +6,17 @@ session, so detail belongs in `docs/` behind a pointer.
 
 ## Names
 
-**Rally** is the product. **Avalon** is its internal code name, carried over from
-the prototype — it is not a user-facing name, and prose that uses it as one is
-stale. **Juno AI Labs Inc** (informally **Juno Labs**) is the company. Avalon
-still appears throughout the tree; what it is coupled to, and what is
-deliberately not being renamed, is in
-[`docs/rally-rebrand-inventory.md`](docs/rally-rebrand-inventory.md).
+**Rally** is the product: an open source inference and agent API for
+conversations with two or more people and one agent. **Avalon** is its
+internal code name and the repository's name; it is not a user-facing name.
+**Juno AI Labs Inc** (informally **Juno Labs**) is the company. The open
+source server is the primary product; the hosted platform is how Juno takes
+it to market and funds it.
 
-### Rebranding Guide
-
-We re-branded an **Automation** into a **Sidekick**.
-A **Workspace** was re-branded to **Organization**.
-A **Project** became a **Space** and grew in scope.
-A **Work stream** became a **Channel**.
-A **Substream** became a **Breakout**.
-
-Then, in the navigation redesign ([PRD](docs/PRDs/2026-10-10_channels-threads-navigation/prd.md)),
-a **Space** became a **Channel** and a **Channel** became a **Thread**.
-Storage names did not change: `spaces` held Channels, and `channels` and
-`workstream` held Threads.
-
-Then, in the Canvases and Sidekicks pivot ([PRD](docs/PRDs/2026-11-06_canvases-and-sidekicks/prd.md)),
-a **Thread**, a **Channel** and a **Breakout** became nothing: they were
-deleted, not renamed. The product is two sections, **Canvases** and
-**Sidekicks**; a **Canvas** is a conversation (its Chat) and the artifacts it
-generates. Storage names did not change: a Canvas id is a `workstream` id
-(`WorkstreamId`, `artifact_registry.workstream_id`), a Sidekick is an
-`automation`, and the conversation Durable Object, renamed `AgentLoopDO`,
-keeps its `SUBSTREAM_AGENTS` binding and `workstream:…:substream:…` ids.
-
-A **Live artifact** became a **Reactive artifact**, and a **Live site** a
-**Reactive site**, to say that Rally updates them as events come in. The
-`building-live-sites` skill keeps its name: saved Sidekick instructions load it
-by name.
+Rally was earlier an app Juno ran itself (Canvases and Sidekicks, and before
+that Spaces, Channels and Threads). That product was deleted in the
+[multi-person agent API PRD](docs/PRDs/2026-12-17_multi-person-agent-api/prd.md);
+its code and documents are in git history. Do not reintroduce its names.
 
 ## How we build
 
@@ -48,7 +26,7 @@ Before you begin see if there is one or more individual primitives that can be b
 
 Always have a platform mindset. You can always make a simple thing more complicated but never make a complex thing simpler.
 
-Prize **low latency** of opening resources (Canvases, Sidekicks, artifacts and the rest), opening screens, switching between these, and otherwise interacting with the app or the backend. Keep an eye out for over-engineering and over-validating, trust the platform foundations to be correct and prize low latency instead of double checks. _Low latency is a goal._
+Prize **low latency**: the time from a developer's request to the first byte of the agent's answer, and every round trip to the database on that path. A session turn makes one store read and one store write before the model is called, and a test counts them. Keep an eye out for over-engineering and over-validating, trust the platform foundations to be correct and prize low latency instead of double checks. _Low latency is a goal._
 
 ## Keeping the Legion up-to-date
 
@@ -67,10 +45,8 @@ on how a decision is made, not as something to engineer around:
   queue, or abstraction for a second implementation nobody has asked for.
 - **Never gate a decision on measurement nobody here can produce.** Reason from
   the platform's published limits and arithmetic, prefer the option that is
-  cheapest to reverse, and let the platform's own failures — a non-empty
-  dead-letter queue, an overloaded error — be the monitoring.
-  [`docs/choosing-queues-or-rpc.md`](docs/choosing-queues-or-rpc.md#deciding-without-measurement)
-  works this through in full.
+  cheapest to reverse, and let the platform's own failures (an overloaded
+  error, a refused connection) be the monitoring.
 - **Prefer the failure you will notice** over the one that needs tooling we do
   not have in order to find.
 - **A defensive limit is a decision, not a detail.** Adding a cap, a ceiling, a
@@ -88,55 +64,43 @@ whether it works, or on whether the next person can follow it.
 
 ## Platform
 
-We have a macOS and Linux Electron app and a browser SPA.
-Linux support and its native-feature limits are described in `docs/linux-desktop.md`.
-`apps/mobile` is the Expo iOS/Android canvas client under development. Read
-[`docs/mobile-canvas-client.md`](docs/mobile-canvas-client.md) before changing its
-native shell, browser bridge, or release setup. It shares browser authentication
-and conversation UI; EAS production builds and OTA releases are configured; store submission is explicit. When designing
-or implementing a feature, first consider which platform or platforms it should support.
-Some features are native macOS only, and others are shared across all supported platforms. When in doubt ask
-the (human) user before implementing the feature; if there is no answer, assume macOS and web.
+Rally is a `fetch` handler (`packages/server`) that runs on Cloudflare
+Workers and on Node, over Postgres. `apps/self-host` is the template a
+self-hoster deploys; `apps/platform` is Juno's hosted deployment with
+accounts, keys and credits; `apps/console` is its web console. Code Mode
+needs Cloudflare's Worker Loader and is absent on Node. There are no Durable
+Objects and no D1 by founder decision: their start time is too slow for an
+API. Read [`docs/rally-server.md`](docs/rally-server.md) before changing the
+server.
 
 ## Tool execution product policy
 
-**Rally never asks users to confirm individual tool calls.** This applies to
-reads and writes, built-in tools, connectors, hosted MCP, and future tools.
-Do not add tool-approval dialogs, confirmation queues, execution pauses, or model
-instructions asking permission before each tool call. Authentication, capability
-checks, execution receipts and safe handling of uncertain outcomes still apply.
-`mode: "write"` describes execution and retry policy; it does not imply human
-approval. **Never hide a tool because of who or what started a turn**: offer it,
-and have it refuse by name with the route to a turn that may use it
-([`docs/agent-tools.md`](docs/agent-tools.md), rule 14). Documentation claiming an existing tool-confirmation flow is incorrect
-and must be corrected, not implemented. See
-[`docs/hosted-mcp-connectors.md`](docs/hosted-mcp-connectors.md).
+**Rally never asks a human to confirm an individual tool call.** No approval
+dialogs, confirmation queues or execution pauses, and no model instructions
+asking permission before a call. Every call is authorized against the acting
+participant, can be rewritten or refused by the `beforeToolCall` port, and is
+an event in the session's log. A call a participant may not make is refused
+by name, with the owner named, so the person who may make it can ask
+(`rally:refused_call`); the tool is not hidden.
 
 ## Environment
 
 **Read [`docs/dev-environment.md`](docs/dev-environment.md) at the start of every
 session, before running a setup, server, or browser-automation command.** It
-covers dependency installation, the local D1 database, starting both regional
-Workers, and running the Electron client headlessly. The container it assumes is
-defined in [`docs/sandbox.md`](docs/sandbox.md).
+covers installing dependencies, the local Postgres (`pnpm db:start`), running
+the server on Node and on Workers, and running the hosted platform. The
+container it assumes is defined in [`docs/sandbox.md`](docs/sandbox.md).
 
 ## Quality gates
 
-Run lint and typecheck locally as well — both cache, so a warm run is seconds
-and there is nothing to scope. Tests are the one to scope:
-run the ones that cover what you touched, and
+Run `pnpm lint` and `pnpm typecheck` locally as well. Both cache, so a warm run
+is seconds and there is nothing to scope. Tests are the one to scope: run the
+ones that cover what you touched, and
 [`docs/testing.md`](docs/testing.md#how-much-to-run) says when a full run is
-worth the minutes and when it is waste.
+worth it. `pnpm test:scripts` covers the repository's own `scripts/`.
 
-`pnpm test:scripts` covers the repository's own `scripts/`. The release
-tooling under `apps/desktop/scripts/` is a separate suite that CI runs as
-`pnpm --filter @rally/desktop test:release`. Run that **only** when touching
-a release script.
-
-Both gates cache; warm runs take seconds. **_Only_ after changing a rule in
-`scripts/eslint-rules/`, run `pnpm lint:fresh`** — ESLint's cache keys on file
-contents alone, so it clears the rest of the tree against the _old_ rule. CI
-runs cold; limits in
+CI runs lint, typecheck with `pnpm build` (the Worker bundles), and every
+package's tests against a Postgres service. CI runs cold; cache limits are in
 [`docs/dev-environment.md`](docs/dev-environment.md#quality-gate-caches).
 
 ## Writing tests
@@ -144,43 +108,31 @@ runs cold; limits in
 **Read [`docs/testing.md`](docs/testing.md) before adding a test.** It maps the
 suites to what each one can prove, and holds the rules below.
 
-**Touching Durable Object SQLite SQL?** Both implementers and reviewers must
-read [`docs/durable-object-sqlite.md`](docs/durable-object-sqlite.md).
-
-- **Default to the real Cloudflare pipeline.** Anything that depends on the
-  runtime — Durable Object storage, alarms, hibernation, WebSocket upgrades, D1
-  semantics — belongs in `apps/api/test-workers/`, which runs on real workerd
-  (`pnpm --filter @rally/api test:workers`). That suite's D1 starts with no
-  schema, so a test there declares the tables it needs; a query or a constraint
-  is proved in the Node suite instead, which applies the checked-in migrations
-  rather than stubbing a database. A double stands in for something that
-  _cannot_ run here — Workers AI, Flagship, a provider's API — never
-  for setup that was inconvenient.
+- **Default to the real pipeline.** Server and platform tests run on Node
+  against a real Postgres with the checked-in migrations; Code Mode's test runs
+  the built Worker on workerd. A double stands in only for what _cannot_ run
+  here: OpenRouter (`FakeUpstream`), Stripe (`FakeStripe`), a third party's MCP
+  server (`EchoMcpServer`). Never for setup that was inconvenient.
+- **A new store adapter passes the guarantee suite.** `storeGuarantees` in
+  `@rally/server/store-suite` is the contract; see
+  [`docs/session-store.md`](docs/session-store.md).
 - **A test runs the subject and asserts its observable output against a
   literal.** It never asserts on the text of a source, stylesheet, HTML or
-  config file, a mock's own value, or a constant against itself. This does not
-  lower the bar:
+  config file, a mock's own value, or a constant against itself.
   [`docs/testing.md`](docs/testing.md#what-to-test-and-what-not-to) has what to
   do instead, including when no runnable test is possible.
-- **Prove every integration test can fail.** For a `test-workers/` test, a Node
-  test exercising a query, schema, route, service, or object against the real
-  migrations, or a local smoke or e2e lane, break the behavior it covers with one
-  edit in the production code, watch that test fail for the reason its name
-  claims, then revert. Break it the way production would break — a dropped write,
-  a skipped check, a stale read — not by flipping the literal the assertion
-  mirrors, which proves nothing. Unit-level tests, where the only break available
-  is the literal the assertion mirrors, are exempt. Prove each behavior once
-  rather than each case, and re-run only that one file: never the package, never
-  `pnpm test`. An
-  assertion that survives the break is asserting on a fixture, a mock's own
-  configuration, or a value the subject computed — none of which is coverage.
-  [`docs/testing.md`](docs/testing.md#prove-the-test-can-fail) has the scope in
-  full, and the catalogue of assertions that survive a break.
-- **Never test CI or deployment configuration.** No test reads a workflow file,
-  a Wrangler or deploy config, or checks a provisioning, deploy-mode or health
-  script; the run and the deploy are their test. Code that decides about data or
-  a shipped build (D1 migration tooling, desktop release scripts) is still tested
-  as code. [`docs/testing.md`](docs/testing.md#do-not-test-ci-or-deployment-configuration)
+- **Prove every integration test can fail.** Break the behavior it covers with
+  one edit in the production code, the way production would break it (a
+  dropped write, a skipped check, a stale read), watch that test fail for the
+  reason its name claims, then revert. Flipping the literal the assertion
+  mirrors proves nothing. Unit-level tests, where that is the only break
+  available, are exempt. Prove each behavior once and re-run only that one
+  file. [`docs/testing.md`](docs/testing.md#prove-the-test-can-fail) has the
+  scope and the catalogue of assertions that survive a break.
+- **Never test CI or deployment configuration.** No test reads a workflow file
+  or a Wrangler config; the run and the deploy are their test. Code that
+  decides about data (migration tooling) is still tested as code.
+  [`docs/testing.md`](docs/testing.md#do-not-test-ci-or-deployment-configuration)
   has why.
 
 ## Flaky tests
@@ -221,41 +173,29 @@ resolution here.
 
 ## Naming a schema failure
 
-**A rejection that reaches a log, a notice, an operator, or the far side of an
-RPC hop must name the field it rejected.** A `ZodError` knows exactly what was
-wrong and where, and almost every boundary in this tree throws that away: a
-Durable Object RPC reduces it to a bare `Error` with no `issues` and no message,
-`connectorObservationErrorCode` reads it as `unexpected_error` because it is not
-a `ConnectorError`, and `scheduledAlarmErrorCode` reads it as `handler_error`
-because its message is a JSON blob rather than a code.
+**A rejection that reaches a log, an error response, or an operator must name
+the field it rejected.** A `ZodError` knows exactly what was wrong and where;
+a boundary that reduces it to `invalid_request` or `internal_error` throws that
+away, and each such boundary in the earlier product cost a separate diagnosis
+of the same bug. [`docs/naming-a-schema-failure.md`](docs/naming-a-schema-failure.md)
+holds the rule in full.
 
-Four such boundaries lost the same information in one week, and each cost a
-separate diagnosis of the same bug.
-[`docs/naming-a-schema-failure.md`](docs/naming-a-schema-failure.md) records
-what that cost and holds the catalogue.
-
-- **Use `zodDiagnosticCode`, `describeZodIssues` or `codeShaped` from
-  `@rally/contracts`.** They are one implementation deliberately: a boundary
-  that writes its own is how the root path shipped spelled `(root)`, outside the
-  character class the operator notice required.
+- **Use the helpers in `@rally/contracts/zod-diagnostics`.** One
+  implementation, deliberately: a boundary that writes its own is how a root
+  path once shipped spelled `(root)`.
 - **Never widen what is reported to the caller.** Issue codes and _declared_
-  field names are schema shape and may cross. Record keys, `unrecognized_keys`
-  names from an untrusted caller, rejected values, and an adapter's `message` —
-  which may hold a caught provider error's own text — are data and may not.
-  Sanitizing a value to the code's character class is formatting, not redaction.
-- **A generic code is a defect, not a fallback.** `unexpected_error`,
-  `handler_error`, `ZodError`, `internal_error` and `unhealthy` on a path that
-  had the reason in hand are each a bug to fix in the change that finds one —
-  the same standing as a flaky test.
-- **An adapter that returns a failure owes its reason too.** A `{ ok: false,
-message }` is not exempt because it did not throw; Granola's health check
-  computed "webhook endpoint identity is missing" and the log said `unhealthy`.
+  field names are schema shape and may cross. Record keys, unrecognized key
+  names from an untrusted caller, rejected values, and an upstream's or MCP
+  server's own message are data and may not.
+- **A generic code is a defect, not a fallback.** `internal_error` on a path
+  that had the reason in hand is a bug to fix in the change that finds it, the
+  same standing as a flaky test.
 
 ## Capturing command output
 
-For any command with non-trivial output — tests, typecheck, lint, migrations,
-Worker or Electron startup — write the full output to a file rather than reading
-it through a truncating pipe:
+For any command with non-trivial output (tests, typecheck, lint, migrations,
+server startup), write the full output to a file rather than reading it
+through a truncating pipe:
 
 ```bash
 pnpm test 2>&1 | tee /tmp/test.log   # inline preview plus the full file
@@ -267,14 +207,12 @@ the last command's exit code, so keep `tee` last. Delete the logs when done.
 
 ## Verifying visible changes
 
-**Every change a user can see must be looked at in a real window before it is
-called done.** A passing component test asserts on the DOM, which says nothing
-about whether an element is visible, positioned, legible, or covered. Run the
-desktop client under Xvfb, attach Playwright over the DevTools protocol, capture
-the screens you changed, and read the images — the procedure is in
-[`docs/dev-environment.md`](docs/dev-environment.md#driving-and-screenshotting-it).
-Playwright is already installed globally on the sandbox image; do not add a
-browser driver to the repository.
+**Every change a user can see must be looked at in a real browser before it
+is called done.** Today that is the console (`apps/console`). Run the platform
+on Node (`pnpm dev:platform`, see [`docs/dev-environment.md`](docs/dev-environment.md)),
+drive it with Playwright, capture the screens you changed in light and dark,
+and read the images. Playwright is installed globally on the sandbox image; do
+not add a browser driver to the repository.
 
 ## Documentation
 
@@ -319,8 +257,10 @@ you were asked to.
 
 ## Security
 
-Never commit secrets. `.env.local` and `apps/api/.dev.vars.*` are ignored and
-must stay that way, server secrets must never sit behind a `VITE_` name, and
-Cloudflare administration credentials belong only to the local deployment
-environment — never as Worker variables. [`docs/security.md`](docs/security.md)
-owns the desktop client's isolation model.
+Never commit secrets. `.env.local` and `.dev.vars*` are ignored and must stay
+that way. Cloudflare administration credentials belong only to the local
+deployment environment, never as Worker variables. MCP tokens are encrypted
+above the store with `RALLY_CREDENTIAL_KEY` and never appear in a response or
+an event; API keys and console tokens are stored only as hashes. The trust
+model is in [`docs/rally-server.md`](docs/rally-server.md#security-and-trust-model)
+and [`docs/hosted-platform.md`](docs/hosted-platform.md#security-and-trust-model).

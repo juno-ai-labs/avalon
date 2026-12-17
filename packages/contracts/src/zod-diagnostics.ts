@@ -1,34 +1,25 @@
 import { z } from "zod";
 
 /**
- * Turning a schema rejection into something a log, a notice, or a caller on the
- * far side of an RPC hop can still read.
+ * Turning a schema rejection into something a log line, an error response, or
+ * an operator can still read.
  *
- * A `ZodError` knows exactly what was wrong and where. Almost every way of
- * moving that knowledge anywhere loses it:
+ * A `ZodError` knows exactly what was wrong and where. A boundary that reduces
+ * it to `invalid_request` or `internal_error` throws that away, and in the
+ * earlier product each such boundary cost a separate diagnosis of the same bug.
+ * `docs/naming-a-schema-failure.md` records the rule and when to reach for
+ * this.
  *
- * - Across a Durable Object RPC boundary the serializer reduces it to a bare
- *   `Error` with no `issues`, no derived message and not even the name.
- * - Through `connectorObservationErrorCode` it becomes `unexpected_error`,
- *   because it is not a `ConnectorError`.
- * - Through `scheduledAlarmErrorCode` it becomes `handler_error`, because its
- *   message is a JSON blob rather than a code.
- *
- * Each of those is a real diagnosis thrown away at the boundary that was
- * supposed to report it. `docs/naming-a-schema-failure.md` records what that
- * cost and when to reach for this.
- *
- * What crosses every one of those boundaries is a short string. So these
- * helpers spend it on the two things that locate a defect — the path and the
- * issue code — and on nothing else.
+ * What crosses a boundary is a short string. So these helpers spend it on the
+ * two things that locate a defect — the path and the issue code — and on
+ * nothing else.
  */
 
 /**
  * The longest a diagnostic code may be and still read as one.
  *
- * Matched to `scheduledAlarmErrorCode`'s own bound, which is the narrowest
- * consumer: a message longer than this degrades to `handler_error` there, which
- * is the outcome with no signal in it.
+ * Kept from the earlier product's narrowest consumer, which no longer exists;
+ * no current boundary depends on the number.
  */
 export const DIAGNOSTIC_CODE_MAX_LENGTH = 120;
 
@@ -51,9 +42,8 @@ const ROOT_PATH = "-root-";
  *
  * `issue.path` is only schema shape when the schema declares its keys. Under
  * `z.record` the segments are keys from the rejected *value*, so a schema keyed
- * by email address, document title, or token would put that key into a log line,
- * a code crossing an RPC hop, and — through `scheduledAlarmErrorCode` — an
- * operator notice posted to Slack. Sanitizing and truncating it does not make it
+ * by email address, document title, or token would put that key into a log line
+ * or an error response. Sanitizing and truncating it does not make it
  * non-sensitive; it makes it a recognizable value with the punctuation removed.
  *
  * Nothing on a `ZodIssue` says which kind of segment it is looking at, so the
@@ -88,22 +78,19 @@ export function codeShaped(text: string): string {
  * The test a boundary applies to a thrown message before copying it into an
  * indexed field or an operator notice. A message in this class carries no
  * whitespace and no punctuation beyond a separator, so it cannot be prose —
- * not a provider's sentence, not a member's content — and it is how a code a
- * Durable Object threw on purpose (`sidekick_missing`, or a `parseRpcInput`
- * rejection naming its field) is told apart from a message only a log row may
- * keep.
+ * not a provider's sentence, not a person's content — and it is how a code
+ * thrown on purpose is told apart from a message only a log row may keep.
  *
- * One test rather than one per boundary. The alarm notice and the logger's
- * `diagnosticErrorCode` each spelled their own, and the second refused the
- * `:` and `.` the first accepted — so a rejection named on one side of an RPC
- * hop was reduced to its fallback on the other, by the helper that existed to
- * read it.
+ * One test rather than one per boundary. In the earlier product two boundaries
+ * each spelled their own, and the second refused the `:` and `.` the first
+ * accepted, so a rejection named on one side was reduced to its fallback on
+ * the other.
  */
 export function isCodeShaped(text: string): boolean {
   return CODE_SHAPE.test(text);
 }
 
-/** The label-and-issues shape `zodDiagnosticCode` and `parseRpcInput` compose. */
+/** The label-and-issues shape `zodDiagnosticCode` composes. */
 const DIAGNOSTIC_CODE = /^[a-z][a-z0-9_]*_invalid:/u;
 
 /**
@@ -111,12 +98,11 @@ const DIAGNOSTIC_CODE = /^[a-z][a-z0-9_]*_invalid:/u;
  * code-shaped.
  *
  * `isCodeShaped` says a string cannot be prose. It does not say who wrote it:
- * `memory_table_value_type:${column.name}:string` passes it with a member's
- * column name in the middle, and so does an R2 key or a target id after a
- * colon. A reporter that reads a *thrown message* therefore admits an
+ * `table_value_type:${column.name}:string` passes it with a person's column
+ * name in the middle, and so does a storage key or an id after a colon. A reporter that reads a *thrown message* therefore admits an
  * arbitrary message only through the narrow constant class it always
  * trusted, and a message with separators only when it has the shape that
- * `zodDiagnosticCode` and `parseRpcInput` alone compose — a label,
+ * `zodDiagnosticCode` alone composes — a label,
  * `_invalid`, then the issues. That is provenance by construction rather than
  * proof: a thrown `x_invalid:${value}` would pass. It is the bound the first
  * adoption's reviewers asked for, and the reason a character class is never a
@@ -167,8 +153,7 @@ function describeSegment(segment: PropertyKey): string {
  * A schema rejection named as a code, or `null` for anything else.
  *
  * The `null` is what lets a caller keep its own vocabulary for every other
- * failure — a connector's `ConnectorError` code, an alarm handler's thrown
- * string — and reach for this only where it would otherwise have said
+ * failure, such as an upstream's error code, and reach for this only where it would otherwise have said
  * "something threw".
  */
 export function zodDiagnosticCode(

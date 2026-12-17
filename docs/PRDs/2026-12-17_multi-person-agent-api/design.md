@@ -352,7 +352,8 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 
 | Type | Carries |
 | --- | --- |
-| `session.item.added`, `session.item.done` | A Responses item and `turn_id`, which is null for a human message and for `rally:no_reply`. |
+| `session.item.done` | A Responses item and `turn_id`, which is null for a human message and for `rally:no_reply`. Stored. |
+| `session.item.added` | The same, when an agent item starts. Sent only on the request that runs the turn; not stored, because the item's `done` event carries all of it. |
 | `session.turn.queued` | `turn_id`, `on_behalf_of`, `message_id`, `behind` (the turn it waits for) |
 | `session.turn.created` | `turn_id`, `on_behalf_of`, `message_id`, `addressing`. Emitted when the turn starts running. |
 | `session.turn.output_text.delta` | `turn_id`, `item_id`, `delta`. Sent only on the request that runs the turn; not stored. |
@@ -636,6 +637,12 @@ pooled connections; elsewhere it uses a direct pool. Its cost to know is the
 round trip from the server to the database's region, so the two are placed
 together. D1 is not shipped (PRD key design decision 13). A self-hoster who
 wants another database writes a store and runs the suite.
+
+Each transaction locks the session's row in a statement of its own and reads
+in the next. Under READ COMMITTED a statement's subqueries read from a
+snapshot taken when it starts, so a statement that both locks and reads sees
+the queue as it was before the lock was granted. The suite found this
+(guarantees 3, 4 and 5 failed) before the split.
 
 ### What a deployment needs
 

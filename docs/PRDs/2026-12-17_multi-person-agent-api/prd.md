@@ -532,8 +532,8 @@ None yet.
    name.** Rejected: showing each turn only its speaker's tools. The tool
    list would change with each speaker and break the prompt cache on every
    turn, and the model could not tell a person that a colleague has the tool
-   they need. This keeps rule 14 of
-   [`agent-tools.md`](../../agent-tools.md).
+   they need. This keeps rule 14 of the old product's `docs/agent-tools.md`
+   (deleted with it; see git history): never hide a tool, refuse it by name.
 
 9. **No approval pause; an explicit request for one is an error.** OpenAI and
    OpenRouter accept `require_approval` on an MCP tool and default it to
@@ -974,22 +974,11 @@ Hosted spend stops for one account by revoking its keys.
 
 Undecided, and what each answer changes.
 
-1. **Which Postgres, and where.** The founder's direction on 2026-12-17: the
-   cheaper provider, in one region, chosen by analysis during the build and
-   not by a paid benchmark. Neon and Supabase are the two named. The
-   analysis has to answer, from each provider's published prices and limits:
-   - The cost of a database that is always on. Goal 11 rules out a database
-     that sleeps and has to wake for the first request.
-   - The cost of the write load. By this design a turn is about one
-     transaction for the message and its turn, one per finished
-     item, one lease renewal for each interval the turn runs, and one to
-     release. Most are small inserts into one table.
-   - Whether it is reached through Hyperdrive with the transaction
-     behavior the store's eight guarantees need.
-   - A region where the Worker can be placed beside the database.
-
-   Blocks the hosted platform, not the server package: the Postgres adapter
-   is the same for both.
+1. **Which Postgres, and where.** Answered by analysis on 2026-12-17, as the
+   founder asked: Neon, a fixed always-on compute in `aws-us-east-1`,
+   reached through Hyperdrive with the direct connection string, and the
+   Worker placed beside it. [The analysis](../../postgres-provider-analysis.md)
+   has the prices and the reasons. Kept here until the founder confirms it.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
