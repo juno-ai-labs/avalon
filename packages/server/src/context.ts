@@ -12,6 +12,12 @@ export interface RequestContext {
   usage: UsagePort;
   /** Aborts when the caller goes away. */
   signal: AbortSignal;
+  /**
+   * Keeps work alive after the response is returned: on Workers, the
+   * request's `ctx.waitUntil`, so a model call a departed caller started is
+   * still read to its end and metered. On Node the process keeps it alive.
+   */
+  waitUntil(work: Promise<unknown>): void;
 }
 
 export async function readJson(request: Request): Promise<unknown> {

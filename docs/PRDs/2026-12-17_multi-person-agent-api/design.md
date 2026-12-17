@@ -31,6 +31,13 @@
   | 429 | `rate_limited` (upstream's, passed through) |
   | 502 | `upstream_error`, with the upstream's own code |
 
+  An upstream failure names the upstream's code in Rally's own message, for
+  example `The upstream failed (server_error).` The upstream's own message
+  is its data: it goes nowhere. The server logs the status and code
+  (`rally_upstream_error`), never the prose, which may quote the request. A streamed request's 200 waits
+  for the upstream's first event, so an upstream that refuses the call
+  keeps its status (a 429 stays a 429) instead of becoming a stream error.
+
 - **Ids** Rally mints `resp_`, `sess_`, `turn_`, `evt_`, `msg_`, `fc_` and
   `nr_` ids. A participant id is the developer's own string, unique within
   one conversation, and opaque to Rally.
@@ -46,7 +53,7 @@
   (`unsupported_field`, with a message that points to
   `POST /v1/responses/compact`).
 - **Models** `model` is any OpenRouter model id, passed through unchecked. A
-  model that cannot do what the request asks fails with the upstream's error
+  model that cannot do what the request asks fails with the upstream's code
   as a 502.
 - **Sizes** No cap on the roster, the request body or the tool list in this
   version. The upstream's context limit and the runtime's body limit are the
@@ -233,16 +240,19 @@ used in sessions.
 
 ### Streaming
 
-The OpenAI Responses events, unchanged. One Rally event, sent after
-`response.created` when addressing was decided:
+The OpenAI Responses events, unchanged, and no event of Rally's own: the
+OpenAI SDK's stream helper throws on an event type it does not know.
+`addressing` is a field of the response object, so it is on
+`response.created` and every later event that carries the response:
 
 ```
-event: rally:addressing.decided
-data: {"type":"rally:addressing.decided","sequence_number":1,"addressing":{"decision":"people","source":"model"}}
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01","status":"in_progress","addressing":{"decision":"agent","source":"model"},...}}
 ```
 
-A client that ignores unknown event types loses nothing: the same fact is on
-the final response.
+A function call's `response.output_item.added` carries `arguments: ""`;
+the arguments arrive in the `response.function_call_arguments` events that
+follow, as OpenAI sends them.
 
 ## Stateless: `POST /v1/responses/compact`
 
@@ -588,6 +598,12 @@ Rules the ports keep:
 - **`usage.record` may refuse.** A returned `{refuse: "insufficient_credits"}`
   stops the turn the way a budget does. It runs after each model call, so it
   is what stops a turn that spends the last of a balance partway through.
+  A refusal after the addressing decision stops the turn before its first
+  model call.
+- **Every model call is metered once.** That includes a call that failed
+  after the upstream charged for it, and one whose caller went away: Rally
+  reads the call to its end for its usage and starts no other. The request's
+  `max_output_tokens` bounds that read.
 - **`beforeToolCall` is policy.** It can rewrite arguments or refuse with a
   code and a sentence for the model. It cannot pause.
 - **Tokens are encrypted above the store.** The server encrypts with a key

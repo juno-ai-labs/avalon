@@ -34,7 +34,7 @@ const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
  * and credits (PRD key design decision 15), plus the console's API and the
  * Stripe webhook. It adds no API behavior.
  */
-export function createPlatform(config: PlatformConfig): { fetch(request: Request, env?: Env): Promise<Response> } {
+export function createPlatform(config: PlatformConfig): { fetch(request: Request, env?: Env, ctx?: unknown): Promise<Response> } {
   const accountsFor = (env: Env) => new Accounts(openPostgres(config.databaseUrl(env)), config.now);
 
   const rally = createRallyServer({
@@ -68,11 +68,11 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
   });
 
   return {
-    async fetch(request, env = {}) {
+    async fetch(request, env = {}, ctx) {
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/u, "");
       try {
-        if (path === "/health" || path.startsWith("/v1/")) return await rally.fetch(request, env);
+        if (path === "/health" || path.startsWith("/v1/")) return await rally.fetch(request, env, ctx);
         if (path === "/stripe/webhook" && request.method === "POST") return await stripeWebhook(request, env);
         if (path.startsWith("/console/api/")) return await consoleApi(request, env, path.slice("/console/api".length), url);
         if (config.assets) return await config.assets(request, env);

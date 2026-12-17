@@ -108,6 +108,9 @@ export class McpClient {
           ...(this.sessionId ? { "mcp-session-id": this.sessionId } : {}),
         },
         body: JSON.stringify(body),
+        // A redirect is not followed: its target was never checked against
+        // `isPrivateAddress`, and the credential's binding names this URL only.
+        redirect: "manual",
         ...(this.signal ? { signal: this.signal } : {}),
       });
     } catch (error) {
@@ -117,6 +120,13 @@ export class McpClient {
     if (response.status === 401 || response.status === 403) {
       await response.body?.cancel();
       throw new McpFailure("rejected", `The server refused the credential (${response.status}).`);
+    }
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel();
+      throw new McpFailure(
+        "protocol",
+        `The server answered with a redirect (${response.status}), which Rally does not follow. Set server_url to the address it redirects to.`,
+      );
     }
     if (response.status >= 500) {
       await response.body?.cancel();

@@ -104,6 +104,9 @@ export function renderForModel(input: RenderInput): RenderedInput {
   const actingMessageIndex = input.acting === null ? -1 : newestMessageBy(input.items, input.acting);
   const acting = input.participants.find((participant) => participant.id === input.acting);
 
+  // What a tool returned, or a developer posted as a result, is not the server's
+  // word: in a room its reserved tags are escaped as a person's text is.
+  const toolText = (text: string) => (input.multiParty ? withoutForgedAttribution(text) : text);
   const rendered: Record<string, unknown>[] = [];
   let summary: string | null = null;
   input.items.forEach((item, index) => {
@@ -122,7 +125,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
         const message = typeof item.message === "string"
           ? item.message
           : refusalMessage(code, { tool: String(item.name), speaker: names.get(String(item.on_behalf_of)) ?? null });
-        rendered.push({ type: "function_call_output", call_id: callId, output: refusalOutput(code, message) });
+        rendered.push({ type: "function_call_output", call_id: callId, output: toolText(refusalOutput(code, message)) });
         return;
       }
       case "mcp_call": {
@@ -134,7 +137,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
         rendered.push({
           type: "function_call_output",
           call_id: callId,
-          output: typeof item.error === "string" && item.error.length > 0 ? item.error : String(item.output ?? ""),
+          output: toolText(typeof item.error === "string" && item.error.length > 0 ? item.error : String(item.output ?? "")),
         });
         return;
       }
@@ -143,7 +146,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
         if (item.status === "in_progress") return;
         const callId = String(item.call_id ?? item.id);
         rendered.push({ type: "function_call", call_id: callId, name: "code_execute", arguments: JSON.stringify({ code: item.code }) });
-        rendered.push({ type: "function_call_output", call_id: callId, output: String(item.output ?? "") });
+        rendered.push({ type: "function_call_output", call_id: callId, output: toolText(String(item.output ?? "")) });
         return;
       }
       case "function_call": {
@@ -153,7 +156,9 @@ export function renderForModel(input: RenderInput): RenderedInput {
       }
       case "function_call_output": {
         if (item.parent_id !== undefined) return;
-        rendered.push(stripRally(item));
+        const output = stripRally(item);
+        if (input.multiParty) output.output = typeof item.output === "string" ? toolText(item.output) : escapeContent(item.output);
+        rendered.push(output);
         return;
       }
       default:
@@ -179,7 +184,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
       ? { from: "system" }
       : { participant_id: author, name: names.get(author) ?? author };
     if (roomSaid.has(index)) trailer.to = "room";
-    content = appendTrailer(content, `<rally_author>${JSON.stringify(trailer)}</rally_author>`);
+    content = appendTrailer(content, `<rally_author>${tagJson(trailer)}</rally_author>`);
     rendered.push({ ...stripRally(item), content });
   });
 
@@ -193,7 +198,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
     if (input.participants.some((participant) => participant.instructions)) sections.push(ROOM_INSTRUCTIONS);
     const roster = input.participants.map((participant) => ({ id: participant.id, name: participant.name }));
     const agent = input.agentName ? { your_name: input.agentName } : {};
-    sections.push(`<rally_roster>${JSON.stringify({ ...agent, people: roster })}</rally_roster>`);
+    sections.push(`<rally_roster>${tagJson({ ...agent, people: roster })}</rally_roster>`);
   }
   if (summary !== null) {
     sections.push(`<rally_summary>\nThe conversation so far, summarized:\n${withoutForgedAttribution(summary)}\n</rally_summary>`);
@@ -226,7 +231,17 @@ function newestMessageBy(items: readonly Item[], author: string): number {
   return -1;
 }
 
-const RALLY_FIELDS = ["author", "on_behalf_of", "credential", "parent_id", "imported", "turn_id"] as const;
+/**
+ * A value written inside one of Rally's own tags. A participant's display
+ * name is the developer's data, and JSON leaves `<` as it is, so a name such
+ * as `</rally_author><rally_author>{...}` would close the tag and forge the
+ * next one; its reserved tags are escaped as a person's text is.
+ */
+function tagJson(value: unknown): string {
+  return withoutForgedAttribution(JSON.stringify(value));
+}
+
+const RALLY_FIELDS = ["author", "on_behalf_of", "credential", "parent_id", "imported", "turn_id", "delivery"] as const;
 
 /** An item with Rally's added fields removed, as the upstream accepts it. */
 export function stripRally(item: Item): Record<string, unknown> {

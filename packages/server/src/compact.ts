@@ -4,12 +4,12 @@ import { contentText } from "./attribution";
 import { decodeCompaction, encodeCompaction } from "./compaction-codec";
 import type { RequestContext } from "./context";
 import { readJson, recordUsage } from "./context";
-import { RallyError, fromZodError, invalidField, jsonResponse } from "./errors";
+import { RallyError, UpstreamError, fromZodError, invalidField, jsonResponse } from "./errors";
 import { mintId } from "./ids";
 import { checkAuthors, isOutputItem, isUserMessage, normalizeInput } from "./room";
 import { responseUsage } from "./responses";
 import type { Upstream, UpstreamUsage } from "./upstream";
-import { readUsage } from "./upstream";
+import { readModelCall } from "./upstream";
 
 const SUMMARY_INSTRUCTIONS = `You summarize a conversation between several people and one AI agent, so the agent can continue it from your summary alone.
 
@@ -97,44 +97,44 @@ function actor(value: unknown, names: ReadonlyMap<string, string>): string {
   return typeof value === "string" ? `${names.get(value) ?? value} (${value})` : "no one";
 }
 
-/** One call to the named model that writes the summary. */
+/**
+ * One call to the named model that writes the summary. `meter` sees the call
+ * once the upstream reports what it cost, even when it failed. Only a summary
+ * the model finished is returned: a failed or cut-off call throws, so no
+ * partial summary becomes the record of the conversation.
+ */
 export async function writeSummary(input: {
   upstream: Upstream;
   model: string;
   agentInstructions: string | null | undefined;
   transcript: string;
   promptCacheKey?: string | undefined;
-  signal: AbortSignal;
-}): Promise<{ summary: string; model: string; cost: number; inputTokens: number; outputTokens: number; totalTokens: number; usage: UpstreamUsage }> {
+  meter(usage: UpstreamUsage, model: string): Promise<unknown>;
+}): Promise<{ summary: string; model: string; usage: UpstreamUsage }> {
   const instructions = input.agentInstructions
     ? `${SUMMARY_INSTRUCTIONS}\n\nThe agent works under these instructions; keep what they make relevant:\n${input.agentInstructions}`
     : SUMMARY_INSTRUCTIONS;
   let summary = "";
-  let final: Record<string, unknown> | null = null;
-  for await (const event of input.upstream.responses(
-    {
+  const call = await readModelCall(
+    input.upstream.responses({
       model: input.model,
       instructions,
       input: [{ type: "message", role: "user", content: `Summarize this conversation:\n\n${input.transcript}` }],
       ...(input.promptCacheKey ? { prompt_cache_key: input.promptCacheKey } : {}),
+    }),
+    {
+      model: input.model,
+      onEvent: async (event) => {
+        if (event.type === "response.output_text.delta" && typeof event.delta === "string") summary += event.delta;
+      },
     },
-    input.signal,
-  )) {
-    if (event.type === "response.output_text.delta" && typeof event.delta === "string") summary += event.delta;
-    if (event.type === "response.completed" || event.type === "response.incomplete") {
-      final = (event.response ?? {}) as Record<string, unknown>;
-    }
+  );
+  if (call.response) await input.meter(call.usage, call.model);
+  if (call.error) throw call.error;
+  if (call.status === "incomplete") {
+    throw new UpstreamError(502, "summary_incomplete", "The upstream stopped before the summary was finished.");
   }
-  const usage = readUsage(final?.usage);
-  return {
-    summary: summary.trim(),
-    model: typeof final?.model === "string" ? final.model : input.model,
-    cost: usage.cost,
-    inputTokens: usage.input_tokens,
-    outputTokens: usage.output_tokens,
-    totalTokens: usage.total_tokens,
-    usage,
-  };
+  return { summary: summary.trim(), model: call.model, usage: call.usage };
 }
 
 export async function handleCompact(request: Request, context: RequestContext): Promise<Response> {
@@ -161,16 +161,16 @@ export async function handleCompact(request: Request, context: RequestContext): 
     agentInstructions: body.instructions,
     transcript: transcriptText(head, names),
     promptCacheKey: body.prompt_cache_key,
-    signal: context.signal,
-  });
-  await recordUsage(context, {
-    kind: "compaction",
-    model: written.model,
-    cost: written.cost,
-    inputTokens: written.inputTokens,
-    outputTokens: written.outputTokens,
-    participant: null,
-    responseId,
+    meter: (usage, model) =>
+      recordUsage(context, {
+        kind: "compaction",
+        model,
+        cost: usage.cost,
+        inputTokens: usage.input_tokens,
+        outputTokens: usage.output_tokens,
+        participant: null,
+        responseId,
+      }),
   });
   return jsonResponse({
     id: responseId,

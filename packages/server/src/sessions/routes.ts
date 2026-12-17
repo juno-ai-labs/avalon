@@ -5,9 +5,10 @@ import { readJson } from "../context";
 import { RallyError, fromZodError, invalidField, jsonResponse } from "../errors";
 import { mintId } from "../ids";
 import { checkAuthors, normalizeInput } from "../room";
-import type { CredentialRecord, ParticipantRecord, SessionStore } from "../store/types";
+import type { CredentialRecord, ParticipantRecord, ScheduledWrite, SessionStore } from "../store/types";
 import { checkRoom, participantView, sessionView, splitTools } from "./definitions";
-import { handleEvents } from "./events";
+import { handleEvents, runGranted } from "./events";
+import { EventSink } from "./sink";
 
 const notFound = () => new RallyError(404, "session_not_found", "No session with this id exists for this account.");
 
@@ -17,9 +18,16 @@ export async function handleSessionRoute(request: Request, path: string, url: UR
   if (!store) {
     throw new RallyError(404, "sessions_not_configured", "This deployment has no session store. The stateless endpoint, POST /v1/responses, works without one.");
   }
-  const parts = path.split("/").slice(3).map(decodeURIComponent);
-  const [sessionId, sub, participantId, extra] = parts;
   const method = request.method;
+  const parts = path.split("/").slice(3).map((part) => {
+    try {
+      return decodeURIComponent(part);
+    } catch {
+      // Malformed percent-encoding names no session or participant.
+      throw new RallyError(404, "not_found", `${method} ${path} is not a Rally route.`);
+    }
+  });
+  const [sessionId, sub, participantId, extra] = parts;
   if (sessionId === undefined) {
     if (method === "POST") return createSession(request, store, context);
     throw methodNotAllowed(method, path);
@@ -41,13 +49,31 @@ export async function handleSessionRoute(request: Request, path: string, url: UR
   if (sub === "participants" && participantId !== undefined && extra === undefined) {
     if (method === "PUT") return putParticipant(request, store, context, sessionId, participantId);
     if (method === "DELETE") {
-      const events = await store.removeParticipant(context.caller.accountId, sessionId, participantId);
-      if (events === null) throw new RallyError(404, "participant_not_found", "No such participant is in this session.");
+      const removed = await store.removeParticipant(context.caller.accountId, sessionId, participantId);
+      if (removed === null) throw new RallyError(404, "participant_not_found", "No such participant is in this session.");
+      const events = await carryGranted(context, store, sessionId, removed);
       return jsonResponse({ id: participantId, object: "session.participant.deleted", deleted: true, events });
     }
     throw methodNotAllowed(method, path);
   }
   throw new RallyError(404, "not_found", `${method} ${path} is not a Rally route.`);
+}
+
+/**
+ * Runs the queued turn a write handed this request (a cancelled holder, a
+ * raised budget), as an events request runs the turn it holds, and returns
+ * every event stored: the write's own, then the turn's.
+ */
+async function carryGranted(context: RequestContext, store: SessionStore, sessionId: string, write: ScheduledWrite): Promise<Record<string, unknown>[]> {
+  if (!write.granted) return write.events;
+  const sink = new EventSink(false);
+  await sink.stored(write.events);
+  try {
+    await runGranted(context, store, sessionId, sink, write.granted);
+  } catch (error) {
+    await sink.failed(error);
+  }
+  return ((await sink.json().json()) as { data: Record<string, unknown>[] }).data;
 }
 
 function methodNotAllowed(method: string, path: string): RallyError {
@@ -117,13 +143,14 @@ async function updateSession(request: Request, store: SessionStore, context: Req
     agent = { ...body.agent, tools: split.stored };
     credentials = split.credentials;
   }
-  const events = await store.update(accountId, sessionId, {
+  const updated = await store.update(accountId, sessionId, {
     ...(agent ? { agent } : {}),
     ...(credentials ? { credentials } : {}),
     ...(body.budget !== undefined ? { budgetLimit: body.budget === null ? null : body.budget.limit } : {}),
     ...(body.metadata ? { metadata: body.metadata } : {}),
   });
-  if (events === null) throw notFound();
+  if (updated === null) throw notFound();
+  await carryGranted(context, store, sessionId, updated);
   return readSession(store, context, sessionId);
 }
 

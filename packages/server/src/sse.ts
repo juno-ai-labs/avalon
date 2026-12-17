@@ -49,14 +49,19 @@ function parseBlock(block: string): SseEvent | null {
   return { event, data: data.join("\n") };
 }
 
-/** A writer for a text/event-stream response. */
+/**
+ * A writer for a text/event-stream response. Once `signal` aborts (the caller
+ * went away) a send returns at once, even one waiting for the caller to read,
+ * so the work behind the stream can finish without anyone reading it.
+ */
 export class SseWriter {
   readonly response: Response;
   private readonly writer: WritableStreamDefaultWriter<Uint8Array>;
   private readonly encoder = new TextEncoder();
+  private readonly gone: Promise<void>;
   private closed = false;
 
-  constructor(headers: Record<string, string> = {}) {
+  constructor(signal?: AbortSignal) {
     const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
     this.writer = writable.getWriter();
     this.response = new Response(readable, {
@@ -64,28 +69,32 @@ export class SseWriter {
       headers: {
         "content-type": "text/event-stream; charset=utf-8",
         "cache-control": "no-cache",
-        ...headers,
       },
+    });
+    this.gone = new Promise((resolve) => {
+      if (!signal) return;
+      const onAbort = () => {
+        this.closed = true;
+        resolve();
+      };
+      if (signal.aborted) onAbort();
+      else signal.addEventListener("abort", onAbort, { once: true });
     });
   }
 
   async send(event: string, data: unknown): Promise<void> {
     if (this.closed) return;
-    try {
-      await this.writer.write(this.encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
-    } catch {
+    const written = this.writer.write(this.encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)).catch(() => {
       // The caller went away. The turn notices through its abort signal.
       this.closed = true;
-    }
+    });
+    await Promise.race([written, this.gone]);
   }
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    try {
-      await this.writer.close();
-    } catch {
-      // Already closed by the reader.
-    }
+    // A close that fails was already closed by the reader.
+    await Promise.race([this.writer.close().catch(() => undefined), this.gone]);
   }
 }

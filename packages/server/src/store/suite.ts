@@ -1,5 +1,5 @@
 import { mintId } from "../ids";
-import type { AppendEntry, Lease, SessionStore } from "./types";
+import type { AppendEntry, Lease, ReceiptStart, SessionStore } from "./types";
 
 /**
  * The guarantees every session store must keep (design, "The store"), as
@@ -7,7 +7,11 @@ import type { AppendEntry, Lease, SessionStore } from "./types";
  * its own account and session, so they may share one database. Framework
  * free: run each `check` from any test runner; a check throws on failure.
  *
- *   for (const guarantee of storeGuarantees(() => myStore)) it(guarantee.name, guarantee.check);
+ * `makeStore` is given a clock, in milliseconds since the epoch, by the checks
+ * that need time to pass (a lease expiring); the store must read its time from
+ * it. The other checks call it with none.
+ *
+ *   for (const guarantee of storeGuarantees((clock) => myStore({ clock }))) it(guarantee.name, guarantee.check);
  */
 export interface StoreGuarantee {
   name: string;
@@ -30,25 +34,39 @@ async function newSession(store: SessionStore): Promise<{ accountId: string; ses
     budgetLimit: null,
     metadata: {},
     participants: [{ id: "p_maya", name: "Maya", instructions: null, tools: [], metadata: {} }],
-    credentials: [],
+    credentials: [{ participantId: null, serverLabel: "docs", serverUrl: "https://mcp.example.com/mcp", ciphertext: "v1.test.ciphertext", toolList: null }],
     items: [],
   });
   return { accountId, sessionId };
 }
 
 /** One message for the agent and the turn it starts, as an events request writes them. */
-function messageEntry(content: string, clientId?: string): AppendEntry {
+function messageEntry(content: string, clientId?: string, author = "p_maya"): AppendEntry {
   const messageId = mintId("msg");
   return {
     ...(clientId ? { clientId } : {}),
-    events: [{ type: "session.item.done", turn_id: null, item: { type: "message", role: "user", id: messageId, author: "p_maya", content } }],
-    turn: { id: mintId("turn"), onBehalfOf: "p_maya", messageId, agent: AGENT },
+    events: [{ type: "session.item.done", turn_id: null, item: { type: "message", role: "user", id: messageId, author, content } }],
+    turn: { id: mintId("turn"), onBehalfOf: author, messageId, agent: AGENT },
   };
+}
+
+/** A respond: a turn and no event, as `session.input.respond` writes it. */
+function respondEntry(clientId: string): AppendEntry {
+  return { clientId, events: [], turn: { id: mintId("turn"), onBehalfOf: "p_maya", messageId: null, agent: AGENT } };
+}
+
+/** A cancel of whichever turn holds the session, as `session.input.cancel` writes it. */
+function cancelEntry(clientId: string): AppendEntry {
+  return { clientId, events: [], cancel: { turnId: null } };
+}
+
+function receipt(lease: Lease, key: string): ReceiptStart {
+  return { turnId: lease.turnId, key, kind: "mcp", callId: `call_${key}`, name: "docs__search" };
 }
 
 const done = { status: "completed" as const, usage: { cost: 0, input_tokens: 0, output_tokens: 0 }, events: [] };
 
-export function storeGuarantees(makeStore: () => SessionStore): StoreGuarantee[] {
+export function storeGuarantees(makeStore: (clock?: () => number) => SessionStore): StoreGuarantee[] {
   return [
     {
       name: "1. sequences are unique and increasing within a session",
@@ -81,8 +99,11 @@ export function storeGuarantees(makeStore: () => SessionStore): StoreGuarantee[]
         assert(!renewed.held, "a stale lease renewed");
         const released = await store.releaseTurn(accountId, sessionId, stale, done);
         assert(!released.released, "a stale lease released");
+        assert(!(await store.startReceipt(accountId, sessionId, stale, receipt(stale, "late"))), "a stale lease started a receipt");
         const events = await store.listEvents(accountId, sessionId, 0, null);
         assert(!events?.some((event) => (event.item as { content?: unknown } | undefined)?.content === "late"), "the stale append is in the log");
+        const loaded = await store.load(accountId, sessionId);
+        assert(loaded?.receipts.length === 0, "the stale receipt is stored");
       },
     },
     {
@@ -97,6 +118,28 @@ export function storeGuarantees(makeStore: () => SessionStore): StoreGuarantee[]
         assert(left.duplicates.length + right.duplicates.length === 1, "neither or both appends saw the duplicate");
         const events = await store.listEvents(accountId, sessionId, 0, null);
         assert(events?.filter((event) => event.type === "session.item.done").length === 1, "the message was stored twice");
+
+        // An entry that stores no event (a respond, a cancel) keeps its id all the same.
+        const responding = await newSession(store);
+        const responds = await Promise.all([
+          store.append(responding.accountId, responding.sessionId, { entries: [respondEntry("respond-1")], schedule: true }),
+          store.append(responding.accountId, responding.sessionId, { entries: [respondEntry("respond-1")], schedule: true }),
+        ]);
+        assert(responds[0].duplicates.length + responds[1].duplicates.length === 1, "neither or both responds saw the duplicate");
+        const responded = await store.load(responding.accountId, responding.sessionId);
+        assert(responded?.holder && responded.queued.length === 0, "a retried respond started a second turn");
+
+        const lease = responds[0].granted ?? responds[1].granted;
+        assert(lease, "the respond's turn was not granted");
+        await store.append(responding.accountId, responding.sessionId, { entries: [cancelEntry("cancel-1")] });
+        assert((await store.renewTurn(responding.accountId, responding.sessionId, lease, 0)).cancelRequested, "the cancel did not reach the turn that held the session");
+        const released = await store.releaseTurn(responding.accountId, responding.sessionId, lease, { ...done, status: "cancelled" });
+        assert(released.released, "the cancelled turn did not release");
+        const next = await store.append(responding.accountId, responding.sessionId, { entries: [messageEntry("next")], schedule: true });
+        assert(next.granted, "the next turn was not granted");
+        const retried = await store.append(responding.accountId, responding.sessionId, { entries: [cancelEntry("cancel-1")] });
+        assert(retried.duplicates.join() === "cancel-1", "a retried cancel was not reported as a duplicate");
+        assert(!(await store.renewTurn(responding.accountId, responding.sessionId, next.granted, 0)).cancelRequested, "a retried cancel cancelled the next turn");
       },
     },
     {
@@ -128,6 +171,44 @@ export function storeGuarantees(makeStore: () => SessionStore): StoreGuarantee[]
         }
         const expected = later.map((entry) => entry.turn!.id);
         assert(order.join() === expected.join(), `queued turns ran as ${order.join()}, not ${expected.join()}`);
+
+        // A release that holds the queue (no credit left) leaves it for the next write that schedules.
+        const held = await newSession(store);
+        const running = await store.append(held.accountId, held.sessionId, { entries: [messageEntry("running")], schedule: true });
+        const waiting = messageEntry("waiting");
+        await store.append(held.accountId, held.sessionId, { entries: [waiting], schedule: true });
+        assert(running.granted, "the first turn was not granted");
+        const stopped = await store.releaseTurn(held.accountId, held.sessionId, running.granted, { ...done, status: "failed", holdQueue: true });
+        assert(stopped.released && stopped.next === null, "a release that holds the queue handed the session over");
+        const idle = await store.load(held.accountId, held.sessionId);
+        assert(idle?.session.status === "idle" && idle.holder === null && idle.queued.length === 1, "a held queue did not leave the session idle with its turn queued");
+        const resumed = await store.append(held.accountId, held.sessionId, { entries: [messageEntry("top-up")], schedule: true });
+        assert(resumed.granted?.turnId === waiting.turn!.id, "the next message did not start the held queue's oldest turn");
+
+        // A participant leaving frees the session from their waiting turn; the next queued turn starts in the same write.
+        const leaving = await newSession(store);
+        await store.putParticipant(leaving.accountId, leaving.sessionId, { id: "p_theo", name: "Theo", instructions: null, tools: [], metadata: {} }, []);
+        const theos = await store.append(leaving.accountId, leaving.sessionId, { entries: [messageEntry("theo's", undefined, "p_theo")], schedule: true });
+        assert(theos.granted, "Theo's turn was not granted");
+        await store.releaseTurn(leaving.accountId, leaving.sessionId, theos.granted, {
+          ...done,
+          status: "requires_action",
+          waiting: { pendingCalls: [{ callId: "call_theo", turnId: theos.granted.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_theo", parentId: null }] },
+        });
+        const mayas = messageEntry("maya's");
+        await store.append(leaving.accountId, leaving.sessionId, { entries: [mayas], schedule: true });
+        const left = await store.removeParticipant(leaving.accountId, leaving.sessionId, "p_theo");
+        assert(left?.granted?.turnId === mayas.turn!.id, "removing the waiting turn's participant did not start the next queued turn");
+
+        // A raised budget frees a session at its budget; the queue it held starts in the same write.
+        const budget = await newSession(store);
+        const spent = await store.append(budget.accountId, budget.sessionId, { entries: [messageEntry("spends it")], schedule: true });
+        const blocked = messageEntry("blocked");
+        await store.append(budget.accountId, budget.sessionId, { entries: [blocked], schedule: true });
+        assert(spent.granted, "the spending turn was not granted");
+        await store.releaseTurn(budget.accountId, budget.sessionId, spent.granted, { ...done, status: "failed", budgetReached: true });
+        const raised = await store.update(budget.accountId, budget.sessionId, { budgetLimit: null });
+        assert(raised?.granted?.turnId === blocked.turn!.id, "raising the budget did not start the queued turn");
       },
     },
     {
@@ -149,6 +230,15 @@ export function storeGuarantees(makeStore: () => SessionStore): StoreGuarantee[]
       async check() {
         const store = makeStore();
         const { accountId, sessionId } = await newSession(store);
+        // The owner's own state, so each method below has something real to read or change.
+        const mine = await store.append(accountId, sessionId, { entries: [messageEntry("mine")], schedule: true });
+        const lease = mine.granted;
+        assert(lease, "the owner's turn was not granted");
+        assert(await store.startReceipt(accountId, sessionId, lease, receipt(lease, "own")), "the owner's receipt was not started");
+        assert(await store.getCredential(accountId, sessionId, null, "docs"), "the owner's credential was not found");
+        const before = await store.load(accountId, sessionId);
+        assert(before, "the owner's session was not found");
+
         const other = mintId("acct");
         assert((await store.load(other, sessionId)) === null, "load answered another account");
         assert((await store.listEvents(other, sessionId, 0, null)) === null, "listEvents answered another account");
@@ -157,10 +247,20 @@ export function storeGuarantees(makeStore: () => SessionStore): StoreGuarantee[]
         assert((await store.update(other, sessionId, { metadata: { taken: true } })) === null, "update wrote for another account");
         assert((await store.putParticipant(other, sessionId, { id: "p_x", name: "X", instructions: null, tools: [], metadata: {} }, [])) === null, "putParticipant wrote for another account");
         assert((await store.removeParticipant(other, sessionId, "p_maya")) === null, "removeParticipant wrote for another account");
-        assert((await store.getCredential(other, sessionId, null, "any")) === null, "getCredential answered another account");
+        assert((await store.getCredential(other, sessionId, null, "docs")) === null, "getCredential answered another account");
+        assert(!(await store.renewTurn(other, sessionId, lease, 0)).held, "renewTurn renewed for another account");
+        assert(!(await store.releaseTurn(other, sessionId, lease, done)).released, "releaseTurn released for another account");
+        await store.putToolList(other, sessionId, null, "docs", [{ name: "planted" }]);
+        assert(!(await store.startReceipt(other, sessionId, lease, receipt(lease, "planted"))), "startReceipt wrote for another account");
+        await store.settleReceipt(other, sessionId, { turnId: lease.turnId, key: "own" }, { status: "succeeded", result: "planted" });
         assert(!(await store.delete(other, sessionId)), "delete removed another account's session");
+
         const own = await store.load(accountId, sessionId);
-        assert(own && own.session.lastSequence === 0 && own.participants.length === 1, "another account changed the session");
+        assert(own && own.session.lastSequence === before.session.lastSequence && own.participants.length === 1, "another account changed the session");
+        assert(own.session.leaseExpiresAt === before.session.leaseExpiresAt, "another account renewed the owner's lease");
+        assert(own.holder?.id === lease.turnId && own.holder.status === "in_progress", "another account ended the owner's turn");
+        assert(own.credentials.find((credential) => credential.serverLabel === "docs")?.toolList === null, "another account wrote a tool list");
+        assert(own.receipts.map((stored) => `${stored.key}:${stored.status}`).join() === "own:started", `another account wrote receipts: ${own.receipts.map((stored) => `${stored.key}:${stored.status}`).join()}`);
       },
     },
     {
@@ -206,6 +306,26 @@ export function storeGuarantees(makeStore: () => SessionStore): StoreGuarantee[]
         assert(!contents?.includes("must not be stored alone"), "a message was stored without its turn");
         const loaded = await store.load(accountId, sessionId);
         assert(loaded?.queued.some((turn) => turn.id === entry.turn!.id), "the message's turn was not stored with it");
+      },
+    },
+    {
+      name: "9. an interrupted turn's started receipts are reported unknown, and its lease starts no more",
+      async check() {
+        let now = 1_800_000_000_000;
+        const store = makeStore(() => now);
+        const { accountId, sessionId } = await newSession(store);
+        const first = await store.load(accountId, sessionId);
+        assert(first?.now === now, "the store did not read its time from the clock it was given");
+        const running = await store.append(accountId, sessionId, { entries: [messageEntry("call the docs")], schedule: true });
+        assert(running.granted, "the turn was not granted");
+        assert(await store.startReceipt(accountId, sessionId, running.granted, receipt(running.granted, "search")), "the receipt was not started");
+        // A day: past any lease. The turn's process is gone; the next write repairs it.
+        now += 86_400_000;
+        const repaired = await store.append(accountId, sessionId, { entries: [], repair: { interruptTurnId: running.granted.turnId }, schedule: true });
+        const interrupted = repaired.events.find((event) => event.type === "session.turn.interrupted");
+        assert(interrupted, "the expired turn was not interrupted");
+        assert(JSON.stringify(interrupted.call_ids) === JSON.stringify(["call_search"]), `the interrupted turn reported calls ${JSON.stringify(interrupted.call_ids)}, not its started one`);
+        assert(!(await store.startReceipt(accountId, sessionId, running.granted, receipt(running.granted, "after"))), "an interrupted turn's lease started a receipt");
       },
     },
   ];

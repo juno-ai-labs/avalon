@@ -28,6 +28,9 @@ once and passes on a rerun.
 | `apps/self-host/test/**/*.test.ts` | `pnpm --filter @rally/self-host test` | **Real workerd** through Miniflare 4. Builds the template with `wrangler deploy --dry-run` and runs that bundle with a real Worker Loader, against the test Postgres. This is the only suite that runs Code Mode. |
 | `apps/platform/test/**/*.test.ts` | `pnpm --filter @rally/platform test` | Node. The hosted platform (accounts, API keys, the credit ledger, Checkout and its webhook) over a database with both the store's and the platform's migrations. |
 | `packages/contracts/src/**/*.test.ts` | `pnpm --filter @rally/contracts test` | Node. Pure schema and diagnostic logic. |
+| `sdks/typescript/test/**/*.test.ts` | `pnpm --filter @rally/sdk test` | Node. A `unit` project, and an `e2e` project whose global setup starts `pnpm --filter @rally/server sdk-test-server`: the real server over a fresh Postgres database, with a scripted model and an echo MCP server. [`sdks.md`](sdks.md#testing) has the script and the behaviors every SDK proves. |
+| `sdks/go`, `sdks/python`, `sdks/rust`, `sdks/ruby` | Each language's own runner (`go test ./...`, `uv run pytest`, `cargo test`, `bundle exec rake test`), from the SDK's directory | That language's toolchain, outside the pnpm workspace. Unit tests, and end-to-end tests against the same `sdk-test-server`. `pnpm test` does not run them; each has its own CI lane. |
+| `examples/*/test/**/*.test.ts` | `pnpm --filter @rally/example-<name> test` (`cli-chat`, `openai-migration`, `web-chat`) | Node. Each file starts `sdk-test-server` and drives the example against it: the terminal programs as child processes, the web chat's route handlers in process. |
 | `scripts/*.test.mjs` | `pnpm test:scripts` | `node --test`. The repository's own tooling. |
 
 ### The live acceptance script
@@ -42,9 +45,10 @@ families (`CONVERSATION_MODEL`), more than once, and record the result in the
 PRD's `state.md`. [`writing-prompts.md`](writing-prompts.md) has the wording it
 has already caught.
 
-`pnpm test` runs every package's `test` script at once. CI runs `pnpm test &&
-pnpm test:scripts` in one lane with a `postgres:17` service and `DATABASE_URL`
-pointing at it.
+`pnpm test` runs every workspace package's `test` script at once, the
+TypeScript SDK and the examples included. CI runs `pnpm test &&
+pnpm test:scripts` in one lane, and each SDK outside the workspace in a lane of
+its own, all with a `postgres:17` service and `DATABASE_URL` pointing at it.
 
 ### The test database
 
@@ -66,7 +70,9 @@ Two traps follow from that:
 - **Tests in a package share one database.** The server and self-host configs
   set `fileParallelism: false`. Each test makes its own account and session
   with fresh ids, so tests do not need to clean up rows, but a test must not
-  assume a table is empty.
+  assume a table is empty. The platform's files do run in parallel, so its
+  `signUp` helper (`apps/platform/test/helpers.ts`) gives every account an
+  email no other test uses.
 
 ## Where a new test goes
 
@@ -110,10 +116,14 @@ Three collaborators cannot run in a test, and each has one double:
 | --- | --- | --- |
 | OpenRouter (Responses and Decisions) | `FakeUpstream` | `packages/server/test/helpers/upstream.ts` |
 | A third-party MCP server | `EchoMcpServer` | `packages/server/test/helpers/mcp.ts` |
-| Stripe Checkout | `FakeStripe` | `apps/platform/test/platform.test.ts` |
+| Stripe Checkout | `FakeStripe` | `apps/platform/test/helpers.ts` |
 
 Each is a real HTTP server on a random local port, so Rally's own client code
-(fetch, SSE parsing, the MCP transport, request signing) runs unchanged. Each
+(fetch, SSE parsing, the MCP transport, request signing) runs unchanged.
+Code Mode's gateway and replay logic also runs on Node through
+`packages/server/test/helpers/code-loader.ts`, an in-process stand-in for the
+Worker Loader with the same `run(call, names)` contract; the isolate itself is
+tested only on workerd (`apps/self-host/test/code-mode.test.ts`). Each
 records what it was sent, so a test can assert on *what Rally asked for*, which
 is often the more useful half. Script `FakeUpstream` with `queue(...)` for model
 steps and `decide` for the decision model.
@@ -151,10 +161,11 @@ self-hoster can run it against a store of their own.
 the Postgres store:
 
 ```ts
-for (const guarantee of storeGuarantees(() => store)) it(guarantee.name, guarantee.check);
+for (const guarantee of storeGuarantees((clock) => (clock ? myStore({ clock }) : store))) it(guarantee.name, guarantee.check);
 ```
 
-A new adapter adds the same three lines with its own store. A new guarantee goes
+A new adapter adds the same three lines with its own store. The suite passes a
+`clock` when a check needs to move time; build a store on that clock. A new guarantee goes
 into `suite.ts`, not into a Postgres-only test, so every adapter is held to it.
 Each check makes its own account and session, so the checks can share one
 database.

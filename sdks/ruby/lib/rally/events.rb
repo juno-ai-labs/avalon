@@ -27,7 +27,8 @@ module Rally
   end
 
   # An event of a streamed +POST /v1/responses+: the OpenAI Responses
-  # streaming events, plus +rally:addressing.decided+.
+  # streaming events. Rally's addressing decision is on the response each
+  # lifecycle event carries, from +response.created+ on.
   class ResponseEvent < Event
     TYPES = {} # rubocop:disable Style/MutableConstant -- filled by each event class
 
@@ -63,13 +64,6 @@ module Rally
     # Never yielded: the stream raises +Rally::StreamError+ with its code.
     class Failed < ResponseState
       event_type "response.failed"
-    end
-
-    # Rally's addressing decision for the newest messages, sent after
-    # +response.created+ when a model made it.
-    class AddressingDecided < ResponseEvent
-      event_type "rally:addressing.decided"
-      field :addressing, Addressing
     end
 
     class OutputItemAdded < ResponseEvent

@@ -1,5 +1,4 @@
-import { jsonResponse } from "../errors";
-import { RallyError, UpstreamError } from "../errors";
+import { failureBody, jsonResponse } from "../errors";
 import { SseWriter } from "../sse";
 import type { StoredEvent } from "../store/types";
 
@@ -12,8 +11,9 @@ export class EventSink {
   private readonly writer: SseWriter | null;
   private readonly collected: Record<string, unknown>[] = [];
 
-  constructor(readonly streaming: boolean) {
-    this.writer = streaming ? new SseWriter() : null;
+  /** `signal` is the request's: once the caller has gone, a send no longer waits for them. */
+  constructor(readonly streaming: boolean, signal?: AbortSignal) {
+    this.writer = streaming ? new SseWriter(signal) : null;
   }
 
   async stored(events: readonly StoredEvent[]): Promise<void> {
@@ -27,13 +27,9 @@ export class EventSink {
     if (this.writer) await this.writer.send(type, { type, ...data });
   }
 
-  /** A failure after the request was accepted, sent as an `error` event. */
+  /** A failure after the request was accepted, sent as an `error` event; an unexpected one is logged. */
   async failed(error: unknown): Promise<void> {
-    const rally = error instanceof UpstreamError ? error.toRallyError() : error instanceof RallyError ? error : null;
-    const body = {
-      type: "error",
-      error: { code: rally?.code ?? "internal_error", message: rally?.message ?? "Rally failed while running this request." },
-    };
+    const body = { type: "error", error: failureBody(error, "Rally failed while running this request.") };
     if (this.writer) await this.writer.send("error", body);
     else this.collected.push(body);
   }

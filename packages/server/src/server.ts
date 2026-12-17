@@ -19,7 +19,7 @@ export interface RallyServer {
  */
 export function createRallyServer(config: RallyServerConfig): RallyServer {
   return {
-    async fetch(request, env = {}) {
+    async fetch(request, env = {}, ctx) {
       try {
         const url = new URL(request.url);
         const path = url.pathname.replace(/\/+$/u, "");
@@ -36,6 +36,7 @@ export function createRallyServer(config: RallyServerConfig): RallyServer {
           upstream: new Upstream(config.upstream(env)),
           usage: config.usage ?? logUsage,
           signal: request.signal,
+          waitUntil: keepAlive(ctx),
         };
         if (path === "/v1/responses" && request.method === "POST") return await handleResponses(request, context);
         if (path === "/v1/responses/compact" && request.method === "POST") return await handleCompact(request, context);
@@ -48,6 +49,12 @@ export function createRallyServer(config: RallyServerConfig): RallyServer {
       }
     },
   };
+}
+
+/** The runtime's `waitUntil` when it has one (Workers); a no-op where none is needed (Node). */
+function keepAlive(ctx: unknown): (work: Promise<unknown>) => void {
+  const runtime = ctx as { waitUntil?: (work: Promise<unknown>) => void } | undefined;
+  return typeof runtime?.waitUntil === "function" ? (work) => runtime.waitUntil!(work) : () => {};
 }
 
 async function authenticate(config: RallyServerConfig, request: Request, env: Env): Promise<Caller> {

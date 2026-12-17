@@ -13,29 +13,39 @@ export interface SessionStore {
   load(accountId: string, sessionId: string): Promise<LoadedSession | null>;
   /**
    * One transaction: applies the repair, assigns sequences, stores events, new
-   * turns and pending calls, answers waiting calls, and hands the session to
-   * the next turn. With `lease`, writes nothing unless that lease is current.
+   * turns and pending calls, answers waiting calls, stores each entry's client
+   * id, and hands the session to the next turn. With `lease`, writes nothing
+   * unless that lease is current.
    */
   append(accountId: string, sessionId: string, input: AppendInput): Promise<AppendResult>;
   /** Extends the lease. Reports whether it is still held, and any cancel or steer. */
   renewTurn(accountId: string, sessionId: string, lease: Lease, afterSequence: number): Promise<RenewResult>;
   /**
    * Ends the holder's turn. Hands the session to the oldest queued turn, or
-   * with `waiting` keeps the turn as the holder with no lease.
+   * with `waiting` keeps the turn as the holder with no lease, or with
+   * `budgetReached` or `holdQueue` leaves the queue for a later write.
    */
   releaseTurn(accountId: string, sessionId: string, lease: Lease, input: ReleaseInput): Promise<ReleaseResult>;
   listEvents(accountId: string, sessionId: string, after: number, limit: number | null): Promise<StoredEvent[] | null>;
-  update(accountId: string, sessionId: string, changes: SessionChanges): Promise<StoredEvent[] | null>;
+  /** Applies the changes, then hands a free session to the oldest queued turn, as `append` does. */
+  update(accountId: string, sessionId: string, changes: SessionChanges): Promise<ScheduledWrite | null>;
   delete(accountId: string, sessionId: string): Promise<boolean>;
   /** Adds or replaces a participant with their credential entries, as a whole. */
   putParticipant(accountId: string, sessionId: string, participant: ParticipantRecord, credentials: CredentialRecord[]): Promise<StoredEvent[] | null>;
-  /** Marks a participant as left, deletes their credentials, and cancels a turn that acts for them. */
-  removeParticipant(accountId: string, sessionId: string, participantId: string): Promise<StoredEvent[] | null>;
+  /**
+   * Marks a participant as left, deletes their credentials, and cancels a turn
+   * that acts for them. Hands a free session to the oldest queued turn left.
+   */
+  removeParticipant(accountId: string, sessionId: string, participantId: string): Promise<ScheduledWrite | null>;
   /** Read at call time, so a replaced token takes effect at once. */
   getCredential(accountId: string, sessionId: string, participantId: string | null, serverLabel: string): Promise<CredentialRecord | null>;
   /** Caches a server's tool list on its credential row. */
   putToolList(accountId: string, sessionId: string, participantId: string | null, serverLabel: string, tools: unknown[]): Promise<void>;
-  /** Writes an MCP call's receipt before the call. */
+  /**
+   * Writes an MCP call's receipt before the call. Returns false and writes
+   * nothing unless the lease is current, checked under the session's lock so
+   * an interrupt that marks the turn's receipts `unknown` cannot miss it.
+   */
   startReceipt(accountId: string, sessionId: string, lease: Lease, receipt: ReceiptStart): Promise<boolean>;
   /** Settles a receipt after the call. */
   settleReceipt(accountId: string, sessionId: string, key: ReceiptKey, settlement: ReceiptSettlement): Promise<void>;
@@ -186,7 +196,11 @@ export interface NewTurn {
   agent: Record<string, unknown>;
 }
 
-/** One unit of a request: its events, appended once per client id, with the turn it starts. */
+/**
+ * One unit of a request: its events, appended once per client id, with the
+ * turn it starts. The client id is stored whether or not the entry has events,
+ * so a retried entry with none (a respond, a cancel) is still a duplicate.
+ */
 export interface AppendEntry {
   clientId?: string | undefined;
   events: NewEvent[];
@@ -195,8 +209,11 @@ export interface AppendEntry {
   pendingCalls?: Omit<PendingCallRecord, "status" | "emittedAt" | "output" | "isError">[];
   /** A function call this entry answers. */
   answer?: { callId: string; output: unknown; isError: boolean };
-  /** A turn this entry asks to cancel. */
-  cancelTurnId?: string;
+  /**
+   * A turn this entry asks to cancel. `turnId: null` cancels whichever turn
+   * holds the session when the write runs, resolved under the lock.
+   */
+  cancel?: { turnId: string | null };
 }
 
 export interface NewEvent {
@@ -243,6 +260,12 @@ export interface ReleaseInput {
   waiting?: { pendingCalls: Omit<PendingCallRecord, "status" | "emittedAt" | "output" | "isError">[] };
   /** Set the session to `budget_reached` instead of handing over. */
   budgetReached?: boolean;
+  /**
+   * Leave queued turns queued instead of handing over, with the session
+   * `idle` (the account ran out of credit). The next write that schedules,
+   * such as the next message, starts the oldest.
+   */
+  holdQueue?: boolean;
   /** Cost not yet added to the session's totals. */
   addCost?: { cost: number; participant: string | null };
 }
@@ -252,6 +275,13 @@ export interface ReleaseResult {
   events: StoredEvent[];
   /** The next queued turn, now held under a new lease. */
   next: Lease | null;
+}
+
+/** A write that may have freed the session, and the queued turn it handed it to. */
+export interface ScheduledWrite {
+  events: StoredEvent[];
+  /** The oldest queued turn, now held under a new lease, when the write left the session free. */
+  granted: Lease | null;
 }
 
 export interface SessionChanges {

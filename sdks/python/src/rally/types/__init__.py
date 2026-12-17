@@ -50,7 +50,6 @@ from .params import ToolResultEventParam as ToolResultEventParam
 from .responses import CompactionResponse as CompactionResponse
 from .responses import IncompleteDetails as IncompleteDetails
 from .responses import Response as Response
-from .responses import ResponseAddressingDecidedEvent as ResponseAddressingDecidedEvent
 from .responses import ResponseCompletedEvent as ResponseCompletedEvent
 from .responses import ResponseContentPartAddedEvent as ResponseContentPartAddedEvent
 from .responses import ResponseContentPartDoneEvent as ResponseContentPartDoneEvent

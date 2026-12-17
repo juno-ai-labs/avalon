@@ -14,5 +14,6 @@ const platform = createPlatform({
 });
 
 export default {
-  fetch: (request: Request, env: Env) => platform.fetch(request, env),
+  // ctx carries waitUntil, which keeps a model call metered after its caller leaves.
+  fetch: (request: Request, env: Env, ctx: unknown) => platform.fetch(request, env, ctx),
 };

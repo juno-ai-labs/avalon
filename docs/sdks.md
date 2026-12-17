@@ -47,9 +47,14 @@ not decided.
 | List events after a sequence | `GET /v1/sessions/{session_id}/events?after=&limit=` |
 
 Rally's additions to Open Responses (`participants`, `author`, `addressing`,
-`on_behalf_of`, the `rally:no_reply` and `rally:refused_call` items, the
-`rally:addressing.decided` stream event, `usage.cost` and `cost_details`) are
-typed, never left as untyped extras. Fields Rally passes through to the model
+`on_behalf_of`, the `rally:no_reply` and `rally:refused_call` items,
+`usage.cost` and `cost_details`) are typed, never left as untyped extras. A
+stream adds no event of its own: `addressing` is on the response that
+`response.created`, `response.in_progress` and the final event carry, so a
+caller reads it before any output. A function call streams as OpenAI's does:
+`response.output_item.added` with empty `arguments`, the arguments in
+`response.function_call_arguments.delta` and `.done`, and the whole item in
+`response.output_item.done`. Fields Rally passes through to the model
 (`temperature`, `reasoning` and the rest) stay accepted: a request type allows
 extra fields, and a response keeps fields it does not know about rather than
 failing on them, because Rally and OpenRouter add fields over time.
@@ -135,7 +140,8 @@ event from the server, which is not decided. Streamed failures carry only
 Each SDK has two suites:
 
 - **Unit tests** for what can be decided without a server: the SSE parser on
-  split and multi-line frames, error decoding, configuration, URL building.
+  split and multi-line frames, a streamed function call in the order Rally
+  sends it, error decoding, configuration, URL building.
   Each asserts the subject's output, never a mock's own value.
 - **End-to-end tests** that start `pnpm --filter @rally/server
   sdk-test-server`, read its one JSON line (`url`, `apiKey`, `mcpUrl`), and
@@ -148,6 +154,8 @@ Every SDK's end-to-end suite proves the same behaviors:
 
 1. A stateless reply, read through `output_text`.
 2. A streamed stateless reply whose text deltas join to the final text.
+   Streamed among people, the created and the final response carry
+   `addressing`, and a function call's arguments arrive once.
 3. A function call handed back, answered with `function_call_output`, and the
    model's `Result:` reply.
 4. A message among people returns `rally:no_reply`.
@@ -197,4 +205,7 @@ raises in all five rather than dropping the event, because a session stream
 has no terminal event and a silent drop would hand back a partial turn. A
 timeout bounds each attempt rather than each socket read, so a slow tool call
 in a streamed turn is not cut off. Rejected: a default backoff or retry count,
-which are numbers for the team.
+which are numbers for the team. The SDKs type no Rally-only stream event:
+`addressing` is read from the response in `response.created`, because OpenAI's
+SDK raises on a stream event type it does not know, and a stateless stream has
+to stay readable by it.

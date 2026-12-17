@@ -124,7 +124,8 @@ type Response struct {
 	IncompleteDetails *IncompleteDetails `json:"incomplete_details"`
 	Instructions      string             `json:"instructions"`
 	// Addressing is how Rally decided the newest message was, or was not,
-	// for the agent.
+	// for the agent. A stream carries it from response.created on, before
+	// any output.
 	Addressing *AddressingResult `json:"addressing"`
 	Usage      *Usage            `json:"usage"`
 
@@ -185,7 +186,6 @@ type Usage struct {
 const (
 	EventResponseCreated            = "response.created"
 	EventResponseInProgress         = "response.in_progress"
-	EventAddressingDecided          = "rally:addressing.decided"
 	EventOutputItemAdded            = "response.output_item.added"
 	EventContentPartAdded           = "response.content_part.added"
 	EventOutputTextDelta            = "response.output_text.delta"
@@ -203,7 +203,6 @@ const (
 //
 //   - response.created, response.in_progress, response.completed,
 //     response.incomplete: Response.
-//   - rally:addressing.decided: Addressing.
 //   - response.output_item.added and .done: OutputIndex, Item.
 //   - response.content_part.added and .done: ItemID, OutputIndex,
 //     ContentIndex, Part.
@@ -214,18 +213,17 @@ const (
 //
 // A failed response ends the stream with an [*Error] instead of an event.
 type ResponseStreamEvent struct {
-	Type           string            `json:"type"`
-	SequenceNumber int64             `json:"sequence_number"`
-	Response       *Response         `json:"response"`
-	Addressing     *AddressingResult `json:"addressing"`
-	OutputIndex    int               `json:"output_index"`
-	ContentIndex   int               `json:"content_index"`
-	ItemID         string            `json:"item_id"`
-	Item           *OutputItem       `json:"item"`
-	Part           *ContentPart      `json:"part"`
-	Delta          string            `json:"delta"`
-	Text           string            `json:"text"`
-	Arguments      string            `json:"arguments"`
+	Type           string       `json:"type"`
+	SequenceNumber int64        `json:"sequence_number"`
+	Response       *Response    `json:"response"`
+	OutputIndex    int          `json:"output_index"`
+	ContentIndex   int          `json:"content_index"`
+	ItemID         string       `json:"item_id"`
+	Item           *OutputItem  `json:"item"`
+	Part           *ContentPart `json:"part"`
+	Delta          string       `json:"delta"`
+	Text           string       `json:"text"`
+	Arguments      string       `json:"arguments"`
 
 	// Raw is the event as Rally sent it.
 	Raw json.RawMessage `json:"-"`

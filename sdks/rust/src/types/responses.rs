@@ -128,7 +128,8 @@ pub struct Response {
     /// The output items.
     #[serde(default)]
     pub output: Vec<Item>,
-    /// Who the newest message was for, when Rally decided it.
+    /// Who the newest message was for, when Rally decided it. A stream
+    /// carries it from `response.created` on, before any output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub addressing: Option<AddressingResult>,
     /// Token counts and cost. `None` while a streamed response runs.
@@ -209,16 +210,15 @@ pub struct CompactResponse {
 
 tagged_enum! {
     untyped: None;
-    /// One event of a streamed response: OpenAI's Responses streaming events,
-    /// plus Rally's `rally:addressing.decided`.
+    /// One event of a streamed response: OpenAI's Responses streaming events.
+    /// Rally's addressing decision is on the response each lifecycle event
+    /// carries, from `Created` on.
     ///
     /// A `response.failed` or `error` event is not yielded: the stream
     /// returns it as an [`Error`](crate::Error) instead.
     pub enum ResponseStreamEvent {
         /// The response was accepted.
         Created(ResponseEvent) => "response.created",
-        /// Rally decided who the newest message was for.
-        AddressingDecided(AddressingDecided) => "rally:addressing.decided",
         /// The response is running.
         InProgress(ResponseEvent) => "response.in_progress",
         /// An output item started.
@@ -258,18 +258,6 @@ pub struct ResponseEvent {
     pub sequence_number: u64,
     /// The response as it stands.
     pub response: Response,
-    /// Fields this version of the library does not name.
-    #[serde(flatten)]
-    pub extra: Map<String, Value>,
-}
-
-/// Rally decided who the newest message was for.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct AddressingDecided {
-    /// The event's position in the stream.
-    pub sequence_number: u64,
-    /// The decision.
-    pub addressing: AddressingResult,
     /// Fields this version of the library does not name.
     #[serde(flatten)]
     pub extra: Map<String, Value>,

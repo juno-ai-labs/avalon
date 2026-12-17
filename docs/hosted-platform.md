@@ -31,8 +31,19 @@ model call. Otherwise the request runs as that account.
 The adapter inserts a `usage` ledger row keyed by the event's id and lowers
 the balance in the same statement. If the balance is then at or below zero it
 answers `{refuse: "insufficient_credits"}`, and the server stops the turn the
-way a budget does. The balance can go slightly below zero, by the cost of the
-call that crossed it: the call already happened.
+way a budget does. The balance can go below zero, by the cost of the call that
+crossed it: the call already happened.
+
+**How far the balance can go below zero.** The balance is checked once, when
+a request is authenticated, and lowered after each model call. Nothing holds
+credit for a call that has not finished. So requests that run at the same
+time can each pass the check while the balance is still positive and each
+spend past zero. The design accepts this overspend: each request in flight
+when the balance crosses zero finishes the model call it has under way, plus
+the addressing decision before it when it made one. The next model call it
+would make is refused, and every request after that gets 402. Closing the
+gap would need credit reserved before each call: a write before every model
+call, to save at most one call per concurrent request.
 
 **A purchase.** The console asks `/console/api/checkout` for a Checkout
 session for an amount in cents; Stripe takes the payment. Stripe then posts
@@ -40,7 +51,12 @@ session for an amount in cents; Stripe takes the payment. Stripe then posts
 signature, the platform writes a `purchase` row for the gross amount and a
 `fee` row for 8% of it, and raises the balance by the rest: a $100.00 purchase
 credits $92.00. Both rows are keyed by the Checkout session id, so a retried
-delivery credits nothing.
+delivery credits nothing. A completed session whose payment is not `paid` yet
+(a bank debit, say) credits nothing; Stripe's later
+`checkout.session.async_payment_succeeded` for it credits it, once. A session
+in a currency other than US dollars is refused with 400 `currency_not_usd`. A
+session whose account no longer exists credits nothing and answers 200, so
+Stripe stops retrying a delivery no retry could fix.
 
 **The console.** One static page in plain JavaScript over `/console/api`,
 with hash routes and no build step. `#/` is the public landing page (what
@@ -73,15 +89,36 @@ configured (purchases off with the reason; keys and usage still work).
 - **A key and a console token are stored only as SHA-256 hashes**, and a key
   is shown once. Guard: by construction in `accounts.ts`; no test reads the
   table.
+- **One account never sees or changes another's.** A console token revokes
+  and lists only its own account's keys and ledger, and an API key gets 404,
+  never 403, for another account's session on every route. Guard:
+  `cross-account.test.ts`.
+- **Each model call is debited once, for the participant it acted for, and a
+  refusal stops the turn.** Guard: `usage.test.ts`, for a session turn and a
+  stateless call.
+- **A webhook credits only a paid, US-dollar session, signed within the
+  tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
+- **An MCP server on a private address is refused**, because the platform
+  leaves `allowPrivateMcpAddresses` off. Guard: `private-mcp.test.ts`.
 
 ## Boundary
 
 The platform owns accounts, keys, the ledger, Stripe and the console. It owns
 no API behavior: the server's ports are its only door. It shares the
 session store's Postgres database and connection pools (`openPostgres`) but
-not its tables. It does not handle refunds, disputes or Stripe's
-asynchronous payment failures; a refund is a manual ledger row of kind
-`refund` for now.
+not its tables. It does not handle refunds or disputes, and an asynchronous
+payment that fails credits nothing because only a paid session is credited.
+There is no refund code. A refund is written by hand, as one transaction that
+inserts the `refund` row and lowers the balance by the same amount, so the
+balance stays the sum of the ledger:
+
+```sql
+BEGIN;
+INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at)
+  VALUES ($account, 'refund', -$micro, $stripe_refund_id, '{}', $now_ms);
+UPDATE rally_balances SET balance_micro = balance_micro - $micro WHERE account_id = $account;
+COMMIT;
+```
 
 ## Failure modes and limits
 
@@ -92,6 +129,9 @@ asynchronous payment failures; a refund is a manual ledger row of kind
 - **A webhook with a bad or old signature.** 400 with the reason
   (`signature_mismatch`, `signature_expired`). The tolerance is 300 seconds,
   Stripe's own default.
+- **A turn stopped for credits holds the queue.** Turns queued behind it wait,
+  the same as at a budget, so one request makes one refused call, not one per
+  queued turn. The next message after a top-up starts the oldest queued turn.
 - **PBKDF2 iterations** are 100,000, the most Workers' Web Crypto accepts.
 - **Open numbers for the team:** a minimum password length, console sign-in
   expiry (tokens last until sign-out), and a sign-up rate limit. None is set;
@@ -101,11 +141,18 @@ asynchronous payment failures; a refund is a manual ledger row of kind
 ## Testing
 
 `pnpm --filter @rally/platform test` runs the platform on Node against a
-fresh database with both sets of migrations. `FakeStripe` in the test stands
-in for Stripe's API; webhooks are signed with `signWebhook`, which signs the
-way Stripe does. The fake OpenRouter is the server's (`FakeUpstream`). Trap:
-queue a model step only for a request that will reach the model, or later
-steps shift by one.
+fresh database with both sets of migrations. `startPlatform` in
+`test/helpers.ts` serves it with `FakeStripe`, which stands in for Stripe's
+API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
+`signWebhook`, which signs the way Stripe does. The files are
+`platform.test.ts` (acceptance 10 and the console), `cross-account.test.ts`,
+`usage.test.ts`, `stripe-webhook.test.ts` and `private-mcp.test.ts`.
+
+Traps: queue a model step only for a request that will reach the model, or
+later steps shift by one. The files run in parallel over one database, so
+`signUp` gives each account a fresh email and a test reads only its own
+account's rows. An account needs credit (`credit`) before any API request, or
+the 402 answers first.
 
 ## Security and trust model
 
@@ -134,4 +181,7 @@ decision). Hosted customers cannot bring their own model key in this
 version. The platform is built only from the server's public ports so the
 open source server stays the product and the hosted platform cannot grow a
 private path into it. A future change that needs a new hook adds a port
-anyone can use.
+anyone can use. The balance is checked once per request rather than reserved
+per call, so concurrent requests can each overspend by the call they have in
+flight. Reserving credit instead would put a store write before every model
+call.

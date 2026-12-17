@@ -1,4 +1,4 @@
-import { UpstreamError } from "./errors";
+import { UpstreamError, upstreamError } from "./errors";
 import { readSse } from "./sse";
 
 export interface UpstreamConfig {
@@ -49,9 +49,14 @@ export class Upstream {
   /**
    * One streamed Responses call. Rally always streams from the upstream, so the
    * same code serves a caller that streams and one that does not.
+   *
+   * It takes no abort signal on purpose. The upstream charges for a call it
+   * has started whether or not anyone reads it, and only a call read to its
+   * end reports what it cost, so a caller going away never cuts one short
+   * (`readModelCall`). The request's own `max_output_tokens` bounds it.
    */
-  async *responses(body: Record<string, unknown>, signal: AbortSignal): AsyncGenerator<UpstreamEvent> {
-    const response = await this.post("/responses", { ...body, stream: true }, signal, "text/event-stream");
+  async *responses(body: Record<string, unknown>): AsyncGenerator<UpstreamEvent> {
+    const response = await this.post("/responses", { ...body, stream: true }, "text/event-stream");
     if (!response.body) throw new UpstreamError(502, "empty_body", "The upstream returned no body.");
     for await (const event of readSse(response.body)) {
       if (event.data === "[DONE]") return;
@@ -68,9 +73,9 @@ export class Upstream {
     }
   }
 
-  /** One OpenRouter Decisions call. */
-  async decisions(body: Record<string, unknown>, signal: AbortSignal): Promise<Record<string, unknown>> {
-    const response = await this.post("/decisions", body, signal, "application/json");
+  /** One OpenRouter Decisions call. Like `responses`, a caller going away does not cut it short. */
+  async decisions(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const response = await this.post("/decisions", body, "application/json");
     const decoded: unknown = await response.json().catch(() => null);
     if (typeof decoded !== "object" || decoded === null) {
       throw new UpstreamError(502, "invalid_json", "The decision model returned a body that is not JSON.");
@@ -78,7 +83,7 @@ export class Upstream {
     return decoded as Record<string, unknown>;
   }
 
-  private async post(path: string, body: unknown, signal: AbortSignal, accept: string): Promise<Response> {
+  private async post(path: string, body: unknown, accept: string): Promise<Response> {
     let response: Response;
     try {
       response = await fetch(`${this.config.baseUrl.replace(/\/$/u, "")}${path}`, {
@@ -89,10 +94,8 @@ export class Upstream {
           accept,
         },
         body: JSON.stringify(body),
-        signal,
       });
-    } catch (error) {
-      if (signal.aborted) throw error;
+    } catch {
       throw new UpstreamError(502, "unreachable", "The upstream could not be reached.");
     }
     if (!response.ok) throw await upstreamFailure(response);
@@ -103,7 +106,7 @@ export class Upstream {
 async function upstreamFailure(response: Response): Promise<UpstreamError> {
   const text = await response.text().catch(() => "");
   let code = `http_${response.status}`;
-  let message = `HTTP ${response.status}`;
+  let message: string | null = null;
   try {
     const decoded = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } };
     if (decoded.error) {
@@ -115,7 +118,70 @@ async function upstreamFailure(response: Response): Promise<UpstreamError> {
   } catch {
     // Not JSON: keep the status.
   }
-  return new UpstreamError(response.status, code, message);
+  return upstreamError(response.status, code, message);
+}
+
+/** How one model call ended, read to its end. */
+export interface ModelCall {
+  /**
+   * `completed` or `incomplete` as the upstream said; `failed` for a
+   * `response.failed` or an `error` event; `ended` when the stream stopped
+   * without a final response.
+   */
+  status: "completed" | "incomplete" | "failed" | "ended";
+  /** The upstream's final response object, when it sent one. */
+  response: Record<string, unknown> | null;
+  /** What the call cost, from the final response; zero when there was none. */
+  usage: UpstreamUsage;
+  /** The model the upstream reported, or the one asked for. */
+  model: string;
+  /** Why the call did not complete; null when it completed or was incomplete. */
+  error: UpstreamError | null;
+}
+
+/**
+ * Reads one model call to its end, handing each event to `onEvent`, and
+ * reports how it ended with its usage. A failed response still carries the
+ * usage the upstream charged for, so a caller can meter it before it throws.
+ */
+export async function readModelCall(
+  events: AsyncIterable<UpstreamEvent>,
+  input: { model: string; onEvent?: (event: UpstreamEvent) => Promise<void> },
+): Promise<ModelCall> {
+  let status: ModelCall["status"] = "ended";
+  let response: Record<string, unknown> | null = null;
+  let error: UpstreamError | null = null;
+  for await (const event of events) {
+    switch (event.type) {
+      case "response.completed":
+      case "response.incomplete":
+        response = (event.response ?? {}) as Record<string, unknown>;
+        status = event.type === "response.completed" ? "completed" : "incomplete";
+        break;
+      case "response.failed": {
+        response = (event.response ?? {}) as Record<string, unknown>;
+        status = "failed";
+        const failure = (response.error ?? {}) as { code?: unknown; message?: unknown };
+        error ??= upstreamError(502, String(failure.code ?? "response_failed"), typeof failure.message === "string" ? failure.message : null);
+        break;
+      }
+      case "error":
+        status = "failed";
+        error ??= upstreamError(502, String(event.code ?? "stream_error"), typeof event.message === "string" ? event.message : null);
+        break;
+      default:
+        if (input.onEvent) await input.onEvent(event);
+    }
+  }
+  if (status === "ended") error = new UpstreamError(502, "stream_ended", "The upstream stream ended before the response completed.");
+  if (status === "completed" || status === "incomplete") error = null;
+  return {
+    status,
+    response,
+    usage: readUsage(response?.usage),
+    model: typeof response?.model === "string" ? response.model : input.model,
+    error,
+  };
 }
 
 /** The usage an upstream response reported, with cost defaulting to zero when it reports none. */

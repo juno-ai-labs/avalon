@@ -11,7 +11,6 @@ __all__ = [
     "CompactionResponse",
     "IncompleteDetails",
     "Response",
-    "ResponseAddressingDecidedEvent",
     "ResponseCompletedEvent",
     "ResponseContentPartAddedEvent",
     "ResponseContentPartDoneEvent",
@@ -40,7 +39,11 @@ class IncompleteDetails(RallyModel):
 
 
 class Response(RallyModel):
-    """An Open Responses response object, with Rally's ``addressing`` and cost in ``usage``."""
+    """An Open Responses response object, with Rally's ``addressing`` and cost in ``usage``.
+
+    ``addressing`` says whether the newest message was for the agent. A stream
+    carries it from ``response.created`` on, before any output.
+    """
 
     id: str
     object: str
@@ -108,13 +111,6 @@ class ResponseCompletedEvent(_StreamEvent):
 class ResponseIncompleteEvent(_StreamEvent):
     type: Literal["response.incomplete"]
     response: Response
-
-
-class ResponseAddressingDecidedEvent(_StreamEvent):
-    """``rally:addressing.decided``: whom the newest message was for, sent before any output."""
-
-    type: Literal["rally:addressing.decided"]
-    addressing: AddressingResult
 
 
 class ResponseOutputItemAddedEvent(_StreamEvent):
@@ -185,7 +181,6 @@ class UnknownResponseEvent(RallyModel):
 ResponseStreamEvent = (
     ResponseCreatedEvent
     | ResponseInProgressEvent
-    | ResponseAddressingDecidedEvent
     | ResponseOutputItemAddedEvent
     | ResponseContentPartAddedEvent
     | ResponseOutputTextDeltaEvent

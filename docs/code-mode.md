@@ -21,7 +21,9 @@ on Cloudflare Workers, and is free in this version (founder decision).
 1. The agent enables Code Mode with a `rally:code` tool in its definition. The
    turn then offers `code_execute`, whose description lists the names of the
    turn's other tools. Each call a program makes is authorized like any other
-   call, against the acting participant.
+   call, against the acting participant, and goes through `beforeToolCall`
+   once. A refused call throws inside the program and is logged as a
+   `rally:refused_call` whose `parent_id` is the `code_execute` call.
 2. The runner loads the program in a fresh isolate through Worker Loader, with
    no network. Its one capability is a `call` function passed over RPC.
 3. Each `tools.x(args)` becomes `call("x", args)`. The host gives the call a
@@ -32,13 +34,17 @@ on Cloudflare Workers, and is free in this version (founder decision).
 4. When every call in flight has settled and only function calls are left,
    the runner waits `QUIET_MS` (25 ms) for the program to start more, then
    ends the run and hands all waiting function calls to the developer
-   together. Calls started together in `Promise.all` arrive within a few
+   together, as the gateway decided them (with any arguments
+   `beforeToolCall` rewrote). A run that hands nothing out settles
+   `code_execute` with `program_failed` rather than leave it open. Calls started together in `Promise.all` arrive within a few
    milliseconds, which is all the window has to cover.
 5. The open program is stored as a `rally:code_call` item with status
    `in_progress`. When the developer posts the last result, the turn runs the
    program again from the start. Each call is matched by position and input
-   to a receipt or a posted result and answered from it, so an MCP tool is
-   not called twice and the program reaches the point it stopped at.
+   to a receipt, a posted result, or a refusal or MCP call already in the
+   log, and answered from it, so an MCP tool is not called twice, a call is
+   not checked or refused twice, and the program reaches the point it
+   stopped at.
 6. When the program returns, its value is the output of `code_execute` and the
    model continues.
 
@@ -56,6 +62,10 @@ on Cloudflare Workers, and is free in this version (founder decision).
 - **An MCP tool runs once per call id.** The receipt written before the call
   is the answer on every rerun. Guard: acceptance 15 asserts the MCP server
   received exactly one call.
+- **A program's call is checked once and its refusal logged once.** The
+  gateway's decision is what is handed out, and a rerun answers a refused
+  call from its `rally:refused_call`. Guard:
+  `packages/server/test/code-mode-calls.test.ts`.
 
 ## Boundary
 
@@ -83,7 +93,10 @@ refused with `code_mode_unavailable`.
 `wrangler deploy --dry-run` and runs it in Miniflare 4 with a
 `workerLoaders` binding, against the test Postgres, a fake upstream and the
 echo MCP server. It is the only test that runs on workerd; Code Mode cannot
-run on Node. Miniflare is pinned to major version 4 because version 5 changed
+run on Node. `packages/server/test/code-mode-calls.test.ts` covers the
+turn's side of a program (refusals, `beforeToolCall`, reruns) on Node with
+`test/helpers/code-loader.ts`, an in-process stand-in for the loader that
+keeps `ENTRY_SOURCE`'s `run(call, names)` contract. Miniflare is pinned to major version 4 because version 5 changed
 its configuration shape, and the compatibility date is 2026-08-01 because
 the pinned workerd supports dates only up to early August 2026.
 
@@ -98,4 +111,7 @@ one request without holding it open. Rejected: holding the request until the
 developer answers, which ties a turn to one connection for an unbounded time.
 Chosen: end the run, hand out the calls, and replay the program from
 receipts. A future change must keep programs repeatable, or replace replay
-with a runtime that can be suspended.
+with a runtime that can be suspended. Review found that a program's calls
+were checked by `beforeToolCall` twice and its refusals never logged, so the
+gateway's decision is now the one handed out and a refusal is a
+`rally:refused_call` that a rerun answers from, as the tool policy requires.

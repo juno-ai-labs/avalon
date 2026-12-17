@@ -80,7 +80,10 @@ export interface Response {
   error: { code: string; message: string } | null;
   incomplete_details: { reason: string } | null;
   output: OutputItem[];
-  /** Whether the newest message was for the agent, and who decided. */
+  /**
+   * Whether the newest message was for the agent, and who decided. A stream
+   * carries it from `response.created` on, before any output.
+   */
   addressing?: AddressingResult;
   usage: Usage | null;
   /**
@@ -130,12 +133,6 @@ interface StreamEventBase {
 export interface ResponseLifecycleEvent extends StreamEventBase {
   type: "response.created" | "response.in_progress" | "response.completed" | "response.incomplete";
   response: Response;
-}
-
-/** Follows `response.created` when Rally decided whether the newest message was for the agent. */
-export interface AddressingDecidedEvent extends StreamEventBase {
-  type: "rally:addressing.decided";
-  addressing: AddressingResult;
 }
 
 export interface OutputItemEvent extends StreamEventBase {
@@ -190,7 +187,6 @@ export interface FunctionCallArgumentsDoneEvent extends StreamEventBase {
  */
 export type ResponseStreamEvent =
   | ResponseLifecycleEvent
-  | AddressingDecidedEvent
   | OutputItemEvent
   | ContentPartEvent
   | OutputTextDeltaEvent

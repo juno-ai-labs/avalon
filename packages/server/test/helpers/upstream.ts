@@ -10,6 +10,12 @@ export interface Step {
   cost?: number;
   /** Usage fields to report beside the default token counts. */
   usage?: Record<string, unknown>;
+  /** End with `response.failed` carrying this error, and the step's usage, instead of `response.completed`. */
+  fail?: { code: string; message: string };
+  /** End the stream after the output with no final response at all. */
+  cutOff?: boolean;
+  /** Refuse the call with this HTTP status and error body instead of streaming. */
+  refuse?: { status: number; code: string; message: string };
 }
 
 export type Script = (body: Record<string, unknown>) => Step;
@@ -93,6 +99,10 @@ export class FakeUpstream {
     this.responses.push(body);
     const script = this.steps.shift() ?? this.fallback;
     const step = script(body);
+    if (step.refuse) {
+      const { status, code, message } = step.refuse;
+      return { status, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: { code, message } }) };
+    }
     return { status: 200, headers: { "content-type": "text/event-stream" }, body: this.stream(body, step) };
   }
 
@@ -128,9 +138,13 @@ export class FakeUpstream {
       index += 1;
     }
     if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, step.delayMs));
-    yield send("response.completed", {
-      response: { id, model: body.model, status: "completed", output, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001, ...step.usage } },
-    });
+    if (step.cutOff) return;
+    const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001, ...step.usage };
+    if (step.fail) {
+      yield send("response.failed", { response: { id, model: body.model, status: "failed", output, error: step.fail, usage } });
+    } else {
+      yield send("response.completed", { response: { id, model: body.model, status: "completed", output, usage } });
+    }
     yield "data: [DONE]\n\n";
   }
 }

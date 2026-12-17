@@ -11,11 +11,11 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use rally::types::{
-    AddressingDecision, Agent, ClientEvent, CompactRequest, CreateResponseRequest,
-    CreateSessionRequest, FunctionCallOutput, FunctionTool, InputMessage, Item, ListEventsQuery,
-    McpTool, Message, NoReplyReason, Participant, PostEventsRequest, PutParticipantRequest,
-    ResponseStreamEvent, SessionEvent, SessionEventData, SessionStatus, ToolResult,
-    UpdateSessionRequest,
+    AddressingDecision, AddressingSource, Agent, ClientEvent, CompactRequest,
+    CreateResponseRequest, CreateSessionRequest, FunctionCallOutput, FunctionTool, InputMessage,
+    Item, ListEventsQuery, McpTool, Message, NoReplyReason, Participant, PostEventsRequest,
+    PutParticipantRequest, ResponseStreamEvent, SessionEvent, SessionEventData, SessionStatus,
+    ToolResult, UpdateSessionRequest,
 };
 use rally::{Client, Error};
 use serde_json::json;
@@ -196,6 +196,71 @@ fn ann_and_bob() -> Vec<Participant> {
         Participant::new("p_ann", "Ann").with_tools([FunctionTool::new("read_mail").into()]),
         Participant::new("p_bob", "Bob"),
     ]
+}
+
+// 2 and 3, streamed among people: addressing is on the responses the
+// stream carries, and a function call's arguments arrive once.
+#[tokio::test]
+async fn a_streamed_response_carries_addressing_and_a_function_calls_arguments_once() {
+    let request = CreateResponseRequest {
+        participants: Some(ann_and_bob()),
+        tools: Some(vec![FunctionTool::new("get_weather").into()]),
+        ..CreateResponseRequest::new(
+            MODEL,
+            vec![
+                Message::user("call get_weather {\"city\":\"Paris\"}")
+                    .with_author("p_ann")
+                    .into(),
+            ],
+        )
+    };
+    let mut stream = client().responses().create_stream(&request).await.unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = stream.next().await {
+        events.push(event.unwrap());
+    }
+
+    assert!(
+        events
+            .iter()
+            .all(|event| event.type_name() != "rally:addressing.decided"),
+        "no rally:addressing.decided event"
+    );
+    for event in [events.first(), events.last()] {
+        match event {
+            Some(ResponseStreamEvent::Created(event) | ResponseStreamEvent::Completed(event)) => {
+                let addressing = event
+                    .response
+                    .addressing
+                    .as_ref()
+                    .expect("addressing on the response");
+                assert_eq!(addressing.decision, AddressingDecision::Agent);
+                assert_eq!(addressing.source, AddressingSource::Model);
+            }
+            other => panic!("expected a created or completed event, got {other:?}"),
+        }
+    }
+
+    let mut built = String::new();
+    let mut done = Vec::new();
+    for event in &events {
+        match event {
+            ResponseStreamEvent::OutputItemAdded(added) => {
+                if let Item::FunctionCall(call) = &added.item {
+                    built.clone_from(&call.arguments);
+                }
+            }
+            ResponseStreamEvent::FunctionCallArgumentsDelta(delta) => built.push_str(&delta.delta),
+            ResponseStreamEvent::OutputItemDone(item) => {
+                if let Item::FunctionCall(call) = &item.item {
+                    done.push(call.arguments.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(built, r#"{"city":"Paris"}"#);
+    assert_eq!(done, [r#"{"city":"Paris"}"#]);
 }
 
 // 4. A message among people returns `rally:no_reply`.

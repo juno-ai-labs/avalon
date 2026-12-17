@@ -1,4 +1,4 @@
-import { describeZodIssues, describeZodPath } from "@rally/contracts/zod-diagnostics";
+import { describeZodIssues, describeZodPath, zodDiagnosticCode } from "@rally/contracts/zod-diagnostics";
 import type { z } from "zod";
 
 /**
@@ -63,7 +63,11 @@ export function jsonResponse(body: unknown, status = 200, headers: Record<string
   });
 }
 
-/** An upstream failure, carried to the caller as a 502 or the upstream's own 429. */
+/**
+ * An upstream failure, carried to the caller as a 502 or the upstream's own
+ * 429. The message is the upstream's own text: data, which goes to the
+ * server's log and never to the caller (docs/naming-a-schema-failure.md).
+ */
 export class UpstreamError extends Error {
   readonly status: number;
   readonly upstreamCode: string;
@@ -75,22 +79,54 @@ export class UpstreamError extends Error {
     this.upstreamCode = upstreamCode;
   }
 
+  /** What the caller is told: the status and the upstream's code, in Rally's words. */
   toRallyError(): RallyError {
     if (this.status === 429) {
-      return new RallyError(429, "rate_limited", `The upstream is rate limiting: ${this.message}`);
+      return new RallyError(429, "rate_limited", `The upstream is rate limiting (${this.upstreamCode}). Retry after a pause.`);
     }
-    return new RallyError(502, "upstream_error", `The upstream failed (${this.upstreamCode}): ${this.message}`);
+    return new RallyError(502, "upstream_error", `The upstream failed (${this.upstreamCode}).`);
   }
+}
+
+/**
+ * An error the upstream reported. Its status and code are logged here; its
+ * own message is not, because provider prose may quote the request
+ * (docs/naming-a-schema-failure.md). The caller gets only the code
+ * (`toRallyError`).
+ */
+export function upstreamError(status: number, code: string, upstreamMessage: string | null): UpstreamError {
+  // The upstream's own prose stays out of the log too: it may quote the request.
+  console.warn(JSON.stringify({ event: "rally_upstream_error", status, code }));
+  return new UpstreamError(status, code, upstreamMessage ?? `HTTP ${status}`);
+}
+
+/**
+ * Logs an error Rally did not expect, for the operator. It records the error's
+ * name, a schema failure's paths and codes, and where it was thrown; never its
+ * message, which may hold a value from a request or a row.
+ */
+export function logUnexpectedError(error: unknown): void {
+  const frame = error instanceof Error ? error.stack?.split("\n").find((line) => line.trimStart().startsWith("at "))?.trim() : undefined;
+  console.error(JSON.stringify({
+    event: "rally_unhandled_error",
+    name: error instanceof Error ? error.name : typeof error,
+    code: zodDiagnosticCode(error, "unhandled"),
+    at: frame ?? null,
+  }));
+}
+
+/** What a failure tells the caller once a stream has started: a code and Rally's message. */
+export function failureBody(error: unknown, fallback: string): { code: string; message: string } {
+  const rally = error instanceof UpstreamError ? error.toRallyError() : error instanceof RallyError ? error : null;
+  if (rally) return { code: rally.code, message: rally.message };
+  logUnexpectedError(error);
+  return { code: "internal_error", message: fallback };
 }
 
 export function toErrorResponse(error: unknown): Response {
   if (error instanceof RallyError) return error.toResponse();
   if (error instanceof UpstreamError) return error.toRallyError().toResponse();
   // The reason goes to the server's own log, never to the caller.
-  console.error(JSON.stringify({
-    event: "rally_unhandled_error",
-    name: error instanceof Error ? error.name : typeof error,
-    message: error instanceof Error ? error.message : String(error),
-  }));
+  logUnexpectedError(error);
   return new RallyError(500, "internal_error", "Rally failed while handling this request.").toResponse();
 }

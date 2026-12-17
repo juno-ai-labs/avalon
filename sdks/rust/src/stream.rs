@@ -269,6 +269,74 @@ data: {"type":"response.completed","sequence_number":4}
         );
     }
 
+    /// A stateless stream in the order Rally sends a function call.
+    const FUNCTION_CALL: &str = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"model\":\"m\",\"status\":\"in_progress\",\"output\":[],\"usage\":null,\"addressing\":{\"decision\":\"agent\",\"source\":\"model\",\"model\":\"test/addressing\"}}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"get_weather\",\"arguments\":\"\",\"status\":\"in_progress\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":2,\"item_id\":\"fc_1\",\"output_index\":0,\"delta\":\"{\\\"city\\\":\"}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":3,\"item_id\":\"fc_1\",\"output_index\":0,\"delta\":\"\\\"Paris\\\"}\"}\n\n",
+        "event: response.function_call_arguments.done\ndata: {\"type\":\"response.function_call_arguments.done\",\"sequence_number\":4,\"item_id\":\"fc_1\",\"output_index\":0,\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":5,\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"status\":\"completed\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":6,\"response\":{\"id\":\"r\",\"object\":\"response\",\"created_at\":1,\"model\":\"m\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\",\"status\":\"completed\"}],\"usage\":null,\"addressing\":{\"decision\":\"agent\",\"source\":\"model\",\"model\":\"test/addressing\"}}}\n\n",
+    );
+
+    async fn function_call_events() -> Vec<ResponseStreamEvent> {
+        collect(ResponseStream::responses(body(&[FUNCTION_CALL])))
+            .await
+            .into_iter()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_streamed_function_call_builds_its_arguments_once() {
+        let events = function_call_events().await;
+        // What an accumulator does: start from the added item, then append each delta.
+        let mut built = String::new();
+        for event in &events {
+            match event {
+                ResponseStreamEvent::OutputItemAdded(added) => {
+                    if let Item::FunctionCall(call) = &added.item {
+                        built.clone_from(&call.arguments);
+                    }
+                }
+                ResponseStreamEvent::FunctionCallArgumentsDelta(delta) => {
+                    built.push_str(&delta.delta)
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(built, r#"{"city":"Paris"}"#);
+        match events.last() {
+            Some(ResponseStreamEvent::Completed(done)) => match done.response.output.as_slice() {
+                [Item::FunctionCall(call)] => assert_eq!(call.arguments, r#"{"city":"Paris"}"#),
+                other => panic!("expected one function call, got {other:?}"),
+            },
+            other => panic!("expected response.completed last, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_reads_addressing_from_the_created_and_the_final_response() {
+        let events = function_call_events().await;
+        for event in [events.first(), events.last()] {
+            match event {
+                Some(
+                    ResponseStreamEvent::Created(event) | ResponseStreamEvent::Completed(event),
+                ) => {
+                    let addressing = event
+                        .response
+                        .addressing
+                        .as_ref()
+                        .expect("addressing on the response");
+                    assert_eq!(addressing.decision, AddressingDecision::Agent);
+                    assert_eq!(addressing.model.as_deref(), Some("test/addressing"));
+                }
+                other => panic!("expected a created or completed event, got {other:?}"),
+            }
+        }
+    }
+
     #[tokio::test]
     async fn a_session_error_event_is_an_error() {
         let stream = "event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"internal_error\",\"message\":\"Rally failed while running this request.\"}}\n\n";

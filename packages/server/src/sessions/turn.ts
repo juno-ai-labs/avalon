@@ -6,6 +6,7 @@ import { mintId } from "../ids";
 import type { CallResult, LoopCall, LoopResult } from "../loop";
 import { runLoop } from "../loop";
 import { emptyUsage } from "../upstream";
+import { withoutForgedAttribution } from "../attribution";
 import { renderForModel } from "../room";
 import type {
   LoadedSession,
@@ -13,6 +14,7 @@ import type {
   NewEvent,
   PendingCallRecord,
   ReceiptRecord,
+  RenewResult,
   SessionStore,
   StoredEvent,
   TurnRecord,
@@ -138,22 +140,25 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   let after = state.lastSequence;
   const steer: Item[] = [];
   const renewMs = context.config.turnLeaseRenewMs ?? DEFAULT_RENEW_MS;
+  /** Takes in what a renewal saw. A renewal on the timer and the one at the end of the turn may see the same events; each is taken once. */
+  const absorb = (renewal: RenewResult) => {
+    if (!renewal.held) {
+      lost = true;
+      controller.abort();
+      return;
+    }
+    if (renewal.cancelRequested) cancelRequested = true;
+    for (const event of renewal.events) {
+      if (event.sequence <= after) continue;
+      after = event.sequence;
+      const item = event.item as Item | undefined;
+      if (event.type === "session.item.done" && item?.role === "user" && item.delivery === "steer" && item.author === acting) {
+        steer.push(item);
+      }
+    }
+  };
   const timer = setInterval(() => {
-    void store.renewTurn(accountId, sessionId, lease, after).then((renewal) => {
-      if (!renewal.held) {
-        lost = true;
-        controller.abort();
-        return;
-      }
-      if (renewal.cancelRequested) cancelRequested = true;
-      for (const event of renewal.events) {
-        after = Math.max(after, event.sequence);
-        const item = event.item as Item | undefined;
-        if (event.type === "session.item.done" && item?.role === "user" && item.delivery === "steer" && item.author === acting) {
-          steer.push(item);
-        }
-      }
-    }, () => undefined);
+    void store.renewTurn(accountId, sessionId, lease, after).then(absorb, () => undefined);
   }, renewMs);
 
   let unflushedCost = 0;
@@ -173,17 +178,26 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       throw new LostLease();
     }
     unflushedCost = 0;
+    for (const event of result.events) {
+      if (event.type === "session.item.done" && event.item) state.items.push({ ...(event.item as Item), sequence: event.sequence });
+    }
     await sink.stored(result.events);
     return result.events;
   };
 
-  const mcpClients = new Map<string, McpClient>();
+  /**
+   * The client for an owner's entry. A call reads the credential at call time,
+   * so a token replaced mid-turn takes effect at the next call (design, "MCP
+   * calls and tokens"); the client, and its MCP session, is kept only while
+   * the stored ciphertext is the one it was made from.
+   */
+  const mcpClients = new Map<string, { ciphertext: string | null; serverUrl: string; client: McpClient }>();
   const clientFor = async (owner: string | null, label: string): Promise<McpClient | null> => {
-    const key = `${owner ?? ""}\u0000${label}`;
-    const cached = mcpClients.get(key);
-    if (cached) return cached;
     const credential = await store.getCredential(accountId, sessionId, owner, label);
     if (!credential) return null;
+    const key = `${owner ?? ""}\u0000${label}`;
+    const cached = mcpClients.get(key);
+    if (cached && cached.ciphertext === credential.ciphertext && cached.serverUrl === credential.serverUrl) return cached.client;
     const secret = await openSecret(credential.ciphertext, context.config.credentialKey?.(context.env), {
       accountId,
       sessionId,
@@ -192,7 +206,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       serverUrl: credential.serverUrl,
     });
     const client = new McpClient(credential.serverUrl, secretHeaders(secret), signal);
-    mcpClients.set(key, client);
+    mcpClients.set(key, { ciphertext: credential.ciphertext, serverUrl: credential.serverUrl, client });
     return client;
   };
 
@@ -217,18 +231,20 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (rendered.instructions !== undefined) body.instructions = rendered.instructions;
     if (upstreamTools.length > 0) body.tools = upstreamTools;
 
+    const refusedItem = (callId: string, name: string, args: string, code: string, message: string, parentId?: string): Item => ({
+      type: "rally:refused_call",
+      id: mintId("rc"),
+      call_id: callId,
+      name,
+      arguments: args,
+      on_behalf_of: acting,
+      code,
+      message,
+      ...(parentId ? { parent_id: parentId } : {}),
+    });
     const refuse = (call: LoopCall, code: string, message: string): CallResult => ({
-      visible: [{
-        type: "rally:refused_call",
-        id: mintId("rc"),
-        call_id: call.callId,
-        name: call.name,
-        arguments: call.arguments,
-        on_behalf_of: acting,
-        code,
-        message,
-      }],
-      output: refusalOutput(code, message),
+      visible: [refusedItem(call.callId, call.name, call.arguments, code, message)],
+      output: withoutForgedAttribution(refusalOutput(code, message)),
     });
 
     /** A direct or program call to an MCP tool: authorized, receipted, and made now. */
@@ -237,6 +253,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       if (!verdict.allowed) {
         return { refused: verdict.code, message: refusalMessage(verdict.code, { tool: name, owners: verdict.owners, speaker }) };
       }
+      const excluded = excludedByEntry(state, agent.tools ?? [], verdict.credential === "participant" ? acting : null, tool, name, speaker, names);
+      if (excluded) return excluded;
       let args = rawArgs;
       if (context.config.beforeToolCall) {
         const decision = await context.config.beforeToolCall(
@@ -346,7 +364,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       if (mcp) {
         const result = await callMcp(call.callId, call.name, call.arguments, mcp);
         if ("refused" in result) return refuse(call, result.refused, result.message);
-        return { visible: [result.item], output: result.output };
+        return { visible: [result.item], output: withoutForgedAttribution(result.output) };
       }
       const result = await disposeFunction(call.callId, call.name, call.arguments);
       if ("refused" in result) return refuse(call, result.refused, result.message);
@@ -363,17 +381,37 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
      * arrive.
      */
     const runProgram = async (code: string, callId: string): Promise<{ returned: Item; output: string } | { waiting: Item[] }> => {
+      // A program's calls already settled in the log, by an earlier run of it: a refusal, or an MCP call that never reached a receipt.
+      const settled = new Map<string, Item>();
+      for (const item of state.items) {
+        if (item.parent_id === callId && (item.type === "rally:refused_call" || item.type === "mcp_call")) settled.set(String(item.call_id), item);
+      }
+      // Each function call as the gateway decided it, with beforeToolCall's arguments, handed out as is.
+      const decided = new Map<string, Item>();
+      const refusedInProgram = async (childCallId: string, name: string, args: string, code: string, message: string) => {
+        await append([{ type: "session.item.done", turn_id: turn.id, item: refusedItem(childCallId, name, args, code, message, callId) }]);
+        return { output: refusalOutput(code, message), isError: true };
+      };
       const gateway: ToolGateway = {
         call: async (name, args, childCallId) => {
+          const earlier = settled.get(childCallId);
+          if (earlier?.type === "rally:refused_call") {
+            return { output: refusalOutput(String(earlier.code), String(earlier.message ?? "")), isError: true };
+          }
+          if (earlier?.type === "mcp_call") {
+            const error = typeof earlier.error === "string" && earlier.error.length > 0 ? earlier.error : null;
+            return { output: error ?? String(earlier.output ?? ""), isError: error !== null };
+          }
           const mcp = mcpTools.byName.get(name);
           if (mcp) {
             const result = await callMcp(childCallId, name, args, mcp, callId);
-            if ("refused" in result) return { output: refusalOutput(result.refused, result.message), isError: true };
+            if ("refused" in result) return refusedInProgram(childCallId, name, args, result.refused, result.message);
             await append([{ type: "session.item.done", turn_id: turn.id, item: result.item }]);
             return { output: result.output, isError: result.isError };
           }
           const result = await disposeFunction(childCallId, name, args, callId);
-          if ("refused" in result) return { output: refusalOutput(result.refused, result.message), isError: true };
+          if ("refused" in result) return refusedInProgram(childCallId, name, args, result.refused, result.message);
+          decided.set(childCallId, result.item);
           return { pending: true };
         },
       };
@@ -387,7 +425,18 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         gateway,
         signal,
       });
-      if (outcome.status === "returned") {
+      const waiting: Item[] = [];
+      if (outcome.status === "waiting") {
+        for (const call of outcome.calls) {
+          const item = decided.get(call.callId);
+          if (item) waiting.push(item);
+        }
+      }
+      if (outcome.status === "returned" || waiting.length === 0) {
+        // A run that hands nothing out has ended: settle `code_execute` rather than leave it open with nothing to wait on.
+        const output = outcome.status === "returned"
+          ? outcome.output
+          : refusalOutput("program_failed", "The program stopped without returning a value. Do not run it again unchanged.");
         return {
           returned: {
             type: "rally:code_call",
@@ -395,20 +444,16 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
             call_id: callId,
             status: "completed",
             code,
-            output: outcome.output,
-            is_error: outcome.isError,
+            output,
+            is_error: outcome.status === "returned" ? outcome.isError : true,
             on_behalf_of: acting,
           },
-          output: outcome.output,
+          output,
         };
       }
-      const waiting: Item[] = [];
-      for (const call of outcome.calls) {
-        const result = await disposeFunction(call.callId, call.name, call.arguments, callId);
-        if ("refused" in result) continue;
-        handedOutIds.add(String(result.item.id));
-        handedOut.push(result.item);
-        waiting.push(result.item);
+      for (const item of waiting) {
+        handedOutIds.add(String(item.id));
+        handedOut.push(item);
       }
       return { waiting };
     };
@@ -421,7 +466,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         code = "";
       }
       const outcome = await runProgram(code, call.callId);
-      if ("returned" in outcome) return { visible: [outcome.returned], output: outcome.output };
+      if ("returned" in outcome) return { visible: [outcome.returned], output: withoutForgedAttribution(outcome.output) };
       const open: Item = { type: "rally:code_call", id: mintId("code"), call_id: call.callId, status: "in_progress", code, on_behalf_of: acting };
       return { visible: [open, ...outcome.waiting], pending: outcome.waiting };
     };
@@ -433,17 +478,16 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       const outcome = await runProgram(open.code, open.callId);
       if ("returned" in outcome) {
         await append([{ type: "session.item.done", turn_id: turn.id, item: outcome.returned }]);
-        state.items.push({ ...outcome.returned, sequence: Number.MAX_SAFE_INTEGER });
       } else {
         resumed = { status: "requires_action", output: outcome.waiting, pending: outcome.waiting, usage: emptyUsage() };
       }
     }
     const input = open ? renderInput().input : rendered.input;
 
-    const result: LoopResult = resumed ?? await runLoop({
+    const loopFrom = (from: Record<string, unknown>[]) => runLoop({
       upstream: context.upstream,
       body,
-      input,
+      input: from,
       signal,
       hooks: {
         dispose: async (calls) => {
@@ -493,11 +537,28 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           if (cancelRequested) return { stop: true };
           if (steer.length === 0) return {};
           const joined = steer.splice(0);
+          state.items.push(...joined.map((item) => ({ ...item, sequence: Number.MAX_SAFE_INTEGER })));
           const view = renderForModel({ items: joined, participants: roster, acting, instructions: undefined, multiParty: true });
           return { input: view.input };
         },
       },
     });
+    let result: LoopResult = resumed ?? await loopFrom(input);
+    // `beforeStep` runs only before another step, so a steer or a cancel that
+    // arrived during the turn's last step is read here, once, before the turn
+    // is settled. A steer is a next step for its author's own message (PRD,
+    // "Sending a message"); a cancel ends the turn as cancelled.
+    while (result.status !== "stopped" && stopReason === null) {
+      absorb(await store.renewTurn(accountId, sessionId, lease, after));
+      if (lost) throw new LostLease();
+      if (cancelRequested) {
+        result = { ...result, status: "stopped" };
+        break;
+      }
+      if (result.status !== "completed" || steer.length === 0) break;
+      state.items.push(...steer.splice(0).map((item) => ({ ...item, sequence: Number.MAX_SAFE_INTEGER })));
+      result = await loopFrom(renderInput().input);
+    }
     clearInterval(timer);
     const turnUsage = { ...usage, participant: acting };
     const addCost = unflushedCost > 0 ? { cost: unflushedCost, participant: acting } : undefined;
@@ -526,6 +587,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         usage,
         events: [{ type: `session.turn.${ended.status}`, turn_id: turn.id, usage: turnUsage, ...ended.extra }],
         ...(stopReason === "budget_reached" ? { budgetReached: true } : {}),
+        ...(stopReason === "insufficient_credits" ? { holdQueue: true } : {}),
         ...(addCost ? { addCost } : {}),
       });
     }
@@ -535,7 +597,13 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   } catch (error) {
     clearInterval(timer);
     if (lost || error instanceof LostLease || context.signal.aborted) {
-      // Nothing more is written: the lease lapses and the next request reports the turn interrupted.
+      // No events are written: the lease lapses and the next request reports
+      // the turn interrupted. A caller who left still owes the session the
+      // cost of the call that was read to its end, so a held lease adds it to
+      // the session's usage and budget.
+      if (!lost && !(error instanceof LostLease) && unflushedCost > 0) {
+        await store.append(accountId, sessionId, { entries: [], lease, addCost: { cost: unflushedCost, participant: acting } }).catch(() => undefined);
+      }
       return null;
     }
     const rally = error instanceof UpstreamError ? error.toRallyError() : error instanceof RallyError ? error : null;
@@ -651,6 +719,46 @@ async function listMcpTools(input: ListInput): Promise<{ definitions: Record<str
     }
   }
   return { definitions, byName };
+}
+
+/**
+ * A refusal when the entry whose credential this call would use leaves the
+ * tool out of its `allowed_tools`. Each owner's `allowed_tools` is their own
+ * (design, "Tool"), and the model's catalogue is the union across owners, so
+ * a tool one owner allows can be called in a turn whose credential does not:
+ * the acting participant's own entry, or the agent's shared entry they fall
+ * back to. The refusal names the participants whose own entry allows it, so
+ * the model can say who may ask.
+ */
+function excludedByEntry(
+  state: TurnState,
+  agentTools: readonly AnyTool[],
+  credentialOwner: string | null,
+  tool: McpTool,
+  name: string,
+  speaker: string | null,
+  names: ReadonlyMap<string, string>,
+): { refused: string; message: string } | null {
+  const allowed = allowedTools(credentialOwner === null ? agentTools : ownerTools(state, credentialOwner), tool.label);
+  if (!allowed || allowed.has(tool.tool)) return null;
+  const acting = state.turn.onBehalfOf;
+  const owners = state.participants
+    .filter((participant) => participant.id !== acting && hasEntry(participant.tools as AnyTool[], tool.label))
+    .filter((participant) => allowedTools(participant.tools as AnyTool[], tool.label)?.has(tool.tool) ?? true)
+    .map((participant) => participant.id);
+  if (owners.length > 0) {
+    const code = acting === null ? "tool_needs_a_participant" : "tool_belongs_to_another_participant";
+    return { refused: code, message: refusalMessage(code, { tool: name, owners: ownerNames(owners, names), speaker }) };
+  }
+  const tell = speaker === null ? "Say so in your reply." : `Tell ${speaker} it is not available to them.`;
+  return {
+    refused: "tool_refused_by_policy",
+    message: `\`${name}\` is not one of the tools this turn's \`${tool.label}\` connection allows. Do not call it again in this turn. ${tell}`,
+  };
+}
+
+function hasEntry(tools: readonly AnyTool[], label: string): boolean {
+  return tools.some((tool) => tool.type === "mcp" && tool.server_label === label);
 }
 
 function ownerTools(state: TurnState, participantId: string): AnyTool[] {

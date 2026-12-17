@@ -105,6 +105,44 @@ class StreamTest < Minitest::Test
     assert_equal ["a"], deltas.to_a
   end
 
+  ADDRESSING = { "decision" => "agent", "source" => "model", "model" => "test/addressing" }.freeze
+  CALL = { type: "function_call", id: "fc_1", call_id: "call_1", name: "get_weather" }.freeze
+  ARGUMENTS = '{"city":"Paris"}'
+
+  # A stateless stream in the order Rally sends a function call.
+  def function_call_events
+    started = { id: "r", status: "in_progress", output: [], addressing: ADDRESSING }
+    finished = { id: "r", status: "completed", output: [{ **CALL, arguments: ARGUMENTS }], addressing: ADDRESSING }
+    response_stream(
+      frame("response.created", sequence_number: 0, response: started),
+      frame("response.output_item.added", sequence_number: 1, output_index: 0, item: { **CALL, arguments: "", status: "in_progress" }),
+      frame("response.function_call_arguments.delta", sequence_number: 2, item_id: "fc_1", output_index: 0, delta: '{"city":'),
+      frame("response.function_call_arguments.delta", sequence_number: 3, item_id: "fc_1", output_index: 0, delta: '"Paris"}'),
+      frame("response.function_call_arguments.done", sequence_number: 4, item_id: "fc_1", output_index: 0, arguments: ARGUMENTS),
+      frame("response.output_item.done", sequence_number: 5, output_index: 0, item: { **CALL, arguments: ARGUMENTS, status: "completed" }),
+      frame("response.completed", sequence_number: 6, response: finished)
+    ).to_a
+  end
+
+  def test_a_streamed_function_call_builds_its_arguments_once
+    events = function_call_events
+    # What an accumulator does: start from the added item, then append each delta.
+    added = events.grep(Rally::ResponseEvents::OutputItemAdded).map(&:item).grep(Rally::Items::FunctionCall)
+    built = added.map(&:arguments).join + events.grep(Rally::ResponseEvents::FunctionCallArgumentsDelta).map(&:delta).join
+
+    assert_equal ARGUMENTS, built
+    assert_equal [ARGUMENTS], events.last.response.output.grep(Rally::Items::FunctionCall).map(&:arguments)
+  end
+
+  def test_a_stream_reads_addressing_from_the_created_and_the_final_response
+    events = function_call_events
+
+    assert_equal [Rally::ResponseEvents::Created, Rally::ResponseEvents::Completed], [events.first.class, events.last.class]
+    addressing = [events.first, events.last].map { |event| event.response.addressing.to_h }
+
+    assert_equal [ADDRESSING, ADDRESSING], addressing
+  end
+
   def test_each_without_a_block_reads_one_event_per_next
     body = frame("response.created", response: {}) + frame("response.completed", response: {})
     events = response_stream(body).each

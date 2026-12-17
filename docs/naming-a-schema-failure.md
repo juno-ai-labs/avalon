@@ -95,14 +95,7 @@ boundary that writes its own is a boundary that drifts.
 | --- | --- |
 | `packages/server/src/errors.ts` | `fromZodError` answers a rejected request body with a 400 `invalid_field`: `param` is the first failing path, with a record key withheld as `_key_` by `describeZodPath`, and the message is `<param>: <describeZodIssues>`. `responses.ts`, `compact.ts`, `tools.ts`, `sessions/routes.ts` and `sessions/events.ts` use it. |
 | `apps/platform/src/platform.ts` | `parse` answers a rejected platform request body the same way. |
-
-Known and not yet converted:
-
-- `toErrorResponse` in `packages/server/src/errors.ts` logs
-  `rally_unhandled_error` with only the error's `name`. A `ZodError` that
-  reaches it, from a stored row or a parse outside the request handlers, is
-  logged as `ZodError` and answered `internal_error`. Naming it through
-  `zodDiagnosticCode` is the fix when someone next touches that function.
+| `packages/server/src/errors.ts` | `logUnexpectedError` logs `rally_unhandled_error` with the error's name, `zodDiagnosticCode(error, "unhandled")` and the throwing frame, never the message. `toErrorResponse`, the stateless stream and the session event sink use it. |
 
 Adopt the helpers at the next boundary you touch that would otherwise say
 `internal_error` or `unexpected_error`.

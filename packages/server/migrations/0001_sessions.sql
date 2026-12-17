@@ -48,14 +48,20 @@ CREATE TABLE IF NOT EXISTS rally_events (
   session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
   sequence bigint NOT NULL,
   id text NOT NULL,
-  client_id text,
   type text NOT NULL,
   turn_id text,
   payload jsonb NOT NULL,
   created_at bigint NOT NULL,
   PRIMARY KEY (session_id, sequence)
 );
-CREATE UNIQUE INDEX IF NOT EXISTS rally_events_client_id ON rally_events (session_id, client_id) WHERE client_id IS NOT NULL;
+
+-- Every client event id a write accepted, whether or not its entry stored an
+-- event: a respond or a cancel stores none, and its retry must still be found.
+CREATE TABLE IF NOT EXISTS rally_client_events (
+  session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  client_id text NOT NULL,
+  PRIMARY KEY (session_id, client_id)
+);
 
 CREATE TABLE IF NOT EXISTS rally_turns (
   session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,

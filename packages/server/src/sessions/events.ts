@@ -7,12 +7,12 @@ import { readJson, recordUsage } from "../context";
 import { RallyError, fromZodError, invalidField } from "../errors";
 import { mintId } from "../ids";
 import { isUserMessage } from "../room";
-import type { AppendEntry, LoadedSession, Repair, SessionStore, TurnRecord } from "../store/types";
+import type { AppendEntry, AppendResult, Lease, LoadedSession, Repair, SessionStore, TurnRecord } from "../store/types";
 import { FUNCTION_RESULT_WAIT_MS } from "../store/types";
 import { refusalMessage, refusalOutput } from "../tools";
 import { EventSink } from "./sink";
 import type { TurnState } from "./turn";
-import { carryTurns } from "./turn";
+import { carryTurns, stateFromLoaded } from "./turn";
 
 /**
  * `POST /v1/sessions/{id}/events`: load, repair, decide, write, then run
@@ -77,9 +77,12 @@ export async function handleEvents(
     signal: context.signal,
   });
   let decisionCost = 0;
+  // The decision call can be the one that spends the account's last credit:
+  // then no turn starts and the queue waits, as when a turn's call does it.
+  let outOfCredit = false;
   if (judged.length > 0 && outcome.source !== "forced" && outcome.model) {
     decisionCost = outcome.cost;
-    await recordUsage(context, {
+    outOfCredit = "stop" === await recordUsage(context, {
       kind: "decision",
       model: outcome.model,
       cost: outcome.cost,
@@ -128,11 +131,14 @@ export async function handleEvents(
         };
         if (message.steers) {
           // Joins the running turn at its next step.
-        } else if (!replies || budgetReached) {
+        } else if (!replies || budgetReached || outOfCredit) {
+          const reason = !replies
+            ? decision.source === "forced" ? "forced" : decision.decision === "unclear" ? "unclear" : "people"
+            : budgetReached ? "budget_reached" : "insufficient_credits";
           entry.events.push({
             type: "session.item.done",
             turn_id: null,
-            item: { type: "rally:no_reply", id: mintId("nr"), message_id: message.item.id, reason: replies ? "budget_reached" : decision.source === "forced" ? "forced" : decision.decision === "unclear" ? "unclear" : "people" },
+            item: { type: "rally:no_reply", id: mintId("nr"), message_id: message.item.id, reason },
           });
         } else {
           entry.turn = newTurn(event.author ?? null, String(message.item.id));
@@ -180,12 +186,21 @@ export async function handleEvents(
           throw invalidField("events.message_id", "is not a message in this session.", "unknown_message");
         }
         const author = typeof target?.author === "string" ? target.author : null;
-        entries.push({ clientId, events: [], turn: newTurn(author, typeof target?.id === "string" ? target.id : null) });
+        const targetId = typeof target?.id === "string" ? target.id : null;
+        if (outOfCredit) {
+          entries.push({
+            clientId,
+            events: [{ type: "session.item.done", turn_id: null, item: { type: "rally:no_reply", id: mintId("nr"), message_id: targetId, reason: "insufficient_credits" } }],
+          });
+          break;
+        }
+        // Stored with no event: the store keeps its client id, so a retry starts no second turn.
+        entries.push({ clientId, events: [], turn: newTurn(author, targetId) });
         break;
       }
       case "session.input.cancel": {
-        const turnId = event.turn_id ?? holder?.id;
-        if (turnId) entries.push({ clientId, events: [], cancelTurnId: turnId });
+        // Without a turn id, the store cancels whichever turn holds the session when it writes.
+        entries.push({ clientId, events: [], cancel: { turnId: event.turn_id ?? null } });
         break;
       }
     }
@@ -193,27 +208,30 @@ export async function handleEvents(
   const result = await store.append(accountId, sessionId, {
     entries,
     repair,
-    schedule: true,
+    schedule: !outOfCredit,
     ...(decisionCost > 0 ? { addCost: { cost: decisionCost, participant: null } } : {}),
   });
   if (!result.written) throw new RallyError(404, "session_not_found", "No session with this id exists for this account.");
 
   // 5 to 7. Run what this request now holds, streaming or collected.
   const streaming = (request.headers.get("accept") ?? "").includes("text/event-stream");
-  const sink = new EventSink(streaming);
+  const sink = new EventSink(streaming, context.signal);
   const work = async () => {
     await sink.stored(result.events);
     if (!result.granted) return;
-    const state = grantedState(loaded, result, newTurns, answered, overtime, repair);
-    if (!state) return;
-    const loader = context.config.codeLoader?.(context.env);
-    await carryTurns({ context, store, sessionId, sink }, result.granted, state, loader ? createCodeRunner(loader) : null);
+    // Another request wrote between this one's load and its write, or queued
+    // the granted turn: the load is stale, so the turn runs from a fresh one.
+    const contended = result.events[0]?.sequence !== loaded.session.lastSequence + 1;
+    const state = contended ? null : grantedState(loaded, result, newTurns, answered, overtime, repair);
+    if (state) await carryTurns({ context, store, sessionId, sink }, result.granted, state, codeRunnerFor(context));
+    else await runGranted(context, store, sessionId, sink, result.granted);
   };
   if (!streaming) {
-    await work();
+    // Events already stored are answered either way, followed by the error, as a stream sends them.
+    await work().catch((error: unknown) => sink.failed(error));
     return sink.json();
   }
-  void (async () => {
+  context.waitUntil((async () => {
     try {
       await work();
     } catch (error) {
@@ -221,8 +239,25 @@ export async function handleEvents(
     } finally {
       await sink.close();
     }
-  })();
+  })());
   return sink.response;
+}
+
+function codeRunnerFor(context: RequestContext) {
+  const loader = context.config.codeLoader?.(context.env);
+  return loader ? createCodeRunner(loader) : null;
+}
+
+/**
+ * Runs a turn a write handed this request, from a fresh load: for a write
+ * whose caller's own load cannot describe the turn (a session update, a
+ * participant leaving, a contended events request). One read, off the
+ * uncontended path.
+ */
+export async function runGranted(context: RequestContext, store: SessionStore, sessionId: string, sink: EventSink, granted: Lease): Promise<void> {
+  const loaded = await store.load(context.caller.accountId, sessionId);
+  if (!loaded?.holder || loaded.holder.id !== granted.turnId) return;
+  await carryTurns({ context, store, sessionId, sink }, granted, stateFromLoaded(loaded, loaded.holder), codeRunnerFor(context));
 }
 
 /** What time has settled since the session was last written (design step 2). */
@@ -253,7 +288,7 @@ function findRepair(loaded: LoadedSession): Repair {
  */
 function grantedState(
   loaded: LoadedSession,
-  result: { granted: { turnId: string } | null; events: { type: string; sequence: number; item?: unknown; turn_id: string | null }[] },
+  result: AppendResult,
   newTurns: Map<string, TurnRecord>,
   answered: Map<string, { output: unknown; isError: boolean }>,
   overtime: Set<string>,

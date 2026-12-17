@@ -21,7 +21,7 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/addressing.ts` | Whether a message is for the agent or for the people: one Decisions call per request. |
 | `packages/server/src/tools.ts` | The tool catalog for one turn, who owns each tool, `authorize`, and refusal text. |
 | `packages/server/src/loop.ts` | The model loop: call, dispose of each tool call, repeat until done or waiting. |
-| `packages/server/src/upstream.ts` | The OpenRouter client: streamed Responses and Decisions. `DEFAULT_DECISION_MODEL` lives here. |
+| `packages/server/src/upstream.ts` | The OpenRouter client: streamed Responses and Decisions, and `readModelCall`, which reads one call to its end with its usage. `DEFAULT_DECISION_MODEL` lives here. |
 | `packages/server/src/sessions/routes.ts` | The session routes: create, read, update, delete, participants, events. |
 | `packages/server/src/sessions/events.ts` | `POST /v1/sessions/{id}/events`: repair, addressing, the one write, then the turn. `FUNCTION_RESULT_WAIT_MS` lives here. |
 | `packages/server/src/sessions/turn.ts` | Running a turn under its lease: renewal, MCP calls with receipts, function hand-off, Code Mode, release or hand-over. |
@@ -55,7 +55,10 @@ on), `store` and `background` are always false, and `tools` lists the tools
 the model was shown, a personal tool with its ownership note. `usage` carries
 `input_tokens_details.cached_tokens` and
 `output_tokens_details.reasoning_tokens` as the upstream reported them, plus
-Rally's `cost` and `cost_details`. The Open Responses compliance suite passes
+Rally's `cost` and `cost_details`. A streamed response is OpenAI's events
+and nothing else, because the OpenAI SDK's stream helper throws on an event
+type it does not know: `addressing` rides on the response object from
+`response.created` on. The Open Responses compliance suite passes
 every HTTP test; its WebSocket tests fail because Rally has no WebSocket mode
 (PRD non-goal 3).
 
@@ -81,7 +84,23 @@ waits.
    turn, and either takes the lease or queues the turn behind the holder.
 5. **Run.** If this request took the lease, it runs the turn and every turn
    queued behind it, streaming their events. Otherwise it returns
-   `session.turn.queued` and the holder's request carries the new turn.
+   `session.turn.queued` and the holder's request carries the new turn. If
+   another request wrote between this one's load and its write (its first
+   sequence is not the next after the loaded one), it reloads once before
+   running, so the turn sees every result and message stored ahead of it.
+   That extra read happens only on the contended path.
+
+Removing a participant and raising a session's budget can free the session;
+the same write starts the oldest queued turn, and the request runs it.
+A turn stopped for `insufficient_credits` holds the queue, as a budget does:
+the next message after a top-up starts it. When the addressing decision itself
+is refused for credit, the message gets `rally:no_reply` reason
+`insufficient_credits` and no turn starts.
+
+A steer or cancel that arrives during a turn's last step is read once more
+before the turn is settled (one `renewTurn` after the answer): a steer from
+the acting participant takes another step, and a cancel settles the turn as
+`cancelled`.
 
 A running turn renews its lease every `turnLeaseRenewMs` (5 seconds by
 default). It appends each finished item as it goes. When the model calls a
@@ -111,12 +130,29 @@ time the turn opens the acting participant's entry for that server label, or
 the shared entry, or refuses. A 401 or 403 from the server becomes
 `credential_rejected` and a `session.credential.rejected` event.
 
+A call reads the entry's credential at call time, so a token replaced
+mid-turn is used from the next call; the turn reuses a client only while the
+stored ciphertext is unchanged. A call is also checked against the
+`allowed_tools` of the entry whose credential it would use. The model's
+catalogue is the union across owners, so a tool only another owner allows is
+refused: `tool_belongs_to_another_participant` naming those owners,
+`tool_needs_a_participant` with no one acting, or `tool_refused_by_policy`
+when no participant's entry allows it. Rally does not follow an MCP server's
+redirect; the call fails with `mcp_error` naming it, because the target was
+never checked against `isPrivateAddress`.
+
 ### Metering
 
 Every model call, including the addressing decision and a compaction
-summary, goes to `usage.record` with its provider cost. The default port
-logs one line. A port that answers `{refuse: "insufficient_credits"}` stops
-the turn the way a budget does. A session's budget is checked before each
+summary, goes to `usage.record` with its provider cost, once. That holds on
+the error paths too: `readModelCall` in `upstream.ts` reads a call to its
+end and reports the usage a `response.failed` carries, and the upstream
+client takes no abort signal, so a caller going away never cuts a call
+short. The loop then sends the caller nothing more, meters the call, and
+throws instead of starting another. The default port logs one line. A port
+that answers `{refuse: "insufficient_credits"}` stops the turn the way a
+budget does, after the addressing decision as after a model call. A
+session's budget is checked before each
 model call; when it is spent, the turn ends and a message is answered with
 `rally:no_reply` reason `budget_reached`.
 
@@ -136,13 +172,19 @@ model call; when it is spent, the turn ends and a message is answered with
 - **Every event a developer sees has one sequence.** The model's reading order
   is derived from it. A second ordering would let two readers disagree about
   what was said first. Guard: acceptance 6, 7 and 8 in `test/sessions.test.ts`.
+- **Every model call the upstream charged for is metered once**, including
+  one that failed and one whose caller went away. A call missed gives away
+  its cost. Guard: `test/metering.test.ts`.
 - **A turn that loses its lease stops writing.** Every write carries the lease
   token and the store refuses a stale one. Guard: guarantee 2 in the store
   suite.
-- **Rally's own tags are escaped in anything a person typed or a tool
-  returned.** Otherwise a person could write `<rally_author id="...">` and
-  speak as someone else to the model. Guard: the forged author tag test in
-  `test/stateless.test.ts`.
+- **Rally's own tags are escaped in anything a person typed, a tool
+  returned, a developer posted as a result, or set as a display name.**
+  Otherwise a person could write `<rally_author id="...">` and speak as
+  someone else to the model. In a room, tool outputs and refusal sentences go
+  through `withoutForgedAttribution`, and the roster and trailer JSON through
+  the same escape. Guard: `test/attribution.test.ts` and the forged author
+  tag test in `test/stateless.test.ts`.
 
 ## Boundary
 
@@ -161,11 +203,25 @@ There is no class to extend. A deployment passes functions and objects to
 ## Failure modes and limits
 
 - **Upstream fails.** A stateless request answers `502 upstream_error` or
-  `429 rate_limited`. A session turn ends `failed` with the upstream's reason
-  and the session is released.
-- **The caller goes away mid-turn.** The request's signal aborts, the turn
-  stops renewing, and the next request finds the lease expired and marks the
-  turn `interrupted`. Nothing resumes a dropped turn.
+  `429 rate_limited`, streamed or not: a streamed request's 200 waits for
+  the upstream's first event. After that, the stream ends with
+  `response.failed`. A session turn ends `failed` with the upstream's code
+  and the session is released. The caller and the event log get the code in
+  Rally's words. The log line `rally_upstream_error` records the status and
+  code only; the upstream's own message goes nowhere, since provider prose
+  may quote the request.
+- **The caller goes away mid-turn.** The request's signal aborts. The model
+  call in flight is read to its end and metered, with nothing more sent to
+  the caller (`SseWriter` stops waiting for a reader once the signal
+  aborts); no other call starts. The turn stops renewing, and the next
+  request finds the lease expired and marks the turn `interrupted`. Nothing
+  resumes a dropped turn. The streamed work is handed to the runtime's
+  `ctx.waitUntil` when it has one, so on Workers the read outlives the
+  caller; on Node the process keeps it alive.
+- **An unexpected error.** It is logged as `rally_unhandled_error` with the
+  error's name, a schema failure's diagnostic code and where it was thrown,
+  never its message, and answered `internal_error`, whether it happens
+  before the response or in a stream.
 - **A function result arrives late.** After 60 seconds the call is repaired
   with `tool_result_not_received`; a result posted afterwards is refused with
   `session.tool_result.rejected` reason `not_waiting`.
@@ -183,7 +239,8 @@ There is no class to extend. A deployment passes functions and objects to
 `pnpm --filter @rally/server test` runs on Node against a real Postgres (see
 [testing.md](testing.md)). `test/helpers/upstream.ts` is a fake OpenRouter:
 queue model steps with `queue(...)` and read what Rally sent from
-`responses` and `decisions`. `test/helpers/mcp.ts` is an MCP server that
+`responses` and `decisions`; a step can fail (`fail`), stop short
+(`cutOff`) or be refused (`refuse`). `test/helpers/mcp.ts` is an MCP server that
 echoes the bearer it receives. `test/helpers/rally.ts` starts the server on a
 random port. Acceptance numbers in test names refer to the PRD's list.
 
@@ -241,3 +298,13 @@ some public-key cryptography (not in NIST's post-quantum standards), Node
 22.20 became the minimum, so every Node hop offers post-quantum key exchange;
 rejecting peers that cannot do it was rejected, because MCP servers are any
 host.
+
+A model call is read to its end even when the caller leaves, because
+aborting it with the caller left calls the upstream had already charged
+unmetered; cancelling would save only the tokens not yet written. Streams
+carry no Rally event type, because the OpenAI SDK's stream helper threw on
+the one they had. Review also found that `allowed_tools` was enforced only
+when listing, that tool outputs and display names could forge a trailer, and
+that a steer or cancel on a one-step turn was lost; calls are now checked
+against the credential's own entry, outputs and tag JSON are escaped, and a
+turn reads once more before it is settled.

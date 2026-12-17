@@ -84,6 +84,26 @@ class EndToEndTest < Minitest::Test
     assert_equal "Result: Sunny, 21C", second.output_text
   end
 
+  # 2 and 3, streamed among people: addressing is on the responses the
+  # stream carries, and a function call's arguments arrive once.
+  def test_a_streamed_response_carries_addressing_and_a_function_calls_arguments_once
+    tools = [{ type: "function", name: "get_weather" }]
+    events = rally.responses.stream(model: MODEL, participants: PEOPLE, tools: tools,
+                                    input: [said("p_maya", 'call get_weather {"city":"Paris"}')]).to_a
+
+    addressing = [events.first, events.last].map { |event| [event.response.addressing&.decision, event.response.addressing&.source] }
+
+    refute_includes events.map(&:type), "rally:addressing.decided"
+    assert_equal [%w[agent model], %w[agent model]], addressing
+
+    added = events.grep(Rally::ResponseEvents::OutputItemAdded).map(&:item).grep(Rally::Items::FunctionCall)
+    built = added.map(&:arguments).join + events.grep(Rally::ResponseEvents::FunctionCallArgumentsDelta).map(&:delta).join
+    done = events.grep(Rally::ResponseEvents::OutputItemDone).map(&:item).grep(Rally::Items::FunctionCall)
+
+    assert_equal '{"city":"Paris"}', built
+    assert_equal ['{"city":"Paris"}'], done.map(&:arguments)
+  end
+
   # 4
   def test_a_message_among_people_returns_no_reply
     response = rally.responses.create(model: MODEL, participants: PEOPLE, input: [said("p_maya", "Li, lunch at noon? (people)")])

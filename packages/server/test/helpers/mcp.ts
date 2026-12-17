@@ -10,6 +10,8 @@ export class EchoMcpServer {
   readonly calls: { name: string; authorization: string | null }[] = [];
   /** Set to make every request answer this status. */
   failWith: number | null = null;
+  /** Set to answer every `tools/call` with a 307 to this URL. */
+  redirectCallsTo: string | null = null;
   private server: Server | null = null;
   url = "";
 
@@ -45,6 +47,11 @@ export class EchoMcpServer {
             });
             return;
           case "tools/call": {
+            if (this.redirectCallsTo !== null) {
+              response.writeHead(307, { location: this.redirectCallsTo });
+              response.end();
+              return;
+            }
             const authorization = request.headers.authorization ?? null;
             this.calls.push({ name: String(message.params?.name), authorization });
             if (message.params?.name === "whoami") {

@@ -52,6 +52,10 @@ export interface DecideInput {
   /** The whole transcript the messages sit in. */
   items: readonly Item[];
   messages: readonly MessageToJudge[];
+  /**
+   * The caller's signal. It does not cut the call short, which the upstream
+   * charges for either way; a caller that has gone gets no fallback.
+   */
   signal: AbortSignal;
 }
 
@@ -107,7 +111,7 @@ export async function decideAddressing(input: DecideInput): Promise<AddressingOu
     ]),
   );
   try {
-    const response = await input.upstream.decisions({ model, state, questions }, input.signal);
+    const response = await input.upstream.decisions({ model, state, questions });
     const answers = (response.answers ?? {}) as Record<string, { type?: unknown; choice?: unknown }>;
     const usage = readUsage(response.usage);
     const decisions = input.messages.map((_, position): AddressingDecision => {
