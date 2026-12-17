@@ -22,7 +22,7 @@ Two things differ from OpenAI:
   `openai/gpt-4o-mini`, `anthropic/claude-haiku-4.5`.
 - **The endpoint stores nothing.** `store: true` and `previous_response_id`
   are refused by name. Send the conversation in `input`, as most apps
-  already do, or move to a session (step 5).
+  already do, or move to a session (step 6).
 
 ## 2. Name the people
 
@@ -64,14 +64,36 @@ left unanswered. An app that already appends the output needs no change here.
 `addressing.mode: "always"` makes the agent answer every message, as before;
 `"never"` makes it stay quiet.
 
-## 4. Give each person their own tools
+## 4. Run each function call as the person it acts for
+
+A one-person app runs a function call as its one user. With several people,
+each `function_call` item Rally returns carries `on_behalf_of`, the
+participant the call acts for: the author of the message the agent is
+answering. Run the call with that person's data and credentials, never as
+whoever typed last.
+
+```ts
+for (const call of response.output) {
+  if (call.type !== "function_call") continue;
+  const person = (call as typeof call & { on_behalf_of: string | null }).on_behalf_of;
+  history.push({ type: "function_call_output", call_id: call.call_id, output: await run(call, person) });
+}
+```
+
+Send the call back unchanged with its output, as an app already does: Rally
+reads its `on_behalf_of` to know whose turn the results continue, refuses a
+continued call without it, and refuses one whose calls act for different
+people. Rally sets `on_behalf_of` whenever the request has `participants`,
+so a request without them looks exactly as it does at OpenAI.
+
+## 5. Give each person their own tools
 
 A participant can carry `tools`: functions, and MCP servers with that
 person's own token. The agent uses them only in a turn that person started,
 and refuses by name when someone else asks for them. A one-person app's
 `tools` stay where they are, as tools of the agent itself.
 
-## 5. When to move to a session
+## 6. When to move to a session
 
 The stateless endpoint suits an app that already keeps its own history. When
 people are on different devices and need each other's messages as they

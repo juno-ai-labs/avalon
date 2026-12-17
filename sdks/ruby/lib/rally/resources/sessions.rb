@@ -122,7 +122,7 @@ module Rally
       end
 
       # Stored events with a sequence above +after+, at most +limit+ of
-      # them. Read the next page with +after: page.last_sequence+ while
+      # them (500 when left out). Read the next page with +after: page.last_sequence+ while
       # +page.has_more+.
       def list(session_id, after: nil, limit: nil, request_options: nil)
         EventList.new(@transport.request("GET", "#{session_path(session_id)}/events", query: { after: after, limit: limit },

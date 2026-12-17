@@ -341,7 +341,7 @@ class Events:
         return self._client._call(spec, EventList)
 
     def list(self, session_id: str, *, after: int | None = None, limit: int | None = None) -> EventList:
-        """The events after sequence ``after``, oldest first, at most ``limit`` of them."""
+        """The events after sequence ``after``, oldest first, at most ``limit`` of them (500 when left out)."""
         return self._client._call(_base.list_events(session_id, after, limit), EventList)
 
 

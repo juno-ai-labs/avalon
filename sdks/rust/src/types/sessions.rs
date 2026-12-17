@@ -530,7 +530,7 @@ impl From<ToolResult> for PostEventsRequest {
 pub struct ListEventsQuery {
     /// Only events with a sequence above this one. Left out, from the start.
     pub after: Option<u64>,
-    /// At most this many. Left out, all of them.
+    /// At most this many. Left out, 500; `has_more` says whether more follow.
     pub limit: Option<u64>,
 }
 

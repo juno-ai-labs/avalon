@@ -64,3 +64,33 @@ it("names the failure when a room does not exist", async () => {
   const response = await events.GET(new Request("http://app.test/?after=0"), room("sess_missing"));
   expect(response.status).toBe(404);
 });
+
+it("runs a function call as the person it acts for, even inside another person's post", async () => {
+  const rooms = await import("@/app/api/rooms/route");
+  const participants = await import("@/app/api/rooms/[roomId]/participants/route");
+  const messages = await import("@/app/api/rooms/[roomId]/messages/route");
+  const events = await import("@/app/api/rooms/[roomId]/events/route");
+  const read = async () =>
+    (await (await events.GET(new Request("http://app.test/?after=0"), room(roomId))).json()) as RoomUpdate;
+
+  const { roomId } = (await (await rooms.POST()).json()) as { roomId: string };
+  const maya = (await (await participants.POST(post({ name: "Maya" }), room(roomId))).json()) as { participantId: string };
+  const theo = (await (await participants.POST(post({ name: "Theo" }), room(roomId))).json()) as { participantId: string };
+
+  // The test server's model takes 1.5 seconds on a message saying `slow`, and
+  // calls a tool on one saying `call <tool>`. Theo asks while Maya's turn
+  // runs, so his turn queues and runs inside Maya's post.
+  const mayas = messages.POST(post({ participantId: maya.participantId, text: "Atlas, slow" }), room(roomId));
+  while (!(await read()).busy) await new Promise((resolve) => setTimeout(resolve, 20));
+  const theos = await messages.POST(post({ participantId: theo.participantId, text: "Atlas, call next_meeting" }), room(roomId));
+  expect(theos.status).toBe(204);
+  expect((await mayas).status).toBe(204);
+
+  const all = await read();
+  expect(all.messages.map(({ speaker, text }) => ({ speaker, text }))).toEqual([
+    { speaker: "Maya", text: "Atlas, slow" },
+    { speaker: "Theo", text: "Atlas, call next_meeting" },
+    { speaker: "Atlas", text: "Echo: Atlas, slow" },
+    { speaker: "Atlas", text: "Result: 1:1 with Sam at 16:00" },
+  ]);
+}, 60_000);

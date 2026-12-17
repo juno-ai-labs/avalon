@@ -15,7 +15,8 @@ keeps the conversation; your app keeps nothing but the session id.
 
 Each person is a **participant** with an id you choose and a name everyone
 sees. A participant can also carry their own tools and MCP servers, which the
-agent uses on their behalf; these examples give none.
+agent uses on their behalf. Both examples give the agent one function tool
+instead, `next_meeting`, which your app runs ([below](#function-calls-run-as-the-person-who-asked)).
 
 When a person speaks, Rally decides whether the message is for the agent.
 If it is, the agent's turn runs and its reply joins the log. If the person was
@@ -59,6 +60,37 @@ const page = await rally.sessions.events.list(session.id, { after: 0, limit: 100
 A message is a `session.item.done` event: `item.role` is `user` for a person,
 with `item.author` naming them, and `assistant` for the agent.
 
+## Function calls run as the person who asked
+
+Rally runs MCP tools itself, but hands a function call back to your app,
+and the turn waits for the result. Each `function_call` item carries
+`on_behalf_of`: the participant the call acts for. Run the call as that
+person, with their data and their credentials.
+
+Rally sets `on_behalf_of` to the author of the message the agent is
+answering, not to whoever spoke last and never from anything the model
+said. It is not always the person whose request is running: when Theo asks
+while Maya's turn runs, his turn queues and runs inside Maya's request, so
+Maya's request is handed Theo's call. Running it as the poster would read
+Maya's calendar for Theo. It is null only when no person started the turn
+(a prompt from your backend); then the call acts for no one.
+
+```ts
+const { data } = await rally.sessions.events.create(session.id, { events: [message] });
+const results = data.flatMap((event) =>
+  event.type === "session.item.done" && event.item.type === "function_call"
+    ? [{ type: "session.input.tool_result", call_id: event.item.call_id, output: runAs(event.item.on_behalf_of, event.item) }]
+    : [],
+);
+if (results.length > 0) await rally.sessions.events.create(session.id, { events: results }); // the turn resumes here
+```
+
+The result's request resumes the turn, and may hand back more calls; both
+examples loop until none are left. Rally has already checked that the person
+may call the tool, and a call the person may not make comes back as a
+`rally:refused_call` naming who can. What the call may touch inside your own
+system is still yours to check.
+
 ## Who sees what
 
 Only the person who sent a message gets its turn's stream. Everyone else
@@ -71,7 +103,9 @@ item id, because the sender sees an item twice: once streamed, once in the log.
 Each terminal is one person. `--name` picks who; the first run starts a
 session and prints the command for the next person. What you type goes out as
 a streamed event, so the agent's reply appears as it is written; a loop reads
-the log for everything else. See [its README](../examples/cli-chat/README.md).
+the log for everything else. When the stream hands back a function call, the
+terminal runs it as `on_behalf_of` and streams the result's request the same
+way. See [its README](../examples/cli-chat/README.md).
 
 ## The browser example
 
@@ -79,7 +113,8 @@ The browser never holds the API key. Four route handlers stand between it and
 Rally: start a room, join, post a message, read what is new. The page is a join
 card, then a chat built from shadcn's Card, ScrollArea, Avatar, Badge, Textarea
 and Button, in light and dark. Messages post through the backend and come back
-to every browser, the sender's included, through the same polling route. See
+to every browser, the sender's included, through the same polling route. The
+post route runs the agent's function calls, each as the person it acts for. See
 [its README](../examples/web-chat/README.md).
 
 ## Before shipping
@@ -100,5 +135,6 @@ to every browser, the sender's included, through the same polling route. See
 Both examples have tests that start the SDK test server (the real server over
 a fresh database, with a scripted model) and run the example against it: the
 terminal one as two processes, the browser one by calling its route handlers.
-They run with `pnpm --filter @rally/example-cli-chat test` and
+Each also checks that a function call runs as the person who asked; the
+browser one stages Theo's call inside Maya's post. They run with `pnpm --filter @rally/example-cli-chat test` and
 `pnpm --filter @rally/example-web-chat test`.

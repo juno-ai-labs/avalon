@@ -84,3 +84,22 @@ it("lets two people in two terminals talk to each other and to the agent", async
 
   await Promise.all([maya.leave(), theo.leave()]);
 }, 60_000);
+
+it("runs the agent's function call as the person who asked", async () => {
+  const maya = chat("--name", "Maya");
+  const [, sessionId] = await maya.waitFor(/Started session (\S+)\./u);
+  await maya.waitFor(/You are Maya\./u);
+  const theo = chat("--name", "Theo", "--session", sessionId!);
+  await theo.waitFor(/You are Theo\./u);
+
+  // The test server's model calls a tool when a message says `call <tool>`.
+  theo.say("Atlas, call next_meeting");
+  await theo.waitFor(/Atlas: Result: 1:1 with Sam at 16:00\n/u);
+  await maya.waitFor(/Atlas: Result: 1:1 with Sam at 16:00\n/u);
+
+  maya.say("Atlas, call next_meeting");
+  await maya.waitFor(/Atlas: Result: Design review at 14:00\n/u);
+  await theo.waitFor(/Atlas: Result: Design review at 14:00\n/u);
+
+  await Promise.all([maya.leave(), theo.leave()]);
+}, 60_000);

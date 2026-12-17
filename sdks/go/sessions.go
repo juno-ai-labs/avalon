@@ -486,7 +486,8 @@ type EventListParams struct {
 	// After returns events with a sequence greater than this; nil for
 	// from the start.
 	After *int64
-	// Limit returns at most this many events; nil for all of them.
+	// Limit returns at most this many events; nil for 500. HasMore says
+	// whether more follow.
 	Limit *int64
 }
 

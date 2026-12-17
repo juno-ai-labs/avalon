@@ -4,8 +4,10 @@ Two versions of one terminal chat, both on the [`openai`](https://www.npmjs.com/
 package:
 
 - [`src/before.ts`](src/before.ts): one person and an assistant, on OpenAI.
+  Its one function tool, `next_meeting`, runs as that one person.
 - [`src/after.ts`](src/after.ts): several people and one agent, on Rally.
-  Every change is marked `CHANGED`.
+  Every change is marked `CHANGED`. The same tool now runs as the person
+  each call acts for, named in its `on_behalf_of`.
 
 The walkthrough is in
 [`docs/moving-from-the-openai-sdk.md`](../../docs/moving-from-the-openai-sdk.md).
@@ -39,6 +41,17 @@ Theo: Atlas, where should we go?
 Atlas answers Theo and stays quiet for Maya, who was talking to Theo. (The
 test server's model decides that only for messages containing `(people)`; a
 real model decides from the words.)
+
+```bash
+Theo: Atlas, call next_meeting
+Atlas: Result: 1:1 with Sam at 16:00
+Maya: Atlas, call next_meeting
+Atlas: Result: Design review at 14:00
+```
+
+Each person's call reads their own calendar. (`call <tool>` makes the test
+server's model call a tool; a real model calls it when asked "what is my next
+meeting?")
 
 ## Test
 

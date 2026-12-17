@@ -9,10 +9,16 @@
  * shows everyone's messages and the agent's replies. Rally decides whether
  * each message is for the agent; one it judges was for the people is marked
  * "(to the room)" and gets no reply.
+ *
+ * The agent has one function tool, `next_meeting`. Rally hands each call back
+ * to the terminal whose request is running the turn, and that terminal runs
+ * it as the person the call acts for.
  */
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 import Rally from "@rally/sdk";
+import type { ClientEvent } from "@rally/sdk";
+import { nextMeetingFor } from "./calendar.ts";
 import { chatLines } from "./transcript.ts";
 import type { ChatLine } from "./transcript.ts";
 
@@ -39,7 +45,19 @@ const me = { id: `p_${values.name.toLowerCase().replace(/[^a-z0-9]+/gu, "_")}`, 
 let sessionId = values.session;
 if (sessionId === undefined) {
   const session = await rally.sessions.create({
-    agent: { model: values.model, instructions: "Keep answers short.", addressing: { agent_name: AGENT_NAME } },
+    agent: {
+      model: values.model,
+      instructions: "Keep answers short.",
+      addressing: { agent_name: AGENT_NAME },
+      tools: [
+        {
+          type: "function",
+          name: "next_meeting",
+          description: "The next meeting on the calendar of the person who asked.",
+          parameters: { type: "object", properties: {} },
+        },
+      ],
+    },
   });
   sessionId = session.id;
   console.log(`Started session ${sessionId}. Someone else joins with:\n  node src/main.ts --name <name> --session ${sessionId}\n`);
@@ -71,28 +89,38 @@ async function poll(): Promise<void> {
 const polling = poll();
 
 // Your own message runs its turn in this request, so the agent's answer
-// streams here as it is written.
+// streams here as it is written. A turn queued behind yours also runs here.
 const input = createInterface({ input: process.stdin });
 for await (const text of input) {
   if (text.trim() === "") continue;
-  const stream = await rally.sessions.events.stream(sessionId, {
-    events: [{ type: "session.input.message", author: me.id, content: text }],
-  });
-  let streaming: string | null = null;
-  for await (const event of stream) {
-    if (event.type === "session.turn.output_text.delta") {
-      if (streaming === null) process.stdout.write(`${AGENT_NAME}: `);
-      // Marked at once, so the log reader does not print it a second time.
-      printed.add(event.item_id);
-      streaming = event.item_id;
-      process.stdout.write(event.delta);
-    }
-    if (event.type === "session.item.done" && event.item.type === "message" && event.item.id === streaming) {
-      process.stdout.write("\n");
-      streaming = null;
-    }
-    if (event.type === "session.item.done" && event.addressing?.decision === "people") {
-      console.log("  (to the room)");
+  let events: ClientEvent[] = [{ type: "session.input.message", author: me.id, content: text }];
+  while (events.length > 0) {
+    const stream = await rally.sessions.events.stream(sessionId, { events });
+    events = [];
+    let streaming: string | null = null;
+    for await (const event of stream) {
+      if (event.type === "session.turn.output_text.delta") {
+        if (streaming === null) process.stdout.write(`${AGENT_NAME}: `);
+        // Marked at once, so the log reader does not print it a second time.
+        printed.add(event.item_id);
+        streaming = event.item_id;
+        process.stdout.write(event.delta);
+      }
+      if (event.type === "session.item.done" && event.item.type === "message" && event.item.id === streaming) {
+        process.stdout.write("\n");
+        streaming = null;
+      }
+      if (event.type === "session.item.done" && event.addressing?.decision === "people") {
+        console.log("  (to the room)");
+      }
+      // A function call runs as the person in `on_behalf_of`: the author of
+      // the message the agent is answering. That is not always you: a turn
+      // queued behind yours runs in this request too. The turn waits for the
+      // result, which the next request sends.
+      if (event.type === "session.item.done" && event.item.type === "function_call") {
+        const output = nextMeetingFor(event.item.on_behalf_of ?? null);
+        events.push({ type: "session.input.tool_result", call_id: event.item.call_id, output });
+      }
     }
   }
 }

@@ -106,7 +106,7 @@ export interface EventCreateParams {
 export interface EventListParams {
   /** Return events with a sequence greater than this. Default: from the start. */
   after?: number;
-  /** At most this many. Default: all of them. */
+  /** At most this many. Default: 500; `has_more` says whether more follow. */
   limit?: number;
 }
 
