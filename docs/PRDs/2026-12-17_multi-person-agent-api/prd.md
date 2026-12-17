@@ -361,11 +361,11 @@ work).
 ### Self-hosting
 
 A self-hoster installs one package and writes one entry file. On Cloudflare
-Workers with D1:
+Workers, reaching Postgres through Hyperdrive:
 
 ```ts
 import { createRallyServer, staticKeys } from "@rally/server";
-import { d1Store } from "@rally/server/d1";
+import { postgresStore } from "@rally/server/postgres";
 
 const rally = createRallyServer({
   authenticate: staticKeys((env) => env.RALLY_API_KEYS),
@@ -373,7 +373,7 @@ const rally = createRallyServer({
     baseUrl: "https://openrouter.ai/api/v1",
     apiKey: env.OPENROUTER_API_KEY,
   }),
-  store: (env) => d1Store(env.DB),
+  store: (env) => postgresStore(env.HYPERDRIVE.connectionString),
 });
 
 export default { fetch: rally.fetch };
@@ -387,9 +387,9 @@ call (`authenticate`), where models are (`upstream`), where sessions are kept
 (`beforeToolCall`). Only `authenticate` and `upstream` are required.
 
 - The stateless endpoint needs no store.
-- Sessions need a store. Rally ships one for Postgres and one for D1, and a
-  test suite a self-hoster runs against a store of their own.
-- The same handler runs on Node, Bun or Deno with the Postgres store.
+- Sessions need a store. Rally ships one, for Postgres, and a test suite a
+  self-hoster runs against a store of their own for any other database.
+- The same handler and the same store run on Node, Bun or Deno.
 - Code Mode needs Cloudflare's Worker Loader binding and is absent without
   it.
 
@@ -534,16 +534,21 @@ None yet.
 
 13. **A self-hoster passes functions and a store to a factory; they do not
     extend a class.** `createRallyServer(config)` returns a `fetch` handler.
-    The store is an interface with a published test suite and two shipped
-    adapters. Rejected:
+    The store is an interface with a published test suite and one shipped
+    adapter, for Postgres. Rejected:
     - *Extending a base class*, as Cloudflare's `Agent` and PartyServer do.
       A subclass couples to protected internals, so every internal becomes
       public API. Cloudflare's own SDK is moving from inheritance to
       composition, and Mastra's storage class hierarchy forced custom stores
       to be rewritten at its 1.0.
-    - *One built-in database.* Either every self-hoster needs Postgres, or
-      the hosted platform runs on something a self-hoster does not, and
-      decision 15 fails.
+    - *Postgres wired in with no interface.* A self-hoster with another
+      database would have to fork the server. The interface costs one file
+      and the test suite the Postgres adapter needs anyway.
+    - *D1 as a second shipped store.* Ruled out by the founder on
+      2026-12-17, after Durable Objects were. D1 runs on the same machinery,
+      and whether it shares the startup cost was never measured here; no
+      further reason was recorded. A self-hoster on Cloudflare uses Postgres
+      through Hyperdrive.
     - *A template to fork.* Every fix becomes a merge.
 
     The evidence is in
@@ -574,7 +579,7 @@ None yet.
 
 ## Data model
 
-Sketch only. The authority is the migration each store adapter ships.
+Sketch only. The authority is the migration the Postgres adapter ships.
 
 **In the store, keyed by account and session.**
 
@@ -720,7 +725,7 @@ No flag. Each surface ships to everyone when it merges.
    `POST /v1/responses` with participants, authors, addressing and personal
    function tools, with a static key.
 4. **The store and sessions.** The store interface, its test suite, the
-   Postgres and D1 adapters, then the session object, events, the turn
+   Postgres adapter, then the session object, events, the turn
    lease and queue, MCP with supplied tokens, function calls, budget, and
    Code Mode on Workers.
 5. **The hosted platform.** Accounts, keys, the credit ledger, Stripe, the
@@ -763,10 +768,11 @@ team's decision and is not scheduled here.
 10. On the hosted platform, a purchase raises the balance by the amount less
     the fee, a request lowers it by `usage.cost`, and a zero balance returns
     402.
-11. The self-host template, deployed to a fresh Cloudflare account with D1,
-    one API key and one OpenRouter key, passes flows 1 to 8.
+11. The self-host template, deployed to a fresh Cloudflare account with
+    Hyperdrive in front of a Postgres database, one API key and one
+    OpenRouter key, passes flows 1 to 8.
 12. The same server on Node with Postgres passes flows 1 to 8.
-13. The store's test suite passes against both shipped adapters.
+13. The store's test suite passes against the Postgres adapter.
 14. The Open Responses acceptance tests are run against the stateless
     endpoint and the result is recorded.
 
@@ -810,20 +816,16 @@ Undecided, and what each answer changes.
     step 2 settles it first.
 12. **Which Postgres.** The provider for the hosted database. It has to be
     reachable through Hyperdrive.
-13. **D1 as a store.** D1 is built on the same machinery as Durable Objects.
-    One busy database is expected to stay warm, where one object per session
-    did not, but that is not measured. If the self-host template shows the
-    startup cost this PRD set out to remove, the template moves to Postgres.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
 Each guard is written open until its number is given.
 
-14. The fee on a credit purchase.
-15. How long a turn waits for a function result before
+13. The fee on a credit purchase.
+14. How long a turn waits for a function result before
     `tool_result_not_received`, if it stops waiting at all.
-16. How long a session with no activity is kept, if it is ever removed.
-17. The largest roster, request body and tool list accepted.
-18. How long a turn's lease lasts and how often the running request renews
+15. How long a session with no activity is kept, if it is ever removed.
+16. The largest roster, request body and tool list accepted.
+17. How long a turn's lease lasts and how often the running request renews
     it. This bounds how long a dropped turn holds up the queue, and how soon
     a cancel takes effect.

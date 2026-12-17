@@ -363,16 +363,16 @@ second ordering the conversation object keeps today is not exposed.
 
 ### The factory
 
-On Cloudflare Workers:
+On Cloudflare Workers, with Postgres behind Hyperdrive:
 
 ```ts
 import { createRallyServer, staticKeys } from "@rally/server";
-import { d1Store } from "@rally/server/d1";
+import { postgresStore } from "@rally/server/postgres";
 
 const rally = createRallyServer({
   authenticate: staticKeys((env) => env.RALLY_API_KEYS),
   upstream: (env) => ({ baseUrl: "https://openrouter.ai/api/v1", apiKey: env.OPENROUTER_API_KEY }),
-  store: (env) => d1Store(env.DB),
+  store: (env) => postgresStore(env.HYPERDRIVE.connectionString),
 
   // optional
   usage: { record: async (event) => console.log(JSON.stringify(event)) },
@@ -382,12 +382,10 @@ const rally = createRallyServer({
 export default { fetch: rally.fetch };
 ```
 
-On Node, Bun or Deno the same handler takes the Postgres store and is served
-by whatever serves `fetch` there:
+On Node, Bun or Deno the same handler and the same store are served by
+whatever serves `fetch` there:
 
 ```ts
-import { postgresStore } from "@rally/server/postgres";
-
 const rally = createRallyServer({
   authenticate: staticKeys(() => process.env.RALLY_API_KEYS),
   upstream: () => ({ baseUrl: "https://openrouter.ai/api/v1", apiKey: process.env.OPENROUTER_API_KEY }),
@@ -455,34 +453,30 @@ and a self-hoster runs it against a store of their own.
 5. At most one lease is held per session.
 6. No read or write succeeds without the session's account id.
 
-Each guarantee is one transaction in Postgres and one `batch` in D1.
-
-The two shipped adapters:
-
-| | Postgres | D1 |
-| --- | --- | --- |
-| For | The hosted platform, and any self-hoster off Cloudflare | A self-hoster who wants only a Cloudflare account |
-| Reached by | Hyperdrive from Workers; a direct pool elsewhere | A binding |
-| Limits to know | The round trip from the Worker to the database's region | 10 GB per database; one write at a time per database |
-| Unmeasured | | Whether a busy database avoids the startup cost Durable Objects showed (PRD open question 13) |
+Rally ships one store, for Postgres, where each guarantee is one
+transaction. From Workers it is reached through Hyperdrive, which keeps
+pooled connections; elsewhere it uses a direct pool. Its cost to know is the
+round trip from the server to the database's region, so the two are placed
+together. D1 is not shipped (PRD key design decision 13). A self-hoster who
+wants another database writes a store and runs the suite.
 
 ### What a deployment needs
 
 | Need | Stateless only | With sessions | With Code Mode |
 | --- | --- | --- | --- |
 | A runtime that serves `fetch` | yes | yes | Cloudflare Workers |
-| A store (Postgres or D1) | no | yes | yes |
+| A Postgres database, or a store of the self-hoster's own | no | yes | yes |
 | A Worker Loader binding | no | no | yes |
-| Durable Objects, KV, R2, Queues | no | no | no |
+| Durable Objects, D1, KV, R2, Queues | no | no | no |
 
 ### Upgrades
 
 - Server logic lives in the package. The template is an entry file and, on
-  Workers, a Wrangler file. An upgrade is a package update, the adapter's
-  new migrations, and a deploy.
-- Each adapter ships its migrations as SQL files. D1's are applied with
-  Wrangler. A migration is written so the previous server version still
-  runs against the new schema, because the two steps are not atomic.
+  Workers, a Wrangler file. An upgrade is a package update, the store's new
+  migrations, and a deploy.
+- The Postgres store ships its migrations as SQL files. A migration is
+  written so the previous server version still runs against the new schema,
+  because the two steps are not atomic.
 - The port and store interfaces are the public contract. A change to one is
   a major version.
 
@@ -494,8 +488,8 @@ Proposed layout. The clearing change lists each path it removes.
 | --- | --- | --- |
 | `packages/bind` | MIT | The loop kernel, as now. |
 | `packages/contracts` | open question 6 in the PRD | The wire schemas and the OpenAPI document generated from them. |
-| `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and both adapters, the MCP client, addressing, Code Mode, metering. |
-| `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, D1. |
+| `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and the Postgres adapter, the MCP client, addressing, Code Mode, metering. |
+| `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, Hyperdrive binding. |
 | `apps/platform` | AGPL or commercial | The hosted Worker: accounts, keys, credit ledger, Stripe webhook, console API. |
 | `apps/console` | AGPL or commercial | The hosted console. |
 | `apps/site` | AGPL or commercial | The public site and API documentation. |
@@ -536,8 +530,8 @@ not resumed.
 `apps/desktop`, `apps/browser`, `apps/mobile`, `apps/mcp`,
 `apps/engineering-mcp`, `apps/release-retention`; `packages/ui`,
 `packages/electron-network`, `packages/skills`, `packages/prompts` (except
-what the server takes), `packages/db` (replaced by the store adapters'
-schemas), the first-party adapters in `packages/connectors`; `plugins/`,
+what the server takes), `packages/db` (replaced by the Postgres store's
+schema), the first-party adapters in `packages/connectors`; `plugins/`,
 `canvas-seeds/`, `patches/` that serve removed packages; in `apps/api`,
 every Durable Object, the routes, artifacts, documents, terminal, telemetry,
 pricing, crash and provider bridge Workers, the regional split, Canvases,
