@@ -1,6 +1,8 @@
 packages:
   - apps/*
   - packages/*
+  - sdks/typescript
+  - examples/*
 
 allowBuilds:
   electron: set this to true or false

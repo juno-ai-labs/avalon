@@ -1,0 +1,31 @@
+{
+  "name": "@rally/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The TypeScript client for Rally, the multi-person inference and agent API.",
+  "license": "AGPL-3.0-only OR LicenseRef-Rally-Commercial",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

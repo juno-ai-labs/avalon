@@ -25,6 +25,16 @@ jobs:
             command: pnpm typecheck && pnpm build
           - name: tests
             command: pnpm test && pnpm test:scripts
+          # The SDKs outside the pnpm workspace. Each one's end-to-end tests
+          # start the SDK test server through pnpm, over this job's Postgres.
+          - name: sdk-go
+            command: cd sdks/go && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...
+          - name: sdk-python
+            command: cd sdks/python && uv sync --locked && uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
+          - name: sdk-rust
+            command: cd sdks/rust && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+          - name: sdk-ruby
+            command: cd sdks/ruby && bundle exec rubocop && bundle exec rake test
     # The tests run against a real Postgres. Each package's global setup
     # creates and migrates its own database on this server.
     services:
@@ -59,6 +69,29 @@ jobs:
 
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile
+
+      - name: Install Go
+        if: matrix.name == 'sdk-go'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: sdks/go/go.mod
+          cache: false
+
+      - name: Install uv
+        if: matrix.name == 'sdk-python'
+        uses: astral-sh/setup-uv@v6
+
+      - name: Install Rust
+        if: matrix.name == 'sdk-rust'
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+
+      - name: Install Ruby
+        if: matrix.name == 'sdk-ruby'
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: sdks/ruby
 
       - name: Run ${{ matrix.name }}
         run: ${{ matrix.command }}

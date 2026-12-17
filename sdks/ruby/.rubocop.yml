@@ -1,0 +1,51 @@
+plugins:
+  - rubocop-minitest
+  - rubocop-rake
+
+AllCops:
+  TargetRubyVersion: 3.3
+  NewCops: enable
+  SuggestExtensions: false
+
+Style/StringLiterals:
+  EnforcedStyle: double_quotes
+
+Layout/LineLength:
+  Max: 140
+
+Metrics/ClassLength:
+  Max: 200
+  Exclude:
+    - test/**/*
+
+Metrics/MethodLength:
+  Max: 20
+  Exclude:
+    - test/**/*
+
+Metrics/AbcSize:
+  Max: 20
+  Exclude:
+    - test/**/*
+
+Metrics/CyclomaticComplexity:
+  Max: 10
+
+# A client's options are keyword arguments, as in the OpenAI and Anthropic gems.
+Metrics/ParameterLists:
+  CountKeywordArgs: false
+
+Metrics/PerceivedComplexity:
+  Max: 10
+
+# Each event class is named for its wire type, which it declares on its first line.
+Style/Documentation:
+  Exclude:
+    - lib/rally/events.rb
+    - test/**/*
+
+# An end-to-end test walks one behavior through several calls and checks each.
+Minitest/MultipleAssertions:
+  Max: 5
+  Exclude:
+    - test/e2e/**/*

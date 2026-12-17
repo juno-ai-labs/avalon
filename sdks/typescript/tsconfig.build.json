@@ -1,0 +1,16 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // The library itself sees no Node types, so it can only use what every
+    // runtime it supports offers: fetch, streams, AbortSignal and crypto.
+    "types": [],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "noEmit": false,
+    "declaration": true,
+    "sourceMap": true,
+    "incremental": false,
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/**/*.ts"]
+}
