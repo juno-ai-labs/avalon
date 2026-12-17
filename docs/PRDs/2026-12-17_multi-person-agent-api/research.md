@@ -994,6 +994,10 @@ These were each learned by shipping the other answer first.
 Read from Cloudflare's documentation and the named projects' repositories on
 2026-12-17. Nothing was run in workerd.
 
+The PRD later dropped Durable Objects (key design decision 12), so the server
+this section describes is not the one proposed. It is kept as the evidence
+against extending a base class and for a thin template over a package.
+
 ### Five mechanisms
 
 | Mechanism | The self-hoster writes | Upgrade story | Main risk |

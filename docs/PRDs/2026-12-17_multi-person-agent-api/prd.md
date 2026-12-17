@@ -4,8 +4,7 @@
 >
 > Rally stops being an app and becomes an API: inference and agent sessions
 > for conversations with two or more people and one agent, hosted by Juno and
-> self-hostable on Cloudflare. Wire shapes, self-host ports and the repository
-> map are in [`design.md`](design.md). Provider research, the audit of this
+> self-hostable. Wire shapes, self-host ports and the repository map are in [`design.md`](design.md). Provider research, the audit of this
 > repository and its history are in [`research.md`](research.md). This PRD
 > replaces the standing contract,
 > [the Rally implementation brief](../2026-08-05_avalon-implementation-brief/prd.md).
@@ -27,8 +26,11 @@ the session-and-events shape of OpenAI's Agents API and Anthropic's Managed
 Agents: Rally holds the transcript, runs the loop, calls MCP servers with
 tokens the developer supplies, and hands function calls back. Juno hosts it
 and charges a fee when a developer buys credits. Anyone can run the same
-server on their own Cloudflare account. The Canvases and Sidekicks product,
-its desktop, browser and mobile apps, and its connectors are deleted.
+server on Cloudflare Workers or another server runtime, with their own
+database. A session is rows in that database and a turn runs inside the
+request that started it, so no request waits for a per-session process to
+start. The Canvases and Sidekicks product, its desktop, browser and mobile
+apps, and its connectors are deleted.
 
 ## Motivation
 
@@ -98,10 +100,14 @@ first evidence will be whether developers send requests.
 9. On the hosted platform a developer signs up, creates an API key, buys
    credits and sees their balance and usage. Juno's revenue is a fee on the
    credit purchase. Inference is debited at provider cost.
-10. A self-hoster deploys the same server to their own Cloudflare account
-    from a short entry file, with their own key check, upstream key, secret
-    store and usage sink, and takes upgrades with a package update.
-11. The repository contains the API, its hosted platform and nothing of the
+10. A self-hoster runs the same server from a short entry file, on
+    Cloudflare Workers or another runtime that serves `fetch`, with their own
+    key check, upstream key, database and usage sink, and takes upgrades with
+    a package update.
+11. A session costs nothing to start or wake. Before the conversation model
+    is called, a turn makes one read and one write to the store and starts no
+    per-session process.
+12. The repository contains the API, its hosted platform and nothing of the
     old product. Bind is MIT licensed.
 
 ## Non-goals
@@ -144,12 +150,14 @@ first evidence will be whether developers send requests.
     agent is not a concept. The developer puts that tool on the agent, where
     it is shared. Rejected for this version: the developer is trusted and
     already decides who shares what.
-14. **Self-hosting off Cloudflare.** No Node, Docker or Postgres build.
-    Deferred.
-15. **Swapping out the transcript's storage.** A self-hoster mirrors
-    committed events to their own store; they do not replace Durable Object
-    SQLite as the authority. Rejected for this version, in key design
-    decision 12.
+14. **Turns that outlive their request.** A turn runs inside the request
+    that started it and stops if that request drops. No background mode.
+    Deferred: it needs a queue and a way to carry output to a caller who is
+    no longer connected.
+15. **A live stream for observers of a session.** Only the request running a
+    turn receives text as it is written. Anyone else reads finished items by
+    cursor. Deferred: participants never connect to Rally, and the
+    developer's backend already relays to its own clients.
 16. **Presence, read state, mentions, notifications, message editing.**
     Rejected. These belong to the developer's product.
 17. **More than one agent in a conversation.** Deferred.
@@ -241,7 +249,6 @@ the field), 401, 402 (no credit) or 429.
 | Remove a participant | `DELETE /v1/sessions/{id}/participants/{participant_id}` |
 | Send events | `POST /v1/sessions/{id}/events` with `{"events": [...]}` |
 | List events | `GET /v1/sessions/{id}/events?after=<sequence>` |
-| Follow events | `GET /v1/sessions/{id}/events/stream?after=<sequence>` |
 
 **Creating.** The developer sends the agent inline. `items` may seed the
 session with an existing transcript, for example one built up in the
@@ -259,16 +266,20 @@ shape. Each message may carry its own `reply` of `auto`, `always` or `never`.
   starts nothing. This never waits for a running turn.
 - If it is for the agent and no turn is running, a turn starts with the
   author as the acting participant.
-- If a turn is running, the message waits and becomes its own turn, acting
-  for its own author. The one exception is `delivery: "steer"`: a message
-  from the acting participant of the running turn joins that turn. A steer
-  from anyone else is queued, and the event Rally emits says so.
+- If a turn is running, the message is stored, its own turn is queued,
+  acting for its own author, and the request returns at once saying so. The
+  request that is running the current turn runs the queued one next and
+  carries its events. The one exception is `delivery: "steer"`: a message
+  from the acting participant of the running turn joins that turn at its next
+  step. A steer from anyone else is queued, and the event Rally emits says
+  so.
 
 **Tools in a session.** Three kinds, on the agent or on a participant:
 
 - `function`: Rally emits the call with `on_behalf_of`, the session's status
-  becomes `requires_action`, and the developer posts a
-  `session.input.tool_result`. People can keep sending messages meanwhile.
+  becomes `requires_action`, and the request ends. The developer posts a
+  `session.input.tool_result`, and that request carries the turn on. Nothing
+  runs while Rally waits. People can keep sending messages meanwhile.
   People-to-people messages are appended at once; messages for the agent
   queue behind the waiting turn.
 - `mcp`: Rally calls the server. A shared entry carries its own
@@ -295,16 +306,24 @@ participant and server, and the developer `PUT`s a fresh token.
 prompt from the developer's backend) starts a turn with no acting
 participant. Shared tools work. Personal tools refuse by name.
 
-**Following a session.** `POST .../events` with `Accept: text/event-stream`
-streams the events that result, ending when the turn the request started
-finishes, waits on the developer, or is answered with `rally:no_reply`.
-`GET .../events/stream` stays open for a backend that relays to many clients.
-Every stored event has a sequence number, and both the list and the stream
-take `after`, so a client that reconnects misses nothing. Text deltas are
-live only; a client that joins mid-item first receives the text so far.
+**Following a session.** A request that sends events gets back the events
+that result. With `Accept: text/event-stream` they arrive as they happen,
+text deltas included; without it they arrive together as JSON. The request
+ends when the session is idle or waiting on the developer. If its turn was
+queued behind another, it ends at once with `session.turn.queued`. Every
+stored event has a sequence number, and `GET .../events?after=` returns what
+a caller missed. Text deltas go only to the request that runs the turn and
+are not stored.
 
 **Stopping.** `session.input.cancel` stops the running turn, or a named one.
-Queued turns stay queued.
+It takes effect at the turn's next step, not mid-token. Queued turns stay
+queued.
+
+**If the connection drops.** A turn stops when the request running it is
+closed. What it had finished is stored. The next request that touches the
+session reports the turn as `interrupted`, names any tool call whose outcome
+is unknown, and runs whatever was queued behind it. Rally does not rerun an
+interrupted turn by itself; the developer sends `session.input.respond`.
 
 **Budget.** A session may carry a `budget` in US dollars, set by the
 developer. When spend reaches it, the running turn stops, the session's
@@ -341,10 +360,12 @@ work).
 
 ### Self-hosting
 
-A self-hoster installs one package and writes one entry file:
+A self-hoster installs one package and writes one entry file. On Cloudflare
+Workers with D1:
 
 ```ts
 import { createRallyServer, staticKeys } from "@rally/server";
+import { d1Store } from "@rally/server/d1";
 
 const rally = createRallyServer({
   authenticate: staticKeys((env) => env.RALLY_API_KEYS),
@@ -352,24 +373,29 @@ const rally = createRallyServer({
     baseUrl: "https://openrouter.ai/api/v1",
     apiKey: env.OPENROUTER_API_KEY,
   }),
+  store: (env) => d1Store(env.DB),
 });
 
-export const Session = rally.Session; // the Durable Object class
-export default rally.worker;
+export default { fetch: rally.fetch };
 ```
 
-There is no class to extend and no method to override. Everything a
-self-hoster can change is a plain function or object passed to
-`createRallyServer`: who may call (`authenticate`), where models are
-(`upstream`), where tokens are kept (`secrets`), where usage goes (`usage`),
-a copy of every committed event (`onCommitted`), and a policy check before a
-tool call (`beforeToolCall`). Each has a default except `authenticate` and
-`upstream`. The stateless endpoint needs no Durable Object. A session needs
-one Durable Object class and no database. Code Mode needs the Worker Loader
-binding and is absent without it.
+The server is a `fetch` handler and a store. There is no class to extend, no
+method to override, and no Durable Object. Everything a self-hoster can
+change is a plain function or object passed to `createRallyServer`: who may
+call (`authenticate`), where models are (`upstream`), where sessions are kept
+(`store`), where usage goes (`usage`), and a policy check before a tool call
+(`beforeToolCall`). Only `authenticate` and `upstream` are required.
+
+- The stateless endpoint needs no store.
+- Sessions need a store. Rally ships one for Postgres and one for D1, and a
+  test suite a self-hoster runs against a store of their own.
+- The same handler runs on Node, Bun or Deno with the Postgres store.
+- Code Mode needs Cloudflare's Worker Loader binding and is absent without
+  it.
 
 The hosted platform is built from the same package with its own adapters for
-keys and credits. It uses no private door into the server.
+keys and credits, on the Postgres store. It uses no private door into the
+server.
 
 ## Impact on the product contract
 
@@ -409,7 +435,7 @@ None yet.
    events. Rejected: one wire for both, a Responses request with an optional
    conversation id. A room with several writers is not a request and a
    response: most messages between people want no response, two people send
-   at once, and the agent's turn outlives any one request.
+   at once, and a turn that waits on a tool spans several requests.
 
 2. **The stateful template is the session-and-events shape, with OpenAI's
    item vocabulary.** OpenAI's Agents API and Anthropic's Managed Agents are
@@ -487,59 +513,84 @@ None yet.
     model names. With no bring-your-own-key, a developer's model choice has
     to mean one thing.
 
-12. **A self-hoster passes functions to a factory; they do not extend a
-    class, and they mirror storage instead of replacing it.**
-    `createRallyServer(config)` returns a finished Durable Object class and a
-    Worker. Rejected:
+12. **No Durable Objects. A session is rows in a store, and a turn runs
+    inside the request that started it.** The founder reports that creating
+    and waking a Durable Object takes one to two seconds in production, well
+    above what Cloudflare advertises. Rally's own app could work around
+    that; a developer who times each request cannot. This was reported on
+    2026-12-17 and no measurement of it is recorded in this repository. With
+    rows in a store nothing is started per session: a turn is one read, the
+    loop the stateless endpoint already runs, and appends. Rejected:
+    - *One Durable Object per session*, the first draft of this PRD, for the
+      startup cost above.
+    - *Detached turns on a queue.* A queue delays the first token, and with
+      no object there is nothing to carry text to a caller who is waiting.
+
+    What this costs, and is accepted: a turn stops when its request drops
+    (non-goal 14); only the request running a turn receives text deltas
+    (non-goal 15); a caller far from the store's region pays one extra round
+    trip per request; and the conversation object's lease, alarm and
+    recovery are redesigned against a store, not reused.
+
+13. **A self-hoster passes functions and a store to a factory; they do not
+    extend a class.** `createRallyServer(config)` returns a `fetch` handler.
+    The store is an interface with a published test suite and two shipped
+    adapters. Rejected:
     - *Extending a base class*, as Cloudflare's `Agent` and PartyServer do.
       A subclass couples to protected internals, so every internal becomes
       public API. Cloudflare's own SDK is moving from inheritance to
       composition, and Mastra's storage class hierarchy forced custom stores
       to be rewritten at its 1.0.
-    - *A `ConversationStore` adapter on the write path*, as the OpenAI and
-      Claude SDKs have. The loop's lease, ordering and crash recovery depend
-      on synchronous storage in the same object. A remote store adds a
-      network call and a failure mode to every event. Instead `onCommitted`
-      hands each committed event to the self-hoster in order, to copy
-      anywhere.
-    - *A second Worker bound as a service* for hooks. Two deploys and an
-      ordering rule, for code the self-hoster already trusts.
+    - *One built-in database.* Either every self-hoster needs Postgres, or
+      the hosted platform runs on something a self-hoster does not, and
+      decision 15 fails.
     - *A template to fork.* Every fix becomes a merge.
 
     The evidence is in
-    [research](research.md#how-a-self-hoster-extends-a-durable-object-server).
+    [research](research.md#how-comparable-servers-and-sdks-let-a-developer-plug-in):
+    in TypeScript a plain interface is the common storage hook, and the
+    adapters that last ship with a conformance suite.
 
-13. **The hosted platform uses only the public ports.** Its keys, credits and
+14. **The request that holds the turn runs the queue.** When a message for
+    the agent arrives during a turn, its request stores it and returns. The
+    request running the turn finds it when that turn ends and runs it next.
+    Every request comes from the same developer's backend, so which
+    connection carries a turn's events does not change who receives them.
+    Rejected: having the second request poll until the turn is free (the
+    poll interval trades latency against query cost and has no good value),
+    and refusing the second message with a 409 (a room has several writers
+    by design).
+
+15. **The hosted platform uses only the public ports.** Its keys, credits and
     Stripe code are adapters passed to `createRallyServer`. Rejected: a
     hosted build with internal hooks. If the ports are not enough for Juno,
     they are not enough for a self-hoster, and this is the cheapest way to
     find out.
 
-14. **A failed addressing decision means the agent replies.** If the decision
+16. **A failed addressing decision means the agent replies.** If the decision
     model errors, Rally proceeds as if the message were for the agent and
     reports the fallback. Rejected: staying silent. An unwanted reply is seen
     at once; a missing reply looks like a slow agent.
 
 ## Data model
 
-Sketch only. The authority is the migration that ships.
+Sketch only. The authority is the migration each store adapter ships.
 
-**Per session, in the session's Durable Object SQLite.** The existing ordered
-transcript, lease, tool receipt and stream checkpoint tables stay. Added or
-reshaped:
+**In the store, keyed by account and session.**
 
 | Table | Holds |
 | --- | --- |
+| `sessions` | `id`, `account_id`, the agent, budget, usage totals, `last_sequence`, status, the turn that holds the session, its lease token and expiry |
 | `participants` | `id` (the developer's), `name`, `instructions`, personal tool definitions without secrets, joined and left sequence |
 | `credentials` | `participant_id` or null for shared, `server_label`, ciphertext, nonce, updated time |
-| `events` | `sequence`, `id`, `type`, `turn_id`, payload, created time; the client `id` is unique |
-| `turns` | `id`, status, acting participant, the message that started it, the frozen agent copy, usage |
+| `events` | `session_id`, `sequence`, `id`, `type`, `turn_id`, payload, created time. `(session_id, sequence)` and the client `id` are unique. |
+| `turns` | `id`, status (`queued`, `in_progress`, `requires_action`, `completed`, `failed`, `cancelled`, `interrupted`), acting participant, the message that started it, the agent copy it runs with, usage, whether a cancel was asked for |
 | `pending_calls` | `call_id`, `turn_id`, tool name, arguments, acting participant, status |
+| `tool_receipts` | One row per MCP call, written before the call and settled after, so an interrupted turn can name a call whose outcome is unknown |
 
-**Per hosted deployment, in D1.** `accounts`, `api_keys` (a hash, never the
-key), `credit_ledger` (append-only purchases, fees, usage and refunds in
-micro-US-dollars) and a balance per account. A self-hosted deployment has no
-D1.
+**On the hosted platform, in the same Postgres database.** `accounts`,
+`api_keys` (a hash, never the key), `credit_ledger` (append-only purchases,
+fees, usage and refunds in micro-US-dollars) and a balance per account.
 
 Nothing is backfilled. The existing product's tables are dropped with it.
 
@@ -547,11 +598,12 @@ Nothing is backfilled. The existing product's tables are dropped with it.
 
 The current tree runs a Global registry and regional Workers with bridges
 between them, built for Organizations with a data region. That machinery is
-removed with the product. A session is one Durable Object, placed by
-Cloudflare near its first request, and its transcript and tokens rest there.
-The hosted platform's D1 holds accounts, keys and the credit ledger, and no
-conversation content. Pinning a session to a jurisdiction is not in this
-version; whether an early customer needs it is an open question.
+removed with the product. A session's transcript and tokens rest wherever
+the store is. The hosted platform has one Postgres database in one region,
+and its Workers are placed beside it, so a caller on another continent pays
+one long round trip per request and none per query. Which region that is,
+and whether an early customer needs a second, are open questions. A
+self-hoster chooses their own.
 
 ## Security and trust model
 
@@ -561,7 +613,9 @@ version; whether an early customer needs it is an open question.
   participant is a real person. A leaked key is a full compromise of that
   account's sessions; keys are stored hashed and can be revoked.
 - **Accounts are isolated.** A session belongs to the account whose key
-  created it. Another account's key gets 404.
+  created it. Another account's key gets 404. Every store read and write
+  carries the account id; the store's test suite checks that none works
+  without it.
 - **A participant cannot forge an author.** The author reaches the model in a
   server-written trailer. Text a person types that looks like one is escaped
   before the model sees it (`withoutForgedAttribution` today).
@@ -600,7 +654,8 @@ MCP server lists, passed through with the server's label as their namespace.
 Code Mode keeps the contract in [`code-mode.md`](../../code-mode.md): one
 tool, `code_execute`, serial, with no network. In a session a program may
 call the turn's MCP tools and may not call a function tool, because a
-function call leaves the server and a program cannot wait for it.
+function call leaves the server and a program cannot wait for it. Code Mode
+exists only on Cloudflare Workers, where the Worker Loader runs the program.
 
 **What the agent may not do.** Choose whose account a call uses. Call a
 personal tool for anyone but its owner. Ask a person to approve a call.
@@ -638,10 +693,13 @@ other tool of Rally's own.
 - **Stripe:** a product for credit purchases through Checkout, and the
   webhook that credits the ledger. The subscription products of the old
   plans are archived.
-- **Cloudflare:** a new Worker and Durable Object namespace for the API, the
-  Worker Loader binding for Code Mode, and a D1 database for the hosted
-  platform. The old product's Workers, queues, databases and buckets are
-  deleted on the date the team sets.
+- **Cloudflare:** a new Worker for the API with placement beside the
+  database, a Hyperdrive configuration for Postgres, and the Worker Loader
+  binding for Code Mode. The old product's Workers, Durable Object
+  namespaces, queues, databases and buckets are deleted on the date the team
+  sets.
+- **Postgres:** one database for the hosted platform. The provider and the
+  region are an open question.
 - **Google, Slack, GitHub, Linear, Notion, Resend, Apple, Expo:** the
   provider apps of the old product are retired with it.
 
@@ -653,15 +711,20 @@ No flag. Each surface ships to everyone when it merges.
    Sidekicks product, then delete it from `main` in one change, keeping the
    pieces listed in [`design.md`](design.md#the-repository-afterwards).
    Rewrite the implementation brief and the agent rule sheet in the same
-   change.
-2. **The server package and the stateless endpoint.** `createRallyServer`,
+   change. `packages/bind` becomes MIT here.
+2. **Prove the loop in a request.** Run the Bind kernel with in-memory ports
+   inside one `fetch` call, with no Durable Object. Everything after this
+   step rests on it (open question 11), so it comes before any other build
+   work.
+3. **The server package and the stateless endpoint.** `createRallyServer`,
    `POST /v1/responses` with participants, authors, addressing and personal
-   function tools, on a self-hosted deployment with a static key.
-3. **Sessions.** The session object, events, MCP with supplied tokens,
-   function calls, Code Mode, budget.
-4. **The hosted platform.** Accounts, keys, the credit ledger, Stripe, the
+   function tools, with a static key.
+4. **The store and sessions.** The store interface, its test suite, the
+   Postgres and D1 adapters, then the session object, events, the turn
+   lease and queue, MCP with supplied tokens, function calls, budget, and
+   Code Mode on Workers.
+5. **The hosted platform.** Accounts, keys, the credit ledger, Stripe, the
    console.
-`packages/bind` becomes MIT in step 1.
 
 Turning it off: a surface that misbehaves is removed by reverting its change.
 Hosted spend stops for one account by revoking its keys.
@@ -690,14 +753,21 @@ team's decision and is not scheduled here.
 6. While a function call is waiting in a session, a people-only message from
    another participant is accepted and appears in the event list before the
    tool result.
-7. A stream closed mid-turn and reopened with `after` yields every stored
-   event once.
-8. On the hosted platform, a purchase raises the balance by the amount less
-   the fee, a request lowers it by `usage.cost`, and a zero balance returns
-   402.
-9. The self-host template, deployed to a fresh Cloudflare account with one
-   API key and one OpenRouter key, passes flows 1 to 7.
-10. The Open Responses acceptance tests are run against the stateless
+7. Two messages for the agent sent at the same moment produce two turns in
+   sequence order. The second request returns `session.turn.queued`, and the
+   second turn's events arrive on the first request.
+8. A request closed mid-turn leaves the turn `interrupted`. The next request
+   reports it, and `GET .../events?after=` yields every stored event once.
+9. A session turn makes one store read and one store write before the
+   conversation model is called, counted in a test against the store.
+10. On the hosted platform, a purchase raises the balance by the amount less
+    the fee, a request lowers it by `usage.cost`, and a zero balance returns
+    402.
+11. The self-host template, deployed to a fresh Cloudflare account with D1,
+    one API key and one OpenRouter key, passes flows 1 to 8.
+12. The same server on Node with Postgres passes flows 1 to 8.
+13. The store's test suite passes against both shipped adapters.
+14. The Open Responses acceptance tests are run against the stateless
     endpoint and the result is recorded.
 
 ## Open questions
@@ -713,40 +783,47 @@ design if wrong.
 3. **Code Mode** is read as: in sessions only, calling MCP tools only.
 4. **The decision model** is read as: reached through OpenRouter's Decisions
    API, and the Azure route goes (decision 11).
-5. **"Hook your own storage"** is read as satisfied by a mirror of committed
-   events (decision 12). A self-hoster who must keep the transcript out of
-   Durable Object storage is not served.
 
 Undecided, and what each answer changes.
 
-6. **Existing customers.** Notice, export, refunds and the shutdown date.
+5. **Existing customers.** Notice, export, refunds and the shutdown date.
    Blocks deleting the deployed product and its data; does not block
    repository work.
-7. **Licence of what a developer imports.** Bind is to be MIT. The wire
+6. **Licence of what a developer imports.** Bind is to be MIT. The wire
    schemas and any client types are imported into closed products, which the
    AGPL does not suit. Recommended: MIT for those too, AGPL or commercial for
    the server.
-8. **Does the hosted platform limit which OpenRouter models a developer may
+7. **Does the hosted platform limit which OpenRouter models a developer may
    name?** An open list means any tool-capable model; a list is a support
    promise.
-9. **Is Code Mode metered?** Each program loads a Dynamic Worker that
+8. **Is Code Mode metered?** Each program loads a Dynamic Worker that
    Cloudflare bills. Either the cost is debited from credits or Juno carries
    it.
-10. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
-    compacted transcript has to keep who said what. Until this is designed
-    Rally is a client-compatible superset, not a certified one.
-11. **Jurisdiction.** Whether any early customer needs sessions pinned to a
-    region.
-12. **Stateless on Bind.** The stateless endpoint needs the loop kernel to
-    run with in-memory ports instead of a persistent object. Believed
-    workable from reading `RunHarnessInput`; not yet proven by running it.
+9. **`POST /v1/responses/compact`.** It is in the Open Responses core. A
+   compacted transcript has to keep who said what. Until this is designed
+   Rally is a client-compatible superset, not a certified one.
+10. **Region.** Where the hosted database lives, and whether any early
+    customer needs sessions kept in another region.
+11. **Bind in a request.** Both shapes now need the loop kernel to run with
+    in-memory ports inside one request. Believed workable from reading
+    `RunHarnessInput`; not proven by running it. Blocks the build: rollout
+    step 2 settles it first.
+12. **Which Postgres.** The provider for the hosted database. It has to be
+    reachable through Hyperdrive.
+13. **D1 as a store.** D1 is built on the same machinery as Durable Objects.
+    One busy database is expected to stay warm, where one object per session
+    did not, but that is not measured. If the self-host template shows the
+    startup cost this PRD set out to remove, the template moves to Postgres.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).
 Each guard is written open until its number is given.
 
-13. The fee on a credit purchase.
-14. How long a turn waits for a function result before
+14. The fee on a credit purchase.
+15. How long a turn waits for a function result before
     `tool_result_not_received`, if it stops waiting at all.
-15. How long a session with no activity is kept, if it is ever removed.
-16. The largest roster, request body and tool list accepted.
+16. How long a session with no activity is kept, if it is ever removed.
+17. The largest roster, request body and tool list accepted.
+18. How long a turn's lease lasts and how often the running request renews
+    it. This bounds how long a dropped turn holds up the queue, and how soon
+    a cancel takes effect.

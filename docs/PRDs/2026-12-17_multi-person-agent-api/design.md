@@ -26,7 +26,7 @@
   | 400 | `invalid_field`, `unsupported_tool_type`, `stateless_only`, `approval_not_supported`, `unknown_participant`, `tool_definition_conflict` |
   | 401 | `invalid_api_key` |
   | 402 | `insufficient_credits` |
-  | 404 | `session_not_found` |
+  | 404 | `session_not_found`, `sessions_not_configured` |
   | 409 | `participant_removed` |
   | 429 | `rate_limited` (upstream's, passed through) |
   | 502 | `upstream_error`, with the upstream's own code |
@@ -266,13 +266,45 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 | Type | Carries |
 | --- | --- |
 | `session.item.added`, `session.item.done` | A Responses item and `turn_id`, which is null for a human message and for `rally:no_reply`. |
-| `session.turn.created` | `turn_id`, `on_behalf_of`, `message_id`, `addressing`, `queued_behind?` |
-| `session.turn.output_text.delta` | `turn_id`, `item_id`, `delta`. Live only; not stored. |
-| `session.turn.completed`, `.failed`, `.cancelled` | `turn_id`, `usage`, and for a failure the reason code |
+| `session.turn.queued` | `turn_id`, `on_behalf_of`, `message_id`, `behind` (the turn it waits for) |
+| `session.turn.created` | `turn_id`, `on_behalf_of`, `message_id`, `addressing`. Emitted when the turn starts running. |
+| `session.turn.output_text.delta` | `turn_id`, `item_id`, `delta`. Sent only on the request that runs the turn; not stored. |
+| `session.turn.completed`, `.failed`, `.cancelled`, `.interrupted` | `turn_id`, `usage`, a reason code for a failure, and for an interruption the `call_id`s whose outcome is unknown |
 | `session.idle`, `session.in_progress`, `session.requires_action`, `session.budget_reached`, `session.failed` | The session's status; `requires_action` lists the waiting `call_id`s |
 | `session.participant.joined`, `.updated`, `.left` | The participant, without secrets |
 | `session.credential.rejected` | `participant_id` or null for shared, `server_label` |
 | `session.message.requeued` | `message_id`, when a steer from someone other than the acting participant was queued instead |
+
+### How a session request runs
+
+There is no per-session process. Each request is handled by a stateless
+`fetch` call against the store.
+
+1. **Load.** One read returns the session, its participants, the transcript
+   since the last compaction, any turn in flight and any pending calls.
+2. **Repair.** If the turn holding the session has an expired lease, mark it
+   `interrupted` and name its unsettled tool receipts.
+3. **Append.** Store the request's events and decide addressing. A
+   people-only message ends here.
+4. **Take the turn.** For a message that needs a turn, one transaction
+   creates the turn and takes the session's lease if it is free. If it is
+   not free, the turn is stored as `queued`, the request emits
+   `session.turn.queued` and ends.
+5. **Run.** The holder runs the loop, appending each finished item and
+   streaming deltas to its caller. It renews the lease on a timer. Each
+   append and each renewal returns what others wrote meanwhile, which is how
+   the loop sees a steer, a cancel, and people-only messages.
+6. **Hand over or drain.** When the turn ends, one transaction releases the
+   lease, unless a turn is queued; then the holder keeps the lease and runs
+   that turn too, on the same response.
+7. **Wait on the developer.** A function call ends the request with the turn
+   in `requires_action`. The turn keeps the session, with no lease to renew
+   and nothing running. The `session.input.tool_result` request takes the
+   lease and resumes at step 5.
+
+The lease carries a token. An append made with a token that is no longer
+current writes nothing, so a holder that lost its lease cannot write after
+its successor has started.
 
 ### A function call, start to finish
 
@@ -296,8 +328,10 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 < session.idle
 ```
 
-A pending call is never sent twice. After a crash the same `call_id` is
-still pending and still listed on `session.requires_action`.
+Each of the three requests receives only the events shown under it. A
+pending call is never sent twice: it is a row in the store, and after any
+failure the same `call_id` is still pending and still listed on
+`session.requires_action`.
 
 ### MCP calls and tokens
 
@@ -322,89 +356,135 @@ still pending and still listed on `session.requires_action`.
 One `sequence` per session orders everything a developer sees. A human
 message takes its sequence when it is accepted, including while a turn runs.
 The model reads a people-only message that arrived mid-turn at its next turn,
-in its place. The two orderings the conversation object keeps today (one for
-people, one for the model) stay internal.
+in its place. The order the model reads is derived from `sequence`; the
+second ordering the conversation object keeps today is not exposed.
 
 ## Self-hosting
 
 ### The factory
 
+On Cloudflare Workers:
+
 ```ts
 import { createRallyServer, staticKeys } from "@rally/server";
+import { d1Store } from "@rally/server/d1";
 
 const rally = createRallyServer({
   authenticate: staticKeys((env) => env.RALLY_API_KEYS),
   upstream: (env) => ({ baseUrl: "https://openrouter.ai/api/v1", apiKey: env.OPENROUTER_API_KEY }),
+  store: (env) => d1Store(env.DB),
 
   // optional
-  secrets: mySecretStore,
-  usage: { record: async (event, env) => env.USAGE_QUEUE.send(event) },
-  onCommitted: async (events, ctx, env) => { /* copy to Postgres through Hyperdrive */ },
+  usage: { record: async (event) => console.log(JSON.stringify(event)) },
   beforeToolCall: async (call) => undefined,
 });
 
-export const Session = rally.Session;
-export default rally.worker;
+export default { fetch: rally.fetch };
 ```
 
-A Durable Object's constructor is fixed at `(ctx, env)`, so configuration
-reaches the class through the factory's closure, and anything that needs a
-binding is a function of `env`. This is the pattern Sentry's
-`instrumentDurableObjectWithSentry((env) => options, Base)` documents.
+On Node, Bun or Deno the same handler takes the Postgres store and is served
+by whatever serves `fetch` there:
+
+```ts
+import { postgresStore } from "@rally/server/postgres";
+
+const rally = createRallyServer({
+  authenticate: staticKeys(() => process.env.RALLY_API_KEYS),
+  upstream: () => ({ baseUrl: "https://openrouter.ai/api/v1", apiKey: process.env.OPENROUTER_API_KEY }),
+  store: () => postgresStore(process.env.DATABASE_URL),
+});
+
+serve((request) => rally.fetch(request, process.env));
+```
+
+Anything that needs a binding or a secret is a function of `env`, so the
+same configuration object works where `env` is a Worker's bindings and where
+it is `process.env`.
 
 ### The ports
 
 | Port | Shape | Default | Hosted adapter |
 | --- | --- | --- | --- |
-| `authenticate` | `(request, env) => {accountId, keyId} \| null` | none; required. `staticKeys` reads a list from a secret. | Key hash lookup in D1. |
+| `authenticate` | `(request, env) => {accountId, keyId} \| null` | none; required. `staticKeys` reads a list from a secret. | Key hash lookup in Postgres. |
 | `upstream` | `(env) => {baseUrl, apiKey, decisionModel?}` | none; required | Juno's OpenRouter key. |
-| `secrets` | `{get(ref), put(ref, value), delete(ref)}` | AES-GCM in the session's own SQLite, key from `env`. | The default. |
+| `store` | `(env) => SessionStore` | none. Without it the session routes answer 404 `sessions_not_configured` and the stateless endpoint works. | `postgresStore` through Hyperdrive. |
 | `usage` | `{record(event, env)}` | Structured log line. | Debit the credit ledger; refuse at zero. |
-| `onCommitted` | `(events, ctx, env) => Promise<void>` | none | none |
 | `beforeToolCall` | `(call) => void \| {arguments} \| {refuse: {code, message}}` | none | none |
 
 Rules the ports keep:
 
-- **`onCommitted` is a mirror.** It runs after the events are durable, in
-  `sequence` order per session. A throw is logged and the same events are
-  offered again with the next batch, from a cursor the session keeps. It
-  cannot fail or delay a write.
 - **`usage.record` may refuse.** A returned `{refuse: "insufficient_credits"}`
   stops the turn the way a budget does. This is the only port on the path of
   a model call, and the hosted platform needs it there.
 - **`beforeToolCall` is policy.** It can rewrite arguments or refuse with a
   code and a sentence for the model. It cannot pause.
+- **Tokens are encrypted above the store.** The server encrypts with a key
+  from `env` and the store holds ciphertext. There is no separate secrets
+  port.
 - **No other hook exists until someone needs one.** The seven hook points
   common to comparable servers are listed in
   [research](research.md#patterns); this version ships the ones the hosted
   platform or the PRD's goals use.
 
+### The store
+
+Proposed interface. The names are not settled; the guarantees are the
+contract.
+
+| Method | Does |
+| --- | --- |
+| `create(session)` | Inserts a session with its participants and seeded items. |
+| `load(accountId, sessionId)` | Step 1 above, in one round trip. |
+| `append(sessionId, events, {lease?})` | Assigns sequences and stores events, turns and pending calls. Returns the new sequences and anything others appended since the caller last read. |
+| `takeTurn(sessionId, turnId)` | Takes the lease if free and returns its token; otherwise stores the turn as queued. |
+| `renewTurn(sessionId, lease)` | Extends the lease. Returns whether it is still held and whether a cancel was asked for. |
+| `releaseTurn(sessionId, lease)` | Releases the lease, or returns the next queued turn and keeps it. |
+| `listEvents(accountId, sessionId, after, limit)` | The cursor read. |
+| `update(accountId, sessionId, changes)`, `delete(accountId, sessionId)` | The agent, the budget, and removal with all credentials. |
+| `putParticipant`, `removeParticipant` | The roster and each person's tools. |
+| `putCredential`, `getCredential`, `deleteCredentials` | Ciphertext by session, participant and server label. |
+
+What every store must guarantee. The published test suite checks each one,
+and a self-hoster runs it against a store of their own.
+
+1. Sequences are unique and increasing within a session.
+2. An append with a lease token that is no longer current writes nothing.
+3. A client event id appended twice is stored once.
+4. A turn is never lost between a release and a queueing: either the release
+   sees the queued turn, or the request that queued it takes the lease.
+5. At most one lease is held per session.
+6. No read or write succeeds without the session's account id.
+
+Each guarantee is one transaction in Postgres and one `batch` in D1.
+
+The two shipped adapters:
+
+| | Postgres | D1 |
+| --- | --- | --- |
+| For | The hosted platform, and any self-hoster off Cloudflare | A self-hoster who wants only a Cloudflare account |
+| Reached by | Hyperdrive from Workers; a direct pool elsewhere | A binding |
+| Limits to know | The round trip from the Worker to the database's region | 10 GB per database; one write at a time per database |
+| Unmeasured | | Whether a busy database avoids the startup cost Durable Objects showed (PRD open question 13) |
+
 ### What a deployment needs
 
 | Need | Stateless only | With sessions | With Code Mode |
 | --- | --- | --- | --- |
-| A Worker | yes | yes | yes |
-| The `Session` Durable Object class | no | yes | yes |
+| A runtime that serves `fetch` | yes | yes | Cloudflare Workers |
+| A store (Postgres or D1) | no | yes | yes |
 | A Worker Loader binding | no | no | yes |
-| D1, KV, R2, Queues | no | no | no |
+| Durable Objects, KV, R2, Queues | no | no | no |
 
 ### Upgrades
 
-- Server logic lives in the package. The template is the entry file above
-  and a Wrangler file. An upgrade is a package update and a deploy.
-- The class is exported as `Session` and that name is permanent: on
-  Cloudflare a rename needs a tombstone and three deploys.
-- The template declares the class with the `exports` map, not `migrations`.
-  A class the package adds later is a one-line edit in each self-hoster's
-  Wrangler file, so the package adds classes rarely and says so in its
-  release notes.
-- The session's SQLite schema migrates itself on wake, as the conversation
-  object does today.
-- The server is not built on Cloudflare's `Agent` class. `agents` is before
-  1.0, its lifecycle owns `fetch` and the object's single alarm, and the
-  conversation object needs both.
-- The port interfaces are the public contract. A change to one is a major
-  version.
+- Server logic lives in the package. The template is an entry file and, on
+  Workers, a Wrangler file. An upgrade is a package update, the adapter's
+  new migrations, and a deploy.
+- Each adapter ships its migrations as SQL files. D1's are applied with
+  Wrangler. A migration is written so the previous server version still
+  runs against the new schema, because the two steps are not atomic.
+- The port and store interfaces are the public contract. A change to one is
+  a major version.
 
 ## The repository afterwards
 
@@ -413,9 +493,9 @@ Proposed layout. The clearing change lists each path it removes.
 | Path | Licence | Holds |
 | --- | --- | --- |
 | `packages/bind` | MIT | The loop kernel, as now. |
-| `packages/contracts` | open question 7 in the PRD | The wire schemas and the OpenAPI document generated from them. |
-| `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the `Session` object, the ports, the MCP client, addressing, Code Mode, metering. |
-| `apps/self-host` | AGPL or commercial | The template: entry file and Wrangler file. |
+| `packages/contracts` | open question 6 in the PRD | The wire schemas and the OpenAPI document generated from them. |
+| `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and both adapters, the MCP client, addressing, Code Mode, metering. |
+| `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, D1. |
 | `apps/platform` | AGPL or commercial | The hosted Worker: accounts, keys, credit ledger, Stripe webhook, console API. |
 | `apps/console` | AGPL or commercial | The hosted console. |
 | `apps/site` | AGPL or commercial | The public site and API documentation. |
@@ -425,29 +505,45 @@ Proposed layout. The clearing change lists each path it removes.
 | From | Becomes |
 | --- | --- |
 | `packages/bind` | Unchanged. Relicensed MIT. |
-| `packages/agent-harness`: `runHarnessWithBind`, `RunHarnessInput`, the OpenRouter Responses client, the addressing question and cascade | The core of `packages/server`. Rally's own prompts and plugins come out. The JEV client is pointed at OpenRouter's Decisions route. |
+| `packages/agent-harness`: `runHarnessWithBind`, `RunHarnessInput`, the OpenRouter Responses client, the addressing question and cascade | The core of `packages/server`, run inside one request with in-memory ports. Rally's own prompts and plugins come out. The JEV client is pointed at OpenRouter's Decisions route. |
 | `apps/api/src/services/workstream-participant-model-message.ts`: the speaker trailer and `withoutForgedAttribution` | How an author reaches the model. |
-| `apps/api/src/durable-objects/agent-loop-do.ts` and `ordered-transcript-sqlite/` | The `Session` object: the lease, the alarm, crash recovery, tool receipts, the stream checkpoint, the queue with one activation per message. |
 | The hosted-MCP pass-through in `packages/connectors` (discovery, tool listing, calls) | The MCP client. Dynamic client registration, PKCE and refresh come out: the developer supplies the token. |
 | `refusingTool` and `TOOL_REFUSALS` (`apps/api/src/services/tool-refusal.ts`) | The refusal contract in the PRD's Agent behavior section. |
 | `apps/api/src/services/code-mode/` | Code Mode, minus saved Sidekick tools. |
 | `apps/api/src/services/usage-metering.ts` (`emitInferenceUsage`, one idempotent event per model call in micro-US-dollars) | The `usage` port's event and the hosted ledger's input. |
 | The Stripe webhook handling | Credit purchases. Plans, subscriptions and overage go. |
-| Context compaction | Kept for sessions. |
+| Context compaction | Kept for sessions. It also bounds what `load` reads. |
+
+### What carries over as design, not code
+
+`apps/api/src/durable-objects/agent-loop-do.ts` (9,033 lines) and
+`ordered-transcript-sqlite/` are deleted with the other Durable Objects.
+Four of their ideas are rebuilt against the store:
+
+| Idea | In the new design |
+| --- | --- |
+| A renewable SQL lease held by the running loop | The turn lease with a token, in the store. |
+| One activation per queued message, each with its sender's authority | One queued turn per message, run in order by the lease holder. |
+| Tool receipts written before a call and settled after | `tool_receipts`, read when a turn is found interrupted. |
+| Two orderings over shared facts | One `sequence`; the model's reading order is derived from it. |
+
+The alarm, the eviction recovery and the stream checkpoint have no
+successor: nothing runs between requests, and a dropped turn is interrupted,
+not resumed.
 
 ### What goes
 
 `apps/desktop`, `apps/browser`, `apps/mobile`, `apps/mcp`,
 `apps/engineering-mcp`, `apps/release-retention`; `packages/ui`,
 `packages/electron-network`, `packages/skills`, `packages/prompts` (except
-what the server takes), `packages/db` (replaced by the platform's small
-schema), the first-party adapters in `packages/connectors`; `plugins/`,
-`canvas-seeds/`, `patches/` that serve removed packages; in `apps/api`, the
-routes, artifacts, documents, terminal, telemetry, pricing, crash and
-provider bridge Workers, the regional split, Canvases, Sidekicks, schedules,
-memory, sandboxes and elicitation; the lakehouse configuration in `config/`;
-and every document in `docs/` whose subsystem is gone. `docs/README.md` is
-rewritten to index what remains.
+what the server takes), `packages/db` (replaced by the store adapters'
+schemas), the first-party adapters in `packages/connectors`; `plugins/`,
+`canvas-seeds/`, `patches/` that serve removed packages; in `apps/api`,
+every Durable Object, the routes, artifacts, documents, terminal, telemetry,
+pricing, crash and provider bridge Workers, the regional split, Canvases,
+Sidekicks, schedules, memory, sandboxes and elicitation; the lakehouse
+configuration in `config/`; and every document in `docs/` whose subsystem is
+gone. `docs/README.md` is rewritten to index what remains.
 
 `apps/engineering-mcp` is how the team inspects production today. It goes
 with the data it inspects; an operator tool for the hosted platform is a
@@ -461,4 +557,4 @@ later change.
 | Prepared conversations (session import) | `items` on session creation, stored as imported and never claimed as run. |
 | External conversation bindings | Not in this version. The design for mapping a third party's room id to a session when a developer asks for it. |
 | Breakouts | Not in this version. The design for a fork endpoint. |
-| The three storage designs of 2026-08-15 | Read before anyone reopens decision 12. |
+| The three storage designs of 2026-08-15, one of them Postgres | Read before writing the Postgres adapter. |
