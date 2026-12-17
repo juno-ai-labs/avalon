@@ -10,7 +10,12 @@ import { z } from "zod";
  * fields").
  */
 
-export const ParticipantIdSchema = z.string().min(1);
+/**
+ * A participant id. `.` and `..` are refused: URL normalization resolves them
+ * before the request reaches Rally, so the participant could never be
+ * addressed at `/v1/sessions/{id}/participants/{participant_id}`.
+ */
+export const ParticipantIdSchema = z.string().min(1).refine((id) => id !== "." && id !== "..", "must not be . or ..");
 
 export const FunctionToolSchema = z.looseObject({
   type: z.literal("function"),

@@ -43,6 +43,15 @@ async function post(rally: RunningRally, sessionId: string, events: Record<strin
 const types = (events: Event[]) => events.map((event) => event.type);
 
 describe("sessions", () => {
+  it("refuses a participant id that no URL could address, naming the field", async () => {
+    const { rally } = await setUp();
+    const created = await rally.json<{ error: { param: string } }>("/v1/sessions", {
+      body: { agent: { model: "m" }, participants: [theo, { id: "..", name: "Dot" }] },
+    });
+    expect(created.status).toBe(400);
+    expect(created.body.error.param).toBe("participants.1.id");
+  });
+
   it("creates, reads and deletes a session without ever showing a token", async () => {
     const { rally } = await setUp();
     const id = await createSession(rally, {
