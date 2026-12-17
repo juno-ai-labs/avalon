@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
-import { scheduledAlarmErrorCode } from "../src/durable-objects/scheduled-alarm-report";
+import { failureDetail, scheduledAlarmErrorCode } from "../src/durable-objects/scheduled-alarm-report";
 import { TerminalProviderError } from "../src/services/terminal/provider-contract";
 
 describe("a gated alarm failure's code", () => {
@@ -36,5 +36,24 @@ describe("a gated alarm failure's code", () => {
   it("falls back to the error's class, and to the bare code for a non-error", () => {
     expect(scheduledAlarmErrorCode(new SyntaxError("Unexpected token < in JSON"))).toBe("handler_error:SyntaxError");
     expect(scheduledAlarmErrorCode("not an error")).toBe("handler_error");
+  });
+});
+
+describe("a gated alarm failure's detail", () => {
+  it("follows the message with its cause's text", () => {
+    expect(failureDetail(new Error("x_failed", { cause: new Error("timed out") }))).toBe("x_failed: timed out");
+  });
+
+  it("does not repeat a cause the message already quotes", () => {
+    expect(failureDetail(new Error("timed out", { cause: new Error("timed out") }))).toBe("timed out");
+    expect(failureDetail(new Error("workspace_runtime_statement_failed: no such table: t :: SELECT 1", {
+      cause: new Error("no such table: t"),
+    }))).toBe("workspace_runtime_statement_failed: no such table: t :: SELECT 1");
+  });
+
+  it("is the cause alone under an empty message, and ignores a cause that is not an error", () => {
+    expect(failureDetail(new Error("", { cause: new Error("timed out") }))).toBe("timed out");
+    expect(failureDetail(new Error("x_failed", { cause: "timed out" }))).toBe("x_failed");
+    expect(failureDetail("not an error")).toBe("");
   });
 });
