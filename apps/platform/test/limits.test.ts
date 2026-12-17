@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS } from "../src/limits";
+import { HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS } from "../src/limits";
 import type { TestPlatform } from "./helpers";
 import { PASSWORD, openDatabase, startPlatform } from "./helpers";
 
@@ -122,6 +122,23 @@ describe("the platform's limits", () => {
     try {
       const responses = await behindLock(accountId, 5, () => Array.from({ length: 5 }, () => platform.respond(ray.key)));
       expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 429, 429, 429]);
+    } finally {
+      await db.query(`UPDATE rally_balances SET holds = '{}'::jsonb WHERE account_id = $1`, [accountId]);
+    }
+  });
+
+  it("counts a hold as abandoned 30 seconds after it was taken", async () => {
+    const ivy = await platform.signUp("abandoned");
+    await platform.credit(ivy.token, 1_000);
+    const accountId = await platform.accountIdOf(ivy.token);
+    const stamped = (at: number) => JSON.stringify(Object.fromEntries(Array.from({ length: REQUESTS_IN_FLIGHT }, (_, index) => [`hold_${index}`, at])));
+    try {
+      await db.query(`UPDATE rally_balances SET holds = $2::jsonb WHERE account_id = $1`, [accountId, stamped(clock - HOLD_ABANDONED_MS + 1)]);
+      expect((await platform.respond(ivy.key)).status).toBe(429);
+      await db.query(`UPDATE rally_balances SET holds = $2::jsonb WHERE account_id = $1`, [accountId, stamped(clock - HOLD_ABANDONED_MS)]);
+      expect((await platform.respond(ivy.key, 0.01)).status).toBe(200);
+      // Taking a hold drops the abandoned ones.
+      await waitFor(async () => (await heldBy(accountId)) === 0, "the request's own hold was given back");
     } finally {
       await db.query(`UPDATE rally_balances SET holds = '{}'::jsonb WHERE account_id = $1`, [accountId]);
     }

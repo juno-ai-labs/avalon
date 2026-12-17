@@ -122,6 +122,12 @@ export interface TestPlatform {
   credit(token: string, cents: number): Promise<void>;
   /** A stateless request. `cost` is what the model call costs; leave it out when the request should be refused before one. */
   respond(key: string, cost?: number): Promise<Response>;
+  /**
+   * Waits for every request's work after its response: a debit made once
+   * the answer was sent, an in-flight hold given back, a connection closed.
+   * `call` waits for it first, so a console read sees what came before.
+   */
+  settled(): Promise<void>;
   /** The platform's own fetch handler, to call with a Workers-style `ctx`. */
   handler: { fetch(request: Request, env?: Record<string, unknown>, ctx?: unknown): Promise<Response> };
   close(): Promise<void>;
@@ -141,11 +147,26 @@ export async function startPlatform(overrides: Partial<PlatformConfig> = {}): Pr
     email: () => email,
     ...overrides,
   });
-  const server = await serveNode((request, ctx) => created.fetch(request, {}, ctx), { port: 0, hostname: "127.0.0.1" });
+  const after = new Set<Promise<unknown>>();
+  const server = await serveNode(
+    (request, ctx) =>
+      created.fetch(request, {}, {
+        waitUntil(work: Promise<unknown>) {
+          const tracked: Promise<unknown> = work.catch(() => undefined).finally(() => after.delete(tracked));
+          after.add(tracked);
+          ctx.waitUntil(work);
+        },
+      }),
+    { port: 0, hostname: "127.0.0.1" },
+  );
+  const settled = async () => {
+    while (after.size > 0) await Promise.all(after);
+  };
   const address = server.address();
   const base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
 
   const call: TestPlatform["call"] = async (path, init = {}) => {
+    await settled();
     const response = await fetch(`${base}${path}`, {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
       headers: { "content-type": "application/json", ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
@@ -156,6 +177,7 @@ export async function startPlatform(overrides: Partial<PlatformConfig> = {}): Pr
 
   Object.assign(platform, {
     handler: created,
+    settled,
     base,
     upstream,
     stripe,

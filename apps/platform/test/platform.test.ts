@@ -60,6 +60,8 @@ describe("the hosted platform", () => {
 
     // A call that spends the rest leaves the balance at zero, and the next request is refused.
     expect((await respond(maya.key, 91.75)).status).toBe(200);
+    // The call that finished the answer is debited after the answer is sent.
+    await platform.settled();
     expect((await respond(maya.key)).status).toBe(402);
   });
 

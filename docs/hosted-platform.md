@@ -15,7 +15,7 @@ through a public port.
 | `apps/platform/src/money.ts` | `PURCHASE_FEE_PERCENT` (8), `splitPurchase`, and the server's `costToMicro` and `microToDollars`, re-exported from `@rally/server` so the ledger and a session's usage round each call the same way. The one place the platform computes money. |
 | `apps/platform/src/stripe.ts` | Creating a Checkout session, with Stripe Tax, and verifying a webhook signature. |
 | `apps/platform/src/email.ts` | The `email` port, its Cloudflare Email Service implementation, and the confirm-email and reset-password messages. |
-| `apps/platform/src/limits.ts` | Every limit on accounts and requests: password length, sign-in age, sign-ups per address, requests in flight, and the two left open. |
+| `apps/platform/src/limits.ts` | Every limit on accounts and requests: password length, sign-in age, sign-ups per address, requests in flight, when a hold is abandoned, and how long a mailed link works. |
 | `apps/platform/src/secrets.ts` | PBKDF2 password hashes, random tokens, constant-time comparison, HMAC. |
 | `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
 | `apps/platform/src/worker.ts`, `src/node.ts` | Entry points for Workers and for local runs on Node. |
@@ -36,7 +36,10 @@ Postgres re-reads under the row's lock, so requests at once cannot all take
 the last hold. It is given back when the request's scope closes, after the
 response and its `waitUntil` work, on the request's own connection: one more
 statement, off the response's path. A hold whose isolate died first is never
-given back; `HOLD_ABANDONED_MS`, open, is when one would count as gone.
+given back, so a hold older than `HOLD_ABANDONED_MS` (30 seconds, founder
+decision) counts as gone. A request still running past 30 seconds, such as a
+long streamed turn, stops counting toward the 20: the cap bounds requests
+younger than that.
 
 **One connection per request.** On Workers, the key check, the session store
 and the ledger debits of one request share one database connection, by
@@ -202,7 +205,7 @@ in one statement.
   stateless call.
 - **A webhook credits only a paid, US-dollar session, signed within the
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
-- **Only a confirmed email buys credits, and a mailed link works once.**
+- **Only a confirmed email buys credits, and a mailed link works once, for an hour.**
   Guard: `email-links.test.ts`.
 - **A reset ends every sign-in and every other reset link.** Guard:
   `email-links.test.ts`.
@@ -240,9 +243,8 @@ Stripe's dashboard; the platform adds none.
 - **A send that fails** is logged as `rally_email_failed` with its code; the
   console's "Send a new link" tries again.
 - **Abandoned holds.** A request whose isolate dies before its scope closes
-  (a deploy, a crash) keeps its hold. With `HOLD_ABANDONED_MS` open, an
-  account that collects 20 is refused until someone runs
-  `UPDATE rally_balances SET holds = '{}' WHERE account_id = $account`.
+  (a deploy, a crash) keeps its hold for 30 seconds, until the next request
+  that takes a hold drops it.
 - **Stripe unreachable or refusing.** Checkout answers 502 with Stripe's code
   as `stripe_<code>`, or `stripe_http_<status>` when Stripe sent none or one
   that is not code-shaped. The message is Rally's: its own words for a code
@@ -268,13 +270,9 @@ Stripe's dashboard; the platform adds none.
   where it was thrown, never its message, which can hold a value from a
   request or a row.
 - **PBKDF2 iterations** are 100,000, the most Workers' Web Crypto accepts.
-- **Open numbers for the team**
-  ([limits](adding-security-defensive-and-other-limits.md)), both in
-  `src/limits.ts`: `HOLD_ABANDONED_MS`, when a hold counts as gone (it
-  should outlast the longest streamed turn), and `EMAIL_LINK_MS`, how long a
-  mailed link works (common practice is an hour for a reset; a link is
-  single use either way). No cap is set on how often one person can ask for
-  a reset or confirm link.
+- **A mailed link** works for `EMAIL_LINK_MS` (one hour, founder decision)
+  and once. No cap is set on how often one person can ask for a reset or
+  confirm link.
 
 ## Testing
 
@@ -378,6 +376,8 @@ is keyed by the charge's running refunded total because Stripe's
 net of the fee in proportion to the charge, tax included, so a partial
 refund never takes back more than was credited. Mailed links take their
 origin from configuration because a reset link built from a request's
-`Host` can be pointed at an attacker's site. Two numbers stay open:
-when a hold counts as abandoned, and how long a mailed link works. Anything
+`Host` can be pointed at an attacker's site. The founder set a hold to
+count as abandoned after 30 seconds, so a crashed request cannot lock an
+account out, at the cost of a request older than that no longer counting
+toward the cap, and a mailed link to work for an hour. Anything
 changing this must keep both limits atomic and the key check one statement.

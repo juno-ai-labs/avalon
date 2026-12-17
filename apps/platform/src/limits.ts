@@ -1,8 +1,6 @@
 /**
- * The hosted platform's limits on accounts and requests. The first four are
- * founder decisions (2026-12-17, the launch blockers); the last two are open
- * per docs/adding-security-defensive-and-other-limits.md, their numbers the
- * team's to set.
+ * The hosted platform's limits on accounts and requests, each a founder
+ * decision (2026-12-17, the launch blockers).
  */
 
 /** A console password has at least this many characters. Founder decision. */
@@ -29,24 +27,18 @@ export const SIGNUP_WINDOW_MS = 60 * 60 * 1000;
 export const REQUESTS_IN_FLIGHT = 20;
 
 /**
- * OPEN. When a request's hold counts as abandoned. A hold is given back when
- * the request's work settles; one whose isolate died first (a deploy, a
- * crash) is never given back, and an account that collects
- * `REQUESTS_IN_FLIGHT` of them is refused until this passes or someone clears
- * `rally_balances.holds`. The number should exceed the longest request the
- * team expects, a streamed turn included. Open: no hold is ever abandoned.
+ * When a request's hold counts as abandoned. Founder decision. A hold is
+ * given back when the request's work settles; one whose isolate died first
+ * (a deploy, a crash) never is, and without this an account that collected
+ * `REQUESTS_IN_FLIGHT` of them would be refused for good. A request still
+ * running past it stops counting toward `REQUESTS_IN_FLIGHT`, so the cap
+ * bounds requests younger than this.
  */
-export const HOLD_ABANDONED_MS = Number.POSITIVE_INFINITY;
+export const HOLD_ABANDONED_MS = 30 * 1000;
 
 /**
- * OPEN. How long a mailed link (confirm email, reset password) works after
- * it is sent. Each is single use, and a reset deletes the account's other
- * reset links, but an unused one in a mailbox read later still works. Open:
- * a link works until it is used.
+ * How long a mailed link (confirm email, reset password) works after it is
+ * sent. Founder decision. Each is also single use, and a reset deletes the
+ * account's other reset links; this ends an unused one left in a mailbox.
  */
-export const EMAIL_LINK_MS = Number.POSITIVE_INFINITY;
-
-/** A duration for SQL: null when open, so the query skips the comparison. */
-export function sqlDuration(ms: number): number | null {
-  return Number.isFinite(ms) ? ms : null;
-}
+export const EMAIL_LINK_MS = 60 * 60 * 1000;

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CONSOLE_SIGN_IN_MS } from "../src/limits";
+import { CONSOLE_SIGN_IN_MS, EMAIL_LINK_MS } from "../src/limits";
 import type { TestPlatform } from "./helpers";
 import { PASSWORD, linkToken, startPlatform } from "./helpers";
 
@@ -90,6 +90,37 @@ describe("mailed links", () => {
     expect([signup.status, signup.body.error.param]).toEqual([400, "password"]);
     const reset = await call("/console/api/reset-password", { body: { token: "rp_any", password: "elevenchars" } });
     expect([reset.status, reset.body.error.param]).toEqual([400, "password"]);
+  });
+
+  it("stops a mailed link working an hour after it was sent", async () => {
+    const start = clock;
+    try {
+      const fresh = await newAccount("link-fresh");
+      const stale = await newAccount("link-stale");
+      const freshLink = linkToken(await platform.email.next(fresh.email, 0));
+      const staleLink = linkToken(await platform.email.next(stale.email, 0));
+      let before = platform.email.sent.length;
+      await call("/console/api/forgot-password", { body: { email: stale.email } });
+      const staleReset = linkToken(await platform.email.next(stale.email, before));
+
+      clock = start + EMAIL_LINK_MS - 1;
+      expect((await call("/console/api/verify-email", { body: { token: freshLink } })).status).toBe(200);
+      clock = start + EMAIL_LINK_MS;
+      for (const [route, body] of [
+        ["/console/api/verify-email", { token: staleLink }],
+        ["/console/api/reset-password", { token: staleReset, password: "a new long password" }],
+      ] as const) {
+        const refused = await call(route, { body });
+        expect([refused.status, refused.body.error.code]).toEqual([400, "link_invalid"]);
+      }
+      // A link sent now works, though the old ones do not.
+      before = platform.email.sent.length;
+      await call("/console/api/forgot-password", { body: { email: stale.email } });
+      const newReset = linkToken(await platform.email.next(stale.email, before));
+      expect((await call("/console/api/reset-password", { body: { token: newReset, password: "a new long password" } })).status).toBe(200);
+    } finally {
+      clock = start;
+    }
   });
 
   it("ends a console sign-in 30 days after it began", async () => {

@@ -1,5 +1,5 @@
 import type { Db } from "@rally/server/postgres";
-import { CONSOLE_SIGN_IN_MS, EMAIL_LINK_MS, HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS, sqlDuration } from "./limits";
+import { CONSOLE_SIGN_IN_MS, EMAIL_LINK_MS, HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS } from "./limits";
 import { costToMicro, splitPurchase } from "./money";
 import { UNMATCHABLE_PASSWORD_HASH, hashPassword, randomId, randomToken, sha256Hex, verifyPassword } from "./secrets";
 
@@ -126,11 +126,11 @@ export class Accounts {
     const rows = await this.db.run((query) =>
       query(
         `WITH link AS (
-           DELETE FROM rally_email_links WHERE token_hash = $1 AND purpose = 'verify' AND ($3::bigint IS NULL OR created_at > $2::bigint - $3::bigint)
+           DELETE FROM rally_email_links WHERE token_hash = $1 AND purpose = 'verify' AND created_at > $2::bigint - $3::bigint
            RETURNING account_id)
          UPDATE rally_accounts SET email_verified_at = coalesce(email_verified_at, $2)
          WHERE id = (SELECT account_id FROM link) RETURNING id`,
-        [linkHash, now, sqlDuration(EMAIL_LINK_MS)],
+        [linkHash, now, EMAIL_LINK_MS],
       ),
     );
     return rows.length > 0;
@@ -164,7 +164,7 @@ export class Accounts {
     const rows = await this.db.run((query) =>
       query(
         `WITH link AS (
-           DELETE FROM rally_email_links WHERE token_hash = $1 AND purpose = 'reset' AND ($5::bigint IS NULL OR created_at > $4::bigint - $5::bigint)
+           DELETE FROM rally_email_links WHERE token_hash = $1 AND purpose = 'reset' AND created_at > $4::bigint - $5::bigint
            RETURNING account_id),
          account AS (
            UPDATE rally_accounts SET password_hash = $2, email_verified_at = coalesce(email_verified_at, $4)
@@ -173,7 +173,7 @@ export class Accounts {
          signed_out AS (DELETE FROM rally_console_tokens WHERE account_id = (SELECT id FROM account)),
          signed_in AS (INSERT INTO rally_console_tokens (token_hash, account_id, created_at) SELECT $3, id, $4 FROM account)
          SELECT id FROM account`,
-        [linkHash, passwordHash, tokenHash, this.now(), sqlDuration(EMAIL_LINK_MS)],
+        [linkHash, passwordHash, tokenHash, this.now(), EMAIL_LINK_MS],
       ),
     );
     return rows.length > 0 ? token : null;
@@ -189,7 +189,7 @@ export class Accounts {
   async holdForRequest(key: string, holdId: string): Promise<{ accountId: string; keyId: string; balanceMicro: number; held: boolean } | null> {
     const keyHash = await sha256Hex(key);
     const live = `(SELECT coalesce(jsonb_object_agg(h.key, h.value), '{}'::jsonb) FROM jsonb_each(b.holds) h
-                   WHERE $5::bigint IS NULL OR h.value::bigint > $3::bigint - $5::bigint)`;
+                   WHERE h.value::bigint > $3::bigint - $5::bigint)`;
     const [row] = await this.db.run((query) =>
       query<{ id: string; account_id: string; balance_micro: number; held: boolean }>(
         `WITH key AS (SELECT id, account_id FROM rally_api_keys WHERE key_hash = $1 AND revoked_at IS NULL),
@@ -200,7 +200,7 @@ export class Accounts {
            RETURNING b.account_id)
          SELECT key.id, key.account_id, b.balance_micro, EXISTS (SELECT 1 FROM held) AS held
          FROM key JOIN rally_balances b ON b.account_id = key.account_id`,
-        [keyHash, holdId, this.now(), REQUESTS_IN_FLIGHT, sqlDuration(HOLD_ABANDONED_MS)],
+        [keyHash, holdId, this.now(), REQUESTS_IN_FLIGHT, HOLD_ABANDONED_MS],
       ),
     );
     return row ? { accountId: row.account_id, keyId: row.id, balanceMicro: row.balance_micro, held: row.held } : null;
