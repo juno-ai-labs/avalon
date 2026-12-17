@@ -61,12 +61,12 @@ export async function deliverInferenceLakehousePointer(
     throw new Error(`inference_lakehouse_pointer_misrouted:${pointer.region}:${env.AVALON_REGION}`);
   }
   if (!env.INFERENCE_LAKEHOUSE) throw new Error("inference_lakehouse_pipeline_binding_missing");
-  if (await env.PAYLOADS.head(retiredMeetingInferenceKey(pointer.eventId))) {
-    await env.PAYLOADS.delete(pointer.objectKey);
-    throw new RetiredMeetingInference();
-  }
   const object = await env.PAYLOADS.get(pointer.objectKey);
-  if (!object) throw new Error(`inference_lakehouse_payload_object_missing:${pointer.objectKey}`);
+  if (!object) {
+    // Tombstone read only on a miss: an R2 HEAD miss is logged as an error span.
+    if (await env.PAYLOADS.head(retiredMeetingInferenceKey(pointer.eventId))) throw new RetiredMeetingInference();
+    throw new Error(`inference_lakehouse_payload_object_missing:${pointer.objectKey}`);
+  }
   const serialized = await object.text();
   const actualBytes = new TextEncoder().encode(serialized).byteLength;
   const actualSha256 = await sha256(serialized);
