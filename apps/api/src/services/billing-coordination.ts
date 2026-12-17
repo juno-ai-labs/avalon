@@ -3,6 +3,7 @@ import { closeOrganizationBilling as closeWithoutBilling } from "./billing";
 import type { GrantOverageCredit, GrantTrialMonths } from "@rally/contracts/billing";
 import type { Env } from "../env";
 import { diagnosticErrorCode, logWarn } from "../observability/logger";
+import { settledBatches } from "../lib/settled-batches";
 import { billingConfig, resolveBillingEnvironment } from "./billing-config";
 
 const coordinator = (env: Env, workspaceId: string) =>
@@ -107,15 +108,36 @@ export async function billingAccountsToSettle(env: Env): Promise<string[]> {
 }
 
 /**
- * Settle every Organization at once. Each settlement runs in its own
- * Organization's actor and writes only that Organization's rows and Stripe
- * customer, so nothing orders one after another. Awaiting them in turn made the
- * tick as long as the sum of every settlement (about five seconds each); past
- * five minutes it overran the next tick, whose settlements then met the still
- * running ones as `billing_busy` (docs/stripe-billing.md).
+ * LIMIT UNSET — open, enforcing nothing. Awaiting a value from the team; see
+ * docs/adding-security-defensive-and-other-limits.md.
+ *
+ * Bounds: Organizations whose billing settlement the scheduled sweep runs at
+ *   the same time.
+ * Without it: every Organization in the region settles in the same instant
+ *   each tick. Each settlement makes several Stripe calls, so a large enough
+ *   region exceeds Stripe's rate limit on every tick, and the same
+ *   settlements are skipped with a 429 each time rather than retried into
+ *   success.
+ * Direction: upper bound; the open value is +Infinity (one batch of all).
+ * Trips: the sweep settles that many Organizations, waits for all of them,
+ *   then starts the next batch; a tick lasts about five seconds per batch.
+ * Derive from: Stripe's published live-mode rate limit against the Stripe
+ *   calls one settlement makes and its ~5 s duration, and the batch count
+ *   that keeps a tick well inside its five-minute interval.
  */
-export async function settleBillingAccounts(env: Env) {
-  await Promise.all((await billingAccountsToSettle(env)).map(async (workspaceId) => {
+export const MAX_CONCURRENT_BILLING_SETTLEMENTS = Number.POSITIVE_INFINITY;
+
+/**
+ * Settle Organizations concurrently, `batchSize` at a time. Each settlement
+ * runs in its own Organization's actor and writes only that Organization's
+ * rows and Stripe customer, so nothing orders one after another. Awaiting them
+ * in turn made the tick as long as the sum of every settlement (about five
+ * seconds each); past five minutes it overran the next tick, whose
+ * settlements then met the still running ones as `billing_busy`
+ * (docs/stripe-billing.md).
+ */
+export async function settleBillingAccounts(env: Env, batchSize = MAX_CONCURRENT_BILLING_SETTLEMENTS) {
+  const settlements = settledBatches(await billingAccountsToSettle(env), batchSize, async (workspaceId) => {
     try {
       await coordinator(env, workspaceId).settle(workspaceId);
     } catch (error) {
@@ -124,5 +146,7 @@ export async function settleBillingAccounts(env: Env) {
         error_code: diagnosticErrorCode(error, "billing_coordinator_failed"),
       });
     }
-  }));
+  });
+  // Each step logs its own failure; a batch is drained only to start the next.
+  for await (const batch of settlements) void batch;
 }
