@@ -54,9 +54,12 @@ The live runs found three defects, fixed in the same change:
 
 Deleted on 2026-12-17, as the founder approved: every `avalon-*` and
 `rally-*` Worker (14), Workflow (5), queue (22), KV namespace (2) and D1
-database (6), and the `avalon-global-observability` bucket. Kept:
-`dataroom-*`, `relay`, and the `OAUTH_KV`, `production-relay-oauth` and
-`INFERENCE_PRICING_CACHE` namespaces. `relay` had a service binding to
+database (6), and the `avalon-global-observability` bucket. On the founder's
+later word, the data room went too: the `dataroom-core` Worker (which served
+`document-lake.com`), its workflow, queue, D1 database, `OAUTH_KV` namespace
+and both `dataroom-blobs` buckets. Kept: `relay`, and the
+`production-relay-oauth` and `INFERENCE_PRICING_CACHE` namespaces; the
+`document-lake.com` zone itself is untouched. `relay` had a service binding to
 `avalon-api-global`; the founder chose to delete that Worker anyway, so
 relay's `RALLY` calls now fail and its next deploy needs the binding removed.
 
