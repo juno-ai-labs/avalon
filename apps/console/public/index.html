@@ -3,80 +3,274 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Rally console</title>
+    <title>Rally: one agent for the whole room</title>
+    <meta name="description" content="An open source inference and agent API for conversations with two or more people and one agent." />
+    <link rel="icon" href="/mark.png" />
     <link rel="stylesheet" href="/console.css" />
   </head>
   <body>
-    <header>
-      <strong>Rally</strong>
-      <span id="who"></span>
-      <button id="sign-out" class="link" hidden>Sign out</button>
+    <header class="nav">
+      <a class="brand" href="#/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+      <nav class="links">
+        <a href="#pricing" data-landing>Pricing</a>
+        <a href="https://github.com/juno-ai-labs/avalon/tree/main/docs">Docs</a>
+        <a href="https://github.com/juno-ai-labs/avalon">GitHub</a>
+      </nav>
+      <div class="actions" id="nav-out">
+        <button class="ghost" data-open="login">Sign in</button>
+        <button class="primary" data-open="signup">Get API key</button>
+      </div>
+      <div class="actions" id="nav-in" hidden>
+        <a class="button ghost" href="#/settings/credits" id="nav-balance"></a>
+        <a class="avatar" href="#/settings/account" id="nav-avatar" title="Account"></a>
+      </div>
     </header>
 
-    <main>
-      <section id="signed-out" hidden>
-        <h1>Sign in to Rally</h1>
-        <p>The console is where you make API keys, buy credits and read your usage.</p>
-        <form id="auth">
-          <label>Email <input name="email" type="email" autocomplete="email" required /></label>
-          <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
-          <div class="row">
-            <button type="submit" data-action="login">Sign in</button>
-            <button type="submit" data-action="signup" class="secondary">Create account</button>
+    <main id="landing" hidden>
+      <section class="hero">
+        <div class="hero-copy">
+          <h1>One agent.<br />The whole room.</h1>
+          <p class="lede">
+            An open source API for conversations between two or more people and one agent. Each person brings their own
+            tools and keys. Rally knows who is talking, and when the agent should answer.
+          </p>
+          <div class="cta">
+            <button class="primary large" data-open="signup">Get API key</button>
+            <a class="button ghost large" href="https://github.com/juno-ai-labs/avalon">Self-host it</a>
           </div>
-          <p class="error" id="auth-error" role="alert"></p>
-        </form>
+          <dl class="facts">
+            <div><dt>2+</dt><dd>people per session</dd></div>
+            <div><dt>Any</dt><dd>OpenRouter model</dd></div>
+            <div><dt>AGPL</dt><dd>open source</dd></div>
+          </dl>
+        </div>
+        <div class="orbit" aria-hidden="true">
+          <div class="ring r1"></div>
+          <div class="ring r2"></div>
+          <div class="ring r3"></div>
+          <div class="core"><img src="/mark.png" alt="" /></div>
+          <span class="who p1">M</span>
+          <span class="who p2">T</span>
+          <span class="who p3">J</span>
+          <span class="tool t1">warehouse</span>
+          <span class="tool t2">calendar</span>
+          <span class="tool t3">github</span>
+          <span class="tool t4">your function</span>
+        </div>
       </section>
 
-      <section id="signed-in" hidden>
-        <div class="card">
-          <h2>Balance</h2>
-          <p class="balance" id="balance"></p>
-          <p class="notice" id="no-credit" hidden>
-            Your balance is zero. API requests return <code>402 insufficient_credits</code> until you buy credits.
+      <section class="band">
+        <div class="chat" aria-label="An example conversation">
+          <p class="line"><b class="name m">Maya</b> Can you pull last week's signups?</p>
+          <p class="line"><b class="name t">Theo</b> And put them next to the week before.</p>
+          <p class="line quiet"><b class="name m">Maya</b> Theo, did the launch email go out Tuesday?</p>
+          <p class="skip">No reply: people talking to each other</p>
+          <p class="call">Atlas called <code>warehouse.query</code> with Maya's credentials</p>
+          <p class="line agent"><b class="name a">Atlas</b> 1,284 signups last week, up 18% on 1,088.</p>
+        </div>
+        <div class="band-copy">
+          <h2>Built for more than one person</h2>
+          <p>
+            Chat APIs assume one user. Rally sessions carry a roster, an author on every message, and tools that belong
+            to a person. The agent acts for whoever asked, with their access, and says so when it cannot.
           </p>
-          <form id="buy">
-            <label>Amount in US dollars <input name="dollars" type="number" min="1" step="1" value="100" required /></label>
-            <button type="submit">Buy credits</button>
-          </form>
-          <p class="hint" id="fee"></p>
-          <p class="notice" id="purchase-off" hidden></p>
-          <p class="error" id="buy-error" role="alert"></p>
         </div>
+      </section>
 
-        <div class="card">
-          <h2>API keys</h2>
-          <div id="no-key" hidden>
-            <p>You have no API key yet. Name one below; it is shown once, so copy it to your backend's secrets.</p>
-          </div>
-          <form id="new-key" class="row">
-            <input name="name" placeholder="Key name, such as production" required />
-            <button type="submit">Create key</button>
-          </form>
-          <div id="new-key-shown" class="secret" hidden>
-            <p>Your new key. It will not be shown again.</p>
-            <code id="new-key-value"></code>
-          </div>
-          <table id="keys">
-            <thead><tr><th>Name</th><th>Ends in</th><th>Created</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
-          <details>
-            <summary>Make a first request</summary>
-            <pre><code id="first-request"></code></pre>
-          </details>
+      <section class="features">
+        <h2>What the API does for you</h2>
+        <div class="grid">
+          <article><h3>Knows who is speaking</h3><p>Every item has an author. The model reads the room, not a merged transcript.</p></article>
+          <article><h3>Answers when addressed</h3><p>A classifier decides if a message is for the agent. Talk between people gets a no-op. You can override it.</p></article>
+          <article><h3>Each person's tools</h3><p>Shared MCP servers beside each person's own, with their own tokens. A call someone may not make is refused by name.</p></article>
+          <article><h3>Stateless or stateful</h3><p>A superset of Open Responses for one request, or sessions and events that Rally keeps for you.</p></article>
+          <article><h3>Code Mode</h3><p>The agent writes one program that calls many tools at once, and hands your functions back to you.</p></article>
+          <article><h3>Yours to run</h3><p>One <code>fetch</code> handler on Cloudflare Workers or Node, over your own Postgres.</p></article>
         </div>
+      </section>
 
-        <div class="card">
-          <h2>Recent activity</h2>
-          <p id="no-activity" class="hint" hidden>Nothing yet. Purchases and model calls appear here.</p>
-          <table id="ledger">
-            <thead><tr><th>When</th><th>What</th><th class="number">Amount</th></tr></thead>
-            <tbody></tbody>
-          </table>
+      <section class="start">
+        <div>
+          <h2>Start in a minute</h2>
+          <ol class="steps">
+            <li><span><b>Make an account</b> and buy credits.</span></li>
+            <li><span><b>Create a key</b> and keep it on your backend.</span></li>
+            <li><span><b>Send the room</b>: who is here, who said what.</span></li>
+          </ol>
+        </div>
+        <pre class="code"><code id="landing-request"></code></pre>
+      </section>
+
+      <section class="pricing" id="pricing">
+        <h2>Pricing</h2>
+        <div class="plans">
+          <article class="plan">
+            <h3>Self-host</h3>
+            <p class="price">Free</p>
+            <ul>
+              <li>AGPL-3.0, or a commercial licence</li>
+              <li>Your Postgres, your OpenRouter key</li>
+              <li>Workers or Node</li>
+            </ul>
+            <a class="button ghost" href="https://github.com/juno-ai-labs/avalon">Read the code</a>
+          </article>
+          <article class="plan featured">
+            <h3>Hosted</h3>
+            <p class="price">Pay as you go</p>
+            <ul>
+              <li><span id="fee-percent">8</span>% fee when you buy credits</li>
+              <li>Model calls at OpenRouter's price</li>
+              <li>Code Mode included</li>
+            </ul>
+            <button class="primary" data-open="signup">Get API key</button>
+          </article>
         </div>
       </section>
     </main>
+
+    <div id="settings" class="settings" hidden>
+      <aside>
+        <p class="aside-title">Settings</p>
+        <a href="#/settings/credits" data-tab="credits">Credits</a>
+        <a href="#/settings/keys" data-tab="keys">API keys</a>
+        <a href="#/settings/activity" data-tab="activity">Activity</a>
+        <a href="#/settings/account" data-tab="account">Account</a>
+      </aside>
+
+      <main>
+        <section data-panel="credits" hidden>
+          <h1>Credits</h1>
+          <div class="panel balance-panel">
+            <div>
+              <p class="label">Balance</p>
+              <p class="balance" id="balance"></p>
+            </div>
+          </div>
+          <p class="notice" id="no-credit" hidden>
+            Your balance is zero. API requests return <code>402 insufficient_credits</code> until you buy credits.
+          </p>
+
+          <div class="panel">
+            <h2>Buy credits</h2>
+            <p class="notice" id="purchase-off" hidden>
+              Purchases are off because payments are not set up on this deployment. Keys and usage still work.
+            </p>
+            <form id="buy">
+              <div class="chips" role="group" aria-label="Amount">
+                <button type="button" data-amount="10">$10</button>
+                <button type="button" data-amount="25">$25</button>
+                <button type="button" data-amount="100" class="on">$100</button>
+                <label class="custom">$ <input name="dollars" type="number" min="1" step="1" value="100" required aria-label="Amount in US dollars" /></label>
+              </div>
+              <p class="sum" id="sum"></p>
+              <button class="primary" type="submit">Buy credits</button>
+            </form>
+            <p class="error" id="buy-error" role="alert"></p>
+          </div>
+
+          <h2 class="sub">Purchases</h2>
+          <p class="empty" id="no-purchases" hidden>No purchases yet.</p>
+          <table id="purchases">
+            <thead><tr><th>Date</th><th>What</th><th class="number">Amount</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </section>
+
+        <section data-panel="keys" hidden>
+          <div class="title-row">
+            <h1>API keys</h1>
+            <button class="primary" id="create-key">Create key</button>
+          </div>
+          <p class="hint">Keys go in your backend's secrets. A browser never talks to Rally directly.</p>
+          <div class="empty-card" id="no-key" hidden>
+            <p>No keys yet. Create one to make your first request.</p>
+          </div>
+          <table id="keys">
+            <thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Status</th><th></th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <h2 class="sub">Make a first request</h2>
+          <pre class="code"><code id="first-request"></code></pre>
+        </section>
+
+        <section data-panel="activity" hidden>
+          <h1>Activity</h1>
+          <p class="hint">Your most recent model calls: tokens in and out, and what each one cost.</p>
+          <p class="empty" id="no-activity" hidden>Nothing yet. Model calls appear here as they happen.</p>
+          <table id="activity">
+            <thead><tr><th>Time</th><th>Model</th><th>Kind</th><th class="number">Input</th><th class="number">Output</th><th class="number">Cost</th></tr></thead>
+            <tbody></tbody>
+            <tfoot><tr><td colspan="5">Total shown</td><td class="number" id="activity-total"></td></tr></tfoot>
+          </table>
+        </section>
+
+        <section data-panel="account" hidden>
+          <h1>Account</h1>
+          <div class="panel">
+            <p class="label">Email</p>
+            <p id="email"></p>
+          </div>
+          <button class="ghost" id="sign-out">Sign out</button>
+        </section>
+      </main>
+    </div>
+
+    <footer>
+      <div class="foot-brand">
+        <a class="brand" href="#/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+        <p>© 2026 Juno AI Labs Inc</p>
+        <div class="theme" role="radiogroup" aria-label="Theme">
+          <button data-theme="light" title="Light" aria-label="Light"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1"/></svg></button>
+          <button data-theme="dark" title="Dark" aria-label="Dark"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7Z"/></svg></button>
+          <button data-theme="system" title="System" aria-label="System"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="9" rx="1.5"/><path d="M5.5 14h5M8 11.5V14"/></svg></button>
+        </div>
+      </div>
+      <div class="foot-col">
+        <p>Product</p>
+        <a href="#pricing" data-landing>Pricing</a>
+        <a href="#/settings/keys">API keys</a>
+        <a href="#/settings/credits">Credits</a>
+      </div>
+      <div class="foot-col">
+        <p>Developers</p>
+        <a href="https://github.com/juno-ai-labs/avalon/tree/main/docs">Docs</a>
+        <a href="https://github.com/juno-ai-labs/avalon/blob/main/packages/contracts/openapi.json">OpenAPI</a>
+        <a href="https://github.com/juno-ai-labs/avalon">Source</a>
+      </div>
+    </footer>
+
+    <dialog id="auth-dialog">
+      <form id="auth" method="dialog">
+        <div class="dialog-head">
+          <span class="tile"><img src="/mark.png" alt="" /></span>
+          <h2 id="auth-title">Sign in</h2>
+        </div>
+        <label>Email <input name="email" type="email" autocomplete="email" required /></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+        <p class="error" id="auth-error" role="alert"></p>
+        <button class="primary wide" type="submit" id="auth-submit">Sign in</button>
+        <p class="switch" id="auth-switch"></p>
+        <button class="close" type="button" data-close aria-label="Close">×</button>
+      </form>
+    </dialog>
+
+    <dialog id="key-dialog">
+      <form id="new-key">
+        <h2>Create a key</h2>
+        <label>Name <input name="name" placeholder="production" required /></label>
+        <div class="row end">
+          <button class="ghost" type="button" data-close>Cancel</button>
+          <button class="primary" type="submit">Create</button>
+        </div>
+      </form>
+      <div id="new-key-shown" hidden>
+        <h2>Your new key</h2>
+        <p class="hint">Copy it now. Rally keeps only a hash, so it will not be shown again.</p>
+        <div class="secret"><code id="new-key-value"></code><button class="ghost" type="button" id="copy-key">Copy</button></div>
+        <div class="row end"><button class="primary" type="button" data-close>Done</button></div>
+      </div>
+    </dialog>
+
     <script type="module" src="/console.js"></script>
   </body>
 </html>

@@ -18,7 +18,7 @@ through a public port.
 | `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
 | `apps/platform/src/worker.ts`, `src/node.ts` | Entry points for Workers and for local runs on Node. |
 | `apps/platform/migrations/` | The platform's tables, applied after the store's by `pnpm --filter @rally/platform migrate`. |
-| `apps/console/public/` | The console: static HTML, CSS and JavaScript, served as Workers static assets. |
+| `apps/console/public/` | The landing page and console: static HTML, CSS, JavaScript and the mark, served as Workers static assets. |
 
 ## How it works
 
@@ -42,12 +42,19 @@ signature, the platform writes a `purchase` row for the gross amount and a
 credits $92.00. Both rows are keyed by the Checkout session id, so a retried
 delivery credits nothing.
 
-**The console.** Plain JavaScript over `/console/api`: sign up, sign in,
-create and revoke keys, buy credits, and the recent ledger. The sign-in token
-is a random bearer kept in `localStorage` and stored only as a hash. The page
-shows three states the PRD names: no key yet, no credit (requests will
-return 402), and Stripe not configured (purchases off with the reason; keys
-and usage still work).
+**The console.** One static page in plain JavaScript over `/console/api`,
+with hash routes and no build step. `#/` is the public landing page (what
+Rally is, a request example, pricing); `#/settings/credits`, `keys`,
+`activity` and `account` are the signed-in settings area, and visiting one
+signed out opens the sign-in dialog. Its layout is a nod to OpenRouter's
+landing and settings pages, in Rally's own words, mark and colours. Credits
+shows the balance, preset amounts with the fee worked out before you pay, and
+purchases; keys creates a key in a dialog that shows it once; activity lists
+recent model calls from the ledger with tokens and cost. Checkout returns to
+`#/settings/credits`. The sign-in token is a random bearer kept in
+`localStorage` and stored only as a hash. The page shows three states the PRD
+names: no key yet, no credit (requests will return 402), and Stripe not
+configured (purchases off with the reason; keys and usage still work).
 
 ## Invariants
 

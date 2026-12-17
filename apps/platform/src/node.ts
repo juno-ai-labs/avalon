@@ -6,7 +6,7 @@ import { platformConfig } from "./config";
 import { createPlatform } from "./platform";
 
 const CONSOLE_DIR = fileURLToPath(new URL("../../console/public/", import.meta.url));
-const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png" };
 
 /** Serves the console's files from disk, for running the platform on Node in development. */
 async function consoleFile(request: Request): Promise<Response> {

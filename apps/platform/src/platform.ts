@@ -141,8 +141,8 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
           accountId: account.accountId,
           email: account.email,
           cents: body.amount_cents,
-          successUrl: `${url.origin}/?purchase=done`,
-          cancelUrl: `${url.origin}/?purchase=cancelled`,
+          successUrl: `${url.origin}/?purchase=done#/settings/credits`,
+          cancelUrl: `${url.origin}/?purchase=cancelled#/settings/credits`,
         });
         return json({ url: checkoutUrl });
       } catch (error) {
