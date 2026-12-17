@@ -1,0 +1,203 @@
+import { readSse } from "../sse";
+
+/**
+ * A small MCP client over Streamable HTTP: `initialize`, `tools/list` and
+ * `tools/call`, with JSON or event-stream replies. Hand-written so the server
+ * runs anywhere `fetch` runs, with no SDK and no Node APIs.
+ */
+
+const PROTOCOL_VERSION = "2025-06-18";
+
+/**
+ * Why a request to an MCP server failed, in the terms the refusal table uses:
+ * `unreachable` before anything was sent, `unknown` after a call was sent and
+ * no answer came, `rejected` for a 401 or 403.
+ */
+export class McpFailure extends Error {
+  constructor(
+    readonly kind: "unreachable" | "unknown" | "rejected" | "protocol",
+    message: string,
+  ) {
+    super(message);
+    this.name = "McpFailure";
+  }
+}
+
+export interface McpToolDefinition {
+  name: string;
+  description?: string;
+  inputSchema?: Record<string, unknown>;
+}
+
+export interface McpCallResult {
+  /** The text the model reads. */
+  output: string;
+  isError: boolean;
+}
+
+export class McpClient {
+  private sessionId: string | null = null;
+  private initialized: Promise<void> | null = null;
+  private nextId = 1;
+
+  constructor(
+    private readonly url: string,
+    private readonly headers: Record<string, string>,
+    private readonly signal?: AbortSignal,
+  ) {}
+
+  async listTools(): Promise<McpToolDefinition[]> {
+    await this.ready();
+    const tools: McpToolDefinition[] = [];
+    let cursor: string | undefined;
+    do {
+      const result = await this.request("tools/list", cursor ? { cursor } : {}, "unreachable") as { tools?: McpToolDefinition[]; nextCursor?: string };
+      tools.push(...(result.tools ?? []));
+      cursor = result.nextCursor;
+    } while (cursor);
+    return tools;
+  }
+
+  async callTool(name: string, args: Record<string, unknown>): Promise<McpCallResult> {
+    await this.ready();
+    const result = await this.request("tools/call", { name, arguments: args }, "unknown") as {
+      content?: { type?: string; text?: string }[];
+      structuredContent?: unknown;
+      isError?: boolean;
+    };
+    const text = (result.content ?? [])
+      .map((part) => (part.type === "text" ? part.text ?? "" : JSON.stringify(part)))
+      .join("\n");
+    const output = text.length > 0 || result.structuredContent === undefined ? text : JSON.stringify(result.structuredContent);
+    return { output, isError: result.isError === true };
+  }
+
+  private ready(): Promise<void> {
+    this.initialized ??= (async () => {
+      await this.request(
+        "initialize",
+        { protocolVersion: PROTOCOL_VERSION, capabilities: {}, clientInfo: { name: "rally", version: "2.0.0" } },
+        "unreachable",
+      );
+      await this.post({ jsonrpc: "2.0", method: "notifications/initialized" }, "unreachable");
+    })();
+    return this.initialized;
+  }
+
+  /** One JSON-RPC request. A transport failure is reported as `onTransportFailure`. */
+  private async request(method: string, params: unknown, onTransportFailure: "unreachable" | "unknown"): Promise<unknown> {
+    const id = this.nextId++;
+    const response = await this.post({ jsonrpc: "2.0", id, method, params }, onTransportFailure);
+    const message = await this.readReply(response, id, onTransportFailure);
+    if (message.error) {
+      throw new McpFailure("protocol", `The server answered ${method} with error ${String(message.error.code ?? "")}: ${String(message.error.message ?? "")}`);
+    }
+    return message.result ?? {};
+  }
+
+  private async post(body: unknown, onTransportFailure: "unreachable" | "unknown"): Promise<Response> {
+    let response: Response;
+    try {
+      response = await fetch(this.url, {
+        method: "POST",
+        headers: {
+          ...this.headers,
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": PROTOCOL_VERSION,
+          ...(this.sessionId ? { "mcp-session-id": this.sessionId } : {}),
+        },
+        body: JSON.stringify(body),
+        ...(this.signal ? { signal: this.signal } : {}),
+      });
+    } catch (error) {
+      if (this.signal?.aborted) throw error;
+      throw new McpFailure(onTransportFailure, "The connection to the server failed.");
+    }
+    if (response.status === 401 || response.status === 403) {
+      await response.body?.cancel();
+      throw new McpFailure("rejected", `The server refused the credential (${response.status}).`);
+    }
+    if (response.status >= 500) {
+      await response.body?.cancel();
+      throw new McpFailure(onTransportFailure, `The server failed (${response.status}).`);
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new McpFailure("protocol", `The server answered ${response.status}.`);
+    }
+    const session = response.headers.get("mcp-session-id");
+    if (session) this.sessionId = session;
+    return response;
+  }
+
+  private async readReply(
+    response: Response,
+    id: number,
+    onTransportFailure: "unreachable" | "unknown",
+  ): Promise<{ result?: unknown; error?: { code?: unknown; message?: unknown } }> {
+    const type = response.headers.get("content-type") ?? "";
+    try {
+      if (type.includes("text/event-stream") && response.body) {
+        for await (const event of readSse(response.body)) {
+          const message = JSON.parse(event.data) as { id?: unknown };
+          if (message.id === id) return message as { result?: unknown };
+        }
+        throw new McpFailure(onTransportFailure, "The server's stream ended without an answer.");
+      }
+      const message = (await response.json()) as { id?: unknown } | { id?: unknown }[];
+      const found = Array.isArray(message) ? message.find((entry) => entry.id === id) : message;
+      if (!found) throw new McpFailure("protocol", "The server's answer did not match the request.");
+      return found as { result?: unknown };
+    } catch (error) {
+      if (error instanceof McpFailure) throw error;
+      if (this.signal?.aborted) throw error;
+      throw new McpFailure(onTransportFailure, "The server's answer could not be read.");
+    }
+  }
+}
+
+/** A tool's name as the model sees it: the server's label as a namespace, in the characters function names allow. */
+export function mcpFunctionName(label: string, tool: string): string {
+  return `${label}__${tool.replace(/[^A-Za-z0-9_-]/gu, "_")}`;
+}
+
+const PRIVATE_V4 = [
+  [10, 0, 8],
+  [127, 0, 8],
+  [0, 0, 8],
+  [169, 254, 16],
+  [172, 16, 12],
+  [192, 168, 16],
+  [100, 64, 10],
+] as const;
+
+/**
+ * Whether a server URL names a host that is not public, by its literal: a
+ * loopback, private or link-local address, or a local name. A name that only
+ * resolves to such an address is caught by the runtime: Workers cannot reach
+ * private addresses at all.
+ */
+export function isPrivateAddress(serverUrl: string): boolean {
+  let host: string;
+  try {
+    host = new URL(serverUrl).hostname.toLowerCase();
+  } catch {
+    return true;
+  }
+  if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal")) return true;
+  const v4 = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/u.exec(host);
+  if (v4) {
+    const value = v4.slice(1).reduce((total, part) => total * 256 + Number(part), 0);
+    return PRIVATE_V4.some(([a, b, bits]) => {
+      const base = (a * 256 + b) * 65_536;
+      const size = 2 ** (32 - bits);
+      return value >= base && value < base + size;
+    });
+  }
+  if (host.startsWith("[")) {
+    const v6 = host.slice(1, -1);
+    return v6 === "::1" || v6 === "::" || /^f[cd]/u.test(v6) || /^fe[89ab]/u.test(v6) || v6.startsWith("::ffff:");
+  }
+  return false;
+}

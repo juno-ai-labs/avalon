@@ -1,0 +1,116 @@
+import OpenAI from "openai";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { RunningRally } from "./helpers/rally";
+import { API_KEY, readEvents, startRally } from "./helpers/rally";
+import { FakeUpstream } from "./helpers/upstream";
+
+let upstream: FakeUpstream;
+let rally: RunningRally;
+
+beforeEach(async () => {
+  upstream = await new FakeUpstream().start();
+  rally = await startRally({ upstream });
+});
+
+afterEach(async () => {
+  await rally.close();
+  await upstream.stop();
+});
+
+const people = [
+  { id: "p_maya", name: "Maya", tools: [{ type: "function", name: "run_sql", description: "Runs SQL on Maya's warehouse.", parameters: { type: "object", properties: { query: { type: "string" } } } }] },
+  { id: "p_theo", name: "Theo" },
+];
+
+describe("POST /v1/responses", () => {
+  it("serves the OpenAI SDK: a function round trip, then a streamed reply with cost (acceptance 1)", async () => {
+    upstream.queue({ calls: [{ name: "get_weather", arguments: { city: "Oslo" } }] }, { text: "It is sunny in Oslo." });
+    const client = new OpenAI({ apiKey: API_KEY, baseURL: `${rally.url}/v1` });
+    const tools = [{ type: "function" as const, name: "get_weather", parameters: { type: "object", properties: { city: { type: "string" } } }, strict: false }];
+
+    const first = await client.responses.create({ model: "openai/gpt-4o-mini", input: "Weather in Oslo?", tools });
+    const call = first.output.find((item) => item.type === "function_call");
+    expect(call).toMatchObject({ type: "function_call", name: "get_weather", arguments: '{"city":"Oslo"}' });
+
+    const stream = await client.responses.create({
+      model: "openai/gpt-4o-mini",
+      input: [
+        { role: "user", content: "Weather in Oslo?" },
+        call!,
+        { type: "function_call_output", call_id: (call as { call_id: string }).call_id, output: "sunny" },
+      ],
+      tools,
+      stream: true,
+    });
+    const deltas: string[] = [];
+    let completed: { usage?: { cost?: number } } | null = null;
+    for await (const event of stream) {
+      if (event.type === "response.output_text.delta") deltas.push(event.delta);
+      if (event.type === "response.completed") completed = event.response as { usage?: { cost?: number } };
+    }
+    expect(deltas.join("")).toBe("It is sunny in Oslo.");
+    expect(completed?.usage?.cost).toBeCloseTo(0.001);
+    expect(upstream.responses.at(-1)?.input).toContainEqual({ type: "function_call_output", call_id: (call as { call_id: string }).call_id, output: "sunny" });
+  });
+
+  it("returns rally:no_reply for people-only speech and calls no conversation model; always forces a reply (acceptance 2)", async () => {
+    upstream.decide = () => ({ message_0: "people" });
+    const body = { model: "openai/gpt-4o-mini", participants: people, input: [{ role: "user", author: "p_maya", content: "Theo, did you see the numbers?" }] };
+    const quiet = await rally.json<{ output: { type: string }[]; addressing: { decision: string } }>("/v1/responses", { body });
+    expect(quiet.status).toBe(200);
+    expect(quiet.body.output).toEqual([expect.objectContaining({ type: "rally:no_reply" })]);
+    expect(quiet.body.addressing.decision).toBe("people");
+    expect(upstream.responses).toHaveLength(0);
+
+    const forced = await rally.json<{ output: { type: string }[] }>("/v1/responses", { body: { ...body, addressing: { mode: "always" } } });
+    expect(forced.body.output.map((item) => item.type)).toEqual(["message"]);
+    expect(upstream.responses).toHaveLength(1);
+  });
+
+  it("carries an earlier people-only message into a later answer, marked as said to the room (acceptance 3)", async () => {
+    const input = [
+      { role: "user", author: "p_maya", content: "Theo, revenue was 4.2M in Q3." },
+      { type: "rally:no_reply", id: "nr_1" },
+      { role: "user", author: "p_theo", content: "Atlas, what did Maya say revenue was?" },
+    ];
+    await rally.json("/v1/responses", { body: { model: "openai/gpt-4o-mini", participants: people, input } });
+    const sent = upstream.responses[0]!.input as { role?: string; content?: string }[];
+    expect(sent.map((item) => item.role)).toEqual(["user", "user"]);
+    expect(sent[0]!.content).toContain("Theo, revenue was 4.2M in Q3.");
+    expect(sent[0]!.content).toContain('"to":"room"');
+    expect(sent[1]!.content).toContain('"participant_id":"p_theo"');
+  });
+
+  it("hands Maya's personal tool to Maya's turn and refuses it in Theo's (acceptance 4)", async () => {
+    upstream.queue({ calls: [{ name: "run_sql", arguments: { query: "select 1" } }] });
+    const mine = await rally.json<{ output: Record<string, unknown>[] }>("/v1/responses", {
+      body: { model: "m", participants: people, addressing: { mode: "always" }, input: [{ role: "user", author: "p_maya", content: "Pull Q3." }] },
+    });
+    expect(mine.body.output).toContainEqual(expect.objectContaining({ type: "function_call", name: "run_sql", on_behalf_of: "p_maya" }));
+
+    upstream.queue({ calls: [{ name: "run_sql", arguments: { query: "select 1" } }] }, { text: "Maya can ask for that." });
+    const response = await rally.request("/v1/responses", {
+      stream: true,
+      body: { model: "m", stream: true, participants: people, addressing: { mode: "always" }, input: [{ role: "user", author: "p_theo", content: "Pull Q3." }] },
+    });
+    const events = await readEvents(response);
+    const items = events.filter((event) => event.event === "response.output_item.done").map((event) => event.data.item as Record<string, unknown>);
+    expect(items.map((item) => item.type)).toEqual(["rally:refused_call", "message"]);
+    expect(items[0]).toMatchObject({ code: "tool_belongs_to_another_participant", on_behalf_of: "p_theo" });
+    expect(JSON.stringify(events)).not.toContain('"type":"function_call"');
+    const second = upstream.responses.at(-1)!.input as { type?: string; output?: string }[];
+    expect(second.find((item) => item.type === "function_call_output")?.output).toContain("Tell Theo that Maya can ask for this.");
+  });
+
+  it("refuses the fields a stateless endpoint cannot honour, by name", async () => {
+    const stored = await rally.json<{ error: { code: string; param: string } }>("/v1/responses", { body: { model: "m", input: "hi", store: true } });
+    expect(stored.status).toBe(400);
+    expect(stored.body.error).toMatchObject({ code: "stateless_only", param: "store" });
+    const mcp = await rally.json<{ error: { code: string; param: string } }>("/v1/responses", {
+      body: { model: "m", input: "hi", tools: [{ type: "mcp", server_label: "x", server_url: "https://example.com/mcp" }] },
+    });
+    expect(mcp.body.error).toMatchObject({ code: "unsupported_tool_type", param: "tools[0].type" });
+    const unauthorized = await rally.json<{ error: { code: string } }>("/v1/responses", { body: { model: "m", input: "hi" }, key: "wrong" });
+    expect(unauthorized.status).toBe(401);
+  });
+});

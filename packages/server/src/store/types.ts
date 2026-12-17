@@ -1,0 +1,263 @@
+import type { Item, SessionStatus, TurnStatus } from "@rally/contracts";
+
+/**
+ * The store a session lives in. Every method takes the account id, and none
+ * succeeds without the session's own (guarantee 6).
+ *
+ * The guarantees every store must keep are listed in `suite.ts`, which checks
+ * them; a self-hoster runs that suite against a store of their own.
+ */
+export interface SessionStore {
+  create(input: NewSession): Promise<void>;
+  /** One round trip: the session and everything a request needs to run it. */
+  load(accountId: string, sessionId: string): Promise<LoadedSession | null>;
+  /**
+   * One transaction: applies the repair, assigns sequences, stores events, new
+   * turns and pending calls, answers waiting calls, and hands the session to
+   * the next turn. With `lease`, writes nothing unless that lease is current.
+   */
+  append(accountId: string, sessionId: string, input: AppendInput): Promise<AppendResult>;
+  /** Extends the lease. Reports whether it is still held, and any cancel or steer. */
+  renewTurn(accountId: string, sessionId: string, lease: Lease, afterSequence: number): Promise<RenewResult>;
+  /**
+   * Ends the holder's turn. Hands the session to the oldest queued turn, or
+   * with `waiting` keeps the turn as the holder with no lease.
+   */
+  releaseTurn(accountId: string, sessionId: string, lease: Lease, input: ReleaseInput): Promise<ReleaseResult>;
+  listEvents(accountId: string, sessionId: string, after: number, limit: number | null): Promise<StoredEvent[] | null>;
+  update(accountId: string, sessionId: string, changes: SessionChanges): Promise<StoredEvent[] | null>;
+  delete(accountId: string, sessionId: string): Promise<boolean>;
+  /** Adds or replaces a participant with their credential entries, as a whole. */
+  putParticipant(accountId: string, sessionId: string, participant: ParticipantRecord, credentials: CredentialRecord[]): Promise<StoredEvent[] | null>;
+  /** Marks a participant as left, deletes their credentials, and cancels a turn that acts for them. */
+  removeParticipant(accountId: string, sessionId: string, participantId: string): Promise<StoredEvent[] | null>;
+  /** Read at call time, so a replaced token takes effect at once. */
+  getCredential(accountId: string, sessionId: string, participantId: string | null, serverLabel: string): Promise<CredentialRecord | null>;
+  /** Caches a server's tool list on its credential row. */
+  putToolList(accountId: string, sessionId: string, participantId: string | null, serverLabel: string, tools: unknown[]): Promise<void>;
+  /** Writes an MCP call's receipt before the call. */
+  startReceipt(accountId: string, sessionId: string, lease: Lease, receipt: ReceiptStart): Promise<boolean>;
+  /** Settles a receipt after the call. */
+  settleReceipt(accountId: string, sessionId: string, key: ReceiptKey, settlement: ReceiptSettlement): Promise<void>;
+}
+
+export interface Lease {
+  turnId: string;
+  token: string;
+}
+
+export interface NewSession {
+  id: string;
+  accountId: string;
+  agent: Record<string, unknown>;
+  budgetLimit: number | null;
+  metadata: Record<string, unknown>;
+  participants: ParticipantRecord[];
+  credentials: CredentialRecord[];
+  /** Seeded transcript items, stored as `session.item.done` with `imported: true`. */
+  items: Item[];
+}
+
+export interface ParticipantRecord {
+  id: string;
+  name: string;
+  instructions: string | null;
+  /** Tool definitions without `authorization` or `headers`. */
+  tools: Record<string, unknown>[];
+  metadata: Record<string, unknown>;
+}
+
+export interface CredentialRecord {
+  /** Null for the agent's shared entry. */
+  participantId: string | null;
+  serverLabel: string;
+  serverUrl: string;
+  /** The encrypted `authorization` and `headers`, or null for an entry with neither. */
+  ciphertext: string | null;
+  /** The server's tools as last listed, or null when not yet listed. */
+  toolList: unknown[] | null;
+}
+
+export interface StoredEvent {
+  id: string;
+  sequence: number;
+  type: string;
+  turn_id: string | null;
+  /** Unix seconds. */
+  created_at: number;
+  [field: string]: unknown;
+}
+
+export interface TurnRecord {
+  id: string;
+  status: TurnStatus;
+  onBehalfOf: string | null;
+  messageId: string | null;
+  /** The sequence of the message that started it; queued turns run in this order. */
+  messageSequence: number;
+  agent: Record<string, unknown>;
+  usage: { cost: number; input_tokens: number; output_tokens: number };
+  cancelRequested: boolean;
+}
+
+export interface PendingCallRecord {
+  callId: string;
+  turnId: string;
+  name: string;
+  arguments: string;
+  onBehalfOf: string | null;
+  parentId: string | null;
+  status: "waiting" | "answered" | "overtime" | "cancelled";
+  /** The store's time when it was emitted, in milliseconds since the epoch. */
+  emittedAt: number;
+  output: unknown;
+  isError: boolean;
+}
+
+export type ReceiptStatus = "started" | "succeeded" | "failed" | "not_run" | "unknown";
+
+export interface ReceiptKey {
+  turnId: string;
+  key: string;
+}
+
+export interface ReceiptStart extends ReceiptKey {
+  kind: "mcp";
+  callId: string;
+  name: string;
+}
+
+export interface ReceiptSettlement {
+  status: Exclude<ReceiptStatus, "started">;
+  result: unknown;
+}
+
+export interface ReceiptRecord extends ReceiptStart {
+  status: ReceiptStatus;
+  result: unknown;
+}
+
+export interface SessionRecord {
+  id: string;
+  accountId: string;
+  status: SessionStatus;
+  agent: Record<string, unknown>;
+  budgetLimit: number | null;
+  usageCost: number;
+  usageByParticipant: Record<string, number>;
+  lastSequence: number;
+  metadata: Record<string, unknown>;
+  createdAt: number;
+  holderTurnId: string | null;
+  leaseExpiresAt: number | null;
+}
+
+export interface LoadedSession {
+  session: SessionRecord;
+  /** Current participants: those not removed. */
+  participants: ParticipantRecord[];
+  /** Credential entries without ciphertext, with their cached tool lists. */
+  credentials: Omit<CredentialRecord, "ciphertext">[];
+  /** Transcript items since the last compaction, in sequence order, each with its sequence. */
+  items: (Item & { sequence: number })[];
+  /** The turn that holds the session, if any. */
+  holder: TurnRecord | null;
+  /** Queued turns in message order. */
+  queued: TurnRecord[];
+  pendingCalls: PendingCallRecord[];
+  /** Receipts of the holder turn. */
+  receipts: ReceiptRecord[];
+  /** The store's clock, in milliseconds since the epoch. */
+  now: number;
+}
+
+/** What `load` found that time has settled, computed without writing. */
+export interface Repair {
+  /** The running holder whose lease expired, marked interrupted. */
+  interruptTurnId?: string;
+  /** Waiting calls past 60 seconds, answered with this output (`tool_result_not_received`). */
+  overtimeCalls?: { callId: string; output: string }[];
+}
+
+export interface NewTurn {
+  id: string;
+  onBehalfOf: string | null;
+  messageId: string | null;
+  agent: Record<string, unknown>;
+}
+
+/** One unit of a request: its events, appended once per client id, with the turn it starts. */
+export interface AppendEntry {
+  clientId?: string | undefined;
+  events: NewEvent[];
+  turn?: NewTurn;
+  /** Pending function calls this entry emits. */
+  pendingCalls?: Omit<PendingCallRecord, "status" | "emittedAt" | "output" | "isError">[];
+  /** A function call this entry answers. */
+  answer?: { callId: string; output: unknown; isError: boolean };
+  /** A turn this entry asks to cancel. */
+  cancelTurnId?: string;
+}
+
+export interface NewEvent {
+  type: string;
+  turn_id?: string | null;
+  [field: string]: unknown;
+}
+
+export interface AppendInput {
+  entries: AppendEntry[];
+  repair?: Repair;
+  /** A holder's append: written only if this lease is current. */
+  lease?: Lease;
+  /** Cost to add to the session's totals, and to the participant's when one is named. */
+  addCost?: { cost: number; participant: string | null };
+  /** When true, hand the session to the next turn if it is free. */
+  schedule?: boolean;
+}
+
+export interface AppendResult {
+  /** False when `lease` was given and is no longer current: nothing was written. */
+  written: boolean;
+  events: StoredEvent[];
+  /** Client ids that were already stored and skipped. */
+  duplicates: string[];
+  /** The turn this request now holds, with its lease. */
+  granted: Lease | null;
+  usageTotal: number;
+}
+
+export interface RenewResult {
+  held: boolean;
+  cancelRequested: boolean;
+  /** Events others appended after the given sequence. */
+  events: StoredEvent[];
+}
+
+export interface ReleaseInput {
+  status: Exclude<TurnStatus, "queued" | "in_progress">;
+  usage: { cost: number; input_tokens: number; output_tokens: number };
+  /** Events to store with the release, before any status event. */
+  events: NewEvent[];
+  /** Keep the turn as holder with no lease, waiting on the developer. */
+  waiting?: { pendingCalls: Omit<PendingCallRecord, "status" | "emittedAt" | "output" | "isError">[] };
+  /** Set the session to `budget_reached` instead of handing over. */
+  budgetReached?: boolean;
+  /** Cost not yet added to the session's totals. */
+  addCost?: { cost: number; participant: string | null };
+}
+
+export interface ReleaseResult {
+  released: boolean;
+  events: StoredEvent[];
+  /** The next queued turn, now held under a new lease. */
+  next: Lease | null;
+}
+
+export interface SessionChanges {
+  agent?: Record<string, unknown>;
+  budgetLimit?: number | null;
+  metadata?: Record<string, unknown>;
+  /** Replaces the agent's shared credential entries. */
+  credentials?: CredentialRecord[];
+}

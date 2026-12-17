@@ -1,0 +1,107 @@
+-- The Rally session store. Every row is keyed by account and session, and the
+-- store's code adds the account id to every statement (guarantee 6). Times are
+-- milliseconds since the epoch, written from one clock per transaction so a
+-- test can control it.
+
+CREATE TABLE IF NOT EXISTS rally_sessions (
+  id text PRIMARY KEY,
+  account_id text NOT NULL,
+  status text NOT NULL DEFAULT 'idle',
+  agent jsonb NOT NULL,
+  budget_limit double precision,
+  usage_cost double precision NOT NULL DEFAULT 0,
+  usage_by_participant jsonb NOT NULL DEFAULT '{}'::jsonb,
+  last_sequence bigint NOT NULL DEFAULT 0,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  holder_turn_id text,
+  lease_token text,
+  lease_expires_at bigint,
+  created_at bigint NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rally_sessions_account ON rally_sessions (account_id);
+
+CREATE TABLE IF NOT EXISTS rally_participants (
+  session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  id text NOT NULL,
+  name text NOT NULL,
+  instructions text,
+  tools jsonb NOT NULL DEFAULT '[]'::jsonb,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+  joined_sequence bigint NOT NULL DEFAULT 0,
+  left_sequence bigint,
+  PRIMARY KEY (session_id, id)
+);
+
+-- One row per MCP entry. participant_id is '' for the agent's shared entry.
+CREATE TABLE IF NOT EXISTS rally_credentials (
+  session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  participant_id text NOT NULL,
+  server_label text NOT NULL,
+  server_url text NOT NULL,
+  ciphertext text,
+  tool_list jsonb,
+  updated_at bigint NOT NULL,
+  PRIMARY KEY (session_id, participant_id, server_label)
+);
+
+CREATE TABLE IF NOT EXISTS rally_events (
+  session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  sequence bigint NOT NULL,
+  id text NOT NULL,
+  client_id text,
+  type text NOT NULL,
+  turn_id text,
+  payload jsonb NOT NULL,
+  created_at bigint NOT NULL,
+  PRIMARY KEY (session_id, sequence)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS rally_events_client_id ON rally_events (session_id, client_id) WHERE client_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS rally_turns (
+  session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  id text NOT NULL,
+  status text NOT NULL,
+  on_behalf_of text,
+  message_id text,
+  message_sequence bigint NOT NULL,
+  agent jsonb NOT NULL,
+  usage jsonb NOT NULL DEFAULT '{"cost":0,"input_tokens":0,"output_tokens":0}'::jsonb,
+  cancel_requested boolean NOT NULL DEFAULT false,
+  created_at bigint NOT NULL,
+  PRIMARY KEY (session_id, id)
+);
+CREATE INDEX IF NOT EXISTS rally_turns_queue ON rally_turns (session_id, message_sequence) WHERE status = 'queued';
+
+CREATE TABLE IF NOT EXISTS rally_pending_calls (
+  session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  call_id text NOT NULL,
+  turn_id text NOT NULL,
+  name text NOT NULL,
+  arguments text NOT NULL,
+  on_behalf_of text,
+  parent_id text,
+  status text NOT NULL DEFAULT 'waiting',
+  output jsonb,
+  is_error boolean NOT NULL DEFAULT false,
+  emitted_at bigint NOT NULL,
+  PRIMARY KEY (session_id, call_id)
+);
+
+CREATE TABLE IF NOT EXISTS rally_tool_receipts (
+  session_id text NOT NULL REFERENCES rally_sessions (id) ON DELETE CASCADE,
+  turn_id text NOT NULL,
+  key text NOT NULL,
+  kind text NOT NULL,
+  call_id text NOT NULL,
+  name text NOT NULL,
+  status text NOT NULL DEFAULT 'started',
+  result jsonb,
+  created_at bigint NOT NULL,
+  settled_at bigint,
+  PRIMARY KEY (session_id, turn_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS rally_migrations (
+  name text PRIMARY KEY,
+  applied_at timestamptz NOT NULL DEFAULT now()
+);

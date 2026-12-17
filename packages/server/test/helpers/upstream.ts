@@ -1,0 +1,130 @@
+import { createServer } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
+
+/** One scripted model step: text, function calls, or both. */
+export interface Step {
+  text?: string;
+  calls?: { name: string; arguments?: Record<string, unknown> }[];
+  /** Milliseconds to wait before the response completes. */
+  delayMs?: number;
+  cost?: number;
+}
+
+export type Script = (body: Record<string, unknown>) => Step;
+
+/**
+ * A stand-in for OpenRouter's Responses and Decisions routes: the one
+ * upstream Rally talks to, which cannot run here. Each test scripts what the
+ * model says and reads what Rally sent.
+ */
+export class FakeUpstream {
+  readonly responses: Record<string, unknown>[] = [];
+  readonly decisions: Record<string, unknown>[] = [];
+  private readonly steps: Script[] = [];
+  /** Answers for the decision model, by question key. Default: every message is for the agent. */
+  decide: (body: Record<string, unknown>) => Record<string, string> = (body) =>
+    Object.fromEntries(Object.keys(body.questions as object).map((key) => [key, "agent"]));
+  private server: Server | null = null;
+  url = "";
+  private counter = 0;
+
+  /** Queues the next model steps, in order. After the queue, the model says "ok". */
+  queue(...steps: (Step | Script)[]): this {
+    for (const step of steps) this.steps.push(typeof step === "function" ? step : () => step);
+    return this;
+  }
+
+  async start(): Promise<this> {
+    this.server = createServer((request, response) => {
+      void this.handle(request).then(
+        ({ status, headers, body }) => {
+          response.writeHead(status, headers);
+          if (typeof body === "string") {
+            response.end(body);
+            return;
+          }
+          void (async () => {
+            for await (const chunk of body) {
+              if (response.destroyed) return;
+              response.write(chunk);
+            }
+            response.end();
+          })();
+        },
+        () => {
+          response.writeHead(500);
+          response.end();
+        },
+      );
+    });
+    await new Promise<void>((resolve) => this.server!.listen(0, "127.0.0.1", resolve));
+    const address = this.server.address();
+    this.url = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
+    return this;
+  }
+
+  async stop(): Promise<void> {
+    await new Promise<void>((resolve) => {
+      this.server?.closeAllConnections();
+      this.server?.close(() => resolve());
+    });
+  }
+
+  private async handle(request: IncomingMessage): Promise<{ status: number; headers: Record<string, string>; body: string | AsyncIterable<string> }> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk as Buffer);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+    if (request.url === "/decisions") {
+      this.decisions.push(body);
+      const answers = Object.fromEntries(Object.entries(this.decide(body)).map(([key, choice]) => [key, { type: "choice", choice }]));
+      return {
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: "dec_1", model: body.model, answers, usage: { input_tokens: 50, output_tokens: 2, cost: 0.0001 } }),
+      };
+    }
+    if (request.url !== "/responses") return { status: 404, headers: {}, body: "" };
+    this.responses.push(body);
+    const script = this.steps.shift() ?? (() => ({ text: "ok" }));
+    const step = script(body);
+    return { status: 200, headers: { "content-type": "text/event-stream" }, body: this.stream(body, step) };
+  }
+
+  private async *stream(body: Record<string, unknown>, step: Step): AsyncIterable<string> {
+    const id = `resp_${++this.counter}`;
+    const send = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+    const output: Record<string, unknown>[] = [];
+    yield send("response.created", { response: { id, model: body.model, status: "in_progress", output: [] } });
+    let index = 0;
+    if (step.text !== undefined) {
+      const itemId = `msg_${this.counter}`;
+      yield send("response.output_item.added", { output_index: index, item: { type: "message", id: itemId, role: "assistant", status: "in_progress", content: [] } });
+      const half = Math.ceil(step.text.length / 2);
+      for (const delta of [step.text.slice(0, half), step.text.slice(half)]) {
+        if (delta.length > 0) yield send("response.output_text.delta", { item_id: itemId, output_index: index, content_index: 0, delta });
+      }
+      const item = { type: "message", id: itemId, role: "assistant", status: "completed", content: [{ type: "output_text", text: step.text, annotations: [] }] };
+      output.push(item);
+      yield send("response.output_item.done", { output_index: index, item });
+      index += 1;
+    }
+    for (const [position, call] of (step.calls ?? []).entries()) {
+      const item = {
+        type: "function_call",
+        id: `fc_${this.counter}_${position}`,
+        call_id: `call_${this.counter}_${position}`,
+        name: call.name,
+        arguments: JSON.stringify(call.arguments ?? {}),
+        status: "completed",
+      };
+      output.push(item);
+      yield send("response.output_item.done", { output_index: index, item });
+      index += 1;
+    }
+    if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+    yield send("response.completed", {
+      response: { id, model: body.model, status: "completed", output, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001 } },
+    });
+    yield "data: [DONE]\n\n";
+  }
+}
