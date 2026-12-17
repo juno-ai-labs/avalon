@@ -161,16 +161,22 @@ When the model calls a function tool, the turn releases with `waiting`: the
 session stays held by that turn with no lease, and the request that posts
 the last result takes it back and resumes.
 
-A turn reads the session's items in the order they could have been read, not
-the order they were stored (`readingOrder` in `room.ts`). A message sent
-while an earlier turn runs is stored before that turn's answer, though that
-turn never read it: it starts its own turn, which queues. Its turn moves the
-earlier turn's items stored after its message to just before the message, so
-the model input ends with the message it answers. In log order the input
+A turn reads the session's items in the order the agent read them, not the
+order they were stored (`readingOrder` in `room.ts`). A message sent while a
+turn runs is stored before that turn's later items, though that turn never
+read it: a message for the agent starts its own turn, which queues, and a
+message between people waits for the next turn. The agent first reads it
+when the next turn starts, so it moves to just after the last item a turn
+stored before that start (`turnStarts` from `load`); a message no turn has
+read yet goes after every turn's item. In log order a queued turn's input
 ended with the earlier answer, which Gemini refuses as "assistant prefill"
-(400) and which other models read as the message already answered. A steer is
-stored as the turn reads it and is never moved. A later turn's history still
-keeps the earlier misorder, since a past turn's first message is not loaded.
+(400) and which other models read as the message already answered, and every
+later turn read that answer as a reply to the message after it. A steer
+stays where it was stored, since the turn it joined read it, unless that turn
+never did and it was requeued (`requeued` from `load`), when it moves like
+any other message. A steer the turn read can still sit before items the
+model wrote in the step it arrived during: nothing stored marks the step
+that read it.
 
 ### How a session compacts
 
@@ -716,5 +722,7 @@ the compaction write fenced. The live run on the founder's testing models
 (DeepSeek V4.1 Flash, GPT-6.1 Terra, Gemini 4 Neon) then found a queued
 turn's model input ending with the earlier turn's answer, which Gemini
 refuses; a turn now reads the items in the order they could have been read
-(above). Rejected: storing a queued message after the answer it waited on,
-which would give up storing a message and its turn together.
+(above), for its own turn and every later one. Rejected: storing a queued
+message after the answer it waited on, which would give up storing a
+message and its turn together; and moving only the current turn's message,
+which left later turns reading the earlier answer as a reply to it.

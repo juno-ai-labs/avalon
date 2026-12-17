@@ -261,8 +261,10 @@ The eighteen guarantees, each a check in `suite.ts`:
 17. A compaction appended with `ifLatestCompaction` is written only if the
     session's latest compaction is still the one named, its cost included.
 18. `load` returns each item with its event's `turn_id`, null for a person's
-    message. A turn reads by it which earlier turn's answer goes before the
-    message it never read (`readingOrder` in `rally-server.md`).
+    message, and, from the same window, the sequence of each
+    `session.turn.created` event (`turnStarts`) and the message id of each
+    `session.message.requeued` event (`requeued`). A turn reads by them where
+    the agent first read each message (`readingOrder` in `rally-server.md`).
 
 Breaking any of them breaks a user-visible rule: a lost turn, an unanswered steer, two agents
 answering at once, a duplicate message, one account reading another's
@@ -414,7 +416,12 @@ left its append with no lease to fence it, so it names the latest compaction
 its read saw and the store compares that under the lock (guarantee 17), in
 the lock's read rather than a statement of its own. Rejected: gating every
 CTE of the write on that compare, which would complicate every write for one
-off the answer's path. Guarantee 18 records a field the Postgres store already returned: a queued
-turn now relies on it to put the earlier turn's answer before the message
-it answers, so a store that dropped it would send that turn's model a
-transcript ending with the wrong answer.
+off the answer's path. Guarantee 18 records what a turn needs to read the
+transcript in the order the agent read it: each item's turn id, which the
+Postgres store already returned, and the turn starts and requeued steers,
+read by the items' own query (one statement, a few more rows). A store that
+dropped them would send a queued turn's model a transcript ending with the
+wrong answer, and every later turn one where an answer replies to a message
+sent after it. Rejected: returning only the current turn's message
+sequence, which fixed the queued turn and left every later turn misreading
+the same history.

@@ -18,7 +18,7 @@ const textOf = (item: InputItem | undefined): string =>
       ? item.content.map((part: { text?: unknown }) => (typeof part.text === "string" ? part.text : "")).join("")
       : "";
 
-it("sends a queued turn's model the earlier turn's answer before the message it answers", async () => {
+it("reads a message sent during an earlier turn after that turn's answer, in its own turn and every later one", async () => {
   const upstream = await new FakeUpstream().start();
   const rally = await startRally({ upstream });
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
@@ -34,7 +34,7 @@ it("sends a queued turn's model the earlier turn's answer before the message it 
   // Maya's answer is held until Theo has spoken, so his message is stored
   // before her answer, and his turn queues behind hers.
   const answering = latch();
-  upstream.queue({ text: "The sea is wide.", hold: answering.promise }, { text: "The moon is bright." });
+  upstream.queue({ text: "The sea is wide.", hold: answering.promise }, { text: "The moon is bright." }, { text: "The sea came first." });
   const mayas = post([{ type: "session.input.message", author: "p_maya", content: "Atlas, a line about the sea.", reply: "always" }]);
   await until(() => upstream.responses.length === 1, "Maya's model call has started");
   const theos = await post([{ type: "session.input.message", author: "p_theo", content: "Atlas, and one about the moon.", reply: "always" }]);
@@ -43,10 +43,23 @@ it("sends a queued turn's model the earlier turn's answer before the message it 
   const carried = (await mayas).body.data;
   expect(carried.filter((event) => event.type === "session.turn.completed")).toHaveLength(2);
 
-  const theosInput = (upstream.responses[1]!.input as InputItem[]).filter((item) => (item.type ?? "message") === "message");
-  expect(theosInput.map((item) => [item.role, textOf(item).split("\n")[0]])).toEqual([
+  const messagesOf = (call: number) =>
+    (upstream.responses[call]!.input as InputItem[])
+      .filter((item) => (item.type ?? "message") === "message")
+      .map((item) => [item.role, textOf(item).split("\n")[0]]);
+  expect(messagesOf(1)).toEqual([
     ["user", "Atlas, a line about the sea."],
     ["assistant", "The sea is wide."],
     ["user", "Atlas, and one about the moon."],
+  ]);
+
+  // A later turn loads the history from the store and reads it in the same order.
+  await post([{ type: "session.input.message", author: "p_maya", content: "Atlas, which came first?", reply: "always" }]);
+  expect(messagesOf(2)).toEqual([
+    ["user", "Atlas, a line about the sea."],
+    ["assistant", "The sea is wide."],
+    ["user", "Atlas, and one about the moon."],
+    ["assistant", "The moon is bright."],
+    ["user", "Atlas, which came first?"],
   ]);
 });

@@ -696,17 +696,23 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
       },
     },
     {
-      name: "18. load returns each item with its event's turn id, null for a person's message",
+      name: "18. load returns each item's turn id, where each turn started, and which steers were requeued",
       async check() {
         const store = makeStore();
         const { accountId, sessionId } = await newSession(store);
-        const asked = messageEntry("Atlas, a line about the sea.");
-        await store.append(accountId, sessionId, { entries: [asked] });
+        // A steer with no turn of its author's running is requeued as its own turn.
+        const asked = steerEntry("Atlas, a line about the sea.");
+        const started = await store.append(accountId, sessionId, { entries: [asked], schedule: true });
         const turnId = asked.turn!.id;
+        const created = started.events.find((event) => event.type === "session.turn.created");
+        const requeued = started.events.find((event) => event.type === "session.message.requeued");
+        assert(created && requeued, "the steer was not requeued as a turn that started");
         await store.append(accountId, sessionId, { entries: [{ events: [{ type: "session.item.done", turn_id: turnId, item: { type: "message", role: "assistant", content: "The sea is wide." } }] }] });
         const loaded = await store.load(accountId, sessionId);
         const turns = (loaded?.items ?? []).map((item) => item.turn_id ?? null);
         assert(JSON.stringify(turns) === JSON.stringify([null, turnId]), `load read turn ids ${JSON.stringify(turns)}`);
+        assert(JSON.stringify(loaded?.turnStarts) === JSON.stringify([created.sequence]), `load read turn starts ${JSON.stringify(loaded?.turnStarts)}, not [${created.sequence}]`);
+        assert(JSON.stringify(loaded?.requeued) === JSON.stringify([requeued.message_id]), `load read requeued ${JSON.stringify(loaded?.requeued)}`);
       },
     },
   ];

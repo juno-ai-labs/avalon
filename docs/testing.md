@@ -47,6 +47,15 @@ an alias moves. Run it on each (`CONVERSATION_MODEL`), more than once, and
 record the result in the PRD's `state.md`. [`writing-prompts.md`](writing-prompts.md) has the wording it
 has already caught.
 
+Its shared-MCP check starts an echo MCP server on this machine, which a
+deployed Rally cannot reach. Against a deployment, set `LIVE_MCP_URL` to a
+public echo server: `scripts/live-mcp-worker.ts` is one, deployed as its own
+Worker (its header has the command). A Rally Worker cannot reach a Worker on
+its own account's `workers.dev`, so give that one a custom domain on another
+zone or another account. Flow 8 waits for the abandoned turn to store what
+its model wrote, then for its lease to lapse, so a slow model's long call
+does not end the wait early.
+
 `pnpm test` runs every workspace package's `test` script at once, the
 TypeScript SDK and the examples included. CI runs `pnpm test &&
 pnpm test:scripts` in one lane, and each SDK outside the workspace in a lane of

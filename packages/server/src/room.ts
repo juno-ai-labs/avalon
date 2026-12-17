@@ -53,24 +53,56 @@ export function trailingMessages(items: readonly Item[]): { item: Item; index: n
 }
 
 /**
- * A session's items in the order a turn's model reads them. Items are stored
- * in the order they were written, so a message sent while an earlier turn was
- * running sits before that turn's output, though that turn never read it: a
- * message for the agent starts its own turn, and only a steer joins a running
- * one (a steer is stored as it is read, so it is never moved). The turn that
- * answers the message comes later, and its model input would end with the
- * earlier turn's answer rather than the message it answers, which some models
- * refuse ("assistant prefill") and every model misreads. So every item of
- * another turn stored after `messageSequence`, the message that started
- * `turnId`, moves to just before that message.
+ * A session's items in the order the agent read them. Items are stored in the
+ * order they were written, so a message sent while a turn was running sits
+ * before that turn's later output, though that turn never read it: a message
+ * for the agent starts its own turn, which queues, and a message between
+ * people waits for the next turn. Left there, a queued turn's model input
+ * would end with the earlier turn's answer rather than the message it
+ * answers, which some models refuse ("assistant prefill") and every model
+ * misreads, and every later turn would read that answer as replying to the
+ * wrong message. So each person's message moves to just after the last item a
+ * turn stored before the next turn started (`turnStarts`), which is when the
+ * agent first read it; a message no turn has read yet moves after every
+ * turn's item. A steer joined the turn it was sent to and stays where it is,
+ * unless that turn never read it and it was requeued (`requeued`).
  */
-export function readingOrder<T extends Item & { sequence: number }>(items: readonly T[], turnId: string, messageSequence: number): T[] {
-  const earlier = items.filter((item) => item.sequence > messageSequence && typeof item.turn_id === "string" && item.turn_id !== turnId);
-  if (earlier.length === 0) return [...items];
-  const moved = new Set(earlier);
-  const rest = items.filter((item) => !moved.has(item));
-  const at = rest.findIndex((item) => item.sequence >= messageSequence);
-  return at === -1 ? [...rest, ...earlier] : [...rest.slice(0, at), ...earlier, ...rest.slice(at)];
+export function readingOrder<T extends Item & { sequence: number }>(items: readonly T[], turnStarts: readonly number[], requeued: readonly string[]): T[] {
+  // Ascending, as `items` are after the compaction summary, which is no turn's item.
+  const turnItems = items.filter((item) => typeof item.turn_id === "string" && item.type !== "compaction").map((item) => item.sequence);
+  if (turnItems.length === 0) return [...items];
+  const late = new Set(requeued);
+  const after = new Map<number, T[]>();
+  const moved = new Set<T>();
+  for (const item of items) {
+    if (typeof item.turn_id === "string" || !isUserMessage(item)) continue;
+    if (item.delivery === "steer" && !late.has(String(item.id))) continue;
+    const next = firstAbove(turnStarts, item.sequence);
+    const target = turnItems[firstAbove(turnItems, next < turnStarts.length ? turnStarts[next]! - 1 : Infinity) - 1];
+    if (target === undefined || target < item.sequence) continue;
+    moved.add(item);
+    after.set(target, [...(after.get(target) ?? []), item]);
+  }
+  if (moved.size === 0) return [...items];
+  const out: T[] = [];
+  for (const item of items) {
+    if (moved.has(item)) continue;
+    out.push(item);
+    if (typeof item.turn_id === "string" && item.type !== "compaction") out.push(...(after.get(item.sequence) ?? []));
+  }
+  return out;
+}
+
+/** The index of the first value in ascending `sorted` above `value`: its length when there is none. */
+function firstAbove(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle]! > value) high = middle;
+    else low = middle + 1;
+  }
+  return low;
 }
 
 export interface RenderInput {

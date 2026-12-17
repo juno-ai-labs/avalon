@@ -25,6 +25,11 @@ configuration object, and take upgrades by updating `@rally/server`.
 Code Mode uses the `worker_loaders` binding. Remove it to run without Code
 Mode; sessions that ask for it are then refused with `code_mode_unavailable`.
 
+Rally cannot reach an MCP server that is itself a Worker on the same
+account's `workers.dev`: Cloudflare does not let one Worker `fetch` another
+on the same zone. The turn lists no tools from it and logs
+`rally_mcp_list_failed`. Give that server a custom domain on another zone.
+
 ## Post-quantum TLS
 
 Every hop is TLS, and Rally pins no TLS version or key-exchange group, so each

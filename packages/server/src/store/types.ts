@@ -235,6 +235,18 @@ export interface LoadedSession {
    * (`CompactionEvent`).
    */
   items: (Item & { sequence: number })[];
+  /**
+   * The sequence of each `session.turn.created` event in the same window as
+   * `items`, ascending: a turn reads the session when it starts, so a message
+   * stored while an earlier turn ran is read after that turn's answer.
+   */
+  turnStarts: number[];
+  /**
+   * The message id of each `session.message.requeued` event in the same
+   * window: a steer its turn never read, which the requeued turn reads when
+   * it starts. Every other steer was read by the turn it joined.
+   */
+  requeued: string[];
   /** The turn that holds the session, if any. */
   holder: TurnRecord | null;
   /** Queued turns in message order. */

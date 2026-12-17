@@ -339,9 +339,15 @@ function grantedState(
   const known = loaded.holder?.id === turnId ? loaded.holder : loaded.queued.find((turn) => turn.id === turnId) ?? newTurns.get(turnId);
   if (!known) return null;
   const items = [...loaded.items];
+  const turnStarts = [...loaded.turnStarts];
+  const requeued = [...loaded.requeued];
   for (const event of result.events) {
     if (event.type === "session.item.done" && event.item) {
       items.push({ ...(event.item as Item), sequence: event.sequence, turn_id: event.turn_id });
+    } else if (event.type === "session.turn.created") {
+      turnStarts.push(event.sequence);
+    } else if (event.type === "session.message.requeued") {
+      requeued.push(String(event.message_id));
     }
   }
   const overtimeOutputs = new Map(repair.overtimeCalls?.map((call) => [call.callId, call.output]));
@@ -359,6 +365,8 @@ function grantedState(
     participants: loaded.participants,
     credentials: loaded.credentials,
     items,
+    turnStarts,
+    requeued,
     turn: { ...known, status: "in_progress" },
     pendingCalls: pendingCalls.filter((call) => call.turnId === turnId),
     receipts: loaded.holder?.id === turnId ? loaded.receipts : [],

@@ -40,6 +40,9 @@ export interface TurnState {
   participants: LoadedSession["participants"];
   credentials: LoadedSession["credentials"];
   items: (Item & { sequence: number })[];
+  /** Where turns started and which steers were requeued, for `readingOrder`. */
+  turnStarts: number[];
+  requeued: string[];
   turn: TurnRecord;
   pendingCalls: PendingCallRecord[];
   receipts: ReceiptRecord[];
@@ -116,6 +119,8 @@ export function stateFromLoaded(loaded: LoadedSession, turn: TurnRecord): TurnSt
     participants: loaded.participants,
     credentials: loaded.credentials,
     items: loaded.items,
+    turnStarts: loaded.turnStarts,
+    requeued: loaded.requeued,
     turn,
     pendingCalls: loaded.pendingCalls,
     receipts: loaded.receipts,
@@ -336,7 +341,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (codeAvailable) upstreamTools.push(codeToolDefinition(upstreamTools));
 
     const renderInput = () => renderForModel({
-      items: readingOrder(state.items, turn.id, turn.messageSequence).map(({ sequence: _sequence, ...item }) => item),
+      items: readingOrder(state.items, state.turnStarts, state.requeued).map(({ sequence: _sequence, ...item }) => item),
       participants: roster,
       acting,
       instructions: agent.instructions,

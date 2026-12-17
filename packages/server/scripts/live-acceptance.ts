@@ -7,7 +7,9 @@
 //   RALLY_BASE=http://localhost:8787 RALLY_API_KEY=... pnpm --filter @rally/server live [flow]
 //
 // CONVERSATION_MODEL picks the model for every flow but 16, which runs on
-// every testing model. Exits nonzero if any flow fails.
+// every testing model. LIVE_MCP_URL points the shared-MCP check at a public
+// echo server (`live-mcp-worker.ts`), for a server that cannot reach this
+// machine. Exits nonzero if any flow fails.
 import OpenAI from "openai";
 import { EchoMcpServer } from "../test/helpers/mcp";
 
@@ -155,31 +157,44 @@ async function personalTools() {
 }
 
 async function sharedMcp() {
-  const mcp = await new EchoMcpServer().start();
+  // LIVE_MCP_URL names a public echo server (`live-mcp-worker.ts`) that a
+  // deployed Rally can reach; without it the server runs on this machine.
+  const local = process.env.LIVE_MCP_URL ? null : await new EchoMcpServer().start();
+  const url = process.env.LIVE_MCP_URL ?? local!.url;
   try {
-    const entry = (token: string) => ({ type: "mcp", server_label: "echo", server_url: mcp.url, authorization: token });
+    const token = (name: string) => `${name}-${crypto.randomUUID()}`;
+    const tokens = { p_maya: token("maya"), p_theo: token("theo") };
+    const entry = (secret: string) => ({ type: "mcp", server_label: "echo", server_url: url, authorization: secret });
     const created = await call("/v1/sessions", {
       agent: { model: conversation, instructions: "You help a team.", addressing: { agent_name: "Atlas" } },
       participants: [
-        { id: "p_maya", name: "Maya", tools: [entry("maya-token")] },
-        { id: "p_theo", name: "Theo", tools: [entry("theo-token")] },
+        { id: "p_maya", name: "Maya", tools: [entry(tokens.p_maya)] },
+        { id: "p_theo", name: "Theo", tools: [entry(tokens.p_theo)] },
       ],
     });
     const id = created.body.id;
     const ask = async (author: string, content: string) =>
       (await call(`/v1/sessions/${id}/events`, { events: [{ type: "session.input.message", author, content }] })).body.data as Item[];
-    const maya = await ask("p_maya", "Atlas, use the echo whoami tool and tell me what it says.");
-    const theo = await ask("p_theo", "Atlas, use the echo whoami tool for me too.");
-    const auths = mcp.calls.map((entry) => entry.authorization);
+    await ask("p_maya", "Atlas, use the echo whoami tool and tell me what it says.");
+    await ask("p_theo", "Atlas, use the echo whoami tool for me too.");
+    // Whose token each call carried, as the stored calls show it, in order.
+    const listed = await (await fetch(`${BASE}/v1/sessions/${id}/events?after=0`, { headers: { authorization: `Bearer ${KEY}` } })).json() as Reply;
+    const calls = (listed.data ?? [])
+      .map((event) => event.item as Item | undefined)
+      .filter((item): item is Item => isWhoamiCall(item))
+      .map((item) => ({ by: item.on_behalf_of, carried: String(item.output ?? "") }));
+    const used = (person: "p_maya" | "p_theo") => calls.findIndex((entry) => entry.by === person && entry.carried === `Bearer ${tokens[person]}`);
     record(
       "usability: two people with the same MCP server",
-      auths.includes("Bearer maya-token") && auths.includes("Bearer theo-token") && auths.indexOf("Bearer maya-token") < auths.indexOf("Bearer theo-token"),
-      `session ${created.status}; calls ${JSON.stringify(auths)}; Maya events ${maya?.length}, Theo events ${theo?.length}`,
+      used("p_maya") !== -1 && used("p_theo") > used("p_maya") && calls.every((entry) => entry.carried === `Bearer ${tokens[entry.by as "p_maya" | "p_theo"]}`),
+      `session ${created.status}; calls by ${JSON.stringify(calls.map((entry) => entry.by))}, each with its own token ${calls.every((entry) => entry.carried === `Bearer ${tokens[entry.by as "p_maya" | "p_theo"]}`)}`,
     );
   } finally {
-    await mcp.stop();
+    await local?.stop();
   }
 }
+
+const isWhoamiCall = (item: Item | undefined): boolean => item?.type === "mcp_call" && item.name === "whoami";
 
 
 async function acceptance1() {
@@ -252,7 +267,15 @@ async function acceptance8() {
   const reader = response.body!.getReader();
   await reader.read();
   controller.abort();
-  // The turn's lease has to lapse before another request can call it interrupted.
+  // The turn reads its model call to the end, stores what the model wrote and
+  // stops renewing its lease; only once that lease lapses can another request
+  // call the turn interrupted. A slow model's call can outlast a fixed wait,
+  // so wait for the turn's items, then for the lease.
+  const stored = async () => {
+    const listed = await (await fetch(`${BASE}/v1/sessions/${id}/events?after=0`, { headers: { authorization: `Bearer ${KEY}` } })).json() as Reply;
+    return (listed.data ?? []).some((event) => event.type === "session.item.done" && typeof event.turn_id === "string");
+  };
+  for (let waited = 0; waited < 180_000 && !(await stored()); waited += 2_000) await new Promise((resolve) => setTimeout(resolve, 2_000));
   await new Promise((resolve) => setTimeout(resolve, Number(process.env.LEASE_WAIT_MS ?? 35_000)));
   const next = await post(id, [{ type: "session.input.message", author: "p_theo", content: "Maya, did it stop?" }]);
   const listed = await (await fetch(`${BASE}/v1/sessions/${id}/events?after=0`, { headers: { authorization: `Bearer ${KEY}` } })).json() as Reply;

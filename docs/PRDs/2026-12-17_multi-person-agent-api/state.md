@@ -18,7 +18,7 @@ and the live rows' deployed runs are on the three testing models.
 | 5 | `sessions.test.ts`, and live with each person's token on a shared MCP server | Pass |
 | 6, 7, 8, 9, 17 | `sessions.test.ts` | Pass |
 | 10 | `apps/platform/test/platform.test.ts` | Pass |
-| 11 | Deployed on 2026-12-17: the self-host Worker on Cloudflare, over Hyperdrive (caching off) to a PlanetScale Postgres, migrated through Hyperdrive. `pnpm --filter @rally/server live` against the deployed URL on each testing model: every flow passes except two. The shared-MCP check starts its MCP server on the test machine's localhost, which a deployed Worker cannot reach. Flow 8 fails on Terra and Neon and passed on DeepSeek in the last run; see Not done | Partly |
+| 11 | Deployed on 2026-12-17: the self-host Worker on Cloudflare, over Hyperdrive (caching off) to a PlanetScale Postgres, migrated through Hyperdrive. `pnpm --filter @rally/server live` against the deployed URL on each testing model: every flow passes, flow 8 included, except the shared-MCP check. Against the public echo server (`scripts/live-mcp-worker.ts`, deployed as `rally-live-mcp` on the account's `workers.dev`) it passes on all three models with Rally on Node, but the deployed Worker cannot reach a Worker on its own account's `workers.dev`; see Not done | Partly |
 | 12 | The server suite on Node over Postgres, and `pnpm --filter @rally/server live` against the Node server: flows 1 to 8 pass on both models | Pass |
 | 13 | `store-suite.test.ts` | Pass |
 | 14 | The Open Responses compliance suite (`bun run test:compliance`) against the self-host server on Node, on `openai/gpt-4o-mini` and `anthropic/claude-haiku-4.5`: all 10 HTTP tests pass. The 7 WebSocket tests fail: Rally has no WebSocket mode, and the PRD never asks for one (non-goal 3 rules out sockets for end users; a socket for developer backends was not considered) | Run and recorded, as the item asks |
@@ -47,23 +47,25 @@ The live runs found these defects, each fixed in the change that found it:
 - Flow 7 failed on Neon. A queued message is stored before the earlier
   turn's answer, so the queued turn's model input ended with that answer.
   Neon refused it as assistant prefill (400), and the other two models
-  answered the wrong question. The turn now renders an earlier turn's items
-  ahead of the message it answers; `queued-turn-order.test.ts` covers it.
+  answered the wrong question. A turn now reads each message where the
+  agent first read it, after the last item stored before the next turn
+  started, so the queued turn and every later one read the history in order;
+  `queued-turn-order.test.ts` covers both.
+- Flow 8 failed on the slower models. The server was right: a turn whose
+  caller left reads its model call to the end, stores what the model wrote
+  and stops without releasing, and the next request after its lease lapses
+  reports it `interrupted`. The flow posted 35 seconds after the abort, while
+  a slow model's call was still being read and the lease still renewed. It
+  now waits for the turn's items, then for the lease. An earlier note here
+  blamed Workers' 30 seconds of `waitUntil`; that was wrong.
 
 ## Not done
 
-- **Flow 8 on a fast model.** Acceptance 8 says a request closed mid-turn
-  leaves the turn `interrupted`. On the deployed Worker, Terra and Neon
-  finish the flow's 600-word answer within the 30 seconds `waitUntil`
-  allows after the caller leaves, so the turn reaches its release and
-  completes, as "The caller goes away mid-turn" in
-  [`rally-server.md`](../../rally-server.md) describes; the next request then
-  has no interrupted turn to report. DeepSeek passed once, when its
-  answer ran past the 30 seconds. Every event is still stored once. Either
-  the acceptance wording or the flow (a turn that cannot finish within the
-  30 seconds) is the founder's to change.
-- **The shared-MCP check against a deployed Worker.** It needs an MCP server
-  the Worker can reach on a public address.
+- **The shared-MCP check against the deployed Worker.** Cloudflare does not
+  let a Worker `fetch` another Worker on the same zone, and every Worker on
+  the account's `workers.dev` shares one. The echo server needs a custom
+  domain on another zone, such as one of the account's unused domains, which
+  is the founder's to choose; then rerun with `LIVE_MCP_URL` set to it.
 
 ## The old product's Cloudflare resources
 
