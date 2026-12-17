@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Hono } from 'hono';
 import type { HonoAppEnv } from '../src/env';
 import { billingAccount } from '../src/services/billing';
-import { initializeOrganizationBilling } from '../src/services/billing-coordination';
+import { initializeOrganizationBilling, settleBillingAccounts } from '../src/services/billing-coordination';
 import { stripeWebhookRoutes, billingRoutes } from '../src/routes/billing';
 import { asUserId, asWorkspaceId } from '@rally/contracts';
 import { errorHandler } from '../src/middleware/errors';
@@ -225,4 +225,32 @@ it('keeps overage consent visible and revocable after the payment method is remo
   const disabled = await app.request('/billing/overages', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: false }) }, configured);
   expect(disabled.status).toBe(200);
   expect(await disabled.json()).toEqual({ enabled: false });
+});
+
+it('settles each Organization without waiting for another Organization to finish', async () => {
+  const OTHER = '00000000-0000-7000-8000-00000000b222';
+  await env.DB.prepare("INSERT INTO workspaces(id, region, created_at) VALUES (?, 'global', '2026-01-01T00:00:00Z')").bind(OTHER).run();
+  await billingAccount(testEnv(), OTHER);
+  await env.DB.prepare("UPDATE billing_accounts SET customer_id = 'cus_2' WHERE workspace_id = ?").bind(OTHER).run();
+  await runInDurableObject(env.BILLING_COORDINATORS.getByName(`global:billing:${OTHER}`), (instance) => {
+    Object.defineProperty(instance, 'env', { value: testEnv(), configurable: true });
+  });
+  // The first subscription read holds until the other Organization's arrives,
+  // or gives up after a while so a one-at-a-time sweep finishes and fails here
+  // instead of timing out.
+  const inFlight = new Set<string>();
+  let overlapped = false;
+  let release: () => void = () => {};
+  const bothStarted = new Promise<void>((resolve) => { release = resolve; });
+  vi.stubGlobal('fetch', async (url: string) => {
+    const customer = /subscriptions\?customer=(cus_\d)/.exec(url)?.[1];
+    if (!customer) return Response.json({ data: [], has_more: false });
+    inFlight.add(customer);
+    if (inFlight.size === 2) { overlapped = true; release(); }
+    await Promise.race([bothStarted, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+    inFlight.delete(customer);
+    return Response.json({ data: [], has_more: false });
+  });
+  await settleBillingAccounts(testEnv());
+  expect(overlapped).toBe(true);
 });

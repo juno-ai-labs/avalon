@@ -106,8 +106,16 @@ export async function billingAccountsToSettle(env: Env): Promise<string[]> {
   return [...ids];
 }
 
+/**
+ * Settle every Organization at once. Each settlement runs in its own
+ * Organization's actor and writes only that Organization's rows and Stripe
+ * customer, so nothing orders one after another. Awaiting them in turn made the
+ * tick as long as the sum of every settlement (about five seconds each); past
+ * five minutes it overran the next tick, whose settlements then met the still
+ * running ones as `billing_busy` (docs/stripe-billing.md).
+ */
 export async function settleBillingAccounts(env: Env) {
-  for (const workspaceId of await billingAccountsToSettle(env)) {
+  await Promise.all((await billingAccountsToSettle(env)).map(async (workspaceId) => {
     try {
       await coordinator(env, workspaceId).settle(workspaceId);
     } catch (error) {
@@ -116,5 +124,5 @@ export async function settleBillingAccounts(env: Env) {
         error_code: diagnosticErrorCode(error, "billing_coordinator_failed"),
       });
     }
-  }
+  }));
 }
