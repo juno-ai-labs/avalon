@@ -65,8 +65,8 @@ message text, keep a table of whose token goes with which call, write their
 own rule for when the agent should stay quiet, and learn the lessons this
 repository's changelogs record
 ([research](research.md#lessons-the-changelogs-record)): authority belongs to
-a message and never to a session, a message the agent ignored must still be
-visible to it later, and long work must not block the room.
+a message and never to a session, and a message the agent ignored must still
+be visible to it later.
 
 **What is not known.** No customer request, interview or measurement for this
 API is recorded in this repository. The decision to make Rally an API is the
@@ -109,8 +109,10 @@ first evidence will be whether developers send requests.
     key check, upstream key, database and usage sink, and takes upgrades with
     a package update.
 11. A session costs nothing to start or wake. Before the conversation model
-    is called, a turn makes one read and one write to the store and starts no
-    per-session process.
+    is called, a turn makes one read and at most two small writes to the
+    store, and starts no per-session process. It is one write when the reply
+    is forced, and two when addressing is decided, because the message is
+    stored before the decision model is asked.
 12. The repository contains the API, its hosted platform and nothing of the
     old product. Every package is under one dual licence: AGPL-3.0 or
     commercial.
@@ -297,7 +299,7 @@ gives it the next sequence number, and decides addressing as in the stateless
 shape. Each message may carry its own `reply` of `auto`, `always` or `never`.
 
 - If the message is for people, Rally appends a `rally:no_reply` item and
-  starts nothing. This never waits for a running turn.
+  starts nothing. The message is stored without waiting for a running turn.
 - If it is for the agent and no turn is running, a turn starts with the
   author as the acting participant.
 - If a turn is running, the message is stored, its own turn is queued,
@@ -357,6 +359,13 @@ stored event has a sequence number, and `GET .../events?after=` returns what
 a caller missed. Text deltas go only to the request that runs the turn and
 are not stored.
 
+**Which request carries a turn.** An events request can carry a turn it did
+not start. The request that ends a turn runs the next queued one. The first
+events request to arrive after a turn was interrupted, or after a function
+call ran out of time, carries what was waiting, even when its own message was
+for people. Its own events come first. Every request comes from the
+developer's backend, so the events reach the same place either way.
+
 **Stopping.** `session.input.cancel` stops the running turn, or a named one.
 It takes effect at the turn's next step, not mid-token. Queued turns stay
 queued.
@@ -405,24 +414,9 @@ work).
 
 ### Self-hosting
 
-A self-hoster installs one package and writes one entry file. On Cloudflare
-Workers, reaching Postgres through Hyperdrive:
-
-```ts
-import { createRallyServer, staticKeys } from "@rally/server";
-import { postgresStore } from "@rally/server/postgres";
-
-const rally = createRallyServer({
-  authenticate: staticKeys((env) => env.RALLY_API_KEYS),
-  upstream: (env) => ({
-    baseUrl: "https://openrouter.ai/api/v1",
-    apiKey: env.OPENROUTER_API_KEY,
-  }),
-  store: (env) => postgresStore(env.HYPERDRIVE.connectionString),
-});
-
-export default { fetch: rally.fetch };
-```
+A self-hoster installs one package and writes one entry file of about a
+dozen lines: a call to `createRallyServer` and an export of its `fetch`
+([design](design.md#the-factory)).
 
 The server is a `fetch` handler and a store. There is no class to extend, no
 method to override, and no Durable Object. Everything a self-hoster can
@@ -615,6 +609,16 @@ None yet.
     and refusing the second message with a 409 (a room has several writers
     by design).
 
+    What this costs, and is accepted: one turn runs at a time in a session.
+    A second person's request to the agent waits while the first turn runs a
+    slow tool or waits up to 60 seconds for a function result. People can
+    still talk to each other meanwhile. This repository's history records
+    the same complaint, long work blocking a room, and fixed it with
+    background agents
+    ([research](research.md#lessons-the-changelogs-record), lesson 5).
+    Non-goals 5 and 14 defer those, so this version does not keep that
+    lesson.
+
 15. **The hosted platform uses only the public ports.** Its keys, credits and
     Stripe code are adapters passed to `createRallyServer`. Rejected: a
     hosted build with internal hooks. If the ports are not enough for Juno,
@@ -649,6 +653,10 @@ None yet.
       The founder confirmed on 2026-12-17 that "parallel calls to the
       developer backend" means calls handed back on the response.
 
+    A program that awaits one function call and then another is stopped
+    and run again once for each, and each wait has its own 60 seconds. Calls
+    made together cost one round trip.
+
     What a future change has to respect: a program that calls a function
     tool must give the same calls on every run. `code-mode.md` records that
     the replay path has no test on the real runtime; this design makes that
@@ -675,14 +683,14 @@ None yet.
     summarizes.
 
 19. **One licence for everything: AGPL-3.0 or commercial.** The founder
-    ruled this on 2026-12-17, reversing the same day's earlier ruling that
-    Bind would be MIT, and against this PRD's recommendation of MIT for the
-    wire schemas. One licence is one thing to explain and one file to keep.
+    ruled this on 2026-12-17. One licence is one thing to explain and one
+    file to keep.
     What it means for a developer: calling the hosted API or a self-hosted
     server over HTTP needs no licence from Juno. Copying a Rally package
     into a closed product does, so a developer who wants Rally's types
     generates them from the OpenAPI document or buys the commercial
-    licence. Rejected: MIT for Bind and the schemas.
+    licence. Rejected: MIT for Bind and the wire schemas, which an earlier
+    draft of this PRD proposed.
 
 20. **The loop is rebuilt if the old one does not fit.** The founder ruled
     on 2026-12-17 that the ideas and lessons matter more than the code, and
@@ -718,8 +726,8 @@ Sketch only. The authority is the migration the Postgres adapter ships.
 | Table | Holds |
 | --- | --- |
 | `sessions` | `id`, `account_id`, the agent, budget, usage totals, `last_sequence`, status, the turn that holds the session, its lease token and expiry |
-| `participants` | `id` (the developer's), `name`, `instructions`, personal tool definitions without secrets, joined and left sequence |
-| `credentials` | `participant_id` or null for shared, `server_label`, ciphertext, nonce, updated time |
+| `participants` | `session_id`, `id` (the developer's), `name`, `instructions`, personal tool definitions without secrets, joined and left sequence |
+| `credentials` | One row per MCP entry: `session_id`, `participant_id` or null for shared, `server_label`, ciphertext and nonce when the entry has a token, the server's tool list as last fetched, updated time |
 | `events` | `session_id`, `sequence`, `id`, `type`, `turn_id`, payload, created time. `(session_id, sequence)` and the client `id` are unique. |
 | `turns` | `id`, status (`queued`, `in_progress`, `requires_action`, `completed`, `failed`, `cancelled`, `interrupted`), acting participant, the message that started it, the agent copy it runs with, usage, whether a cancel was asked for |
 | `pending_calls` | `call_id`, `turn_id`, tool name, arguments, acting participant, status, the store's time when it was emitted |
@@ -903,8 +911,10 @@ Hosted spend stops for one account by revoking its keys.
    second turn's events arrive on the first request.
 8. A request closed mid-turn leaves the turn `interrupted`. The next request
    reports it, and `GET .../events?after=` yields every stored event once.
-9. A session turn makes one store read and one store write before the
-   conversation model is called, counted in a test against the store.
+9. A session turn started with `reply: "always"` makes one store read and
+   one store write before the conversation model is called. With addressing
+   decided it makes one read and two writes. Both are counted in a test
+   against the store.
 10. On the hosted platform, a $100.00 purchase raises the balance by $92.00,
     a request lowers it by `usage.cost`, and a zero balance returns 402.
 11. The self-host template, deployed to a fresh Cloudflare account with

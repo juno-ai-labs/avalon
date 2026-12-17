@@ -367,7 +367,10 @@ There is no per-session process. Each request is handled by a stateless
 4. **Take the turn.** For a message that needs a turn, one transaction
    creates the turn and takes the session's lease if it is free. If it is
    not free, the turn is stored as `queued`, the request emits
-   `session.turn.queued` and ends.
+   `session.turn.queued` and ends. When the message's `reply` is `always`,
+   no decision is asked for, and steps 3 and 4 are one transaction. So a
+   turn costs one read and one or two writes before the conversation model
+   is called.
 5. **Run.** The holder runs the loop, appending each finished item and
    streaming deltas to its caller. It renews the lease on a timer (proposed:
    a 30 second lease renewed every 5 seconds; PRD open question 2). Each
@@ -458,9 +461,11 @@ that writes; here it covers every program that calls a function tool.
 
 ### MCP calls and tokens
 
-- Rally lists a server's tools once per credential and caches the list for
-  the life of that credential. The model's catalogue for a server is the
-  union across owners.
+- Rally lists a server's tools at the first turn after an entry is set or
+  replaced, and keeps the list on that entry's row in the store, so later
+  turns get it in the one load. If the listing fails, the turn runs without
+  that server's tools and the listing is tried again at the next turn. The
+  model's catalogue for a server is the union across owners.
 - A call resolves its credential in this order: the acting participant's
   entry for that `server_label`, else the agent's entry, else refusal
   (`tool_belongs_to_another_participant`, or `tool_needs_a_participant` when
