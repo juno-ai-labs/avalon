@@ -88,8 +88,8 @@ module Rally
     end
 
     # Rally's answer when the newest message was for the people, not the
-    # agent. +reason+ is +"people"+, +"unclear"+, +"forced"+ or
-    # +"budget_reached"+.
+    # agent. +reason+ is +"people"+, +"unclear"+, +"forced"+,
+    # +"budget_reached"+ or +"insufficient_credits"+.
     class NoReply < Item
       item_type "rally:no_reply"
       field :reason

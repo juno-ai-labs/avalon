@@ -38,17 +38,28 @@ export function createRallyServer(config: RallyServerConfig): RallyServer {
           signal: request.signal,
           waitUntil: keepAlive(ctx),
         };
-        if (path === "/v1/responses" && request.method === "POST") return await handleResponses(request, context);
-        if (path === "/v1/responses/compact" && request.method === "POST") return await handleCompact(request, context);
-        if (path === "/v1/sessions" || path.startsWith("/v1/sessions/")) {
-          return await handleSessionRoute(request, path, url, context);
-        }
-        throw new RallyError(404, "not_found", `${request.method} ${path} is not a Rally route.`);
+        // The route's whole promise goes to the runtime's `waitUntil`, not only
+        // a stream's tail. On Workers, work tied to a request may be cancelled
+        // once its caller disconnects, and a JSON route whose caller left is
+        // still reading a model call it will be charged for, or running a
+        // turn a removed participant handed over. Awaiting it here keeps the
+        // response what the route returned; a rejection is answered below,
+        // so the copy given to `waitUntil` swallows it.
+        const handled = route(request, path, url, context);
+        context.waitUntil(handled.catch(() => undefined));
+        return await handled;
       } catch (error) {
         return toErrorResponse(error);
       }
     },
   };
+}
+
+async function route(request: Request, path: string, url: URL, context: RequestContext): Promise<Response> {
+  if (path === "/v1/responses" && request.method === "POST") return handleResponses(request, context);
+  if (path === "/v1/responses/compact" && request.method === "POST") return handleCompact(request, context);
+  if (path === "/v1/sessions" || path.startsWith("/v1/sessions/")) return handleSessionRoute(request, path, url, context);
+  throw new RallyError(404, "not_found", `${request.method} ${path} is not a Rally route.`);
 }
 
 /** The runtime's `waitUntil` when it has one (Workers); a no-op where none is needed (Node). */

@@ -90,9 +90,10 @@ describe("MCP calls", () => {
     let replaced: Promise<Response> | null = null;
     upstream.queue(
       { calls: [{ name: "echo__whoami" }] },
+      // The token is replaced while the turn's second step is open; the step ends once the replacement is stored.
       () => {
         replaced = rally.request(`/v1/sessions/${id}/participants/p_maya`, { method: "PUT", body: maya("second-token") });
-        return { calls: [{ name: "echo__whoami" }], delayMs: 300 };
+        return { calls: [{ name: "echo__whoami" }], hold: replaced };
       },
       { text: "done" },
     );

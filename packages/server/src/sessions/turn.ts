@@ -1,7 +1,7 @@
 import type { AnyTool, Item } from "@rally/contracts";
 import type { RequestContext } from "../context";
 import { recordUsage } from "../context";
-import { RallyError, UpstreamError } from "../errors";
+import { failureBody, logIfUnexpected } from "../errors";
 import { mintId } from "../ids";
 import type { CallResult, LoopCall, LoopResult } from "../loop";
 import { runLoop } from "../loop";
@@ -123,22 +123,24 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   const acting = turn.onBehalfOf;
   const names = new Map(state.participants.map((participant) => [participant.id, participant.name]));
   const speaker = acting === null ? null : names.get(acting) ?? acting;
-  const roster = state.participants.map((participant) => ({
-    id: participant.id,
-    name: participant.name,
-    instructions: participant.instructions ?? undefined,
-    tools: participant.tools as AnyTool[],
-  }));
-  const catalog = buildCatalog(agent.tools ?? [], roster, { sessions: true });
 
   const controller = new AbortController();
   const onCallerGone = () => controller.abort();
+  // A turn handed over after the caller left runs for nobody: it stops as one would when they leave.
+  if (context.signal.aborted) controller.abort();
   context.signal.addEventListener("abort", onCallerGone);
   const signal = controller.signal;
   let lost = false;
-  let cancelRequested = false;
+  let cancelRequested = turn.cancelRequested;
   let after = state.lastSequence;
-  const steer: Item[] = [];
+  /** Steers read and not yet given to the model, with their sequences. */
+  const steer: (Item & { sequence: number })[] = [];
+  /**
+   * The sequence through which every steer read was given to the model. The
+   * store queues a turn at release for any steer after it, so a steer stored
+   * after the last read, or read by a renewal too late, still gets an answer.
+   */
+  const readThrough = () => (steer.length > 0 ? steer[0]!.sequence - 1 : after);
   const renewMs = context.config.turnLeaseRenewMs ?? DEFAULT_RENEW_MS;
   /** Takes in what a renewal saw. A renewal on the timer and the one at the end of the turn may see the same events; each is taken once. */
   const absorb = (renewal: RenewResult) => {
@@ -152,8 +154,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       if (event.sequence <= after) continue;
       after = event.sequence;
       const item = event.item as Item | undefined;
-      if (event.type === "session.item.done" && item?.role === "user" && item.delivery === "steer" && item.author === acting) {
-        steer.push(item);
+      if (event.type === "session.item.done" && item?.role === "user" && item.delivery === "steer" && (item.author ?? null) === acting) {
+        steer.push({ ...item, sequence: event.sequence });
       }
     }
   };
@@ -179,7 +181,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     }
     unflushedCost = 0;
     for (const event of result.events) {
-      if (event.type === "session.item.done" && event.item) state.items.push({ ...(event.item as Item), sequence: event.sequence });
+      if (event.type === "session.item.done" && event.item) state.items.push({ ...(event.item as Item), sequence: event.sequence, turn_id: event.turn_id });
     }
     await sink.stored(result.events);
     return result.events;
@@ -210,8 +212,33 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     return client;
   };
 
+  /** A stop the store's own checks would leave unanswered: a spent credit holds the queue, a spent budget marks the session. */
+  const stopFlags = () => ({
+    ...(stopReason === "budget_reached" ? { budgetReached: true } : {}),
+    ...(stopReason === "insufficient_credits" ? { holdQueue: true } : {}),
+  });
+
   try {
-    const mcpTools = await listMcpTools({ state, catalog, agentTools: agent.tools ?? [], names, clientFor, store, accountId, sessionId });
+    const roster = state.participants.map((participant) => ({
+      id: participant.id,
+      name: participant.name,
+      instructions: participant.instructions ?? undefined,
+      tools: participant.tools as AnyTool[],
+    }));
+    const catalog = buildCatalog(agent.tools ?? [], roster, { sessions: true });
+    // Settled before anything runs: a cancel recorded before the turn started,
+    // or a session already at its budget (a waiting turn resumes whatever the budget).
+    const limit = state.session.budgetLimit;
+    let early: LoopResult | null = null;
+    if (cancelRequested) {
+      early = { status: "stopped", output: [], pending: [], usage: emptyUsage() };
+    } else if (limit !== null && state.session.usageCost >= limit) {
+      stopReason = "budget_reached";
+      early = { status: "incomplete", output: [], pending: [], usage: emptyUsage(), incompleteReason: "budget_reached" };
+    }
+    const mcpTools = early
+      ? { definitions: [], byName: new Map<string, McpTool>() }
+      : await listMcpTools({ state, catalog, agentTools: agent.tools ?? [], names, clientFor, store, accountId, sessionId });
     const codeAvailable = catalog.code && codeRunner !== null;
     const upstreamTools: Record<string, unknown>[] = [...upstreamFunctionTools(catalog, names), ...mcpTools.definitions];
     if (codeAvailable) upstreamTools.push(codeToolDefinition(upstreamTools));
@@ -382,9 +409,12 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
      */
     const runProgram = async (code: string, callId: string): Promise<{ returned: Item; output: string } | { waiting: Item[] }> => {
       // A program's calls already settled in the log, by an earlier run of it: a refusal, or an MCP call that never reached a receipt.
+      // Only this turn's: an upstream may reuse a call id in another turn, acting for someone else.
       const settled = new Map<string, Item>();
       for (const item of state.items) {
-        if (item.parent_id === callId && (item.type === "rally:refused_call" || item.type === "mcp_call")) settled.set(String(item.call_id), item);
+        if (item.turn_id === turn.id && item.parent_id === callId && (item.type === "rally:refused_call" || item.type === "mcp_call")) {
+          settled.set(String(item.call_id), item);
+        }
       }
       // Each function call as the gateway decided it, with beforeToolCall's arguments, handed out as is.
       const decided = new Map<string, Item>();
@@ -434,6 +464,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       }
       if (outcome.status === "returned" || waiting.length === 0) {
         // A run that hands nothing out has ended: settle `code_execute` rather than leave it open with nothing to wait on.
+        // A guard no input reaches today (the runner waits only on calls the gateway decided); without it the
+        // turn would wait with no calls and hold the session for good.
         const output = outcome.status === "returned"
           ? outcome.output
           : refusalOutput("program_failed", "The program stopped without returning a value. Do not run it again unchanged.");
@@ -472,7 +504,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     };
 
     // A turn resumed after its program's function results arrived runs the program again first.
-    const open = codeRunner ? openProgram(state.items, turn.id) : null;
+    const open = codeRunner && !early ? openProgram(state.items, turn.id) : null;
     let resumed: LoopResult | null = null;
     if (open) {
       const outcome = await runProgram(open.code, open.callId);
@@ -537,13 +569,13 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           if (cancelRequested) return { stop: true };
           if (steer.length === 0) return {};
           const joined = steer.splice(0);
-          state.items.push(...joined.map((item) => ({ ...item, sequence: Number.MAX_SAFE_INTEGER })));
-          const view = renderForModel({ items: joined, participants: roster, acting, instructions: undefined, multiParty: true });
+          state.items.push(...joined);
+          const view = renderForModel({ items: joined.map(({ sequence: _sequence, ...item }) => item), participants: roster, acting, instructions: undefined, multiParty: true });
           return { input: view.input };
         },
       },
     });
-    let result: LoopResult = resumed ?? await loopFrom(input);
+    let result: LoopResult = early ?? resumed ?? await loopFrom(input);
     // `beforeStep` runs only before another step, so a steer or a cancel that
     // arrived during the turn's last step is read here, once, before the turn
     // is settled. A steer is a next step for its author's own message (PRD,
@@ -556,7 +588,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         break;
       }
       if (result.status !== "completed" || steer.length === 0) break;
-      state.items.push(...steer.splice(0).map((item) => ({ ...item, sequence: Number.MAX_SAFE_INTEGER })));
+      state.items.push(...steer.splice(0));
       result = await loopFrom(renderInput().input);
     }
     clearInterval(timer);
@@ -566,6 +598,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (result.status === "requires_action") {
       release = await store.releaseTurn(accountId, sessionId, lease, {
         status: "requires_action",
+        readThrough: readThrough(),
         usage,
         events: handedOut.map((item) => ({ type: "session.item.done", turn_id: turn.id, item })),
         waiting: {
@@ -584,10 +617,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       const ended = endOfTurn(result, stopReason);
       release = await store.releaseTurn(accountId, sessionId, lease, {
         status: ended.status,
+        readThrough: readThrough(),
         usage,
         events: [{ type: `session.turn.${ended.status}`, turn_id: turn.id, usage: turnUsage, ...ended.extra }],
-        ...(stopReason === "budget_reached" ? { budgetReached: true } : {}),
-        ...(stopReason === "insufficient_credits" ? { holdQueue: true } : {}),
+        ...stopFlags(),
         ...(addCost ? { addCost } : {}),
       });
     }
@@ -597,26 +630,27 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   } catch (error) {
     clearInterval(timer);
     if (lost || error instanceof LostLease || context.signal.aborted) {
+      // A failure Rally did not expect still reaches the log, though nobody is answered.
+      if (!lost && !(error instanceof LostLease)) logIfUnexpected(error, signal.reason);
       // No events are written: the lease lapses and the next request reports
-      // the turn interrupted. A caller who left still owes the session the
-      // cost of the call that was read to its end, so a held lease adds it to
-      // the session's usage and budget.
-      if (!lost && !(error instanceof LostLease) && unflushedCost > 0) {
-        await store.append(accountId, sessionId, { entries: [], lease, addCost: { cost: unflushedCost, participant: acting } }).catch(() => undefined);
+      // the turn interrupted. The cost of a call read to its end is owed all
+      // the same, so it is added to the session's usage and budget without a
+      // lease, as an events request adds a decision's.
+      if (unflushedCost > 0) {
+        await store.append(accountId, sessionId, { entries: [], addCost: { cost: unflushedCost, participant: acting } }).catch(() => undefined);
       }
       return null;
     }
-    const rally = error instanceof UpstreamError ? error.toRallyError() : error instanceof RallyError ? error : null;
-    console.error(JSON.stringify({ event: "rally_turn_failed", code: rally?.code ?? (error instanceof Error ? error.name : "unknown") }));
+    // An unexpected error is logged with its name and place, and the turn reports `internal_error`.
+    const failure = failureBody(error, "The turn failed.");
+    console.error(JSON.stringify({ event: "rally_turn_failed", code: failure.code }));
     const release = await store.releaseTurn(accountId, sessionId, lease, {
       status: "failed",
+      readThrough: readThrough(),
       usage,
-      events: [{
-        type: "session.turn.failed",
-        turn_id: turn.id,
-        usage: { ...usage, participant: acting },
-        error: { code: rally?.code ?? "turn_failed", message: rally?.message ?? "The turn failed." },
-      }],
+      events: [{ type: "session.turn.failed", turn_id: turn.id, usage: { ...usage, participant: acting }, error: failure }],
+      // A failed call can still be the one that spent the last credit or the budget.
+      ...stopFlags(),
       ...(unflushedCost > 0 ? { addCost: { cost: unflushedCost, participant: acting } } : {}),
     });
     if (!release.released) return null;

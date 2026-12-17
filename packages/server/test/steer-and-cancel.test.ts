@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { RunningRally } from "./helpers/rally";
 import { startRally } from "./helpers/rally";
+import { latch, until } from "./helpers/staging";
 import { FakeUpstream } from "./helpers/upstream";
 
 type Event = Record<string, unknown> & { type: string; item?: Record<string, unknown> };
@@ -27,16 +28,16 @@ async function post(rally: RunningRally, sessionId: string, events: Record<strin
   return response.body.data;
 }
 
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
 describe("a steer or a cancel during a turn's last step", () => {
   it("answers a steer that arrived while a one-step turn was answering, without showing the model its delivery", async () => {
     const { rally, upstream, id } = await setUp();
-    upstream.queue({ text: "Here is one.", delayMs: 600 }, { text: "Here are two." });
+    const answering = latch();
+    upstream.queue({ text: "Here is one.", hold: answering.promise }, { text: "Here are two." });
     const first = post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, give me one.", reply: "always" }]);
-    await pause(200);
+    await until(() => upstream.responses.length === 1, "Maya's turn called the model");
     const steered = await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Make it two.", delivery: "steer" }]);
     expect(steered.map((event) => event.type)).toEqual(["session.item.done"]);
+    answering.open();
 
     const carried = await first;
     expect(upstream.responses).toHaveLength(2);
@@ -57,10 +58,12 @@ describe("a steer or a cancel during a turn's last step", () => {
 
   it("settles a one-step turn as cancelled when the cancel arrived while it was answering", async () => {
     const { rally, upstream, id } = await setUp();
-    upstream.queue({ text: "A long answer.", delayMs: 600 });
+    const answering = latch();
+    upstream.queue({ text: "A long answer.", hold: answering.promise });
     const first = post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, go.", reply: "always" }]);
-    await pause(200);
+    await until(() => upstream.responses.length === 1, "Maya's turn called the model");
     expect(await post(rally, id, [{ type: "session.input.cancel" }])).toEqual([]);
+    answering.open();
 
     const carried = await first;
     const ended = carried.filter((event) => ["session.turn.completed", "session.turn.cancelled", "session.turn.failed"].includes(event.type));

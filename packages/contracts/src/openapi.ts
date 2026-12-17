@@ -70,7 +70,7 @@ export function buildOpenApi(version: string): Record<string, unknown> {
       "/v1/sessions/{session_id}": {
         parameters: [sessionId],
         get: { operationId: "getSession", responses: { "200": json("The session."), ...errors } },
-        post: { operationId: "updateSession", requestBody: body("UpdateSession"), responses: { "200": json("The session."), ...errors } },
+        post: { operationId: "updateSession", requestBody: body("UpdateSession"), responses: { "200": json("The session, with the events the update caused."), ...errors } },
         delete: { operationId: "deleteSession", responses: { "200": json("The deletion."), ...errors } },
       },
       "/v1/sessions/{session_id}/participants/{participant_id}": {

@@ -120,8 +120,12 @@ export interface McpCall {
   parent_id?: string;
 }
 
-/** Why the agent did not answer. */
-export type NoReplyReason = "people" | "unclear" | "forced" | "budget_reached";
+/**
+ * Why the agent did not answer: the message was for the people, the decision
+ * was unclear, the caller or the mode forced it, the session reached its
+ * budget, or the account had no credit left.
+ */
+export type NoReplyReason = "people" | "unclear" | "forced" | "budget_reached" | "insufficient_credits";
 
 /** The agent stayed quiet: the newest message was for the people in the conversation. */
 export interface NoReply {

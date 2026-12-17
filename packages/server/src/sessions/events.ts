@@ -1,4 +1,4 @@
-import type { AddressingMode, ClientEvent, Item } from "@rally/contracts";
+import type { AddressingMode, ClientEvent, Item, NoReplyReason } from "@rally/contracts";
 import { PostEventsSchema } from "@rally/contracts";
 import { decideAddressing } from "../addressing";
 import { createCodeRunner } from "../code-mode/runner";
@@ -44,10 +44,12 @@ export async function handleEvents(
     }
   });
 
-  // 3. Decide addressing for the request's messages, in one call.
+  // 3. Decide addressing for the request's messages, in one call. A session
+  // at its budget answers none of them, so it pays for no decision.
   const agent = loaded.session.agent as { addressing?: { mode?: AddressingMode; model?: string; agent_name?: string } };
   const defaultMode: AddressingMode = agent.addressing?.mode ?? (loaded.participants.length >= 2 ? "auto" : "always");
-  const holder = repair.interruptTurnId ? null : loaded.holder;
+  const { budgetLimit, usageCost } = loaded.session;
+  const atBudget = (cost: number) => loaded.session.status === "budget_reached" || (budgetLimit !== null && usageCost + cost >= budgetLimit);
   const transcript: Item[] = loaded.items.map(({ sequence: _sequence, ...item }) => item);
   const messages: { event: Extract<ClientEvent, { type: "session.input.message" }>; item: Item; index: number; steers: boolean }[] = [];
   for (const event of events) {
@@ -60,12 +62,14 @@ export async function handleEvents(
       content: event.content,
       ...(event.author !== undefined ? { author: event.author } : {}),
     };
-    const steers = event.delivery === "steer" && holder?.status === "in_progress" && holder.onBehalfOf === (event.author ?? null);
-    if (steers) item.delivery = "steer";
+    // Whether a steer joins the running turn is decided by the store, under
+    // its lock: the holder this load saw may have ended. A steer is for the
+    // agent, so it is not judged; queued instead, it is answered.
+    const steers = event.delivery === "steer" && (event.reply ?? defaultMode) !== "never";
     transcript.push(item);
     messages.push({ event, item, index: transcript.length - 1, steers });
   }
-  const judged = messages.filter((message) => !message.steers && (message.event.reply ?? defaultMode) === "auto");
+  const judged = atBudget(0) ? [] : messages.filter((message) => !message.steers && (message.event.reply ?? defaultMode) === "auto");
   const outcome = await decideAddressing({
     upstream: context.upstream,
     mode: judged.length > 0 ? "auto" : "always",
@@ -94,8 +98,7 @@ export async function handleEvents(
   }
 
   // 4. Write: one transaction for the repair, the events, the decisions and the turns.
-  const budgetReached = loaded.session.status === "budget_reached"
-    || (loaded.session.budgetLimit !== null && loaded.session.usageCost >= loaded.session.budgetLimit);
+  const budgetReached = atBudget(decisionCost);
   const entries: AppendEntry[] = [];
   const newTurns = new Map<string, TurnRecord>();
   const answered = new Map<string, { output: unknown; isError: boolean }>();
@@ -114,7 +117,7 @@ export async function handleEvents(
     return { id: turn.id, onBehalfOf, messageId, agent: loaded.session.agent };
   };
   let messageIndex = 0;
-  for (const event of events) {
+  for (const [index, event] of events.entries()) {
     const clientId = event.id;
     switch (event.type) {
       case "session.input.message": {
@@ -124,15 +127,13 @@ export async function handleEvents(
         const decision = position === -1
           ? { decision: mode === "never" ? "people" : "agent", source: "forced" as const }
           : { decision: outcome.decisions[position]!, source: outcome.source, ...(outcome.model ? { model: outcome.model } : {}) };
-        const replies = message.steers ? false : position === -1 ? mode !== "never" : outcome.replies[position]!;
+        const replies = position === -1 ? mode !== "never" : outcome.replies[position]!;
         const entry: AppendEntry = {
           clientId,
-          events: [{ type: "session.item.done", turn_id: null, item: message.item, ...(message.steers ? {} : { addressing: decision }) }],
+          events: [{ type: "session.item.done", turn_id: null, item: message.item, addressing: decision }],
         };
-        if (message.steers) {
-          // Joins the running turn at its next step.
-        } else if (!replies || budgetReached || outOfCredit) {
-          const reason = !replies
+        if (!replies || budgetReached || outOfCredit) {
+          const reason: NoReplyReason = !replies
             ? decision.source === "forced" ? "forced" : decision.decision === "unclear" ? "unclear" : "people"
             : budgetReached ? "budget_reached" : "insufficient_credits";
           entry.events.push({
@@ -142,7 +143,13 @@ export async function handleEvents(
           });
         } else {
           entry.turn = newTurn(event.author ?? null, String(message.item.id));
-          if (event.delivery === "steer") {
+          if (message.steers) {
+            // Stored in place of the events above when the store finds the
+            // author's turn running: it joins that turn at its next step.
+            entry.steer = {
+              author: event.author ?? null,
+              events: [{ type: "session.item.done", turn_id: null, item: { ...message.item, delivery: "steer" } }],
+            };
             entry.events.push({ type: "session.message.requeued", turn_id: entry.turn.id, message_id: message.item.id });
           }
         }
@@ -183,7 +190,7 @@ export async function handleEvents(
           ? transcript.findLast((item) => isUserMessage(item))
           : transcript.find((item) => item.id === event.message_id);
         if (event.message_id !== undefined && !target) {
-          throw invalidField("events.message_id", "is not a message in this session.", "unknown_message");
+          throw invalidField(`events[${index}].message_id`, "is not a message in this session.", "unknown_message");
         }
         const author = typeof target?.author === "string" ? target.author : null;
         const targetId = typeof target?.id === "string" ? target.id : null;

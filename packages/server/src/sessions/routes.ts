@@ -62,7 +62,7 @@ export async function handleSessionRoute(request: Request, path: string, url: UR
 /**
  * Runs the queued turn a write handed this request (a cancelled holder, a
  * raised budget), as an events request runs the turn it holds, and returns
- * every event stored: the write's own, then the turn's.
+ * every event stored: the write's own, then the turn's, then any error.
  */
 async function carryGranted(context: RequestContext, store: SessionStore, sessionId: string, write: ScheduledWrite): Promise<Record<string, unknown>[]> {
   if (!write.granted) return write.events;
@@ -150,8 +150,11 @@ async function updateSession(request: Request, store: SessionStore, context: Req
     ...(body.metadata ? { metadata: body.metadata } : {}),
   });
   if (updated === null) throw notFound();
-  await carryGranted(context, store, sessionId, updated);
-  return readSession(store, context, sessionId);
+  // A raised budget can start the queued turn it held: its events, or the error that stopped it, are answered as a removal's are.
+  const events = await carryGranted(context, store, sessionId, updated);
+  const loaded = await store.load(accountId, sessionId);
+  if (!loaded) throw notFound();
+  return jsonResponse({ ...sessionView(loaded), events });
 }
 
 async function putParticipant(

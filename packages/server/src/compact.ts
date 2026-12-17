@@ -100,8 +100,8 @@ function actor(value: unknown, names: ReadonlyMap<string, string>): string {
 /**
  * One call to the named model that writes the summary. `meter` sees the call
  * once the upstream reports what it cost, even when it failed. Only a summary
- * the model finished is returned: a failed or cut-off call throws, so no
- * partial summary becomes the record of the conversation.
+ * the model finished is returned: a failed, cut-off or blank call throws, so
+ * no partial or empty summary becomes the record of the conversation.
  */
 export async function writeSummary(input: {
   upstream: Upstream;
@@ -134,6 +134,8 @@ export async function writeSummary(input: {
   if (call.status === "incomplete") {
     throw new UpstreamError(502, "summary_incomplete", "The upstream stopped before the summary was finished.");
   }
+  // A blank summary would replace the head of the transcript with nothing.
+  if (summary.trim() === "") throw new UpstreamError(502, "summary_empty", "The upstream finished with an empty summary.");
   return { summary: summary.trim(), model: call.model, usage: call.usage };
 }
 

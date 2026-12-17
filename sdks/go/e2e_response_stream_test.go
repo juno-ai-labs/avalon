@@ -8,6 +8,21 @@ import (
 	rally "github.com/juno-ai-labs/avalon/sdks/go"
 )
 
+// buildArguments does what an accumulator does: it starts from the added
+// function call's arguments and appends each delta.
+func buildArguments(events []rally.ResponseStreamEvent) string {
+	var built string
+	for _, event := range events {
+		switch {
+		case event.Type == rally.EventOutputItemAdded && event.Item != nil && event.Item.Type == "function_call":
+			built = event.Item.Arguments
+		case event.Type == rally.EventFunctionCallArgumentsDelta:
+			built += event.Delta
+		}
+	}
+	return built
+}
+
 // A streamed stateless response among people carries addressing on its
 // responses, and a function call's arguments once.
 func TestStreamedResponseCarriesAddressingAndFunctionCallArgumentsOnce(t *testing.T) {

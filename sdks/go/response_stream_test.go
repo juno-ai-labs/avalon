@@ -2,6 +2,7 @@ package rally_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	rally "github.com/juno-ai-labs/avalon/sdks/go"
@@ -19,21 +20,6 @@ func readEvents(t *testing.T, stream *rally.Stream[rally.ResponseStreamEvent]) [
 		t.Fatal(err)
 	}
 	return events
-}
-
-// buildArguments does what an accumulator does: it starts from the added
-// function call's arguments and appends each delta.
-func buildArguments(events []rally.ResponseStreamEvent) string {
-	var built string
-	for _, event := range events {
-		switch {
-		case event.Type == rally.EventOutputItemAdded && event.Item != nil && event.Item.Type == "function_call":
-			built = event.Item.Arguments
-		case event.Type == rally.EventFunctionCallArgumentsDelta:
-			built += event.Delta
-		}
-	}
-	return built
 }
 
 // A stateless stream in the order Rally sends a function call.
@@ -58,11 +44,38 @@ func streamFunctionCall(t *testing.T) []rally.ResponseStreamEvent {
 	return readEvents(t, stream)
 }
 
-func TestAStreamedFunctionCallBuildsItsArgumentsOnce(t *testing.T) {
+func TestAStreamedFunctionCallDecodesInOrderWithTheAddedItemEmptyAndTheArgumentsInTheDeltas(t *testing.T) {
 	events := streamFunctionCall(t)
 	const want = `{"city":"Paris"}`
-	if got := buildArguments(events); got != want {
-		t.Errorf("built arguments = %q, want %q", got, want)
+	var types []string
+	var deltas []string
+	for _, event := range events {
+		types = append(types, event.Type)
+		if event.Type == rally.EventFunctionCallArgumentsDelta {
+			deltas = append(deltas, event.Delta)
+		}
+	}
+	wantTypes := []string{
+		"response.created",
+		"response.in_progress",
+		"response.output_item.added",
+		"response.function_call_arguments.delta",
+		"response.function_call_arguments.delta",
+		"response.function_call_arguments.done",
+		"response.output_item.done",
+		"response.completed",
+	}
+	if !slices.Equal(types, wantTypes) {
+		t.Fatalf("event types = %q, want %q", types, wantTypes)
+	}
+	if added := events[2].Item; added == nil || added.Type != "function_call" || added.CallID != "call_1" || added.Arguments != "" {
+		t.Errorf("added item = %+v, want a function call call_1 with empty arguments", added)
+	}
+	if wantDeltas := []string{`{"city":`, `"Paris"}`}; !slices.Equal(deltas, wantDeltas) {
+		t.Errorf("deltas = %q, want %q", deltas, wantDeltas)
+	}
+	if got := events[5].Arguments; got != want {
+		t.Errorf("done arguments = %q, want %q", got, want)
 	}
 	last := events[len(events)-1]
 	if last.Response == nil {

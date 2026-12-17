@@ -23,7 +23,7 @@ beforeAll(async () => {
     modules: true,
     scriptPath: `${root}dist/worker.js`,
     compatibilityDate: "2026-08-01",
-    compatibilityFlags: ["nodejs_compat"],
+    compatibilityFlags: ["nodejs_compat", "enable_request_signal"],
     bindings: {
       RALLY_API_KEYS: API_KEY,
       OPENROUTER_API_KEY: "or-test",
@@ -89,4 +89,46 @@ it("emits a program's two function calls together and replays its MCP call from 
   expect(JSON.parse(String(program_.output))).toEqual({ sum: 3, a: "alpha", b: "beta" });
   expect(finished.map((event) => event.type)).toContain("session.turn.completed");
   expect(mcp.calls).toHaveLength(1);
+});
+
+it("runs the entry's contract in the isolate, and logs a refusal inside a program once across its reruns", async () => {
+  // beforeToolCall is a config port the template does not set, so its once-per-call half is proved on Node only (packages/server/test/code-mode-calls.test.ts).
+  const program = [
+    "const names = Object.keys(tools).sort();",
+    "const probed = typeof tools.then;",
+    "let refused = null;",
+    "try { await tools.theo_notes({}); } catch (error) { refused = [error.code, JSON.parse(error.message).error.code]; }",
+    "const found = await tools.lookup({});",
+    "return { names, probed, refused, found };",
+  ].join("\n");
+  upstream.queue({ calls: [{ name: "code_execute", arguments: { code: program } }] }, { text: "Found it." });
+  const fn = (name: string) => ({ type: "function", name, parameters: { type: "object", properties: {} } });
+  const created = await call("/v1/sessions", {
+    agent: { model: "openai/gpt-4o-mini", tools: [{ type: "rally:code" }, fn("lookup")] },
+    participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo", tools: [fn("theo_notes")] }],
+  });
+  expect(created.status).toBe(200);
+  const id = String(created.body.id);
+
+  const first = await call(`/v1/sessions/${id}/events`, { events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, look it up.", reply: "always" }] });
+  const events = first.body.data as Event[];
+  const codeCall = events.find((event) => event.item?.type === "rally:code_call")!.item!;
+  expect(events.filter((event) => event.item?.type === "rally:refused_call").map((event) => event.item)).toEqual([
+    expect.objectContaining({ name: "theo_notes", code: "tool_belongs_to_another_participant", on_behalf_of: "p_maya", parent_id: codeCall.call_id }),
+  ]);
+  const handed = events.find((event) => event.item?.type === "function_call")!.item!;
+  expect(handed).toMatchObject({ name: "lookup", parent_id: codeCall.call_id });
+
+  const second = await call(`/v1/sessions/${id}/events`, { events: [{ type: "session.input.tool_result", call_id: handed.call_id, output: JSON.stringify("alpha") }] });
+  const finished = second.body.data as Event[];
+  const returned = finished.find((event) => event.item?.type === "rally:code_call" && event.item.status === "completed")!.item!;
+  expect(JSON.parse(String(returned.output))).toEqual({
+    names: ["lookup", "theo_notes"],
+    probed: "undefined",
+    refused: ["tool_error", "tool_belongs_to_another_participant"],
+    found: "alpha",
+  });
+
+  const log = (await call(`/v1/sessions/${id}/events?after=0`)).body.data as Event[];
+  expect(log.filter((event) => event.item?.type === "rally:refused_call")).toHaveLength(1);
 });

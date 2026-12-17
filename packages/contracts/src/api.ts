@@ -26,6 +26,12 @@ export const FunctionToolSchema = z.looseObject({
 });
 export type FunctionTool = z.infer<typeof FunctionToolSchema>;
 
+/**
+ * An MCP server. `allowed_tools` filters its tools by name only. OpenAI's
+ * filter also takes `read_only`, which Rally cannot honour (it reads no tool
+ * annotations), so it is refused by name: ignoring it would expose every tool
+ * on the server to a caller who asked for the read-only ones.
+ */
 export const McpToolSchema = z.looseObject({
   type: z.literal("mcp"),
   server_label: z.string().regex(/^[A-Za-z0-9_-]+$/u),
@@ -37,6 +43,15 @@ export const McpToolSchema = z.looseObject({
     z.looseObject({ tool_names: z.array(z.string()).optional() }),
   ]).optional(),
   require_approval: z.unknown().optional(),
+}).superRefine((tool, context) => {
+  const filter = tool.allowed_tools;
+  if (filter !== undefined && !Array.isArray(filter) && "read_only" in filter) {
+    context.addIssue({
+      code: "custom",
+      path: ["allowed_tools", "read_only"],
+      message: "is not supported. Rally filters an MCP server's tools by allowed_tools.tool_names only.",
+    });
+  }
 });
 export type McpTool = z.infer<typeof McpToolSchema>;
 
@@ -75,6 +90,14 @@ export type Addressing = z.infer<typeof AddressingSchema>;
 
 export const AddressingDecisionSchema = z.enum(["agent", "both", "people", "unclear"]);
 export type AddressingDecision = z.infer<typeof AddressingDecisionSchema>;
+
+/**
+ * Why a message got a `rally:no_reply` instead of a turn: it was said to the
+ * people, the decision was unclear, the caller's `reply` or addressing mode
+ * forced it, the session reached its budget, or the account had no credit.
+ */
+export const NoReplyReasonSchema = z.enum(["people", "unclear", "forced", "budget_reached", "insufficient_credits"]);
+export type NoReplyReason = z.infer<typeof NoReplyReasonSchema>;
 
 export const AddressingResultSchema = z.object({
   decision: AddressingDecisionSchema,

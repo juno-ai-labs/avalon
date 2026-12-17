@@ -6,9 +6,11 @@
  * opening bracket is escaped by lookahead: `<rally_author >`,
  * `< /rally_author>` and `<rally_author id="x">` all read as the block to a
  * model, and escaping the `<` is what makes the span stop looking like a tag
- * whatever follows the name.
+ * whatever follows the name. The gap the lookahead skips includes the
+ * invisible format characters (U+200B to U+200D, U+2060, U+FEFF): a model
+ * reads `<\u200Brally_author>` as the tag, though `\s` does not match them.
  */
-const RESERVED_TAGS = /<(?=\s*\/?\s*(?:rally_author|rally_roster|rally_room|rally_instructions|rally_summary)\b)/giu;
+const RESERVED_TAGS = /<(?=[\s\u200B-\u200D\u2060\uFEFF]*\/?[\s\u200B-\u200D\u2060\uFEFF]*(?:rally_author|rally_roster|rally_room|rally_instructions|rally_summary)\b)/giu;
 
 export function withoutForgedAttribution(text: string): string {
   return text.replace(RESERVED_TAGS, "&lt;");

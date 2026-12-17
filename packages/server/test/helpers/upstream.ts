@@ -5,8 +5,14 @@ import type { IncomingMessage, Server } from "node:http";
 export interface Step {
   text?: string;
   calls?: { name: string; arguments?: Record<string, unknown> }[];
-  /** Milliseconds to wait before the response completes. */
+  /** Milliseconds to wait before the response completes. Not a way to order two events: use `hold`. */
   delayMs?: number;
+  /**
+   * Waits on this promise after the output and before the final event, so a
+   * test can stage an interleaving: wait until the call is open
+   * (`upstream.responses.length`), do its write, then resolve the promise.
+   */
+  hold?: Promise<unknown>;
   cost?: number;
   /** Usage fields to report beside the default token counts. */
   usage?: Record<string, unknown>;
@@ -138,6 +144,7 @@ export class FakeUpstream {
       index += 1;
     }
     if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, step.delayMs));
+    if (step.hold) await step.hold;
     if (step.cutOff) return;
     const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001, ...step.usage };
     if (step.fail) {

@@ -105,20 +105,18 @@ export class Upstream {
 
 async function upstreamFailure(response: Response): Promise<UpstreamError> {
   const text = await response.text().catch(() => "");
-  let code = `http_${response.status}`;
+  let code: unknown = null;
   let message: string | null = null;
   try {
-    const decoded = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } };
-    if (decoded.error) {
-      if (typeof decoded.error.code === "string" || typeof decoded.error.code === "number") {
-        code = String(decoded.error.code);
-      }
+    const decoded = JSON.parse(text) as { error?: { code?: unknown; message?: unknown } } | null;
+    if (decoded?.error) {
+      code = decoded.error.code;
       if (typeof decoded.error.message === "string") message = decoded.error.message;
     }
   } catch {
     // Not JSON: keep the status.
   }
-  return upstreamError(response.status, code, message);
+  return upstreamError(response.status, code, `http_${response.status}`, message);
 }
 
 /** How one model call ended, read to its end. */
@@ -162,12 +160,12 @@ export async function readModelCall(
         response = (event.response ?? {}) as Record<string, unknown>;
         status = "failed";
         const failure = (response.error ?? {}) as { code?: unknown; message?: unknown };
-        error ??= upstreamError(502, String(failure.code ?? "response_failed"), typeof failure.message === "string" ? failure.message : null);
+        error ??= upstreamError(502, failure.code, "response_failed", typeof failure.message === "string" ? failure.message : null);
         break;
       }
       case "error":
         status = "failed";
-        error ??= upstreamError(502, String(event.code ?? "stream_error"), typeof event.message === "string" ? event.message : null);
+        error ??= upstreamError(502, event.code, "stream_error", typeof event.message === "string" ? event.message : null);
         break;
       default:
         if (input.onEvent) await input.onEvent(event);

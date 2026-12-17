@@ -189,8 +189,8 @@ type OutputItem struct {
 	Code    string `json:"code,omitzero"`
 	Message string `json:"message,omitzero"`
 
-	// Reason is why there was no reply: "people", "unclear", "forced" or
-	// "budget_reached".
+	// Reason is why there was no reply: "people", "unclear", "forced",
+	// "budget_reached" or "insufficient_credits".
 	Reason    string `json:"reason,omitzero"`
 	MessageID string `json:"message_id,omitzero"`
 

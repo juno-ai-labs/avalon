@@ -380,6 +380,8 @@ string_enum! {
         Forced => "forced",
         /// The session's budget is spent.
         BudgetReached => "budget_reached",
+        /// The account has no credit left.
+        InsufficientCredits => "insufficient_credits",
     }
 }
 

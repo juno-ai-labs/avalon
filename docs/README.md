@@ -24,7 +24,7 @@ document is added here in the change that creates it.
 | Document | Owns |
 | --- | --- |
 | [`rally-server.md`](rally-server.md) | `@rally/server`: the routes, the ports, a session request and its turn, tool authorization, MCP credentials, metering, the trust model. |
-| [`session-store.md`](session-store.md) | The `SessionStore` interface, its eight guarantees and suite, the Postgres adapter and schema. |
+| [`session-store.md`](session-store.md) | The `SessionStore` interface, its eleven guarantees and suite, the Postgres adapter and schema. |
 | [`code-mode.md`](code-mode.md) | `code_execute` on Worker Loader: call matching, function hand-off and replay. |
 | [`hosted-platform.md`](hosted-platform.md) | `apps/platform` and `apps/console`: accounts, keys, the credit ledger, Stripe. |
 

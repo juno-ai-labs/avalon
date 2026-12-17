@@ -1,5 +1,5 @@
 import { describeZodIssues } from "@rally/contracts/zod-diagnostics";
-import { RallyError, bearerToken, createRallyServer } from "@rally/server";
+import { RallyError, bearerToken, createRallyServer, logUnexpectedError } from "@rally/server";
 import type { Env, RallyServerConfig, UsageEvent, WorkerLoaderLike } from "@rally/server";
 import { openPostgres, postgresStore } from "@rally/server/postgres";
 import { z } from "zod";
@@ -79,7 +79,8 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
         throw new RallyError(404, "not_found", `${request.method} ${path || "/"} is not a Rally route.`);
       } catch (error) {
         if (error instanceof RallyError) return error.toResponse();
-        console.error(JSON.stringify({ event: "platform_error", path, error: error instanceof Error ? error.message : String(error) }));
+        // By name and place only: a message can hold a value from a request or a row.
+        logUnexpectedError(error);
         return new RallyError(500, "internal_error", "The platform failed to handle this request.").toResponse();
       }
     },

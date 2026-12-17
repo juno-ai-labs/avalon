@@ -15,4 +15,4 @@ export type { UpstreamConfig } from "./upstream";
 export { DEFAULT_DECISION_MODEL } from "./upstream";
 export type * from "./store/types";
 export { sha256Hex } from "./hash";
-export { RallyError } from "./errors";
+export { RallyError, logUnexpectedError } from "./errors";

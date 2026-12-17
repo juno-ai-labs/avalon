@@ -5,6 +5,7 @@ import type { UsageEvent } from "../src/config";
 import type { SessionStore } from "../src/store/types";
 import type { RunningRally } from "./helpers/rally";
 import { startRally, testStore } from "./helpers/rally";
+import { latch, pauseStore, until } from "./helpers/staging";
 import { FakeUpstream } from "./helpers/upstream";
 
 type Event = Record<string, unknown> & { type: string; turn_id?: string | null; item?: Record<string, unknown> };
@@ -51,15 +52,6 @@ async function post(rally: RunningRally, sessionId: string, events: Record<strin
   const response = await rally.json<{ data: Event[] }>(`/v1/sessions/${sessionId}/events`, { body: { events } });
   expect(response.status).toBe(200);
   return response.body.data;
-}
-
-/** Polls until the condition holds, with a budget well under the test's. */
-async function until(condition: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 2_000;
-  while (!condition()) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting until ${what}.`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
 }
 
 const types = (events: Event[]) => events.map((event) => event.type);
@@ -151,20 +143,26 @@ describe("a request whose load another request outdated", () => {
   });
 
   it("resumes a turn with every function result when two arrive at once", async () => {
-    const { rally, upstream } = await setUp();
-    for (let round = 0; round < 4; round += 1) {
-      const id = await createSession(rally);
-      const before = upstream.responses.length;
-      upstream.queue({ calls: [{ name: "run_sql" }, { name: "run_sql" }] }, { text: "Both are in." });
-      const asked = await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, pull both.", reply: "always" }]);
-      const calls = asked.filter((event) => event.item?.type === "function_call").map((event) => String(event.item!.call_id));
-      expect(calls).toHaveLength(2);
-      await Promise.all(calls.map((callId, index) => post(rally, id, [{ type: "session.input.tool_result", call_id: callId, output: `[result ${round}.${index}]` }])));
-      expect(upstream.responses).toHaveLength(before + 2);
-      const input = modelInput(upstream, before + 1);
-      expect(input).toContain(`[result ${round}.0]`);
-      expect(input).toContain(`[result ${round}.1]`);
-    }
+    // Each result's request loads while both calls still wait, and writes only after both have loaded.
+    let staging = false;
+    const pause = pauseStore(testStore(), "load", { when: () => staging, after: true });
+    const { rally, upstream } = await setUp({ store: pause.store });
+    const id = await createSession(rally);
+    upstream.queue({ calls: [{ name: "run_sql" }, { name: "run_sql" }] }, { text: "Both are in." });
+    const asked = await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, pull both.", reply: "always" }]);
+    const calls = asked.filter((event) => event.item?.type === "function_call").map((event) => String(event.item!.call_id));
+    expect(calls).toHaveLength(2);
+    staging = true;
+    const answered = calls.map((callId, index) => post(rally, id, [{ type: "session.input.tool_result", call_id: callId, output: `[result ${index}]` }]));
+    await until(() => pause.arrived() === 2, "both results' requests loaded");
+    staging = false;
+    pause.open();
+    await Promise.all(answered);
+
+    expect(upstream.responses).toHaveLength(2);
+    const input = modelInput(upstream, 1);
+    expect(input).toContain("[result 0]");
+    expect(input).toContain("[result 1]");
   });
 });
 
@@ -189,20 +187,26 @@ describe("a write that frees the session", () => {
   it("starts the queued turn the budget held once the budget is raised", async () => {
     const { rally, upstream } = await setUp();
     const id = await createSession(rally, { budget: { limit: 0.0015 } });
-    upstream.queue({ calls: [{ name: "unknown_tool" }], cost: 0.002, delayMs: 400 }, { text: "Theo, here you go." });
+    const answering = latch();
+    upstream.queue({ calls: [{ name: "unknown_tool" }], cost: 0.002, hold: answering.promise }, { text: "Theo, here you go." });
     const spent = post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, go.", reply: "always" }]);
     await until(() => upstream.responses.length === 1, "Maya's turn called the model");
     const queued = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, a haiku please.", reply: "always" }]);
     const theosTurn = queued.find((event) => event.type === "session.turn.queued")!.turn_id;
+    answering.open();
     expect(types(await spent).at(-1)).toBe("session.budget_reached");
     expect(upstream.responses).toHaveLength(1);
 
-    const raised = await rally.json<{ status: string }>(`/v1/sessions/${id}`, { body: { budget: { limit: 1 } } });
+    // The update answers with the session and the events of the turn it started, as a removal does.
+    const raised = await rally.json<{ status: string; events: Event[] }>(`/v1/sessions/${id}`, { body: { budget: { limit: 1 } } });
     expect(raised.status).toBe(200);
     expect(raised.body.status).toBe("idle");
     expect(upstream.responses).toHaveLength(2);
-    const listed = (await rally.json<{ data: Event[] }>(`/v1/sessions/${id}/events?after=0`)).body.data;
-    expect(listed.find((event) => event.type === "session.turn.completed")?.turn_id).toBe(theosTurn);
+    expect(raised.body.events.filter((event) => event.type.startsWith("session.turn.")).map((event) => [event.type, event.turn_id])).toEqual([
+      ["session.turn.created", theosTurn],
+      ["session.turn.completed", theosTurn],
+    ]);
+    expect(raised.body.events.at(-1)!.type).toBe("session.idle");
   });
 });
 
@@ -211,11 +215,13 @@ describe("an account out of credit", () => {
     let refuse = true;
     const { rally, upstream } = await setUp({ usage: () => (refuse ? { refuse: "insufficient_credits" } : undefined) });
     const id = await createSession(rally);
-    upstream.queue({ text: "One.", delayMs: 400 }, { text: "Two." });
+    const answering = latch();
+    upstream.queue({ text: "One.", hold: answering.promise }, { text: "Two." });
     const first = post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Atlas, one.", reply: "always" }]);
     await until(() => upstream.responses.length === 1, "Maya's turn called the model");
     const queued = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, two.", reply: "always" }]);
     const theosTurn = queued.find((event) => event.type === "session.turn.queued")!.turn_id;
+    answering.open();
 
     const stopped = await first;
     expect(stopped.find((event) => event.type === "session.turn.failed")).toMatchObject({ error: { code: "insufficient_credits" } });

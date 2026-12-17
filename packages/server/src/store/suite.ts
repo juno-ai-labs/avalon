@@ -24,14 +24,14 @@ function assert(condition: unknown, message: string): asserts condition {
 
 const AGENT = { model: "test/model" };
 
-async function newSession(store: SessionStore): Promise<{ accountId: string; sessionId: string }> {
+async function newSession(store: SessionStore, budgetLimit: number | null = null): Promise<{ accountId: string; sessionId: string }> {
   const accountId = mintId("acct");
   const sessionId = mintId("sess");
   await store.create({
     id: sessionId,
     accountId,
     agent: AGENT,
-    budgetLimit: null,
+    budgetLimit,
     metadata: {},
     participants: [{ id: "p_maya", name: "Maya", instructions: null, tools: [], metadata: {} }],
     credentials: [{ participantId: null, serverLabel: "docs", serverUrl: "https://mcp.example.com/mcp", ciphertext: "v1.test.ciphertext", toolList: null }],
@@ -50,6 +50,21 @@ function messageEntry(content: string, clientId?: string, author = "p_maya"): Ap
   };
 }
 
+/**
+ * A message that asks to steer, as an events request writes it: stored as a
+ * steer if the author's turn is running, else queued as its own turn.
+ */
+function steerEntry(content: string, author = "p_maya"): AppendEntry {
+  const messageId = mintId("msg");
+  const turnId = mintId("turn");
+  const item = { type: "message", role: "user", id: messageId, author, content };
+  return {
+    events: [{ type: "session.item.done", turn_id: null, item }, { type: "session.message.requeued", turn_id: turnId, message_id: messageId }],
+    turn: { id: turnId, onBehalfOf: author, messageId, agent: AGENT },
+    steer: { author, events: [{ type: "session.item.done", turn_id: null, item: { ...item, delivery: "steer" } }] },
+  };
+}
+
 /** A respond: a turn and no event, as `session.input.respond` writes it. */
 function respondEntry(clientId: string): AppendEntry {
   return { clientId, events: [], turn: { id: mintId("turn"), onBehalfOf: "p_maya", messageId: null, agent: AGENT } };
@@ -64,7 +79,8 @@ function receipt(lease: Lease, key: string): ReceiptStart {
   return { turnId: lease.turnId, key, kind: "mcp", callId: `call_${key}`, name: "docs__search" };
 }
 
-const done = { status: "completed" as const, usage: { cost: 0, input_tokens: 0, output_tokens: 0 }, events: [] };
+/** A release that read every steer stored before it. */
+const done = { status: "completed" as const, readThrough: Number.MAX_SAFE_INTEGER, usage: { cost: 0, input_tokens: 0, output_tokens: 0 }, events: [] };
 
 export function storeGuarantees(makeStore: (clock?: () => number) => SessionStore): StoreGuarantee[] {
   return [
@@ -209,6 +225,19 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         await store.releaseTurn(budget.accountId, budget.sessionId, spent.granted, { ...done, status: "failed", budgetReached: true });
         const raised = await store.update(budget.accountId, budget.sessionId, { budgetLimit: null });
         assert(raised?.granted?.turnId === blocked.turn!.id, "raising the budget did not start the queued turn");
+
+        // Usage at the limit holds the queue whatever the caller passed: a release or an append that brings it there hands over nothing.
+        const limited = await newSession(store, 1);
+        const costly = await store.append(limited.accountId, limited.sessionId, { entries: [messageEntry("costly")], schedule: true });
+        await store.append(limited.accountId, limited.sessionId, { entries: [messageEntry("after it")], schedule: true });
+        assert(costly.granted, "the costly turn was not granted");
+        const ended = await store.releaseTurn(limited.accountId, limited.sessionId, costly.granted, { ...done, addCost: { cost: 1, participant: "p_maya" } });
+        assert(ended.released && ended.next === null, "a release that brought usage to the limit handed the session over");
+        const atLimit = await store.load(limited.accountId, limited.sessionId);
+        assert(atLimit?.session.status === "budget_reached" && atLimit.queued.length === 1, `a release at the limit left the session ${atLimit?.session.status} with ${atLimit?.queued.length} queued`);
+        const charged = await newSession(store, 1);
+        const decided = await store.append(charged.accountId, charged.sessionId, { entries: [messageEntry("one decision too many")], addCost: { cost: 1, participant: null }, schedule: true });
+        assert(decided.granted === null, "an append whose cost reached the limit started a turn");
       },
     },
     {
@@ -326,6 +355,73 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         assert(interrupted, "the expired turn was not interrupted");
         assert(JSON.stringify(interrupted.call_ids) === JSON.stringify(["call_search"]), `the interrupted turn reported calls ${JSON.stringify(interrupted.call_ids)}, not its started one`);
         assert(!(await store.startReceipt(accountId, sessionId, running.granted, receipt(running.granted, "after"))), "an interrupted turn's lease started a receipt");
+      },
+    },
+    {
+      name: "10. a steer joins only its author's running turn, and one stored after the turn's last read is queued at release",
+      async check() {
+        const store = makeStore();
+        const { accountId, sessionId } = await newSession(store);
+        await store.putParticipant(accountId, sessionId, { id: "p_theo", name: "Theo", instructions: null, tools: [], metadata: {} }, []);
+        const running = await store.append(accountId, sessionId, { entries: [messageEntry("go")], schedule: true });
+        assert(running.granted, "the turn was not granted");
+        const read = (await store.load(accountId, sessionId))!.session.lastSequence;
+
+        // Maya's steer joins her running turn; Theo's is queued as his own.
+        const joined = await store.append(accountId, sessionId, { entries: [steerEntry("make it two")], schedule: true });
+        assert(joined.events.map((event) => event.type).join() === "session.item.done", `a steer for the running turn stored ${joined.events.map((event) => event.type).join()}`);
+        const theos = steerEntry("and mine", "p_theo");
+        const queued = await store.append(accountId, sessionId, { entries: [theos], schedule: true });
+        assert(queued.events.some((event) => event.type === "session.message.requeued"), "another participant's steer was not queued");
+        assert((await store.load(accountId, sessionId))?.queued.map((turn) => turn.id).join() === theos.turn!.id, "the queue is not Theo's turn alone");
+
+        // The turn ends having read nothing after `read`: Maya's steer gets a turn, ordered before Theo's.
+        const released = await store.releaseTurn(accountId, sessionId, running.granted, { ...done, readThrough: read });
+        const requeued = released.events.find((event) => event.type === "session.message.requeued");
+        assert(requeued && released.next?.turnId === requeued.turn_id, "a steer stored after the turn's last read was not handed a turn");
+        const steered = await store.load(accountId, sessionId);
+        assert(steered?.holder?.onBehalfOf === "p_maya" && steered.queued.map((turn) => turn.id).join() === theos.turn!.id, "the steer's turn is not Maya's, ahead of Theo's");
+
+        // A steer whose author's turn ended before it was written is queued, and the free session starts it.
+        await store.releaseTurn(accountId, sessionId, released.next!, done);
+        const theosRun = await store.load(accountId, sessionId);
+        assert(theosRun?.holder?.id === theos.turn!.id, "Theo's turn did not start");
+        const lateSession = await newSession(store);
+        const ended = await store.append(lateSession.accountId, lateSession.sessionId, { entries: [messageEntry("go")], schedule: true });
+        await store.releaseTurn(lateSession.accountId, lateSession.sessionId, ended.granted!, done);
+        const late = steerEntry("make it two");
+        const answered = await store.append(lateSession.accountId, lateSession.sessionId, { entries: [late], schedule: true });
+        assert(answered.granted?.turnId === late.turn!.id, "a steer appended after its turn released was given no turn");
+      },
+    },
+    {
+      name: "11. a repair is checked again under the lock: a renewed lease is not interrupted, an answered call gets no second output",
+      async check() {
+        let now = 1_800_000_000_000;
+        const store = makeStore(() => now);
+        const { accountId, sessionId } = await newSession(store);
+        const running = await store.append(accountId, sessionId, { entries: [messageEntry("go")], schedule: true });
+        assert(running.granted, "the turn was not granted");
+        now += 86_400_000;
+        // The caller's load found the lease expired; the turn renewed before the caller wrote.
+        const expired = await store.load(accountId, sessionId);
+        assert(expired && (expired.session.leaseExpiresAt ?? 0) <= now, "the lease did not expire");
+        assert((await store.renewTurn(accountId, sessionId, running.granted, 0)).held, "the turn could not renew");
+        const repaired = await store.append(accountId, sessionId, { entries: [], repair: { interruptTurnId: running.granted.turnId }, schedule: true });
+        assert(!repaired.events.some((event) => event.type === "session.turn.interrupted"), "a turn that renewed after the caller's load was interrupted");
+
+        const waiting = await newSession(store);
+        const asked = await store.append(waiting.accountId, waiting.sessionId, { entries: [messageEntry("call a tool")], schedule: true });
+        await store.releaseTurn(waiting.accountId, waiting.sessionId, asked.granted!, {
+          ...done,
+          status: "requires_action",
+          waiting: { pendingCalls: [{ callId: "call_1", turnId: asked.granted!.turnId, name: "run_sql", arguments: "{}", onBehalfOf: "p_maya", parentId: null }] },
+        });
+        now += 61_000;
+        // The caller's load found the call overtime; the developer answered it before the caller wrote.
+        await store.append(waiting.accountId, waiting.sessionId, { entries: [{ answer: { callId: "call_1", output: "ok", isError: false }, events: [] }], schedule: true });
+        const late = await store.append(waiting.accountId, waiting.sessionId, { entries: [], repair: { overtimeCalls: [{ callId: "call_1", output: "not received" }] }, schedule: true });
+        assert(!late.events.some((event) => (event.item as { type?: unknown } | undefined)?.type === "function_call_output"), "an answered call was given a second output");
       },
     },
   ];

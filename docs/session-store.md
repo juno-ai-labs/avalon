@@ -10,7 +10,7 @@ for Postgres.
 | Path | Responsibility |
 | --- | --- |
 | `packages/server/src/store/types.ts` | `SessionStore` and its records. The public contract: a change is a major version. |
-| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the nine guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
+| `packages/server/src/store/suite.ts` | `storeGuarantees(makeStore)`: the eleven guarantees as runnable checks. Exported as `@rally/server/store-suite`. |
 | `packages/server/src/store/postgres.ts` | `postgresStore` and `openPostgres`, the connection helper the hosted platform shares. |
 | `packages/server/migrations/` | The schema. The authority for every table below. |
 | `packages/server/src/store/migrate.ts`, `scripts/migrate.ts` | `migratePostgres`: applies migrations under an advisory lock. |
@@ -22,8 +22,13 @@ Every method takes the account id and the session id. Each write that
 decides from what is stored (`append`, `releaseTurn`, `update`, the
 participant writes) is one transaction that begins by locking the session's
 row, so writes to one session are serial and writes to different sessions
-never wait on each other. `renewTurn`, `putToolList` and `settleReceipt` are
-single statements that need no read first.
+never wait on each other. `putToolList` and `settleReceipt` are single
+statements that need no read first. `renewTurn` is two statements on one
+connection: the update, which waits for any write that holds the row, then
+the read of the cancel flag and the events after the turn's last read. In
+one statement the read would see the snapshot taken before the write it
+waited on, and miss that write's cancel or steer. It needs no transaction:
+the update has committed, and the read only has to start after it.
 
 **A receipt starts under a shared lock.** `startReceipt` takes the session's
 row `FOR SHARE`, checks the lease on it, then inserts. `FOR SHARE` waits for a
@@ -55,11 +60,27 @@ that answers the last call resumes it.
 with no holder gives it to the oldest queued turn in the same transaction,
 unless the session is at its budget: `append` with `schedule`, `releaseTurn`,
 `update` (a raised budget) and `removeParticipant` (a cancelled waiting turn).
+At its budget means marked `budget_reached`, or usage, with the cost the
+write adds, at or past the limit; the store checks this itself, so a caller
+that forgets a flag cannot start a turn past the budget.
 The write returns the lease, and the request that made it runs the turn.
 `releaseTurn` with `budgetReached` or `holdQueue` leaves the queue instead; a
 turn stopped because the account ran out of credit passes `holdQueue`, so the
 queue does not run more model calls past zero. The next write that schedules,
 such as the next message after a top-up, starts the oldest.
+
+**A steer is decided under the lock.** An entry that asks to steer carries
+two forms: the steer, and the message queued as its own turn with a
+`session.message.requeued` event. The store keeps the steer only if the
+holder is running a turn for its author when the write runs; the caller's
+load may be out of date. A turn that ends passes `readThrough`, the sequence
+through which it gave its author's steers to the model, and `releaseTurn`
+queues one turn for any steer stored after it, with a
+`session.message.requeued` event for each. A steer is found by its item's
+`delivery: "steer"`. A turn released to wait on the developer is exempt: it
+reads the whole transcript when it resumes. A turn whose cancel was recorded
+while it ran is settled `cancelled` at release instead of waiting, with its
+calls stored as cancelled.
 
 **Client event ids have their own table.** Every accepted entry's client id is
 stored in `rally_client_events`, whether or not the entry stored an event. A
@@ -75,7 +96,7 @@ where a connection cannot outlive its request. The mode is detected from
 
 ## Invariants
 
-The eight guarantees, each a check in `suite.ts`:
+The eleven guarantees, each a check in `suite.ts`:
 
 1. Sequences in a session are unique and increase.
 2. A stale lease writes, renews, releases and starts receipts for nothing.
@@ -84,6 +105,7 @@ The eight guarantees, each a check in `suite.ts`:
 4. Release against a concurrent queue never loses a turn, and queued turns run
    in order. A held queue waits for the next scheduling write; a participant
    leaving or a raised budget starts the next queued turn in the same write.
+   A write that brings usage to the limit hands over nothing.
 5. At most one turn holds a session, under ten concurrent appends.
 6. No method reads or writes another account's session, each one checked
    against state the owner really has.
@@ -93,8 +115,14 @@ The eight guarantees, each a check in `suite.ts`:
 9. An interrupted turn's started receipts are reported `unknown`, and its
    lease starts no more. This check passes `makeStore` a clock and fails if
    the store ignores it.
+10. A steer joins only its author's running turn, decided under the lock;
+    otherwise it is queued. A steer stored after the turn's last read is
+    queued at release.
+11. A repair is checked again under the lock: a lease renewed after the
+    caller's load is not interrupted, and a call answered after it gets no
+    second output.
 
-Breaking any of them breaks a user-visible rule: a lost turn, two agents
+Breaking any of them breaks a user-visible rule: a lost turn, an unanswered steer, two agents
 answering at once, a duplicate message, or one account reading another's
 conversation. The guard for each is its check in the suite, run against
 Postgres by `packages/server/test/store-suite.test.ts`. The suite proved it
@@ -124,8 +152,11 @@ ledger tables live in the same database but are not part of the store (see
 `test/store-suite.test.ts` runs every guarantee against Postgres. A new
 adapter adds one file that calls `storeGuarantees` with its own factory; the
 factory takes an optional clock, and the store must read its time from it.
-`test/receipt-lease-lock.test.ts` holds the session's row from a second
-connection to prove `startReceipt` waits for it (Postgres only).
+`test/receipt-lease-lock.test.ts` and `test/renew-turn-lock.test.ts` hold
+the session's row from a second connection to prove `startReceipt` and
+`renewTurn` wait for it and see what it wrote (Postgres only).
+`test/steer-race.test.ts` stages a steer against a turn that ended after the
+steer's load, and against one past its last read.
 `test/session-scheduling.test.ts` covers the same rules through the server:
 retried respond and cancel, a request whose load another request outdated,
 hand-over on a participant leaving or a raised budget, and a held queue. The
@@ -143,7 +174,7 @@ package runs do not drop each other's database.
 | `rally_events` | The event log, unique on `(session_id, sequence)`. |
 | `rally_client_events` | Every accepted client event id, unique per session. |
 | `rally_turns` | Status, acting participant, the starting message, usage. |
-| `rally_pending_calls` | Function calls handed to the developer and their state. |
+| `rally_pending_calls` | Function calls handed to the developer and their state, keyed by turn and call id: an upstream may reuse a call id in a later turn. |
 | `rally_tool_receipts` | One row per MCP call, written before and settled after. |
 | `rally_migrations` | Applied migrations, namespaced so the platform's share the table. |
 
@@ -163,4 +194,8 @@ snapshots must do the same. Review then found client ids lost for entries
 with no event, a receipt that could escape an interrupt, and queues stranded
 or overspent, so client ids got their own table, receipts a shared lock, and
 every write that frees a session one hand-over rule with a hold for spent
-credit; the suite grew to check each.
+credit; the suite grew to check each. A second review found a steer stored
+with no turn, because the caller decided it from a stale load and nothing
+covered the gap before release, and a renewal that missed the cancel it
+waited on, so steers are now decided under the lock and queued at release,
+and `renewTurn` reads in a statement of its own.

@@ -1,9 +1,9 @@
-import type { AddressingResult, Item, ResponsesRequest } from "@rally/contracts";
+import type { AddressingResult, Item, NoReplyReason, ResponsesRequest } from "@rally/contracts";
 import { ResponsesRequestSchema } from "@rally/contracts";
 import { decideAddressing } from "./addressing";
 import type { RequestContext } from "./context";
 import { readJson, recordUsage } from "./context";
-import { RallyError, failureBody, fromZodError, invalidField, jsonResponse, toErrorResponse } from "./errors";
+import { RallyError, failureBody, fromZodError, invalidField, jsonResponse, logIfUnexpected, toErrorResponse } from "./errors";
 import { mintId } from "./ids";
 import type { CallResult, LoopCall, LoopResult } from "./loop";
 import { runLoop } from "./loop";
@@ -12,7 +12,7 @@ import { SseWriter } from "./sse";
 import type { ToolCatalog } from "./tools";
 import { authorize, buildCatalog, refusalMessage, refusalOutput, upstreamFunctionTools } from "./tools";
 import type { UpstreamUsage } from "./upstream";
-import { emptyUsage } from "./upstream";
+import { addUsage, emptyUsage } from "./upstream";
 
 /** Fields Rally reads or sets itself; every other request field goes upstream unchanged. */
 const RALLY_REQUEST_FIELDS = [
@@ -156,8 +156,8 @@ export async function handleResponses(request: Request, context: RequestContext)
         ...(outcome.model ? { model: outcome.model } : {}),
       };
       if (replying.length === 0) {
-        const reason = outcome.source === "forced" ? "forced" : outcome.decisions.includes("unclear") ? "unclear" : "people";
-        return noReplyResponse({ base, reason, addressing, addressingCost, stream: body.stream === true, signal: context.signal });
+        const reason: NoReplyReason = outcome.source === "forced" ? "forced" : outcome.decisions.includes("unclear") ? "unclear" : "people";
+        return noReplyResponse({ base, reason, addressing, addressingCost, multiParty, stream: body.stream === true, signal: context.signal });
       }
       acting = typeof chosen.message.item.author === "string" ? chosen.message.item.author : null;
     }
@@ -183,6 +183,8 @@ export async function handleResponses(request: Request, context: RequestContext)
   if (tools.length > 0) upstreamBody.tools = tools;
 
   const stream = body.stream === true ? new StatelessStream(base, addressing, context.signal) : null;
+  // What the turn's model calls cost so far, for a `response.failed` after a charged call.
+  const charged = emptyUsage();
   let accepted = (): void => undefined;
   const run = async (): Promise<Record<string, unknown>> => {
     const result = await runLoop({
@@ -197,6 +199,7 @@ export async function handleResponses(request: Request, context: RequestContext)
         onItemDone: async (item) => stream?.itemDone(item),
         onModelCallStarted: () => accepted(),
         afterModelCall: async (usage) => {
+          addUsage(charged, usage);
           const verdict = await recordUsage(context, {
             kind: "inference",
             model: usage.model,
@@ -213,13 +216,17 @@ export async function handleResponses(request: Request, context: RequestContext)
     return finalResponse(base, result, { addressing, addressingCost, acting, multiParty });
   };
 
-  // Nobody reads the answer to a caller that has gone (nginx's "client closed request").
-  const gone = () => new Response(null, { status: 499 });
+  // Nobody reads the answer to a caller that has gone (nginx's "client closed
+  // request"), but a failure Rally did not expect still reaches the log.
+  const gone = (error: unknown) => {
+    logIfUnexpected(error, context.signal.reason);
+    return new Response(null, { status: 499 });
+  };
   if (!stream) {
     try {
       return jsonResponse(await run());
     } catch (error) {
-      return context.signal.aborted ? gone() : toErrorResponse(error);
+      return context.signal.aborted ? gone(error) : toErrorResponse(error);
     }
   }
   // The 200 waits for the upstream's first event, so an upstream that refuses
@@ -231,10 +238,11 @@ export async function handleResponses(request: Request, context: RequestContext)
   });
   const done = run().then((result) => ({ result }), (error: unknown) => ({ error }));
   const first = await Promise.race([opened, done]);
-  if (first !== "opened" && "error" in first) return context.signal.aborted ? gone() : toErrorResponse(first.error);
+  if (first !== "opened" && "error" in first) return context.signal.aborted ? gone(first.error) : toErrorResponse(first.error);
   context.waitUntil(done.then(async (outcome) => {
     if ("result" in outcome) await stream.complete(outcome.result);
-    else if (!context.signal.aborted) await stream.fail(outcome.error);
+    else if (context.signal.aborted) gone(outcome.error);
+    else await stream.fail(outcome.error, usageBody(charged, { addressingCost, acting, multiParty }));
   }));
   return stream.response;
 }
@@ -338,6 +346,11 @@ export function responseUsage(usage: UpstreamUsage, addressingCost: number): Rec
   };
 }
 
+/** A response's `usage`: the Open Responses shape, and the participant it acted for in a multi-party request. */
+function usageBody(usage: UpstreamUsage, extra: { addressingCost: number; acting: string | null; multiParty: boolean }): Record<string, unknown> {
+  return { ...responseUsage(usage, extra.addressingCost), ...(extra.multiParty ? { participant: extra.acting } : {}) };
+}
+
 function finalResponse(
   base: Record<string, unknown>,
   result: LoopResult,
@@ -352,18 +365,16 @@ function finalResponse(
     incomplete_details: incomplete ? { reason: result.incompleteReason ?? "stopped" } : null,
     output: result.output,
     ...(extra.addressing ? { addressing: extra.addressing } : {}),
-    usage: {
-      ...responseUsage(result.usage, extra.addressingCost),
-      ...(extra.multiParty ? { participant: extra.acting } : {}),
-    },
+    usage: usageBody(result.usage, extra),
   };
 }
 
 function noReplyResponse(input: {
   base: Record<string, unknown>;
-  reason: string;
+  reason: NoReplyReason;
   addressing: AddressingResult;
   addressingCost: number;
+  multiParty: boolean;
   stream: boolean;
   signal: AbortSignal;
 }): Response {
@@ -375,7 +386,7 @@ function noReplyResponse(input: {
     incomplete_details: null,
     output: [{ type: "rally:no_reply", id: mintId("nr"), reason: input.reason }],
     addressing: input.addressing,
-    usage: { ...responseUsage(emptyUsage(), input.addressingCost), participant: null },
+    usage: usageBody(emptyUsage(), { addressingCost: input.addressingCost, acting: null, multiParty: input.multiParty }),
   };
   return settledResponse(response, input);
 }
@@ -410,6 +421,8 @@ class StatelessStream {
   private readonly shell: Record<string, unknown>;
   private sequence = 0;
   private readonly indexes = new Map<string, number>();
+  /** Every item sent as done, for a `response.failed` that reports what the caller already saw. */
+  private readonly output: Item[] = [];
   private readonly texts = new Map<string, Map<number, string>>();
   private next = 0;
 
@@ -507,6 +520,7 @@ class StatelessStream {
       await this.send("response.function_call_arguments.delta", { item_id: itemId, output_index: outputIndex, delta: item.arguments });
       await this.send("response.function_call_arguments.done", { item_id: itemId, output_index: outputIndex, arguments: item.arguments });
     }
+    this.output.push(item);
     await this.send("response.output_item.done", { output_index: outputIndex, item });
   }
 
@@ -515,11 +529,14 @@ class StatelessStream {
     await this.writer.close();
   }
 
-  /** A failure once the stream has started; an unexpected one is logged. */
-  async fail(error: unknown): Promise<void> {
+  /**
+   * A failure once the stream has started; an unexpected one is logged. It
+   * carries the items already sent and `usage`, what the turn was charged.
+   */
+  async fail(error: unknown, usage: Record<string, unknown>): Promise<void> {
     const failure = failureBody(error, "Rally failed while handling this request.");
     await this.send("response.failed", {
-      response: { ...this.shell, status: "failed", completed_at: null, incomplete_details: null, output: [], usage: null, error: failure },
+      response: { ...this.shell, status: "failed", completed_at: null, incomplete_details: null, output: this.output, usage, error: failure },
     });
     await this.writer.close();
   }

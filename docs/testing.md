@@ -24,8 +24,8 @@ once and passes on a rerun.
 
 | Suite | Command | Runs on |
 | --- | --- | --- |
-| `packages/server/test/**/*.test.ts` | `pnpm --filter @rally/server test` | Node. `createRallyServer` served by `serveNode` on a random port, over the Postgres store and a migrated test database. Requests go over real HTTP. `store-suite.test.ts` runs the [store guarantees](#the-store-guarantees) against the Postgres store. |
-| `apps/self-host/test/**/*.test.ts` | `pnpm --filter @rally/self-host test` | **Real workerd** through Miniflare 4. Builds the template with `wrangler deploy --dry-run` and runs that bundle with a real Worker Loader, against the test Postgres. This is the only suite that runs Code Mode. |
+| `packages/server/test/**/*.test.ts` | `pnpm --filter @rally/server test` | Node. `createRallyServer` served by `serveNode` on a random port, over the Postgres store and a migrated test database. Requests go over real HTTP. `store-suite.test.ts` runs the [store guarantees](#the-store-guarantees) against the Postgres store. The Code Mode files run programs through [the loader stand-in](#the-worker-loader-on-node). |
+| `apps/self-host/test/**/*.test.ts` | `pnpm --filter @rally/self-host test` | **Real workerd** through Miniflare 4. Builds the template with `wrangler deploy --dry-run` and runs that bundle with a real Worker Loader, against the test Postgres. This is the only suite that runs a program in an isolate. |
 | `apps/platform/test/**/*.test.ts` | `pnpm --filter @rally/platform test` | Node. The hosted platform (accounts, API keys, the credit ledger, Checkout and its webhook) over a database with both the store's and the platform's migrations. |
 | `packages/contracts/src/**/*.test.ts` | `pnpm --filter @rally/contracts test` | Node. Pure schema and diagnostic logic. |
 | `sdks/typescript/test/**/*.test.ts` | `pnpm --filter @rally/sdk test` | Node. A `unit` project, and an `e2e` project whose global setup starts `pnpm --filter @rally/server sdk-test-server`: the real server over a fresh Postgres database, with a scripted model and an echo MCP server. [`sdks.md`](sdks.md#testing) has the script and the behaviors every SDK proves. |
@@ -110,7 +110,7 @@ setup somewhere else.
 
 ### 3. Doubles for what cannot run here
 
-Three collaborators cannot run in a test, and each has one double:
+Three external services cannot run in a test, and each has one double:
 
 | Real service | Double | Where |
 | --- | --- | --- |
@@ -119,18 +119,32 @@ Three collaborators cannot run in a test, and each has one double:
 | Stripe Checkout | `FakeStripe` | `apps/platform/test/helpers.ts` |
 
 Each is a real HTTP server on a random local port, so Rally's own client code
-(fetch, SSE parsing, the MCP transport, request signing) runs unchanged.
-Code Mode's gateway and replay logic also runs on Node through
-`packages/server/test/helpers/code-loader.ts`, an in-process stand-in for the
-Worker Loader with the same `run(call, names)` contract; the isolate itself is
-tested only on workerd (`apps/self-host/test/code-mode.test.ts`). Each
+(fetch, SSE parsing, the MCP transport, request signing) runs unchanged. Each
 records what it was sent, so a test can assert on *what Rally asked for*, which
 is often the more useful half. Script `FakeUpstream` with `queue(...)` for model
 steps and `decide` for the decision model.
 
-Double that collaborator and nothing else. Postgres, the store, the server, and
-the Workers runtime are never doubled. A new external service gets one double of
-the same shape, a local HTTP server, rather than a module mock.
+Double that collaborator and nothing else. Postgres, the store and the server
+are never doubled. A new external service gets one double of the same shape, a
+local HTTP server, rather than a module mock.
+
+#### The Worker Loader on Node
+
+The Workers runtime has one stand-in, and it is narrow.
+`packages/server/test/helpers/code-loader.ts` takes the place of Cloudflare's
+Worker Loader so the server suite can run Code Mode's turn side (the gateway,
+`beforeToolCall`, refusals, reruns and replay) on Node. It evaluates the two
+modules the runner hands the loader, the real `ENTRY_SOURCE` and the wrapped
+program, in the test process. Only their imports and the entry's
+`export default` are rewritten, and it throws if those lines move, so the
+entry's own contract is the code under test. What it cannot give is the
+isolate: no network block, no RPC cloning, no workerd. Anything that depends on
+those, or on the bundle wrangler builds, is tested in
+`apps/self-host/test/code-mode.test.ts` on real workerd. A Code Mode behavior
+that the template's configuration can reach belongs there as well, even when a
+Node test covers it; one that needs a config port the template does not set,
+such as `beforeToolCall`, stays on Node and says so.
+[`code-mode.md`](code-mode.md#testing) lists which file covers what.
 
 **A clock is also a collaborator, and no real wall-clock timer decides a
 test's outcome.** A deadline a helper sets is set far above any legitimate run;

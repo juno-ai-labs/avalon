@@ -1,47 +1,48 @@
 import type { WorkerLoaderLike } from "../../src/config";
 
-type Answer = { output: string; isError: boolean };
-type Call = (name: string, args: string) => Promise<Answer>;
+type Entry = { run(call: unknown, names: string[]): Promise<unknown> };
 
-const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...args: string[]) => (...values: unknown[]) => Promise<unknown>;
+/** What `cloudflare:workers` gives the entry module; the entry only extends it. */
+class WorkerEntrypoint {
+  constructor(
+    readonly ctx: unknown,
+    readonly env: unknown,
+  ) {}
+}
+
+/** One module's source with each of `edits` applied once; a miss means the module changed shape. */
+function rewrite(source: string, edits: [string, string][]): string {
+  return edits.reduce((text, [from, to]) => {
+    if (!text.includes(from)) throw new Error(`The code-loader stand-in expected \`${from}\` in a Code Mode module. Update test/helpers/code-loader.ts.`);
+    return text.replace(from, to);
+  }, `"use strict";\n${source}`);
+}
 
 /**
- * A stand-in for Cloudflare's Worker Loader, which cannot run on Node. It runs
- * the program in this process with the same `run(call, names)` contract as
- * `ENTRY_SOURCE`: `tools.<name>(args)` calls the host's `call`, a result is
- * parsed as JSON, and an error answer throws. Everything around it (the
- * runner, the turn, the store) is the real code; apps/self-host's test runs
- * the real isolate on workerd.
+ * A stand-in for Cloudflare's Worker Loader, which cannot run on Node. It
+ * runs the two modules the runner hands the loader, the real `ENTRY_SOURCE`
+ * and the wrapped program, in this process: only their two imports and the
+ * entry's `export default` are rewritten so they evaluate as functions. So
+ * the entry's own contract (`names`, the probed property names, a tool error
+ * thrown with `code = "tool_error"`, the logs) is the code under test.
+ *
+ * What it does not give is what workerd gives: no isolate, so a program can
+ * reach `fetch` and this process's globals, and no RPC, so values are not
+ * structured-cloned between host and program. apps/self-host's
+ * test/code-mode.test.ts runs the real loader on workerd for those.
  */
 export function inProcessLoader(): WorkerLoaderLike {
   return {
     get(_id, factory) {
-      const { modules } = factory() as { modules: Record<string, string> };
-      const source = modules["program.js"]!;
-      const body = source.slice(source.indexOf("{\n") + 2, source.lastIndexOf("\n}"));
-      const program = new AsyncFunction("tools", body);
-      return {
-        getEntrypoint: () => ({
-          async run(call: Call) {
-            const tools = new Proxy({}, {
-              get: (_target, name) => async (input: unknown) => {
-                const answer = await call(String(name), JSON.stringify(input ?? {}));
-                if (answer.isError) throw new Error(answer.output);
-                try {
-                  return JSON.parse(answer.output) as unknown;
-                } catch {
-                  return answer.output;
-                }
-              },
-            });
-            try {
-              return { ok: true, value: JSON.stringify((await program(tools)) ?? null), logs: [] };
-            } catch (error) {
-              return { ok: false, error: (error as Error).message, logs: [] };
-            }
-          },
-        }),
-      };
+      const { mainModule, modules } = factory() as { mainModule: string; modules: Record<string, string> };
+      const program = new Function(rewrite(modules["program.js"]!, [["export default ", "return "]]))() as unknown;
+      const entrySource = rewrite(modules[mainModule]!, [
+        ['import { WorkerEntrypoint } from "cloudflare:workers";', ""],
+        ['import run from "./program.js";', ""],
+        ["export default class", "return class"],
+      ]);
+      const EntryClass = new Function("WorkerEntrypoint", "run", entrySource)(WorkerEntrypoint, program) as new (ctx: unknown, env: unknown) => Entry;
+      return { getEntrypoint: () => new EntryClass({}, {}) };
     },
   };
 }

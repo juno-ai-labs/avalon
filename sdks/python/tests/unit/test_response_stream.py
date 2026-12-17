@@ -76,20 +76,28 @@ def _events() -> list[ResponseStreamEvent]:
         return list(stream)
 
 
-def test_a_streamed_function_call_builds_its_arguments_once() -> None:
+def test_a_streamed_function_call_decodes_in_order_with_the_added_item_empty_and_the_arguments_in_the_deltas() -> None:
     events = _events()
 
-    built = ""
-    for event in events:
-        if isinstance(event, ResponseOutputItemAddedEvent) and isinstance(event.item, FunctionCall):
-            built = event.item.arguments
-        elif isinstance(event, ResponseFunctionCallArgumentsDeltaEvent):
-            built += event.delta
+    assert [event.type for event in events] == [
+        "response.created",
+        "response.in_progress",
+        "response.output_item.added",
+        "response.function_call_arguments.delta",
+        "response.function_call_arguments.delta",
+        "response.function_call_arguments.done",
+        "response.output_item.done",
+        "response.completed",
+    ]
+    added = events[2]
+    assert isinstance(added, ResponseOutputItemAddedEvent)
+    assert isinstance(added.item, FunctionCall)
+    assert (added.item.call_id, added.item.arguments) == ("call_1", "")
+    deltas = [event.delta for event in events if isinstance(event, ResponseFunctionCallArgumentsDeltaEvent)]
+    assert deltas == ['{"city":', '"Paris"}']
     done = [event.arguments for event in events if isinstance(event, ResponseFunctionCallArgumentsDoneEvent)]
-    final = events[-1]
-
-    assert built == ARGUMENTS
     assert done == [ARGUMENTS]
+    final = events[-1]
     assert isinstance(final, ResponseCompletedEvent)
     assert [item.arguments for item in final.response.output if isinstance(item, FunctionCall)] == [ARGUMENTS]
 

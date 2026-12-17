@@ -31,18 +31,24 @@ function streamed(): Rally {
 }
 
 describe("a streamed function call", () => {
-  it("builds its arguments once from the added item and the deltas", async () => {
+  it("decodes the frames in order, with the function call's added item empty and its arguments in the deltas", async () => {
     const events: ResponseStreamEvent[] = [];
     for await (const event of await streamed().responses.create({ model: "test/model", stream: true })) events.push(event);
 
-    // What an accumulator does: start from the added item, then append each delta.
-    let built = "";
-    for (const event of events) {
-      if (event.type === "response.output_item.added" && event.item.type === "function_call") built = event.item.arguments;
-      if (event.type === "response.function_call_arguments.delta") built += event.delta;
-    }
-    expect(built).toBe('{"city":"Paris"}');
-    expect(events.find((event) => event.type === "response.function_call_arguments.done")).toMatchObject({ arguments: '{"city":"Paris"}' });
+    expect(events.map((event) => event.type)).toEqual([
+      "response.created",
+      "response.in_progress",
+      "response.output_item.added",
+      "response.function_call_arguments.delta",
+      "response.function_call_arguments.delta",
+      "response.function_call_arguments.done",
+      "response.output_item.done",
+      "response.completed",
+    ]);
+    const added = events[2];
+    expect(added?.type === "response.output_item.added" ? added.item : null).toMatchObject({ type: "function_call", call_id: "call_1", arguments: "" });
+    expect(events.flatMap((event) => (event.type === "response.function_call_arguments.delta" ? [event.delta] : []))).toEqual(['{"city":', '"Paris"}']);
+    expect(events[5]).toMatchObject({ arguments: '{"city":"Paris"}' });
     const last = events.at(-1);
     const final = last?.type === "response.completed" ? last.response : null;
     expect(final?.output.filter((item): item is FunctionCall => item.type === "function_call").map((item) => item.arguments)).toEqual([

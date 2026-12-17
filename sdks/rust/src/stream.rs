@@ -289,24 +289,42 @@ data: {"type":"response.completed","sequence_number":4}
     }
 
     #[tokio::test]
-    async fn a_streamed_function_call_builds_its_arguments_once() {
+    async fn a_streamed_function_call_decodes_in_order_with_the_added_item_empty_and_the_arguments_in_the_deltas()
+     {
         let events = function_call_events().await;
-        // What an accumulator does: start from the added item, then append each delta.
-        let mut built = String::new();
-        for event in &events {
-            match event {
-                ResponseStreamEvent::OutputItemAdded(added) => {
-                    if let Item::FunctionCall(call) = &added.item {
-                        built.clone_from(&call.arguments);
-                    }
+        let types: Vec<&str> = events.iter().map(|event| event.type_name()).collect();
+        assert_eq!(
+            types,
+            [
+                "response.created",
+                "response.output_item.added",
+                "response.function_call_arguments.delta",
+                "response.function_call_arguments.delta",
+                "response.function_call_arguments.done",
+                "response.output_item.done",
+                "response.completed"
+            ]
+        );
+        match &events[1] {
+            ResponseStreamEvent::OutputItemAdded(added) => match &added.item {
+                Item::FunctionCall(call) => {
+                    assert_eq!(call.call_id, "call_1");
+                    assert_eq!(call.arguments, "");
                 }
-                ResponseStreamEvent::FunctionCallArgumentsDelta(delta) => {
-                    built.push_str(&delta.delta)
-                }
-                _ => {}
-            }
+                other => panic!("expected a function call, got {other:?}"),
+            },
+            other => panic!("expected response.output_item.added, got {other:?}"),
         }
-        assert_eq!(built, r#"{"city":"Paris"}"#);
+        let deltas: Vec<&str> = events
+            .iter()
+            .filter_map(|event| match event {
+                ResponseStreamEvent::FunctionCallArgumentsDelta(delta) => {
+                    Some(delta.delta.as_str())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(deltas, [r#"{"city":"#, r#""Paris"}"#]);
         match events.last() {
             Some(ResponseStreamEvent::Completed(done)) => match done.response.output.as_slice() {
                 [Item::FunctionCall(call)] => assert_eq!(call.arguments, r#"{"city":"Paris"}"#),

@@ -16,6 +16,8 @@ export interface RequestContext {
    * Keeps work alive after the response is returned: on Workers, the
    * request's `ctx.waitUntil`, so a model call a departed caller started is
    * still read to its end and metered. On Node the process keeps it alive.
+   * `createRallyServer` already hands each route's own promise here, so a
+   * route registers only work that outlives that promise: a stream's tail.
    */
   waitUntil(work: Promise<unknown>): void;
 }

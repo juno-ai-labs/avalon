@@ -101,6 +101,7 @@ class NoReply(RallyModel):
     type: Literal["rally:no_reply"]
     id: str
     reason: str
+    """``people``, ``unclear``, ``forced``, ``budget_reached`` or ``insufficient_credits``."""
     message_id: str | None
 
 

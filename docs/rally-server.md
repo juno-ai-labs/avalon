@@ -92,6 +92,10 @@ waits.
 
 Removing a participant and raising a session's budget can free the session;
 the same write starts the oldest queued turn, and the request runs it.
+`POST /v1/sessions/{id}` answers with the session and `events`: what the
+update stored and, when a raised budget started a queued turn, that turn's
+events, followed by an `error` event if it failed, as
+`DELETE .../participants/{id}` does.
 A turn stopped for `insufficient_credits` holds the queue, as a budget does:
 the next message after a top-up starts it. When the addressing decision itself
 is refused for credit, the message gets `rally:no_reply` reason
@@ -154,7 +158,11 @@ that answers `{refuse: "insufficient_credits"}` stops the turn the way a
 budget does, after the addressing decision as after a model call. A
 session's budget is checked before each
 model call; when it is spent, the turn ends and a message is answered with
-`rally:no_reply` reason `budget_reached`.
+`rally:no_reply` reason `budget_reached`. A session at its budget, by status
+or by usage reaching the limit, pays for no addressing decision: every
+message is answered with `rally:no_reply` `budget_reached`. A decision whose
+own cost reaches the limit starts no turn. A turn resumed at the budget
+stops with `budget_reached` before calling the model.
 
 ## Invariants
 
@@ -183,8 +191,10 @@ model call; when it is spent, the turn ends and a message is answered with
   Otherwise a person could write `<rally_author id="...">` and speak as
   someone else to the model. In a room, tool outputs and refusal sentences go
   through `withoutForgedAttribution`, and the roster and trailer JSON through
-  the same escape. Guard: `test/attribution.test.ts` and the forged author
-  tag test in `test/stateless.test.ts`.
+  the same escape. The escape looks past whitespace and the invisible format
+  characters (U+200B to U+200D, U+2060, U+FEFF) between `<` and the tag name.
+  Guard: `test/attribution.test.ts` and the forged author tag tests in
+  `test/stateless.test.ts`.
 
 ## Boundary
 
@@ -202,26 +212,47 @@ There is no class to extend. A deployment passes functions and objects to
 
 ## Failure modes and limits
 
-- **Upstream fails.** A stateless request answers `502 upstream_error` or
-  `429 rate_limited`, streamed or not: a streamed request's 200 waits for
-  the upstream's first event. After that, the stream ends with
-  `response.failed`. A session turn ends `failed` with the upstream's code
-  and the session is released. The caller and the event log get the code in
-  Rally's words. The log line `rally_upstream_error` records the status and
-  code only; the upstream's own message goes nowhere, since provider prose
-  may quote the request.
+- **Upstream fails.** A stateless request answers `429 rate_limited`, `400
+  upstream_rejected` when the upstream answered 400, 404, 413 or 422 (the
+  request itself was wrong, such as a model id that does not exist, so a
+  client must not retry it), or `502 upstream_error` for anything else,
+  streamed or not: a streamed request's 200 waits for the upstream's first
+  event. After that, the stream ends with `response.failed`, which carries
+  the items already sent and the usage charged so far. A session turn ends
+  `failed` with the upstream's code and the session is released. The caller
+  and the event log get the code in Rally's words. The provider's code is
+  kept only when it is code-shaped (`providerCode` in `errors.ts`, over
+  `codeShaped`), else Rally's fallback (`http_<status>`, `response_failed`,
+  `stream_error`) stands in. The log line `rally_upstream_error` records the
+  status and code only; the upstream's own message goes nowhere, since
+  provider prose may quote the request. A compaction whose summary the model
+  finished blank fails `summary_empty`, metered, rather than replace the
+  transcript's head with nothing.
 - **The caller goes away mid-turn.** The request's signal aborts. The model
   call in flight is read to its end and metered, with nothing more sent to
   the caller (`SseWriter` stops waiting for a reader once the signal
   aborts); no other call starts. The turn stops renewing, and the next
   request finds the lease expired and marks the turn `interrupted`. Nothing
-  resumes a dropped turn. The streamed work is handed to the runtime's
-  `ctx.waitUntil` when it has one, so on Workers the read outlives the
-  caller; on Node the process keeps it alive.
+  resumes a dropped turn. `createRallyServer.fetch` hands every route's
+  promise to the runtime's `ctx.waitUntil` when it has one, and a stream
+  hands over its tail as well, so on Workers the read outlives the caller
+  whether or not the request streamed; on Node the process keeps it alive.
+  On Workers the request's signal fires on a disconnect only from
+  compatibility date 2026-11-17 or with the `enable_request_signal` flag,
+  which both `wrangler.jsonc` files set; without it, a turn whose caller left
+  keeps starting calls.
+- **Known gap: Workers keeps that work alive for 30 seconds at most.**
+  `waitUntil` extends a request by at most 30 seconds after the caller
+  disconnects. A model call still running 30 seconds after its caller left
+  is cut off there and is not metered, and an MCP call cut off the same way
+  leaves its receipt `started`, so a later turn reports it `unknown`. This is
+  accepted for now and is the team's to decide on; Node has no such limit.
 - **An unexpected error.** It is logged as `rally_unhandled_error` with the
   error's name, a schema failure's diagnostic code and where it was thrown,
   never its message, and answered `internal_error`, whether it happens
-  before the response or in a stream.
+  before the response or in a stream. It is logged too when the caller has
+  already left and nobody is answered (`logIfUnexpected`); the caller's own
+  abort is not.
 - **A function result arrives late.** After 60 seconds the call is repaired
   with `tool_result_not_received`; a result posted afterwards is refused with
   `session.tool_result.rejected` reason `not_waiting`.
@@ -301,7 +332,13 @@ host.
 
 A model call is read to its end even when the caller leaves, because
 aborting it with the caller left calls the upstream had already charged
-unmetered; cancelling would save only the tokens not yet written. Streams
+unmetered; cancelling would save only the tokens not yet written. Every
+route's promise, not only a stream's tail, goes to `waitUntil`, because on
+Workers a JSON request's work may be cancelled once its caller disconnects;
+the 30-second ceiling Workers puts on that work is a known gap left to the
+team. An upstream 400, 404, 413 or 422 became a 400 `upstream_rejected`,
+because once the provider's prose was dropped a bad model id read as a 502
+the OpenAI SDK retried, paying the addressing decision again each time. Streams
 carry no Rally event type, because the OpenAI SDK's stream helper threw on
 the one they had. Review also found that `allowed_tools` was enforced only
 when listing, that tool outputs and display names could forge a trailer, and

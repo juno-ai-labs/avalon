@@ -124,13 +124,16 @@ class StreamTest < Minitest::Test
     ).to_a
   end
 
-  def test_a_streamed_function_call_builds_its_arguments_once
+  def test_a_streamed_function_call_decodes_in_order_with_the_added_item_empty_and_the_arguments_in_the_deltas
     events = function_call_events
-    # What an accumulator does: start from the added item, then append each delta.
-    added = events.grep(Rally::ResponseEvents::OutputItemAdded).map(&:item).grep(Rally::Items::FunctionCall)
-    built = added.map(&:arguments).join + events.grep(Rally::ResponseEvents::FunctionCallArgumentsDelta).map(&:delta).join
 
-    assert_equal ARGUMENTS, built
+    assert_equal %w[response.created response.output_item.added response.function_call_arguments.delta
+                    response.function_call_arguments.delta response.function_call_arguments.done
+                    response.output_item.done response.completed], events.map(&:type)
+    added = events[1].item
+
+    assert_equal [Rally::Items::FunctionCall, "call_1", ""], [added.class, added.call_id, added.arguments]
+    assert_equal ['{"city":', '"Paris"}'], events.grep(Rally::ResponseEvents::FunctionCallArgumentsDelta).map(&:delta)
     assert_equal [ARGUMENTS], events.last.response.output.grep(Rally::Items::FunctionCall).map(&:arguments)
   end
 

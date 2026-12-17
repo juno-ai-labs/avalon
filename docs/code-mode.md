@@ -89,14 +89,31 @@ refused with `code_mode_unavailable`.
 
 ## Testing
 
-`pnpm --filter @rally/self-host test` builds the self-host bundle with
-`wrangler deploy --dry-run` and runs it in Miniflare 4 with a
-`workerLoaders` binding, against the test Postgres, a fake upstream and the
-echo MCP server. It is the only test that runs on workerd; Code Mode cannot
-run on Node. `packages/server/test/code-mode-calls.test.ts` covers the
-turn's side of a program (refusals, `beforeToolCall`, reruns) on Node with
-`test/helpers/code-loader.ts`, an in-process stand-in for the loader that
-keeps `ENTRY_SOURCE`'s `run(call, names)` contract. Miniflare is pinned to major version 4 because version 5 changed
+Two suites run Code Mode, and they split what each can prove.
+
+- **workerd.** `pnpm --filter @rally/self-host test`
+  (`apps/self-host/test/code-mode.test.ts`) builds the self-host bundle with
+  `wrangler deploy --dry-run` and runs it in Miniflare 4 with a
+  `workerLoaders` binding, against the test Postgres, a fake upstream and the
+  echo MCP server. It is the only suite that runs the isolate itself: no
+  network, values crossing by RPC, and `ENTRY_SOURCE` as the loader starts
+  it. It covers a program's function calls handed out together, an MCP call
+  replayed from its receipt, the entry's contract (`names`, the probed
+  property names, `code = "tool_error"` on a tool error) and a refusal logged
+  once across reruns. The template sets no `beforeToolCall`, so that port is
+  not exercised here.
+- **Node.** `packages/server/test/code-mode-calls.test.ts` and
+  `code-mode-failures.test.ts` cover the turn's side of a program
+  (`beforeToolCall` once per call, refusals, reruns, an MCP call replayed
+  from the log when it failed before its receipt) with
+  `test/helpers/code-loader.ts`. That stand-in evaluates the real
+  `ENTRY_SOURCE` and the wrapped program in the test process, rewriting only
+  their imports and the entry's `export default`, so the entry's contract is
+  the real one. It has no isolate and no RPC: a program could reach `fetch`
+  there, and a result is not cloned. Anything that depends on those belongs
+  in the workerd suite.
+
+Miniflare is pinned to major version 4 because version 5 changed
 its configuration shape, and the compatibility date is 2026-08-01 because
 the pinned workerd supports dates only up to early August 2026.
 

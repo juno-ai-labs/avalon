@@ -214,6 +214,15 @@ export interface AppendEntry {
    * holds the session when the write runs, resolved under the lock.
    */
   cancel?: { turnId: string | null };
+  /**
+   * A message that asks to steer the running turn. Decided under the lock:
+   * when the holder is running a turn for `author`, `steer.events` are stored
+   * in place of `events`, and `turn` is not created. Otherwise `events` and
+   * `turn` are stored as for any entry: the message is queued instead.
+   * `steer.events` store the message as a `session.item.done` whose item has
+   * `delivery: "steer"`: that is how `releaseTurn` finds a steer the turn never read.
+   */
+  steer?: { author: string | null; events: NewEvent[] };
 }
 
 export interface NewEvent {
@@ -253,12 +262,24 @@ export interface RenewResult {
 
 export interface ReleaseInput {
   status: Exclude<TurnStatus, "queued" | "in_progress">;
+  /**
+   * The sequence through which the turn read its author's steers. A steer
+   * stored after it was never read: unless the turn is `waiting` (it reads
+   * the whole transcript when it resumes), the store queues a turn for it.
+   */
+  readThrough: number;
   usage: { cost: number; input_tokens: number; output_tokens: number };
   /** Events to store with the release, before any status event. */
   events: NewEvent[];
-  /** Keep the turn as holder with no lease, waiting on the developer. */
+  /**
+   * Keep the turn as holder with no lease, waiting on the developer. A turn
+   * whose cancel was requested is settled `cancelled` instead.
+   */
   waiting?: { pendingCalls: Omit<PendingCallRecord, "status" | "emittedAt" | "output" | "isError">[] };
-  /** Set the session to `budget_reached` instead of handing over. */
+  /**
+   * Set the session to `budget_reached` instead of handing over. The store
+   * does the same when the session's usage is at its limit.
+   */
   budgetReached?: boolean;
   /**
    * Leave queued turns queued instead of handing over, with the session

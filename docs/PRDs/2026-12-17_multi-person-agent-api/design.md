@@ -23,16 +23,21 @@
 
   | Status | `code` examples |
   | --- | --- |
-  | 400 | `invalid_field`, `unsupported_field`, `unsupported_tool_type`, `stateless_only`, `approval_not_supported`, `unknown_participant`, `tool_definition_conflict`, `unreadable_compaction` |
+  | 400 | `invalid_field`, `unsupported_field`, `unsupported_tool_type`, `stateless_only`, `approval_not_supported`, `unknown_participant`, `tool_definition_conflict`, `unreadable_compaction`, `upstream_rejected` (the upstream answered 400, 404, 413 or 422) |
   | 401 | `invalid_api_key` |
   | 402 | `insufficient_credits` |
   | 404 | `session_not_found`, `sessions_not_configured` |
   | 409 | `participant_removed` |
   | 429 | `rate_limited` (upstream's, passed through) |
-  | 502 | `upstream_error`, with the upstream's own code |
+  | 502 | `upstream_error`, with the upstream's own code (any other upstream failure, including its 401, 402, 403 and 5xx) |
 
   An upstream failure names the upstream's code in Rally's own message, for
-  example `The upstream failed (server_error).` The upstream's own message
+  example `The upstream failed (server_error).` or `The upstream rejected the
+  request (HTTP 400, invalid_model). Check the model and the fields sent to
+  it.` A rejection is a 400 so that a client does not retry a request that
+  cannot succeed. The code is the upstream's only when it is code-shaped
+  (letters, digits, `_`, `:`, `.`, `-`, at most 120 characters); otherwise
+  Rally names it `http_<status>`. The upstream's own message
   is its data: it goes nowhere. The server logs the status and code
   (`rally_upstream_error`), never the prose, which may quote the request. A streamed request's 200 waits
   for the upstream's first event, so an upstream that refuses the call
@@ -103,6 +108,10 @@
   `headers` and `allowed_tools` are each owner's own.
 - `require_approval` on an `mcp` tool: absent or `"never"` is accepted;
   anything else is a 400 (`approval_not_supported`).
+- `allowed_tools` is a list of tool names or `{"tool_names": [...]}`.
+  OpenAI's `read_only` filter is a 400 (`invalid_field`, `param` ending
+  `allowed_tools.read_only`): Rally reads no tool annotations, and ignoring
+  it would show the model every tool on the server.
 - When a tool is listed both on the agent and on the acting participant, the
   participant's entry is used for that turn.
 
@@ -149,7 +158,7 @@ Every item is a Responses item. Rally adds:
 | `function_call`, `mcp_call`, `rally:code_call` | `on_behalf_of`: the acting participant's id, or `null`. |
 | `mcp_call` | `credential`: `"participant"` or `"shared"`, the entry whose token the call used. |
 | `compaction` | The Open Responses item, `{"type": "compaction", "id": "cmp_...", "encrypted_content": "..."}`, made by `POST /v1/responses/compact`. Rally reads back only its own. |
-| new: `rally:no_reply` | `{"type": "rally:no_reply", "id": "nr_...", "reason": "people" \| "unclear" \| "forced"}`. Round-trips as input. |
+| new: `rally:no_reply` | `{"type": "rally:no_reply", "id": "nr_...", "reason": "people" \| "unclear" \| "forced" \| "budget_reached" \| "insufficient_credits"}`. The last two come from sessions only, with `message_id`. `NoReplyReasonSchema` in `@rally/contracts` is the list. Round-trips as input. |
 | new: `rally:refused_call` | `{"type": "rally:refused_call", "id": "rc_...", "call_id", "name", "arguments", "on_behalf_of", "code"}`. A call Rally answered itself with a refusal. It is not a `function_call`, so a client loop never runs it. Round-trips as input, and Rally gives it back to the model as the call and its refusal. |
 | new: `rally:code_call` | `{"type": "rally:code_call", "id", "code", "output", "status", "on_behalf_of"}`. The calls a program made follow it as `mcp_call` and `function_call` items with `parent_id`. |
 
@@ -372,7 +381,7 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 | `session.tool_result.rejected` | `call_id`, `reason` (`overtime` or `not_waiting`) |
 | `session.participant.joined`, `.updated`, `.left` | The participant, without secrets |
 | `session.credential.rejected` | `participant_id` or null for shared, `server_label` |
-| `session.message.requeued` | `message_id`, when a steer from someone other than the acting participant was queued instead |
+| `session.message.requeued` | `message_id`, when a steer could not join a running turn for its author (another participant's turn ran, or none did when the store wrote it), or arrived after that turn's last read; the message is queued as its own turn |
 
 ### How a session request runs
 
@@ -407,6 +416,9 @@ There is no per-session process. Each request is handled by a stateless
    a 30 second lease renewed every 5 seconds; PRD open question 2). Each
    append and each renewal returns what others wrote meanwhile, which is how
    the loop sees a steer, a cancel, and people-only messages.
+   Whether a message steers is decided by the store under the session's
+   lock, not from the request's load. A turn that ends tells the store the
+   last sequence it read; a steer stored after it is queued as its own turn.
 6. **Hand over or drain.** When the turn ends, one transaction releases the
    lease, unless a turn is queued; then the holder keeps the lease and runs
    that turn too, on the same response.

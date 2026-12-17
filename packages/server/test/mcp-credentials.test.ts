@@ -29,16 +29,30 @@ async function setUp() {
   return { upstream, mcp, rally };
 }
 
-/** Every row the store keeps for a session, as text, so a test can search all of it for a secret. */
-async function storedRows(sessionId: string): Promise<string> {
-  const tables = ["rally_sessions", "rally_participants", "rally_credentials", "rally_events", "rally_turns", "rally_pending_calls"];
-  const rows: string[] = [];
+/**
+ * Every row the store keeps for a session, as text, by table, so a test can
+ * search all of it for a secret. Each table of the migrations that holds a
+ * session's rows is here, the receipts that hold MCP outputs and errors
+ * included.
+ */
+async function storedRows(sessionId: string): Promise<Record<string, string[]>> {
+  const tables = [
+    "rally_sessions",
+    "rally_participants",
+    "rally_credentials",
+    "rally_events",
+    "rally_client_events",
+    "rally_turns",
+    "rally_pending_calls",
+    "rally_tool_receipts",
+  ];
+  const rows: Record<string, string[]> = {};
   for (const table of tables) {
     const column = table === "rally_sessions" ? "id" : "session_id";
     const result = await db.query<{ row: string }>(`SELECT row_to_json(t)::text AS row FROM ${table} t WHERE ${column} = $1`, [sessionId]);
-    rows.push(...result.rows.map((entry) => entry.row));
+    rows[table] = result.rows.map((entry) => entry.row);
   }
-  return rows.join("\n");
+  return rows;
 }
 
 async function credentialRows(sessionId: string): Promise<{ participant_id: string; ciphertext: string | null }[]> {
@@ -117,7 +131,7 @@ describe("MCP tokens and header values are write-only", () => {
     upstream.queue({ calls: [{ name: "echo__add", arguments: { a: 1, b: 2 } }] }, { text: "It is 3." });
     const streamed = await rally.request(`/v1/sessions/${id}/events`, {
       stream: true,
-      body: { events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, add 1 and 2.", reply: "always" }] },
+      body: { events: [{ type: "session.input.message", id: "evt_client_add", author: "p_maya", content: "Atlas, add 1 and 2.", reply: "always" }] },
     });
     const sse = await streamed.text();
     expect(sse).toContain('"type":"mcp_call"');
@@ -133,8 +147,14 @@ describe("MCP tokens and header values are write-only", () => {
 
     for (const body of bodies) for (const secret of secrets) expect(body).not.toContain(secret);
 
+    // The echo server's `add` answers with the sum, so no secret is in an output by design; one there is Rally's leak.
     const stored = await storedRows(id);
-    for (const secret of secrets) expect(stored).not.toContain(secret);
+    expect(stored.rally_client_events).toEqual([`{"session_id":"${id}","client_id":"evt_client_add"}`]);
+    expect(stored.rally_tool_receipts!.map((row) => (JSON.parse(row) as { name: string; result: unknown }))).toMatchObject([
+      { name: "echo__add", result: { output: "3", isError: false } },
+    ]);
+    const text = Object.values(stored).flat().join("\n");
+    for (const secret of secrets) expect(text).not.toContain(secret);
     const credentials = await credentialRows(id);
     expect(credentials.map((row) => row.participant_id)).toEqual(["", "p_maya", "p_theo"]);
     for (const row of credentials) expect(row.ciphertext).toMatch(/^v1\./u);

@@ -2,24 +2,12 @@ import pg from "pg";
 import { afterEach, describe, expect, inject, it } from "vitest";
 import { mintId } from "../src/ids";
 import { testStore } from "./helpers/rally";
+import { untilBlockedBy } from "./helpers/row-lock";
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
 });
-
-/** Waits until a statement in this database is blocked on a row lock. */
-async function untilBlocked(client: pg.Client): Promise<void> {
-  const deadline = Date.now() + 2_000;
-  while (Date.now() < deadline) {
-    const { rows } = await client.query<{ waiting: number }>(
-      `SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`,
-    );
-    if (rows[0]!.waiting > 0) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("No statement waited on the session's row lock within 2 seconds.");
-}
 
 describe("the Postgres store's receipt lease check", () => {
   it("starts no receipt for a lease that a write holding the session's lock is taking away", async () => {
@@ -45,7 +33,7 @@ describe("the Postgres store's receipt lease check", () => {
     await repair.query(`UPDATE rally_sessions SET holder_turn_id = NULL, lease_token = NULL, lease_expires_at = NULL WHERE id = $1`, [sessionId]);
 
     const started = store.startReceipt(accountId, sessionId, lease, { turnId, key: "k1", kind: "mcp", callId: "call_1", name: "docs__search" });
-    await untilBlocked(repair);
+    await untilBlockedBy(repair);
     await repair.query("COMMIT");
 
     expect(await started).toBe(false);

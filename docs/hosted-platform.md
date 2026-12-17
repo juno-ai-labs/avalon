@@ -132,6 +132,17 @@ COMMIT;
 - **A turn stopped for credits holds the queue.** Turns queued behind it wait,
   the same as at a budget, so one request makes one refused call, not one per
   queued turn. The next message after a top-up starts the oldest queued turn.
+- **Known gap: a caller who leaves can cost the platform a call it never
+  debits.** The server hands a departed caller's work to `ctx.waitUntil`, and
+  Workers keeps that work alive at most 30 seconds after the disconnect. A
+  model call still running then is cut off and never reaches `usage.record`,
+  so its cost is OpenRouter's charge to Juno with no ledger row; an MCP
+  receipt cut off the same way stays `started`. The team has not decided
+  whether to act on it ([rally-server.md](rally-server.md#failure-modes-and-limits)).
+- **An unexpected error** is answered `500 internal_error` and logged as
+  `rally_unhandled_error` by the server's `logUnexpectedError`: its name and
+  where it was thrown, never its message, which can hold a value from a
+  request or a row.
 - **PBKDF2 iterations** are 100,000, the most Workers' Web Crypto accepts.
 - **Open numbers for the team:** a minimum password length, console sign-in
   expiry (tokens last until sign-out), and a sign-up rate limit. None is set;
@@ -146,7 +157,8 @@ fresh database with both sets of migrations. `startPlatform` in
 API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `signWebhook`, which signs the way Stripe does. The files are
 `platform.test.ts` (acceptance 10 and the console), `cross-account.test.ts`,
-`usage.test.ts`, `stripe-webhook.test.ts` and `private-mcp.test.ts`.
+`usage.test.ts`, `stripe-webhook.test.ts`, `private-mcp.test.ts` and
+`platform-errors.test.ts`.
 
 Traps: queue a model step only for a request that will reach the model, or
 later steps shift by one. The files run in parallel over one database, so
@@ -184,4 +196,6 @@ private path into it. A future change that needs a new hook adds a port
 anyone can use. The balance is checked once per request rather than reserved
 per call, so concurrent requests can each overspend by the call they have in
 flight. Reserving credit instead would put a store write before every model
-call.
+call. The Worker sets `enable_request_signal`, because before the 2026-11-17
+compatibility date a request's signal never fires on a disconnect and a
+departed caller's turn kept starting calls the account was then charged for.
