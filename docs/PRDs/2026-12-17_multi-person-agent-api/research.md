@@ -815,3 +815,106 @@ contributors. One discrepancy to settle before an open source release: the
 `agent-harness.md` changelog of 2026-11-09 calls `packages/bind` "MIT-licensed
 runtime source from Monad", while its `package.json` now carries the dual
 licence.
+
+## What the repository's history holds
+
+Read from the full history of `main`: 11,263 commits from 2026-07-31
+(`af8d51444`) to 2026-12-14 (`66e70f724`). Retired documents and changelogs
+were read at their last commits; most deleted code was sized, not read line by
+line. Each entry can be opened with `git show <hash>:<path>`.
+
+### Timeline
+
+| Era | Dates | Commits | Product shape |
+| --- | --- | --- | --- |
+| Prototype | 07-31 to 08-17 | `af8d51444` .. `7f71a8b84` | Work streams: a multiplayer room per task with the agent in it. One D1, one room object, a Workflow per run. |
+| Durable Object hierarchy | 08-19 to 09-19 | `4e4cf11c8` .. `431e3dd0e` | WorkspaceDO, WorkstreamDO, one loop per substream. Private by default, Projects, Sidekicks, agent teams. |
+| Spaces | 09-20 to 10-10 | `fc48d1fbd` .. `3fe286b01` | Organization, Space, Channel, Breakout. Slack rooms bound to Spaces. |
+| Channels and Threads | 10-10 to 11-09 | `06256db84` .. `ce6157e65` | Same storage, renamed. Merge-back, memory, Sidekick delegation, Code Mode. |
+| Canvases and Sidekicks | 11-09 to now | `128d42bae` .. `66e70f724` | A Canvas (chat plus artifacts) and Sidekicks. |
+
+`ce6157e65` (2026-11-09) is the last commit with the whole multi-person
+product. The pivot merge `128d42bae` deleted 520 files and about 156,000
+lines. Its stated reason: the Channels, Threads and Breakouts product "failed
+to win market interest"; the evidence "is not recorded here".
+
+### Deleted or reduced, ranked by value to the API
+
+| # | Subsystem | Last full | Verdict |
+| --- | --- | --- | --- |
+| 1 | **Represented send** (Sideline): a directed "can impersonate" grant lets one authenticated principal post as another member. The represented person stays the author; a separate audit keeps who acted; access is checked as the represented person. `services/impersonation-service.ts` (298 lines), `packages/contracts/src/impersonation.ts`. | `ce6157e65` | **Take the code.** It is a developer's backend holding one API key and posting for its end users. |
+| 2 | **External conversation bindings**, room half: a generic map from `(installation, path[])` to a conversation with `deliver / hold / spawn / suspended / none`. Nothing in the key is Slack-specific. Storage survives at HEAD. | `ce6157e65` | **Take the code.** It is "a third party's chat surface is a session". |
+| 3 | **Slack rooms as multi-human conversations**: a channel bound to a Space, where anyone in the room could continue a conversation with one agent, across linked, unlinked and unmappable identities. `services/slack-agent-service.ts` (4,966 lines then, 2,829 now). | `ce6157e65` | Take the design and its changelog. The only place several humans in different identity states ran against one agent. |
+| 4 | **Prepared conversations** (session import): ordered user and assistant content with provenance, made into a conversation without claiming Rally executed it. `docs/session-import.md`. | `ce6157e65` | Take the design. It is "create a session from a client-supplied `messages[]`". |
+| 5 | **Breakouts**: a private child conversation with its own roster, started from a versioned context recipe. `substream-context.ts` (327), `docs/substream-creation.md`. | `ce6157e65` | Take the design for a fork endpoint. Leave merge-back. |
+| 6 | **Three competing storage designs** for the same contract: Durable Objects, Supabase/Postgres, and a hybrid. The comparison recommended Postgres authority with "a clean WorkstreamDO extraction boundary"; the team built Durable Objects, and why is not recorded. `docs/PRDs/2026-08-15_*`, `2026-08-16_hybrid-*`. | `eef27f70e` | Take the design. It is a worked answer to a storage hook for self-hosters. |
+| 7 | **The prototype server**: the whole product in 51 server files, with a REST surface close to an agent API (`POST /workstreams`, `/:id/messages`, `/:id/participants`, `/:id/stop`, `GET /:id/socket`). | `bbfc04c17` | Design only. It shows how small the contract is. |
+| 8 | **Generic inbound webhook connector** and **per-conversation email addresses**. | `10769805d`, `6ca2e41a8` | Design only. The only third-party ingress the product ever had. |
+| 9 | **Space access sources**: one object lending readers to another. "It was correct, and expensive." `docs/space-access-sources.md` at `ce6157e65` has twelve lessons. | `bcef1fac7` | Lessons only. Read before layering shared tools over personal ones. |
+| 10 | Spaces, Channels, listing rules, the hosted parent (about 11,000 lines). | `ce6157e65` | Leave. Product hierarchy, not API machinery. |
+
+### Never existed
+
+- **A per-call tool approval flow.** Searches for eight approval identifiers
+  across all history returned no commits. The prototype's contract already
+  said writes "execute without a global approval gate".
+- **A public API, SDK or API key surface.** The first external programmatic
+  surface is `apps/mcp` (2026-11-09), which is in the tree today.
+- **A rule for whose authority applies when a second person steers another
+  person's live run.**
+
+### Harness lineage
+
+A hand-rolled OpenRouter loop in a Workflow (08-02) was replaced by
+`@juno-ai/bind` within two days; the reason is not recorded. The loop moved
+into a per-conversation Durable Object (08-17 to 08-28). Model routing gained
+the OpenRouter SDK (08-29), Azure-first routes, and the Responses API (10-09).
+Bind was vendored into `packages/bind` on 11-09 because a kernel change
+"needed a Monad change and a separate package release". The licence record on
+Bind is inconsistent: one pull request calls the import MIT-licensed, and the
+relicensing commit `fb5f9c6ec` says it "was private and never published under
+MIT".
+
+### Lessons the changelogs record
+
+These were each learned by shipping the other answer first.
+
+1. **Authority is per message, never per session.** A Slack thread was pinned
+   to whoever linked first, and a colleague was told the thread "is already
+   running with another Rally member's personal authority". Reversed
+   2026-08-12: "Each message runs as whoever sent it." A "continue as me"
+   button was rejected as "still asking a conversation to have one owner".
+2. **Silence is not invisibility.** Messages judged human-to-human never
+   reached the model: "a product defect in every room with more than one
+   person in it" (2026-09-05). They are now appended as "said to the room"
+   turns.
+3. **Every human turn names its author.** "A work stream has more than one
+   participant, so 'the user' is not a run-level fact" (2026-09-11). A run
+   asked to message "me" searched the directory for the string `me`.
+4. **Ordering beats delivery mechanics.** An unaddressed "Agreed" landed above
+   the queued request it agreed with; an open question takes its answer out of
+   turn; a new room message cancels a stale question that had blocked a queue
+   "for days".
+5. **Long work must not block the room.** "Three participants were having a
+   fluid conversation until Rally began a long-running task." The fix was
+   background agents in child conversations.
+6. **The first message needs its own decision.** Naming a conversation or
+   addressing a colleague "elicited an unwanted agent reply".
+7. **Lending an account and supplying events are two grants, each given by
+   the person's own act.** Delegation was "one boolean per person" that "an
+   agent could enroll a member" into "with no act of theirs". It was split.
+8. **A shared room widens trust.** A per-person sandbox "deleted its files,
+   each time a different person acted". Reversed to one shared sandbox,
+   accepting that a file fetched through one person's connector is readable by
+   every participant's runs.
+9. **Routing content across audiences needs a source-to-target fence.** "A
+   missing viewer and one permitted viewer are both insufficient authorization
+   for a wider target."
+10. **A memory the model must choose to write goes unwritten.** "Nine memories
+    across every production Organization after two months."
+11. **Do not mint hidden conversations**, and do not stack parent objects: a
+    three-layer design was collapsed because every request paid two sequential
+    parent calls while "the busiest Channel parent in production held 4
+    children".
+12. **Private by default.** Workspace-readable creation leaked Slack
+    private-channel conversations.
