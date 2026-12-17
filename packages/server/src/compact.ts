@@ -7,7 +7,8 @@ import { readJson, recordUsage } from "./context";
 import { RallyError, fromZodError, invalidField, jsonResponse } from "./errors";
 import { mintId } from "./ids";
 import { checkAuthors, isOutputItem, isUserMessage, normalizeInput } from "./room";
-import type { Upstream } from "./upstream";
+import { responseUsage } from "./responses";
+import type { Upstream, UpstreamUsage } from "./upstream";
 import { readUsage } from "./upstream";
 
 const SUMMARY_INSTRUCTIONS = `You summarize a conversation between several people and one AI agent, so the agent can continue it from your summary alone.
@@ -104,7 +105,7 @@ export async function writeSummary(input: {
   transcript: string;
   promptCacheKey?: string | undefined;
   signal: AbortSignal;
-}): Promise<{ summary: string; model: string; cost: number; inputTokens: number; outputTokens: number; totalTokens: number }> {
+}): Promise<{ summary: string; model: string; cost: number; inputTokens: number; outputTokens: number; totalTokens: number; usage: UpstreamUsage }> {
   const instructions = input.agentInstructions
     ? `${SUMMARY_INSTRUCTIONS}\n\nThe agent works under these instructions; keep what they make relevant:\n${input.agentInstructions}`
     : SUMMARY_INSTRUCTIONS;
@@ -132,6 +133,7 @@ export async function writeSummary(input: {
     inputTokens: usage.input_tokens,
     outputTokens: usage.output_tokens,
     totalTokens: usage.total_tokens,
+    usage,
   };
 }
 
@@ -175,12 +177,6 @@ export async function handleCompact(request: Request, context: RequestContext): 
     object: "response.compaction",
     created_at: Math.floor(Date.now() / 1000),
     output: [{ type: "compaction", id: mintId("cmp"), encrypted_content: encodeCompaction(written.summary) }, ...tail],
-    usage: {
-      input_tokens: written.inputTokens,
-      output_tokens: written.outputTokens,
-      total_tokens: written.totalTokens,
-      cost: written.cost,
-      cost_details: { upstream_inference_cost: written.cost, addressing_cost: 0 },
-    },
+    usage: responseUsage(written.usage, 0),
   });
 }

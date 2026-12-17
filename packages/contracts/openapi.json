@@ -1365,8 +1365,30 @@
           "input_tokens": {
             "type": "number"
           },
+          "input_tokens_details": {
+            "type": "object",
+            "properties": {
+              "cached_tokens": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "cached_tokens"
+            ]
+          },
           "output_tokens": {
             "type": "number"
+          },
+          "output_tokens_details": {
+            "type": "object",
+            "properties": {
+              "reasoning_tokens": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "reasoning_tokens"
+            ]
           },
           "total_tokens": {
             "type": "number"
@@ -1398,7 +1420,9 @@
         },
         "required": [
           "input_tokens",
+          "input_tokens_details",
           "output_tokens",
+          "output_tokens_details",
           "total_tokens",
           "cost",
           "cost_details"

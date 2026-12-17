@@ -16,7 +16,25 @@ export interface UpstreamUsage {
   input_tokens: number;
   output_tokens: number;
   total_tokens: number;
+  /** Input tokens the provider served from its prompt cache. */
+  cached_tokens: number;
+  /** Output tokens the model spent reasoning. */
+  reasoning_tokens: number;
   cost: number;
+}
+
+export function emptyUsage(): UpstreamUsage {
+  return { input_tokens: 0, output_tokens: 0, total_tokens: 0, cached_tokens: 0, reasoning_tokens: 0, cost: 0 };
+}
+
+/** Adds one model call's usage to a running total. */
+export function addUsage(total: UpstreamUsage, step: UpstreamUsage): void {
+  total.input_tokens += step.input_tokens;
+  total.output_tokens += step.output_tokens;
+  total.total_tokens += step.total_tokens;
+  total.cached_tokens += step.cached_tokens;
+  total.reasoning_tokens += step.reasoning_tokens;
+  total.cost += step.cost;
 }
 
 export type UpstreamEvent = { type: string } & Record<string, unknown>;
@@ -115,8 +133,14 @@ export function readUsage(value: unknown): UpstreamUsage {
     input_tokens: input,
     output_tokens: output,
     total_tokens: numberOr(usage.total_tokens, input + output),
+    cached_tokens: numberOr(field(usage.input_tokens_details, "cached_tokens"), 0),
+    reasoning_tokens: numberOr(field(usage.output_tokens_details, "reasoning_tokens"), 0),
     cost: numberOr(usage.cost, 0) + providerShare,
   };
+}
+
+function field(value: unknown, key: string): unknown {
+  return typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 }
 
 function numberOr(value: unknown, fallback: number): number {

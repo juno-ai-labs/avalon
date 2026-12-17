@@ -48,6 +48,17 @@ needs state (`store: true`, `previous_response_id`) is refused with
 newest message was for the people, and `rally:refused_call` when the agent
 called a tool the acting person may not use.
 
+The response is a complete Open Responses response object, so a client that
+validates the schema accepts it. Settings the request left out are reported
+with the Responses defaults (`tool_choice: "auto"`, `temperature: 1` and so
+on), `store` and `background` are always false, and `tools` lists the tools
+the model was shown, a personal tool with its ownership note. `usage` carries
+`input_tokens_details.cached_tokens` and
+`output_tokens_details.reasoning_tokens` as the upstream reported them, plus
+Rally's `cost` and `cost_details`. The Open Responses compliance suite passes
+every HTTP test; its WebSocket tests fail because Rally has no WebSocket mode
+(PRD non-goal 3).
+
 **Stateful.** `/v1/sessions` keeps the conversation in the store. A session
 has an agent, participants (each with optional tools and MCP tokens), and an
 ordered event log. A developer posts events (messages, function results) and
@@ -203,3 +214,10 @@ turn rather than one that resumes. Rejected: a hosted loop that survives the
 request, which needs a runtime that outlives it and is what Durable Objects
 were for. A future change that adds background work has to answer where it
 runs without one.
+
+The stateless response reports every field the Open Responses schema
+requires, because the compliance suite (acceptance 14) rejected the first
+version for leaving out the echoed settings and the token details. Rejected:
+reading the settings back from the upstream's final response, which a
+`rally:no_reply` result never has; echoing the request with the Responses
+defaults gives every result one source.

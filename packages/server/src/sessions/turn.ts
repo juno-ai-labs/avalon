@@ -5,6 +5,7 @@ import { RallyError, UpstreamError } from "../errors";
 import { mintId } from "../ids";
 import type { CallResult, LoopCall, LoopResult } from "../loop";
 import { runLoop } from "../loop";
+import { emptyUsage } from "../upstream";
 import { renderForModel } from "../room";
 import type {
   LoadedSession,
@@ -434,7 +435,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         await append([{ type: "session.item.done", turn_id: turn.id, item: outcome.returned }]);
         state.items.push({ ...outcome.returned, sequence: Number.MAX_SAFE_INTEGER });
       } else {
-        resumed = { status: "requires_action", output: outcome.waiting, pending: outcome.waiting, usage: { input_tokens: 0, output_tokens: 0, total_tokens: 0, cost: 0 } };
+        resumed = { status: "requires_action", output: outcome.waiting, pending: outcome.waiting, usage: emptyUsage() };
       }
     }
     const input = open ? renderInput().input : rendered.input;

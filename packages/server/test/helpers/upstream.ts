@@ -8,6 +8,8 @@ export interface Step {
   /** Milliseconds to wait before the response completes. */
   delayMs?: number;
   cost?: number;
+  /** Usage fields to report beside the default token counts. */
+  usage?: Record<string, unknown>;
 }
 
 export type Script = (body: Record<string, unknown>) => Step;
@@ -125,7 +127,7 @@ export class FakeUpstream {
     }
     if (step.delayMs) await new Promise((resolve) => setTimeout(resolve, step.delayMs));
     yield send("response.completed", {
-      response: { id, model: body.model, status: "completed", output, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001 } },
+      response: { id, model: body.model, status: "completed", output, usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001, ...step.usage } },
     });
     yield "data: [DONE]\n\n";
   }

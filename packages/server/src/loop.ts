@@ -1,7 +1,7 @@
 import type { Item } from "@rally/contracts";
 import { UpstreamError } from "./errors";
 import type { Upstream, UpstreamUsage } from "./upstream";
-import { readUsage } from "./upstream";
+import { addUsage, emptyUsage, readUsage } from "./upstream";
 
 /** One function call the model made in a step. */
 export interface LoopCall {
@@ -66,7 +66,7 @@ export interface LoopResult {
 export async function runLoop(input: LoopInput): Promise<LoopResult> {
   const upstreamInput = [...input.input];
   const output: Item[] = [];
-  const usage: UpstreamUsage = { input_tokens: 0, output_tokens: 0, total_tokens: 0, cost: 0 };
+  const usage = emptyUsage();
   for (let step = 0; ; step += 1) {
     if (step > 0 && input.hooks.beforeStep) {
       const before = await input.hooks.beforeStep();
@@ -130,10 +130,7 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
     if (final === null) throw new UpstreamError(502, "stream_ended", "The upstream stream ended before the response completed.");
 
     const stepUsage = readUsage(final.usage);
-    usage.input_tokens += stepUsage.input_tokens;
-    usage.output_tokens += stepUsage.output_tokens;
-    usage.total_tokens += stepUsage.total_tokens;
-    usage.cost += stepUsage.cost;
+    addUsage(usage, stepUsage);
     const model = typeof final.model === "string" ? final.model : String(input.body.model);
     const finalOutput = Array.isArray(final.output) ? (final.output as Record<string, unknown>[]) : [];
     upstreamInput.push(...finalOutput);

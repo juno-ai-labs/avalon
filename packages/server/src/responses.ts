@@ -11,6 +11,8 @@ import { checkAuthors, normalizeInput, renderForModel, trailingMessages } from "
 import { SseWriter } from "./sse";
 import type { ToolCatalog } from "./tools";
 import { authorize, buildCatalog, refusalMessage, refusalOutput, upstreamFunctionTools } from "./tools";
+import type { UpstreamUsage } from "./upstream";
+import { emptyUsage } from "./upstream";
 
 /** Fields Rally reads or sets itself; every other request field goes upstream unchanged. */
 const RALLY_REQUEST_FIELDS = [
@@ -103,8 +105,15 @@ function continuationActor(prepared: Prepared): { acting: string | null } | null
 export async function handleResponses(request: Request, context: RequestContext): Promise<Response> {
   const prepared = prepareResponsesRequest(await readJson(request));
   const { body, items, multiParty, participants, names, catalog } = prepared;
-  const responseId = mintId("resp");
-  const createdAt = Math.floor(Date.now() / 1000);
+  const tools = upstreamFunctionTools(catalog, names);
+  const base = {
+    id: mintId("resp"),
+    object: "response",
+    created_at: Math.floor(Date.now() / 1000),
+    model: body.model,
+    ...responseSettings(body, tools),
+  };
+  const responseId = base.id;
 
   let acting: string | null = null;
   let addressing: AddressingResult | undefined;
@@ -147,7 +156,7 @@ export async function handleResponses(request: Request, context: RequestContext)
       };
       if (replying.length === 0) {
         const reason = outcome.source === "forced" ? "forced" : outcome.decisions.includes("unclear") ? "unclear" : "people";
-        return noReplyResponse({ responseId, createdAt, model: body.model, reason, addressing, addressingCost, stream: body.stream === true });
+        return noReplyResponse({ base, reason, addressing, addressingCost, stream: body.stream === true });
       }
       acting = typeof chosen.message.item.author === "string" ? chosen.message.item.author : null;
     }
@@ -164,10 +173,8 @@ export async function handleResponses(request: Request, context: RequestContext)
   const upstreamBody: Record<string, unknown> = { ...body };
   for (const field of RALLY_REQUEST_FIELDS) delete upstreamBody[field];
   if (rendered.instructions !== undefined) upstreamBody.instructions = rendered.instructions;
-  const tools = upstreamFunctionTools(catalog, names);
   if (tools.length > 0) upstreamBody.tools = tools;
 
-  const base = { id: responseId, object: "response", created_at: createdAt, model: body.model };
   const stream = body.stream === true ? new StatelessStream(base, addressing) : null;
   const run = async (): Promise<Record<string, unknown>> => {
     const result = await runLoop({
@@ -267,6 +274,53 @@ async function disposeCall(call: LoopCall, input: DisposeContext): Promise<CallR
   return { visible: [item], pending: [item] };
 }
 
+/**
+ * The settings an Open Responses response object must report, echoed from the
+ * request, with the Responses defaults for any the request left out. Rally
+ * stores nothing and runs nothing in the background, so `store` and
+ * `background` are always false and `previous_response_id` always null.
+ * `tools` are the tools the model was shown, personal ones with their note.
+ */
+function responseSettings(body: ResponsesRequest, tools: Record<string, unknown>[]): Record<string, unknown> {
+  const setting = (name: string, fallback: unknown): unknown => body[name] ?? fallback;
+  return {
+    previous_response_id: null,
+    instructions: body.instructions ?? null,
+    tools: tools.map((tool) => ({ description: null, parameters: null, strict: null, ...tool })),
+    tool_choice: setting("tool_choice", "auto"),
+    truncation: setting("truncation", "disabled"),
+    parallel_tool_calls: setting("parallel_tool_calls", true),
+    text: setting("text", { format: { type: "text" } }),
+    top_p: setting("top_p", 1),
+    presence_penalty: setting("presence_penalty", 0),
+    frequency_penalty: setting("frequency_penalty", 0),
+    top_logprobs: setting("top_logprobs", 0),
+    temperature: setting("temperature", 1),
+    reasoning: setting("reasoning", null),
+    max_output_tokens: setting("max_output_tokens", null),
+    max_tool_calls: setting("max_tool_calls", null),
+    store: false,
+    background: false,
+    service_tier: setting("service_tier", "default"),
+    metadata: setting("metadata", {}),
+    safety_identifier: setting("safety_identifier", null),
+    prompt_cache_key: setting("prompt_cache_key", null),
+  };
+}
+
+/** Usage in the Open Responses shape, with Rally's cost beside it. */
+export function responseUsage(usage: UpstreamUsage, addressingCost: number): Record<string, unknown> {
+  return {
+    input_tokens: usage.input_tokens,
+    input_tokens_details: { cached_tokens: usage.cached_tokens },
+    output_tokens: usage.output_tokens,
+    output_tokens_details: { reasoning_tokens: usage.reasoning_tokens },
+    total_tokens: usage.total_tokens,
+    cost: usage.cost + addressingCost,
+    cost_details: { upstream_inference_cost: usage.cost, addressing_cost: addressingCost },
+  };
+}
+
 function finalResponse(
   base: Record<string, unknown>,
   result: LoopResult,
@@ -276,54 +330,37 @@ function finalResponse(
   return {
     ...base,
     status: incomplete ? "incomplete" : "completed",
+    completed_at: incomplete ? null : Math.floor(Date.now() / 1000),
     error: null,
     incomplete_details: incomplete ? { reason: result.incompleteReason ?? "stopped" } : null,
     output: result.output,
     ...(extra.addressing ? { addressing: extra.addressing } : {}),
     usage: {
-      input_tokens: result.usage.input_tokens,
-      output_tokens: result.usage.output_tokens,
-      total_tokens: result.usage.total_tokens,
-      cost: result.usage.cost + extra.addressingCost,
-      cost_details: { upstream_inference_cost: result.usage.cost, addressing_cost: extra.addressingCost },
+      ...responseUsage(result.usage, extra.addressingCost),
       ...(extra.multiParty ? { participant: extra.acting } : {}),
     },
   };
 }
 
 function noReplyResponse(input: {
-  responseId: string;
-  createdAt: number;
-  model: string;
+  base: Record<string, unknown>;
   reason: string;
   addressing: AddressingResult;
   addressingCost: number;
   stream: boolean;
 }): Response {
   const response = {
-    id: input.responseId,
-    object: "response",
-    created_at: input.createdAt,
-    model: input.model,
+    ...input.base,
     status: "completed",
+    completed_at: Math.floor(Date.now() / 1000),
     error: null,
     incomplete_details: null,
     output: [{ type: "rally:no_reply", id: mintId("nr"), reason: input.reason }],
     addressing: input.addressing,
-    usage: {
-      input_tokens: 0,
-      output_tokens: 0,
-      total_tokens: 0,
-      cost: input.addressingCost,
-      cost_details: { upstream_inference_cost: 0, addressing_cost: input.addressingCost },
-      participant: null,
-    },
+    usage: { ...responseUsage(emptyUsage(), input.addressingCost), participant: null },
   };
   if (!input.stream) return jsonResponse(response);
-  const stream = new StatelessStream(
-    { id: input.responseId, object: "response", created_at: input.createdAt, model: input.model },
-    input.addressing,
-  );
+  const stream = new StatelessStream(input.base, input.addressing);
   void (async () => {
     await stream.start();
     for (const item of response.output) {
@@ -362,7 +399,7 @@ class StatelessStream {
   }
 
   async start(): Promise<void> {
-    const response = { ...this.base, status: "in_progress", output: [] };
+    const response = { ...this.base, status: "in_progress", completed_at: null, error: null, incomplete_details: null, output: [], usage: null };
     await this.send("response.created", { response });
     if (this.addressing && this.addressing.source !== "forced") {
       await this.send("rally:addressing.decided", { addressing: this.addressing });
@@ -453,7 +490,7 @@ class StatelessStream {
     const code = rally?.code ?? "internal_error";
     const message = rally?.message ?? "Rally failed while handling this request.";
     await this.send("response.failed", {
-      response: { ...this.base, status: "failed", output: [], error: { code, message } },
+      response: { ...this.base, status: "failed", completed_at: null, incomplete_details: null, output: [], usage: null, error: { code, message } },
     });
     await this.writer.close();
   }
