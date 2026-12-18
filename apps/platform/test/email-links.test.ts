@@ -77,6 +77,35 @@ describe("mailed links", () => {
     }
   });
 
+  it("revokes the keys of an account whose email was unconfirmed when its owner resets the password", async () => {
+    // Someone signs up with an address they do not own and makes a key before
+    // the owner ever sees the account.
+    const { email, token } = await newAccount("taken");
+    const made = await call("/console/api/keys", { token, body: { name: "squatter" } });
+    expect(made.status).toBe(201);
+    expect((await platform.respond(made.body.key)).status).toBe(402);
+
+    const before = platform.email.sent.length;
+    await call("/console/api/forgot-password", { body: { email } });
+    const link = linkToken(await platform.email.next(email, before));
+    const reset = await call("/console/api/reset-password", { body: { token: link, password: "the owner's password" } });
+    expect(reset.status).toBe(200);
+
+    expect((await platform.respond(made.body.key)).status).toBe(401);
+    const account = await call("/console/api/account", { token: reset.body.token });
+    expect(account.body.keys[0]?.revoked_at).toEqual(expect.any(Number));
+  });
+
+  it("keeps the keys of an account whose email was confirmed when its password is reset", async () => {
+    const owner = await platform.signUp("kept");
+    const email = (await call("/console/api/account", { token: owner.token })).body.email;
+    const before = platform.email.sent.length;
+    await call("/console/api/forgot-password", { body: { email } });
+    const link = linkToken(await platform.email.next(email, before));
+    expect((await call("/console/api/reset-password", { body: { token: link, password: "a new long password" } })).status).toBe(200);
+    expect((await platform.respond(owner.key)).status).toBe(402);
+  });
+
   it("answers a reset request alike for an email with no account, and mails nothing", async () => {
     const before = platform.email.sent.length;
     const nobody = `nobody-${randomUUID()}@example.test`;

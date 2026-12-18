@@ -130,7 +130,11 @@ and as fast, for an email with no account; a failed send is logged as
 `rally_email_failed` with the provider's code only. A reset sets the new
 password, uses up the account's other reset links, ends every console
 sign-in, confirms the email (the link reached that inbox) and signs in
-afresh, in one statement. On Workers the port is Cloudflare Email Service's
+afresh, in one statement. When the email was unconfirmed until that reset,
+it also revokes every API key: someone may have signed up with an address
+they did not own and made keys, and the reset is the owner taking the
+account. A key made after the owner opened a confirm link they did not ask
+for survives a reset; that path needs the owner's click. On Workers the port is Cloudflare Email Service's
 `send_email` binding (`EMAIL`), with `EMAIL_FROM` and `CONSOLE_URL`; without
 them sign-up still works, but nobody can confirm an email or so buy credits,
 and the resend and reset routes answer 503 `email_not_configured`.

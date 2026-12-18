@@ -3,9 +3,9 @@
 **/dist
 **/.wrangler
 .git
-.env
-.env.local
-.dev.vars*
+**/.env
+**/.env.local
+**/.dev.vars*
 sdks/rust/target
 sdks/python/.venv
 sdks/ruby/vendor

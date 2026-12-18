@@ -155,8 +155,11 @@ export class Accounts {
   /**
    * Sets a new password from a reset link, as one statement: uses up the
    * link and the account's other reset links, ends every sign-in, confirms
-   * the email (the link reached that inbox) and signs in afresh. Returns the
-   * new console token, or null when the link is unknown, used or too old.
+   * the email (the link reached that inbox) and signs in afresh. When the
+   * email was unconfirmed until now, it also revokes every API key: whoever
+   * made those may have signed up with an address they did not own, and the
+   * reset is the owner taking the account. Returns the new console token, or
+   * null when the link is unknown, used or too old.
    */
   async resetPassword(link: string, password: string): Promise<string | null> {
     const token = randomToken("rc_");
@@ -166,11 +169,15 @@ export class Accounts {
         `WITH link AS (
            DELETE FROM rally_email_links WHERE token_hash = $1 AND purpose = 'reset' AND created_at > $4::bigint - $5::bigint
            RETURNING account_id),
+         unconfirmed AS (
+           SELECT id FROM rally_accounts WHERE id = (SELECT account_id FROM link) AND email_verified_at IS NULL),
          account AS (
            UPDATE rally_accounts SET password_hash = $2, email_verified_at = coalesce(email_verified_at, $4)
            WHERE id = (SELECT account_id FROM link) RETURNING id),
          other_links AS (DELETE FROM rally_email_links WHERE account_id = (SELECT id FROM account) AND purpose = 'reset' AND token_hash <> $1),
          signed_out AS (DELETE FROM rally_console_tokens WHERE account_id = (SELECT id FROM account)),
+         keys_revoked AS (
+           UPDATE rally_api_keys SET revoked_at = $4 WHERE account_id = (SELECT id FROM unconfirmed) AND revoked_at IS NULL),
          signed_in AS (INSERT INTO rally_console_tokens (token_hash, account_id, created_at) SELECT $3, id, $4 FROM account)
          SELECT id FROM account`,
         [linkHash, passwordHash, tokenHash, this.now(), EMAIL_LINK_MS],
