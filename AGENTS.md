@@ -174,8 +174,8 @@ away, and each such boundary costs a separate diagnosis of the same bug. [`docs/
 holds the rule in full.
 
 - **Use the helpers in `@rally/contracts/zod-diagnostics`.** One
-  implementation, deliberately: a boundary that writes its own is how a root
-  path once shipped spelled `(root)`.
+  implementation, deliberately: a boundary that writes its own drifts from the
+  rest.
 - **Never widen what is reported to the caller.** Issue codes and _declared_
   field names are schema shape and may cross. Record keys, unrecognized key
   names from an untrusted caller, rejected values, and an upstream's or MCP

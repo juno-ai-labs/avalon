@@ -59,9 +59,7 @@ const CODE_SHAPE = new RegExp(`^[A-Za-z0-9_:.-]{1,${DIAGNOSTIC_CODE_MAX_LENGTH}}
  * One string reduced to what a code-shaped field will carry.
  *
  * Applied once to a finished message rather than to each part: a per-part
- * sanitizer is one branch away from being bypassed, and the first version of
- * this idea proved it by spelling the root path `(root)` in the one branch it
- * did not cover.
+ * sanitizer is one branch away from being bypassed.
  */
 export function codeShaped(text: string): string {
   return text.replace(OUTSIDE_CODE_SHAPE, "_").slice(0, DIAGNOSTIC_CODE_MAX_LENGTH);

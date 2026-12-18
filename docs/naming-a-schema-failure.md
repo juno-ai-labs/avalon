@@ -49,9 +49,9 @@ The line is narrower than "the path is safe":
 `describeZodIssues` therefore emits a path segment only when it is an array
 index or looks like a declared property name (a JavaScript identifier), and
 writes `_key_` for anything else. The shape of the segment decides, because
-nothing on a `ZodIssue` says which kind it is. `namesUnknownKeys` opts into
-the `unrecognized_keys` names, and belongs only on a boundary where both sides
-are our own code.
+nothing on a `ZodIssue` says which kind it is. The names an
+`unrecognized_keys` issue reports come from the rejected object, so they are
+left out too.
 
 ## A returned failure owes a code, not its message
 
@@ -79,14 +79,10 @@ records the message.
   this is a limit on what a string can be, never a reason to trust it.
 - `describeZodPath(path)`: a failing path as `param` spells it, with array
   indexes and declared field names kept and a record key withheld as `_key_`.
-- `isDiagnosticCode(text)`: whether a string has the shape `zodDiagnosticCode`
-  composes (a label, `_invalid`, then the issues). No boundary uses it today.
 - `DIAGNOSTIC_CODE_MAX_LENGTH`: 120.
 
-One implementation, on purpose. An earlier version lived in one boundary,
-spelled the root path `(root)`, and so fell outside the character class its
-consumer required: the case with the least other evidence lost its name. A
-boundary that writes its own is a boundary that drifts.
+One implementation, on purpose. A boundary that writes its own is a boundary
+that drifts.
 
 ## Where it is used
 
