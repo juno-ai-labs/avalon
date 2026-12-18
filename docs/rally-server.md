@@ -580,6 +580,12 @@ backend. Everything in a request is trusted as the developer's statement of
 who said what. MCP server URLs are the one input Rally acts on outside
 itself: on the hosted platform they must be public addresses
 (`mcp_server_not_public`); a self-hoster may set `allowPrivateMcpAddresses`.
+The check reads the URL's host in every spelling the URL parser keeps (a
+trailing dot, an IPv4 address inside an IPv6 one) but resolves no name. On
+Workers that is enough, because a Worker cannot reach a private address. On
+Node a public name that resolves to a private address gets through, so a
+Node deployment that takes MCP URLs from untrusted callers needs an egress
+firewall or a proxy that refuses private addresses.
 Tokens are encrypted above the store with a key the store never sees, and
 bound to the row and server they belong to.
 

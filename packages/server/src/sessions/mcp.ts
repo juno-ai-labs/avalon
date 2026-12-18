@@ -225,14 +225,16 @@ const PRIVATE_V4 = [
 
 /**
  * Whether a server URL names a host that is not public, by its literal: a
- * loopback, private or link-local address, or a local name. A name that only
- * resolves to such an address is caught by the runtime: Workers cannot reach
- * private addresses at all.
+ * loopback, private or link-local address, or a local name, in any spelling
+ * the URL parser keeps (a trailing dot, an IPv4 address inside an IPv6 one).
+ * A name that only resolves to such an address is caught by the runtime on
+ * Workers, which cannot reach private addresses at all. On Node it is not:
+ * nothing here resolves names.
  */
 export function isPrivateAddress(serverUrl: string): boolean {
   let host: string;
   try {
-    host = new URL(serverUrl).hostname.toLowerCase();
+    host = new URL(serverUrl).hostname.toLowerCase().replace(/\.+$/u, "");
   } catch {
     return true;
   }
@@ -248,7 +250,9 @@ export function isPrivateAddress(serverUrl: string): boolean {
   }
   if (host.startsWith("[")) {
     const v6 = host.slice(1, -1);
-    return v6 === "::1" || v6 === "::" || /^f[cd]/u.test(v6) || /^fe[89ab]/u.test(v6) || v6.startsWith("::ffff:");
+    // `::`-prefixed covers loopback, unspecified, IPv4-mapped and IPv4-compatible
+    // forms; `64:ff9b:` is NAT64, which carries an IPv4 address too.
+    return v6.startsWith("::") || /^f[cd]/u.test(v6) || /^fe[89ab]/u.test(v6) || v6.startsWith("64:ff9b:");
   }
   return false;
 }

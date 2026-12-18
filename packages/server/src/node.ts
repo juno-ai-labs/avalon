@@ -83,12 +83,21 @@ async function respond(handler: FetchHandler, ctx: NodeContext, incoming: Incomi
     else if (value !== undefined) headers.set(name, value);
   }
   const hasBody = incoming.method !== "GET" && incoming.method !== "HEAD";
-  const request = new Request(`http://${host}${incoming.url ?? "/"}`, {
-    method: incoming.method ?? "GET",
-    headers,
-    signal: controller.signal,
-    ...(hasBody ? { body: Readable.toWeb(incoming) as ReadableStream<Uint8Array>, duplex: "half" } : {}),
-  } as RequestInit);
+  let request: Request;
+  try {
+    request = new Request(`http://${host}${incoming.url ?? "/"}`, {
+      method: incoming.method ?? "GET",
+      headers,
+      signal: controller.signal,
+      ...(hasBody ? { body: Readable.toWeb(incoming) as ReadableStream<Uint8Array>, duplex: "half" } : {}),
+    } as RequestInit);
+  } catch {
+    // A Host header or target that makes no URL. Answer it, or the socket
+    // stays open with nothing to end it.
+    outgoing.statusCode = 400;
+    outgoing.end();
+    return;
+  }
   let response: Response;
   try {
     response = await handler(request, ctx);
