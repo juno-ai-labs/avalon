@@ -2,12 +2,17 @@ name: CI
 
 on:
   pull_request:
+  # The platform deploy runs these same checks on the merged commit first.
+  workflow_call:
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. A run called by a deploy
+# has no pull request, so it takes its caller's unique run id and is never
+# cancelled.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -112,7 +117,10 @@ jobs:
           CHECKS_RESULT: ${{ needs.checks.result }}
         run: test "$CHECKS_RESULT" = success
 
+  # Scans what a pull request adds to its base branch, so it runs only on one:
+  # a merged commit was scanned as a pull request.
   secrets:
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

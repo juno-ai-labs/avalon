@@ -152,9 +152,23 @@ it is a 429 `too_many_signups`.
 registrations where Juno collects), and point a webhook endpoint at
 `/stripe/webhook` with the events `checkout.session.completed`,
 `checkout.session.async_payment_succeeded`, `charge.refunded`,
-`charge.dispute.created` and `charge.dispute.closed`. In Cloudflare: onboard
-the sending domain to Email Service, then set `EMAIL_FROM` and
-`CONSOLE_URL` (`wrangler.jsonc` shows where).
+`charge.dispute.created` and `charge.dispute.closed`. In Cloudflare:
+`rallywith.ai` is onboarded to Email Service, and `wrangler.jsonc` sends from
+`noreply@rallywith.ai`, locks the binding to that sender, and serves the
+console and API at `https://rallywith.ai`, placed in AWS us-west-2 beside the
+PlanetScale database. Set the Worker's secrets once with `wrangler secret
+put`.
+
+**Deploying.** `.github/workflows/deploy-platform.yml` deploys on a merge to
+`main` that changes the platform, the console, the server or the contracts,
+and on demand. It runs the pull request checks on the merged commit, writes
+the Hyperdrive id into `wrangler.jsonc` from a secret (the repository is
+public), applies both sets of migrations over the direct connection string,
+deploys, and fails unless `/health` answers. One deploy runs at a time and
+none is cancelled partway, since a run stopped between migrating and
+deploying would leave the schema ahead of the code. Its four secrets live in
+the `production` environment; the workflow's header lists them and the
+Cloudflare token's permissions.
 
 **The console.** One static page in plain JavaScript over `/console/api`,
 with hash routes and no build step. `#/` is the public landing page (what
@@ -175,9 +189,8 @@ link, and a mailed link opens the console at `#/verify-email` or
 `#/reset-password`, which confirms the email or asks for the new password,
 then clears the token from the address bar. The terms, privacy and refund
 policies are three static pages beside it (`terms.html`, `privacy.html`,
-`refunds.html`), linked from the footer and the sign-up dialog; square
-brackets in them mark facts still to fill in, and their text needs legal
-review before launch.
+`refunds.html`), linked from the footer and the sign-up dialog. Purchases
+are final, under Delaware law; the text needs legal review before launch.
 `/console/api/account` reads the token's account, balance, keys and latest
 ledger rows in one statement, each part scoped to the token's own account in
 the SQL; a sign-up writes the account, its zero balance and its sign-in token
@@ -394,3 +407,7 @@ count as abandoned after 30 seconds, so a crashed request cannot lock an
 account out, at the cost of a request older than that no longer counting
 toward the cap, and a mailed link to work for an hour. Anything
 changing this must keep both limits atomic and the key check one statement.
+Deploys moved from a hand-run `wrangler deploy` to a workflow on merge, with
+migrations applied before the new Worker, because migrations only add and
+the running Worker keeps working against the new schema; a workflow that
+deployed first would serve code ahead of its tables.

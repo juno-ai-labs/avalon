@@ -8,22 +8,27 @@
   // request's signal never fires when its caller disconnects, and Rally stops
   // starting model calls for a caller that left only by that signal.
   "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
-  // Run beside the database: a turn makes several round trips to it.
-  "placement": { "region": "aws:us-east-1" },
+  // Run beside the database (PlanetScale, AWS us-west-2): a turn makes several
+  // round trips to it.
+  "placement": { "region": "aws:us-west-2" },
+  // The console and the API on one host. Adding it needs Zone > Workers Routes
+  // Edit on rallywith.ai; later deploys that leave it alone do not.
+  "routes": [{ "pattern": "rallywith.ai", "custom_domain": true }],
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      // `wrangler hyperdrive create rally-platform --connection-string=<PlanetScale direct URL> --caching-disabled`
+      // `wrangler hyperdrive create <name> --connection-string=<PlanetScale direct URL> --caching-disabled`.
+      // The deploy workflow writes the real id from the PLATFORM_HYPERDRIVE_ID
+      // secret; the repository is public and keeps only this placeholder.
       "id": "<hyperdrive-id>",
       "localConnectionString": "postgres://postgres:postgres@127.0.0.1:54329/postgres"
     }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
-  // Cloudflare Email Service, for confirm-email and reset-password links. It
-  // also needs the EMAIL_FROM and CONSOLE_URL variables (src/config.ts):
-  //   "vars": { "EMAIL_FROM": "<sender on an onboarded domain>", "CONSOLE_URL": "https://<console host>" }
-  // Lock the binding to that sender with "allowed_sender_addresses".
-  "send_email": [{ "name": "EMAIL" }],
+  // Cloudflare Email Service, for confirm-email and reset-password links, sent
+  // from rallywith.ai (onboarded for Email Sending) and locked to that sender.
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@rallywith.ai"] }],
+  "vars": { "EMAIL_FROM": "noreply@rallywith.ai", "CONSOLE_URL": "https://rallywith.ai" },
   // The console is static files; API routes reach the Worker first.
   "assets": {
     "directory": "../console/public",
