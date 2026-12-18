@@ -18,6 +18,7 @@ through a public port.
 | `apps/platform/src/limits.ts` | Every limit on accounts and requests: password length, sign-in age, sign-ups per address, requests in flight, when a hold is abandoned, and how long a mailed link works. |
 | `apps/platform/src/secrets.ts` | PBKDF2 password hashes, random tokens, constant-time comparison, HMAC. |
 | `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
+| `apps/platform/src/discovery.ts` | The homepage as markdown for a client that asks for it, the Link headers that point agents at the API, and the Agent Skills index. |
 | `apps/platform/src/worker.ts`, `src/node.ts` | Entry points for Workers and for local runs on Node. |
 | `apps/platform/migrations/` | The platform's tables, applied after the store's by `pnpm --filter @rally/platform migrate`. |
 | `apps/console/public/` | The landing page and console: static HTML, CSS, JavaScript and the mark, served as Workers static assets; and the terms, privacy and refund pages. |
@@ -211,6 +212,23 @@ are final, under Delaware law; the text needs legal review before launch.
 ledger rows in one statement, each part scoped to the token's own account in
 the SQL; a sign-up writes the account, its zero balance and its sign-in token
 in one statement.
+
+**For agents and AI search.** A person's agent can find Rally, sign up, buy
+credit and call it with no page rendered, so the site is written to be read
+by one. `robots.txt` allows every crawler and states Content Signals
+(`search=yes, ai-input=yes, ai-train=yes`); `sitemap.xml` lists the public
+pages; `llms.txt` summarizes Rally, its pricing and the sign-up steps over
+HTTP. A request for `/` that prefers `text/markdown` to `text/html` gets
+`llms.txt`, with `Vary: accept`, and every answer for `/` carries Link
+headers to the API catalog, the OpenAPI document and the markdown. The
+landing page holds the same facts as JSON-LD (`SoftwareApplication` and a
+`FAQPage`) and as a visible FAQ, and renders its request example without
+JavaScript. `/.well-known/agent-skills/index.json` lists the skills under
+`/agent-skills/`, each with a SHA-256 of the file as served. The server's
+`/openapi.json` and `/.well-known/api-catalog` answer on the platform's host
+too. A 402 names the page where the owner buys credit, and a purchase refused
+for an unconfirmed email names the call that mails a new link, so an agent
+that meets either knows what to tell its person.
 
 ## Invariants
 
@@ -445,3 +463,8 @@ counting recent links, because a count read in one statement and a send in
 the next let requests at once each mail a link. The platform's schema is one
 migration while nothing is deployed; the first change after a deploy adds a
 new file.
+The site serves the same facts to agents as to people (`llms.txt`, markdown
+for `/`, an Agent Skills index, JSON-LD) because a person's agent is a way
+Rally gets found and adopted, and an agent reads markup, not a rendered page.
+The markdown is the hand-written `llms.txt` rather than HTML converted on the
+fly, so it costs nothing per request and says what an agent needs.

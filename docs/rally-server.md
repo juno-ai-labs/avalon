@@ -76,6 +76,13 @@ reads events back by sequence. MCP tools run inside Rally with the acting
 person's token; function tools are handed back to the developer and the turn
 waits.
 
+**Discovery.** `GET /openapi.json` serves the OpenAPI document with
+`servers` set to the request's origin, so a client or an agent that finds it
+calls the host it came from. `GET` and `HEAD /.well-known/api-catalog` answer
+an RFC 9727 API catalog: a linkset naming that document, the docs and
+`/health`. Both need no key and allow any origin, because they describe the
+API and hold nothing of any account's.
+
 ### Before a route runs
 
 Work that depends only on the deployment is done once per isolate and kept
@@ -92,7 +99,10 @@ messages included, so no bundler can leave any of it out; on 2026-12-17 the
 namespace import took the self-host Worker from 1,175 KiB to 608 KiB
 (209 to 130 KiB gzipped) and the platform's from 1,196 to 628 KiB, which is
 script the isolate parses on every cold start. The OpenAPI builder
-(`openapi.ts`, with `z.toJSONSchema`) is in neither Worker.
+(`openapi.ts`, with `z.toJSONSchema`) is in both Workers because the server
+serves `/openapi.json`; it adds 14 KiB (3 KiB gzipped) to the self-host
+Worker and runs on the first request for the document, not at start. The
+generated `openapi.json` is 39 KiB, so bundling it instead would cost more.
 
 ### A request on a session
 
@@ -773,3 +783,8 @@ network. The check runs in the connection's own lookup rather than in a
 lookup before the request, because a name can resolve differently between
 the two; only the dialed address is a guarantee. The port is generic so
 Workers and other runtimes keep the runtime's `fetch`.
+
+The server serves its own OpenAPI document and an RFC 9727 API catalog,
+because agents and code that discover an API look for those two paths before
+any prose. The document is built from the schemas on first request rather
+than bundled as JSON, which measured larger.

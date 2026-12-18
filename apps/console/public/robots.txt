@@ -1,0 +1,7 @@
+# Rally welcomes search engines, AI assistants and agents. Content Signals
+# (contentsignals.org) say what the content may be used for.
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=yes
+Allow: /
+
+Sitemap: https://rallywith.ai/sitemap.xml

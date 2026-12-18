@@ -498,6 +498,38 @@ pre.code {
   border-color: light-dark(#121316, #ccff00);
 }
 
+html[data-view="settings"] #landing {
+  display: none;
+}
+
+.faq {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 4rem 0 5rem;
+  border-top: 1px solid var(--line);
+}
+
+.faq h2 {
+  text-align: center;
+  margin-bottom: 2rem;
+}
+
+.faq details {
+  border-bottom: 1px solid var(--line);
+  padding: 1rem 0;
+}
+
+.faq summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.faq details p {
+  margin: 0.75rem 0 0;
+  color: var(--muted);
+  line-height: 1.6;
+}
+
 .plan h3 {
   margin: 0;
   font-size: 1rem;

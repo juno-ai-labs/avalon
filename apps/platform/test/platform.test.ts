@@ -37,7 +37,9 @@ describe("the hosted platform", () => {
     const callsBefore = platform.upstream.responses.length;
     const broke = await respond(maya.key);
     expect(broke.status).toBe(402);
-    expect(((await broke.json()) as { error: { code: string } }).error.code).toBe("insufficient_credits");
+    const refusal = ((await broke.json()) as { error: { code: string; message: string } }).error;
+    // The message says where to buy, for an agent that holds only the key.
+    expect(refusal).toEqual({ ...refusal, code: "insufficient_credits", message: `This account has no credit. Its owner buys credits at ${platform.base}/#/settings/credits.` });
     expect(platform.upstream.responses.length).toBe(callsBefore);
 
     expect((await deliver(paidCheckout(accountId, "cs_maya_1", 10_000))).body).toEqual({ received: true, credited: true });

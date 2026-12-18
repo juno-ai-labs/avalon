@@ -9,6 +9,9 @@ import {
   UsageSchema,
 } from "./api";
 
+/** The API's version, as the OpenAPI document reports it. Kept with the package's version. */
+export const RALLY_API_VERSION = "2.0.0";
+
 /**
  * The OpenAPI 3.1 document for the Rally API, built from the same schemas
  * the server parses with, so the two cannot drift. Responses are described

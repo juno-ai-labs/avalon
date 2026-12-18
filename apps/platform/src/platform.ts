@@ -4,6 +4,7 @@ import type { Env, RallyServerConfig, UsageEvent, WorkerLoaderLike } from "@rall
 import { postgresFor, postgresRequestScope, postgresStore } from "@rally/server/postgres";
 import * as z from "zod";
 import { Accounts } from "./accounts";
+import { homepage, skillsIndex } from "./discovery";
 import { resetMessage, sendLater, verifyMessage } from "./email";
 import type { EmailConfig } from "./email";
 import { EMAIL_GAP_MS, MIN_PASSWORD_LENGTH } from "./limits";
@@ -99,7 +100,11 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const holdId = randomId("hold");
       const found = await accountsFor(env).holdForRequest(key, holdId);
       if (!found) return null;
-      if (found.balanceMicro <= 0) return { refuse: { status: 402, code: "insufficient_credits" } };
+      if (found.balanceMicro <= 0) {
+        // Said so an agent holding only the key can tell its person what to do.
+        const credits = `${new URL(request.url).origin}/#/settings/credits`;
+        return { refuse: { status: 402, code: "insufficient_credits", message: `This account has no credit. Its owner buys credits at ${credits}.` } };
+      }
       if (!found.held) {
         return {
           refuse: {
@@ -132,12 +137,19 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const url = new URL(request.url);
       const path = url.pathname.replace(/\/+$/u, "");
       try {
-        if (path === "/health" || path.startsWith("/v1/")) return await rally.fetch(request, env, ctx);
+        if (path === "/health" || path === "/openapi.json" || path === "/.well-known/api-catalog" || path.startsWith("/v1/")) {
+          return await rally.fetch(request, env, ctx);
+        }
         if (path === "/stripe/webhook" && request.method === "POST") return await inScope(env, ctx, (scoped) => stripeWebhook(request, scoped));
         if (path.startsWith("/console/api/")) {
           return await inScope(env, ctx, (scoped) => consoleApi(request, scoped, path.slice("/console/api".length), url, laterFor(ctx)));
         }
-        if (config.assets) return await config.assets(request, env);
+        if (config.assets) {
+          const assets = (asset: Request) => config.assets!(asset, env);
+          if ((request.method === "GET" || request.method === "HEAD") && (path === "" || path === "/index.html")) return await homepage(request, assets);
+          if (request.method === "GET" && path === "/.well-known/agent-skills/index.json") return await skillsIndex(request, assets);
+          return await config.assets(request, env);
+        }
         throw new RallyError(404, "not_found", `${request.method} ${path || "/"} is not a Rally route.`);
       } catch (error) {
         if (error instanceof RallyError) return error.toResponse();
@@ -258,7 +270,7 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const stripe = config.stripe(env);
       if (!stripe) throw new RallyError(503, "stripe_not_configured", "Purchases are not available on this deployment.");
       if (!account.emailVerified) {
-        throw new RallyError(403, "email_not_verified", "Confirm your email before buying credits: open the link Rally mailed you, or send a new one.");
+        throw new RallyError(403, "email_not_verified", "Confirm the account's email before buying credits: open the link Rally mailed, or POST /console/api/verify-email/send for a new one.");
       }
       try {
         const checkoutUrl = await createCheckout(stripe, {

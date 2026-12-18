@@ -115,6 +115,7 @@ function route() {
   }
   const inSettings = tab !== null && account !== null;
   $("landing").hidden = inSettings;
+  document.documentElement.dataset.view = inSettings ? "settings" : "landing";
   $("settings").hidden = !inSettings;
   for (const link of document.querySelectorAll("[data-tab]")) {
     link.classList.toggle("on", link.dataset.tab === tab);

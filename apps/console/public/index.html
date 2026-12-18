@@ -5,8 +5,101 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Rally: one agent for the whole room</title>
     <meta name="description" content="An open source inference and agent API for conversations with two or more people and one agent." />
+    <link rel="canonical" href="https://rallywith.ai/" />
+    <link rel="alternate" type="text/markdown" href="/llms.txt" title="Rally for language models" />
+    <link rel="api-catalog" href="/.well-known/api-catalog" />
+    <link rel="service-desc" type="application/openapi+json" href="/openapi.json" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Rally" />
+    <meta property="og:title" content="Rally: one agent for the whole room" />
+    <meta property="og:description" content="An open source inference and agent API for conversations with two or more people and one agent." />
+    <meta property="og:url" content="https://rallywith.ai/" />
+    <meta property="og:image" content="https://rallywith.ai/mark.png" />
+    <meta name="twitter:card" content="summary" />
+    <!-- The landing is in the page for crawlers; a signed-in settings link hides it before the first paint. -->
+    <script>if (location.hash.startsWith("#/settings/") && localStorage.getItem("rally_console_token")) document.documentElement.dataset.view = "settings";</script>
     <link rel="icon" href="/mark.png" />
     <link rel="stylesheet" href="/console.css" />
+    <script type="application/ld+json">
+[
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Rally",
+    "url": "https://rallywith.ai/",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Cloudflare Workers, Node.js",
+    "description": "An open source inference and agent API for conversations with two or more people and one agent.",
+    "license": "https://www.gnu.org/licenses/agpl-3.0.html",
+    "codeRepository": "https://github.com/juno-ai-labs/avalon",
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD",
+      "description": "Pay as you go: model calls at OpenRouter's price, with an 8% fee on credit purchases. Self-hosting is free."
+    },
+    "publisher": {
+      "@type": "Organization",
+      "name": "Juno AI Labs Inc",
+      "url": "https://rallywith.ai/"
+    }
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is Rally?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Rally is an open source inference and agent API for conversations between two or more people and one agent. Every message has an author, each person brings their own tools and credentials, and Rally decides when the agent should answer."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How is Rally different from the OpenAI Responses API?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Rally's POST /v1/responses is a superset of the Responses API. It adds participants, an author on every input item, and addressing, which decides whether a message is for the agent. An OpenAI SDK pointed at Rally works unchanged."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How much does Rally cost?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Self-hosting is free under AGPL-3.0 or a commercial licence. The hosted API is pay as you go: model calls cost what OpenRouter charges, and buying credits keeps an 8% fee, so $100 buys $92 of credit."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Which models does Rally support?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Any model on OpenRouter. Pass its id as model."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I self-host Rally?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Rally is one fetch handler that runs on Cloudflare Workers or Node, or in Docker, over your own Postgres and with your own OpenRouter key."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can an AI agent sign up for Rally?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. An agent can sign up, create an API key and start a credit purchase over HTTP; the steps are in /llms.txt. The account's owner confirms the email and pays on a Stripe page."
+        }
+      }
+    ]
+  }
+]
+    </script>
   </head>
   <body>
     <header class="nav">
@@ -26,7 +119,7 @@
       </div>
     </header>
 
-    <main id="landing" hidden>
+    <main id="landing">
       <section class="hero">
         <div class="hero-copy">
           <h1>One agent.<br />The whole room.</h1>
@@ -98,7 +191,15 @@
             <li><span><b>Send the room</b>: who is here, who said what.</span></li>
           </ol>
         </div>
-        <pre class="code"><code id="landing-request"></code></pre>
+        <pre class="code"><code id="landing-request">curl https://rallywith.ai/v1/responses \
+  -H "Authorization: Bearer $RALLY_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "openai/gpt-4o-mini",
+    "participants": [{"id": "p_maya", "name": "Maya"}, {"id": "p_theo", "name": "Theo"}],
+    "addressing": {"agent_name": "Atlas"},
+    "input": [{"role": "user", "author": "p_maya", "content": "Atlas, what is 17 times 23?"}]
+  }'</code></pre>
       </section>
 
       <section class="pricing" id="pricing">
@@ -125,6 +226,34 @@
             <button class="primary" data-open="signup">Get API key</button>
           </article>
         </div>
+      </section>
+
+      <section class="faq" id="faq">
+        <h2>Questions</h2>
+          <details>
+            <summary>What is Rally?</summary>
+            <p>Rally is an open source inference and agent API for conversations between two or more people and one agent. Every message has an author, each person brings their own tools and credentials, and Rally decides when the agent should answer.</p>
+          </details>
+          <details>
+            <summary>How is Rally different from the OpenAI Responses API?</summary>
+            <p>Rally&#x27;s POST /v1/responses is a superset of the Responses API. It adds participants, an author on every input item, and addressing, which decides whether a message is for the agent. An OpenAI SDK pointed at Rally works unchanged.</p>
+          </details>
+          <details>
+            <summary>How much does Rally cost?</summary>
+            <p>Self-hosting is free under AGPL-3.0 or a commercial licence. The hosted API is pay as you go: model calls cost what OpenRouter charges, and buying credits keeps an 8% fee, so $100 buys $92 of credit.</p>
+          </details>
+          <details>
+            <summary>Which models does Rally support?</summary>
+            <p>Any model on OpenRouter. Pass its id as model.</p>
+          </details>
+          <details>
+            <summary>Can I self-host Rally?</summary>
+            <p>Yes. Rally is one fetch handler that runs on Cloudflare Workers or Node, or in Docker, over your own Postgres and with your own OpenRouter key.</p>
+          </details>
+          <details>
+            <summary>Can an AI agent sign up for Rally?</summary>
+            <p>Yes. An agent can sign up, create an API key and start a credit purchase over HTTP; the steps are in /llms.txt. The account&#x27;s owner confirms the email and pays on a Stripe page.</p>
+          </details>
       </section>
     </main>
 
@@ -239,7 +368,8 @@
       <div class="foot-col">
         <p>Developers</p>
         <a href="https://github.com/juno-ai-labs/avalon/tree/main/docs">Docs</a>
-        <a href="https://github.com/juno-ai-labs/avalon/blob/main/packages/contracts/openapi.json">OpenAPI</a>
+        <a href="/openapi.json">OpenAPI</a>
+        <a href="/llms.txt">llms.txt</a>
         <a href="https://github.com/juno-ai-labs/avalon">Source</a>
       </div>
       <div class="foot-col">

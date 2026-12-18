@@ -1,3 +1,4 @@
+import { buildOpenApi, RALLY_API_VERSION } from "@rally/contracts";
 import { handleCompact } from "./compact";
 import type { Caller, Env, RallyServerConfig } from "./config";
 import type { RequestContext } from "./context";
@@ -11,6 +12,37 @@ import { Upstream } from "./upstream";
 export interface RallyServer {
   fetch(request: Request, env?: Env, ctx?: unknown): Promise<Response>;
 }
+
+/** Where Rally's documentation lives, for every deployment: the server is the same code. */
+const DOCS_URL = "https://github.com/juno-ai-labs/avalon/tree/main/docs";
+
+/**
+ * The deployment's API catalog (RFC 9727): its one API, with the OpenAPI
+ * document, the docs and the health check, so an agent can find the API from
+ * the host alone. A HEAD answers with the Link header the RFC asks for.
+ */
+function apiCatalog(origin: string, method: string): Response {
+  const headers = {
+    "content-type": 'application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"',
+    link: '</.well-known/api-catalog>; rel="api-catalog"',
+    "access-control-allow-origin": "*",
+  };
+  if (method === "HEAD") return new Response(null, { headers });
+  const catalog = {
+    linkset: [
+      {
+        anchor: `${origin}/v1`,
+        "service-desc": [{ href: `${origin}/openapi.json`, type: "application/openapi+json" }],
+        "service-doc": [{ href: DOCS_URL, type: "text/html" }],
+        status: [{ href: `${origin}/health`, type: "text/plain" }],
+      },
+    ],
+  };
+  return new Response(JSON.stringify(catalog), { headers });
+}
+
+/** The OpenAPI document, built once per isolate on first request: it depends only on the schemas. */
+let openApi: string | undefined;
 
 /**
  * The Rally API as one `fetch` handler. Everything a self-hoster can change is
@@ -29,6 +61,15 @@ export function createRallyServer(config: RallyServerConfig): RallyServer {
         const path = url.pathname.replace(/\/+$/u, "");
         if (request.method === "GET" && (path === "" || path === "/health")) {
           return new Response("ok", { headers: { "content-type": "text/plain" } });
+        }
+        if ((request.method === "GET" || request.method === "HEAD") && path === "/.well-known/api-catalog") {
+          return apiCatalog(url.origin, request.method);
+        }
+        if (request.method === "GET" && path === "/openapi.json") {
+          // Public, so a person or an agent can read the API before holding a key.
+          openApi ??= JSON.stringify(buildOpenApi(RALLY_API_VERSION));
+          const document = `{"servers":[{"url":${JSON.stringify(url.origin)}}],${openApi.slice(1)}`;
+          return new Response(document, { headers: { "content-type": "application/json", "access-control-allow-origin": "*" } });
         }
         if (!path.startsWith("/v1/")) throw new RallyError(404, "not_found", `${request.method} ${path || "/"} is not a Rally route.`);
 
