@@ -1,5 +1,5 @@
 import type { Db } from "@rally/server/postgres";
-import { CONSOLE_SIGN_IN_MS, EMAIL_LINK_MS, HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS } from "./limits";
+import { CONSOLE_SIGN_IN_MS, EMAIL_GAP_MS, EMAIL_LINK_MS, HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS } from "./limits";
 import { costToMicro, splitPurchase } from "./money";
 import { UNMATCHABLE_PASSWORD_HASH, hashPassword, randomId, randomToken, sha256Hex, verifyPassword } from "./secrets";
 
@@ -51,8 +51,8 @@ export class Accounts {
              WHERE cardinality(array(SELECT s FROM unnest(w.stamps) s WHERE s > $6::bigint - $7::bigint)) < $9::int
            RETURNING 1),
          account AS (
-           INSERT INTO rally_accounts (id, email, password_hash, created_at)
-           SELECT $1, $2, $3, $6 WHERE $8::text IS NULL OR EXISTS (SELECT 1 FROM slot)
+           INSERT INTO rally_accounts (id, email, password_hash, created_at, verify_mailed_at)
+           SELECT $1, $2, $3, $6, $6 WHERE $8::text IS NULL OR EXISTS (SELECT 1 FROM slot)
            ON CONFLICT (email) DO NOTHING RETURNING id),
          balance AS (INSERT INTO rally_balances (account_id) SELECT id FROM account),
          signed_in AS (INSERT INTO rally_console_tokens (token_hash, account_id, created_at) SELECT $4, id, $6 FROM account),
@@ -107,19 +107,28 @@ export class Accounts {
   }
 
   /**
-   * A new confirm-email link for an account, or null when its email is
-   * confirmed already.
+   * A new confirm-email link for an account: `verified` when its email is
+   * confirmed already, `too_soon` when one was mailed in the last
+   * `EMAIL_GAP_MS`. The gap is checked and claimed in one update of the
+   * account row, so two requests at once mail one link.
    */
-  async verifyLink(accountId: string): Promise<string | null> {
+  async verifyLink(accountId: string): Promise<string | "verified" | "too_soon"> {
     const link = randomToken("rv_");
-    const rows = await this.db.run(async (query) =>
-      query(
-        `INSERT INTO rally_email_links (token_hash, account_id, purpose, created_at)
-         SELECT $1, id, 'verify', $3 FROM rally_accounts WHERE id = $2 AND email_verified_at IS NULL RETURNING account_id`,
-        [await sha256Hex(link), accountId, this.now()],
+    const now = this.now();
+    const [row] = await this.db.run(async (query) =>
+      query<{ sent: boolean; verified: boolean }>(
+        `WITH account AS (
+           UPDATE rally_accounts SET verify_mailed_at = $3
+           WHERE id = $2 AND email_verified_at IS NULL AND (verify_mailed_at IS NULL OR verify_mailed_at <= $3::bigint - $4::bigint)
+           RETURNING id),
+         link AS (INSERT INTO rally_email_links (token_hash, account_id, purpose, created_at) SELECT $1, id, 'verify', $3 FROM account)
+         SELECT EXISTS (SELECT 1 FROM account) AS sent,
+                EXISTS (SELECT 1 FROM rally_accounts WHERE id = $2 AND email_verified_at IS NOT NULL) AS verified`,
+        [await sha256Hex(link), accountId, now, EMAIL_GAP_MS],
       ),
     );
-    return rows.length > 0 ? link : null;
+    if (row?.sent) return link;
+    return row?.verified ? "verified" : "too_soon";
   }
 
   /** Confirms the email of the link's account and uses the link up. False when the link is unknown, used or too old. */
@@ -141,15 +150,22 @@ export class Accounts {
 
   /**
    * A reset-password link for the account with this email, or null when
-   * there is none. The caller answers the same either way.
+   * there is none or one was mailed in the last `EMAIL_GAP_MS`. The caller
+   * answers the same either way. The gap is checked and claimed in one update
+   * of the account row, so two requests at once mail one link.
    */
   async resetLink(email: string): Promise<string | null> {
     const link = randomToken("rp_");
+    const now = this.now();
     const rows = await this.db.run(async (query) =>
       query(
-        `INSERT INTO rally_email_links (token_hash, account_id, purpose, created_at)
-         SELECT $1, id, 'reset', $3 FROM rally_accounts WHERE email = $2 RETURNING account_id`,
-        [await sha256Hex(link), email, this.now()],
+        `WITH account AS (
+           UPDATE rally_accounts SET reset_mailed_at = $3
+           WHERE email = $2 AND (reset_mailed_at IS NULL OR reset_mailed_at <= $3::bigint - $4::bigint)
+           RETURNING id)
+         INSERT INTO rally_email_links (token_hash, account_id, purpose, created_at)
+         SELECT $1, id, 'reset', $3 FROM account RETURNING account_id`,
+        [await sha256Hex(link), email, now, EMAIL_GAP_MS],
       ),
     );
     return rows.length > 0 ? link : null;

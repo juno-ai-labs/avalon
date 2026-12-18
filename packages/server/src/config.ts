@@ -119,6 +119,14 @@ export interface RallyServerConfig {
    */
   allowPrivateMcpAddresses?: boolean;
   /**
+   * How Rally reaches MCP servers. Default: the runtime's `fetch`. Workers
+   * cannot reach a private address at all, so it needs nothing else. On Node,
+   * `publicAddressFetch()` from `@rally/server/node` refuses a connection
+   * whose resolved address is private, checked on the address it connects
+   * to, so a public-looking name that resolves inward is refused too.
+   */
+  fetchMcp?: typeof fetch;
+  /**
    * How often a running turn renews its lease, in milliseconds. Default 5
    * seconds (founder decision, PRD open question 2). The lease's own length
    * is the store's.

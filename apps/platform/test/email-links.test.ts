@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CONSOLE_SIGN_IN_MS, EMAIL_LINK_MS } from "../src/limits";
+import { CONSOLE_SIGN_IN_MS, EMAIL_GAP_MS, EMAIL_LINK_MS } from "../src/limits";
 import type { TestPlatform } from "./helpers";
 import { PASSWORD, linkToken, startPlatform } from "./helpers";
 
@@ -43,12 +43,19 @@ describe("mailed links", () => {
   it("mails a new confirm link on request, and says when the email is confirmed already", async () => {
     const { email, token } = await newAccount("resend");
     await platform.email.next(email, 0);
-    const before = platform.email.sent.length;
-    expect((await call("/console/api/verify-email/send", { method: "POST", token })).status).toBe(200);
-    await platform.verify(email, before);
+    const start = clock;
+    try {
+      clock = start + EMAIL_GAP_MS;
+      const before = platform.email.sent.length;
+      expect((await call("/console/api/verify-email/send", { method: "POST", token })).status).toBe(200);
+      await platform.verify(email, before);
 
-    const confirmed = await call("/console/api/verify-email/send", { method: "POST", token });
-    expect([confirmed.status, confirmed.body.error.code]).toEqual([409, "email_already_verified"]);
+      clock = start + 2 * EMAIL_GAP_MS;
+      const confirmed = await call("/console/api/verify-email/send", { method: "POST", token });
+      expect([confirmed.status, confirmed.body.error.code]).toEqual([409, "email_already_verified"]);
+    } finally {
+      clock = start;
+    }
   });
 
   it("resets a password from a mailed link once, ending the old password, every sign-in and every other reset link", async () => {
@@ -58,9 +65,13 @@ describe("mailed links", () => {
     let before = platform.email.sent.length;
     expect((await call("/console/api/forgot-password", { body: { email } })).status).toBe(200);
     const older = linkToken(await platform.email.next(email, before));
+    // A second reset email waits out the gap since the first.
+    const start = clock;
+    clock = start + EMAIL_GAP_MS;
     before = platform.email.sent.length;
     expect((await call("/console/api/forgot-password", { body: { email: email.toUpperCase() } })).status).toBe(200);
     const newer = linkToken(await platform.email.next(email, before));
+    clock = start;
 
     const reset = await call("/console/api/reset-password", { body: { token: newer, password: "a new long password" } });
     expect(reset.status).toBe(200);

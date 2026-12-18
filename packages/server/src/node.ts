@@ -1,7 +1,11 @@
+import { lookup as dnsLookup } from "node:dns";
+import type { LookupAddress } from "node:dns";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
+import type { LookupFunction } from "node:net";
 import { Readable } from "node:stream";
 import { Agent, setGlobalDispatcher } from "undici";
+import { isPrivateAddress, PRIVATE_ADDRESS_REFUSED } from "./sessions/mcp";
 
 /**
  * How long Node's `fetch` keeps an idle connection to the upstream open: 60
@@ -18,6 +22,34 @@ export const UPSTREAM_KEEP_ALIVE_MS = 60_000;
  */
 export function keepUpstreamAlive(): void {
   setGlobalDispatcher(new Agent({ keepAliveTimeout: UPSTREAM_KEEP_ALIVE_MS }));
+}
+
+/**
+ * A `fetch` for the `fetchMcp` port that refuses to connect to a private
+ * address. The check runs on the addresses the name resolved to, inside the
+ * connection itself, so what is checked is what is dialed: a name that
+ * resolves inward, or resolves differently by the time of the call, is
+ * refused. A name with any private address is refused. An address literal is
+ * not looked up; `isPrivateAddress` refuses those when the tool is defined.
+ * `lookup` is Node's resolver unless one is given.
+ */
+export function publicAddressFetch(lookup: LookupFunction = dnsLookup as LookupFunction): typeof fetch {
+  const checked: LookupFunction = (hostname, options, callback) => {
+    lookup(hostname, options, (error, address, family) => {
+      if (error) {
+        callback(error, address, family);
+        return;
+      }
+      const addresses = Array.isArray(address) ? (address as LookupAddress[]).map((entry) => entry.address) : [address];
+      if (addresses.some((ip) => isPrivateAddress(`http://${ip.includes(":") ? `[${ip}]` : ip}/`))) {
+        callback(Object.assign(new Error(`${hostname} resolves to a private address.`), { code: PRIVATE_ADDRESS_REFUSED }), address, family);
+        return;
+      }
+      callback(null, address, family);
+    });
+  };
+  const dispatcher = new Agent({ connect: { lookup: checked } });
+  return (input, init) => fetch(input, { ...init, dispatcher } as RequestInit);
 }
 
 /** What Workers passes as `ctx`: work handed to `waitUntil` outlives the response. */

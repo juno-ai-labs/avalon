@@ -1,5 +1,5 @@
 import { createRallyServer, staticKeys } from "@rally/server";
-import { drainNode, keepUpstreamAlive, serveNode } from "@rally/server/node";
+import { drainNode, keepUpstreamAlive, publicAddressFetch, serveNode } from "@rally/server/node";
 import { closePostgresPools, postgresStore, postgresUrl } from "@rally/server/postgres";
 
 // Idle connections to the upstream are kept 60 seconds, not Node's 4.
@@ -16,6 +16,8 @@ const rally = createRallyServer({
   store: () => postgresStore(postgresUrl(process.env)),
   credentialKey: () => process.env.RALLY_CREDENTIAL_KEY,
   allowPrivateMcpAddresses: process.env.RALLY_ALLOW_PRIVATE_MCP === "true",
+  // Unless private MCP servers are allowed, a name that resolves to a private address is refused when Rally connects.
+  ...(process.env.RALLY_ALLOW_PRIVATE_MCP === "true" ? {} : { fetchMcp: publicAddressFetch() }),
   // Unset, sessions never compact; a value that is not a share in (0, 1] stops the server at start.
   ...(process.env.RALLY_COMPACT_AT ? { compactAt: Number(process.env.RALLY_COMPACT_AT) } : {}),
 });

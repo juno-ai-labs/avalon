@@ -949,7 +949,7 @@ function openClient(context: RequestContext, sessionId: string, credential: Cred
       serverLabel: credential.serverLabel,
       serverUrl: credential.serverUrl,
     });
-    return new McpClient(credential.serverUrl, secretHeaders(secret), signal, context.config.mcpTimeoutMs);
+    return new McpClient(credential.serverUrl, secretHeaders(secret), signal, context.config.mcpTimeoutMs, context.config.fetchMcp);
   })();
   return { ciphertext: credential.ciphertext, serverUrl: credential.serverUrl, client };
 }
@@ -1025,6 +1025,7 @@ export function startToolListing(input: {
             server_label: credential.serverLabel,
             kind: error.kind,
             ...(error.timedOut ? { timed_out: true } : {}),
+            ...(error.reason ? { reason: error.reason } : {}),
           }));
           return { failed: true };
         }

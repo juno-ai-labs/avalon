@@ -42,3 +42,12 @@ export const HOLD_ABANDONED_MS = 30 * 1000;
  * account's other reset links; this ends an unused one left in a mailbox.
  */
 export const EMAIL_LINK_MS = 60 * 60 * 1000;
+
+/**
+ * At most one confirm-email and one reset-password email to an account in
+ * this long. Founder decision (2026-12-18). Without it anyone who knows an
+ * address can fill its mailbox from Juno's domain with reset mail, and a
+ * signed-in script can do the same with confirm mail. Each kind keeps its own
+ * clock, so a confirm email sent at sign-up does not hold up a reset.
+ */
+export const EMAIL_GAP_MS = 20 * 60 * 1000;

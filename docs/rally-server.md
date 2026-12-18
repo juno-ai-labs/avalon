@@ -583,9 +583,14 @@ itself: on the hosted platform they must be public addresses
 The check reads the URL's host in every spelling the URL parser keeps (a
 trailing dot, an IPv4 address inside an IPv6 one) but resolves no name. On
 Workers that is enough, because a Worker cannot reach a private address. On
-Node a public name that resolves to a private address gets through, so a
-Node deployment that takes MCP URLs from untrusted callers needs an egress
-firewall or a proxy that refuses private addresses.
+Node a public name can resolve to a private address, so the self-host Node
+entry passes `publicAddressFetch()` from `@rally/server/node` as the
+`fetchMcp` port: it checks the addresses a name resolved to inside the
+connection, so what is checked is what is dialed, and refuses a name with
+any private address (`rally_mcp_list_failed` with `reason:
+"private_address"`; a call is refused as `mcp_server_unreachable`). A Node
+deployment built on `createRallyServer` directly gets this only by passing
+the port.
 Tokens are encrypted above the store with a key the store never sees, and
 bound to the row and server they belong to.
 
@@ -760,3 +765,11 @@ one and `drainNode` waits for it on shutdown. Rejected: a shutdown deadline
 in Rally, which would be a guessed number, when every host already has a
 grace period. Anything changing this must keep deferred work awaited before
 a Node process exits.
+
+MCP connections on Node go through a `fetchMcp` port, and the self-host entry
+passes one that refuses a private resolved address, because the URL check
+alone let a public name that resolves inward reach the deployment's own
+network. The check runs in the connection's own lookup rather than in a
+lookup before the request, because a name can resolve differently between
+the two; only the dialed address is a guarantee. The port is generic so
+Workers and other runtimes keep the runtime's `fetch`.

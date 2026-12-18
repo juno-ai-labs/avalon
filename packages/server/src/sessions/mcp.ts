@@ -33,6 +33,8 @@ export class McpFailure extends Error {
     message: string,
     /** The request ran past `MCP_TIMEOUT_MS`. */
     readonly timedOut = false,
+    /** Set when the connection was refused because the server's address is private. */
+    readonly reason?: "private_address",
   ) {
     super(message);
     this.name = "McpFailure";
@@ -61,6 +63,7 @@ export class McpClient {
     private readonly headers: Record<string, string>,
     private readonly signal?: AbortSignal,
     private readonly timeoutMs: number = MCP_TIMEOUT_MS,
+    private readonly fetcher?: typeof fetch,
   ) {}
 
   async listTools(): Promise<McpToolDefinition[]> {
@@ -140,7 +143,9 @@ export class McpClient {
   private async post(body: unknown, onTransportFailure: "unreachable" | "unknown", signal: AbortSignal): Promise<Response> {
     let response: Response;
     try {
-      response = await fetch(this.url, {
+      // Called unbound: Workers refuses a `fetch` called on another object.
+      const send = this.fetcher ?? fetch;
+      response = await send(this.url, {
         method: "POST",
         headers: {
           ...this.headers,
@@ -156,6 +161,7 @@ export class McpClient {
         signal,
       });
     } catch (error) {
+      if (refusedAsPrivate(error)) throw new McpFailure("unreachable", "The server's address is private, and this deployment reaches only public addresses.", false, "private_address");
       throw this.transportFailure(error, signal, onTransportFailure, "The connection to the server failed.");
     }
     if (response.status === 401 || response.status === 403) {
@@ -223,13 +229,24 @@ const PRIVATE_V4 = [
   [100, 64, 10],
 ] as const;
 
+/** The `code` a `fetchMcp` puts on the error that refuses a private address. */
+export const PRIVATE_ADDRESS_REFUSED = "RALLY_PRIVATE_ADDRESS";
+
+/** Whether a failed `fetch` was refused for a private address, anywhere in its causes. */
+function refusedAsPrivate(error: unknown): boolean {
+  for (let current = error; current instanceof Error; current = current.cause) {
+    if ((current as { code?: unknown }).code === PRIVATE_ADDRESS_REFUSED) return true;
+  }
+  return false;
+}
+
 /**
  * Whether a server URL names a host that is not public, by its literal: a
  * loopback, private or link-local address, or a local name, in any spelling
  * the URL parser keeps (a trailing dot, an IPv4 address inside an IPv6 one).
  * A name that only resolves to such an address is caught by the runtime on
- * Workers, which cannot reach private addresses at all. On Node it is not:
- * nothing here resolves names.
+ * Workers, which cannot reach private addresses at all, and on Node by
+ * `publicAddressFetch`, which checks the address it connects to.
  */
 export function isPrivateAddress(serverUrl: string): boolean {
   let host: string;

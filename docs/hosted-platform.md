@@ -138,6 +138,13 @@ for survives a reset; that path needs the owner's click. On Workers the port is 
 `send_email` binding (`EMAIL`), with `EMAIL_FROM` and `CONSOLE_URL`; without
 them sign-up still works, but nobody can confirm an email or so buy credits,
 and the resend and reset routes answer 503 `email_not_configured`.
+An account gets at most one confirm email and one reset email in
+`EMAIL_GAP_MS` (20 minutes, founder decision), each kind on its own clock so
+the confirm email from sign-up does not hold up a reset. One update of the
+account row (`verify_mailed_at`, `reset_mailed_at`) checks the gap and claims
+the send, so requests at once mail one link. A resend inside the gap answers
+429 `email_sent_recently`; a reset request inside it answers 200 like any
+other and mails nothing.
 
 **Sign-ups.** A password needs `MIN_PASSWORD_LENGTH` (12) characters, at
 sign-up and reset; sign-in takes any length. A console sign-in ends
@@ -229,6 +236,9 @@ in one statement.
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
 - **Only a confirmed email buys credits, and a mailed link works once, for an hour.**
   Guard: `email-links.test.ts`.
+- **One confirm and one reset email per gap, requests at once included.**
+  Guard: `email-gap.test.ts`, which holds the link table so three reset
+  requests all read before any writes.
 - **A reset ends every sign-in and every other reset link,** including a
   sign-in that checked the old password while the reset ran: its token is
   written only if the password hash is still the one it checked. Guard:
@@ -304,8 +314,8 @@ seconds and closes idle connections after 10 minutes.
   request or a row.
 - **PBKDF2 iterations** are 100,000, the most Workers' Web Crypto accepts.
 - **A mailed link** works for `EMAIL_LINK_MS` (one hour, founder decision)
-  and once. No cap is set on how often one person can ask for a reset or
-  confirm link.
+  and once, and each kind goes to an account at most once in `EMAIL_GAP_MS`
+  (20 minutes, founder decision).
 
 ## Testing
 
@@ -418,3 +428,10 @@ Deploys moved from a hand-run `wrangler deploy` to a workflow on merge, with
 migrations applied before the new Worker, because migrations only add and
 the running Worker keeps working against the new schema; a workflow that
 deployed first would serve code ahead of its tables.
+Mail to one account is spaced by `EMAIL_GAP_MS`, because without it anyone
+who knows an address could fill its mailbox with reset mail from Juno's
+domain. The gap is claimed by updating the account row rather than by
+counting recent links, because a count read in one statement and a send in
+the next let requests at once each mail a link. The platform's schema is one
+migration while nothing is deployed; the first change after a deploy adds a
+new file.

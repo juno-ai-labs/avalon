@@ -6,7 +6,7 @@ import * as z from "zod";
 import { Accounts } from "./accounts";
 import { resetMessage, sendLater, verifyMessage } from "./email";
 import type { EmailConfig } from "./email";
-import { MIN_PASSWORD_LENGTH } from "./limits";
+import { EMAIL_GAP_MS, MIN_PASSWORD_LENGTH } from "./limits";
 import { PURCHASE_FEE_PERCENT, microToDollars } from "./money";
 import { randomId, sha256Hex } from "./secrets";
 import { StripeUnavailable, createCheckout, verifyWebhook } from "./stripe";
@@ -230,7 +230,10 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     if (route === "/verify-email/send" && request.method === "POST") {
       if (!email) throw emailOff();
       const link = await accounts.verifyLink(account.accountId);
-      if (!link) throw new RallyError(409, "email_already_verified", "This account's email is confirmed already.");
+      if (link === "verified") throw new RallyError(409, "email_already_verified", "This account's email is confirmed already.");
+      if (link === "too_soon") {
+        throw new RallyError(429, "email_sent_recently", `A confirm link was mailed in the last ${EMAIL_GAP_MS / 60_000} minutes. Check your inbox, or ask again later.`);
+      }
       sendLater(email, verifyMessage(email, account.email, link), later);
       return json({ ok: true });
     }
