@@ -44,8 +44,8 @@ note, a refusal sentence, the compaction prompt. The testing models are
 `deepseek/deepseek-v4.1-flash-1214` (the default), `openai/gpt-6.1-terra` and
 `google/gemini-4-neon`, pinned to dated versions so a run does not drift when
 an alias moves. Run it on each (`CONVERSATION_MODEL`), more than once, and
-record the result in the PRD's `state.md`. [`writing-prompts.md`](writing-prompts.md) has the wording it
-has already caught.
+record the result in the PRD's `acceptance.md`.
+[`writing-prompts.md`](writing-prompts.md) has the wording it has already caught.
 
 Its shared-MCP check starts an echo MCP server on this machine, which a
 deployed Rally cannot reach. Against a deployment, set `LIVE_MCP_URL` to a

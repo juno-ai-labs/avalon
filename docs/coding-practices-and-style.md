@@ -8,7 +8,9 @@ lint rule.
 ## Imports are static
 
 Use static `import` declarations. Do not use dynamic `import()` in production
-code, tests, or repository scripts.
+code, tests, or repository scripts. The one exception is a test of a module that
+reads its environment when it loads, such as a Next.js route in
+`examples/web-chat`: the test sets the environment first, then imports.
 
 Static imports keep the whole dependency graph visible to TypeScript, the
 bundler, lint, reviewers, and Wrangler before anything runs. A dependency must

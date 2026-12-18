@@ -13,7 +13,7 @@
   "hyperdrive": [
     {
       "binding": "HYPERDRIVE",
-      // `wrangler hyperdrive create rally-platform --connection-string=<Neon direct URL> --caching-disabled`
+      // `wrangler hyperdrive create rally-platform --connection-string=<PlanetScale direct URL> --caching-disabled`
       "id": "<hyperdrive-id>",
       "localConnectionString": "postgres://postgres:postgres@127.0.0.1:54329/postgres"
     }

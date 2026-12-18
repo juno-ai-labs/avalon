@@ -66,7 +66,7 @@ Every description **must** include these sections, in this order, as Markdown
      sessions this week" is.
 3. **Key changes**: the substantive changes, grouped by area with bold lead-ins
    (`**Server:**`, `**Platform:**`, `**Contracts:**`, `**Self-host:**`,
-   `**Console:**`). Every change a reviewer needs to see appears here.
+   `**Console:**`, `**SDKs:**`, `**Examples:**`). Every change a reviewer needs to see appears here.
 4. **Implementation details**: how it works underneath: the data flow, the
    validation path, the store or upstream boundary it crosses, and why this
    approach rather than the obvious one.

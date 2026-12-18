@@ -88,10 +88,10 @@ so a request without them looks exactly as it does at OpenAI.
 
 ## 5. Give each person their own tools
 
-A participant can carry `tools`: functions, and MCP servers with that
-person's own token. The agent uses them only in a turn that person started,
-and refuses by name when someone else asks for them. A one-person app's
-`tools` stay where they are, as tools of the agent itself.
+A participant can carry their own function `tools`. The agent uses them only
+in a turn that person started, and refuses by name when someone else asks for
+them. MCP servers with a person's own token need a session (step 6). A
+one-person app's `tools` stay where they are, as tools of the agent itself.
 
 ## 6. When to move to a session
 

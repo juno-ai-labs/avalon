@@ -40,7 +40,8 @@ hosted copy, which is how the work reaches developers and is paid for.
   the author of the message that started the turn. A call to another
   person's tool is refused by name, with the owner named.
 - No tool call waits for human approval. Every call is idempotent where the
-  tool allows, visible as an event, and recorded with the key that acted.
+  tool allows and recorded as an event in the session's log; each model
+  call's usage is reported with the key that made it.
 - The developer supplies MCP tokens. Rally does not run OAuth. Tokens are
   encrypted at rest and never returned.
 - OpenRouter is the only upstream, for the conversation model and the

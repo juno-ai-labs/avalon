@@ -79,9 +79,10 @@ records the message.
 - `isCodeShaped(text)`: whether a string already has that shape. No whitespace
   means it cannot be prose, but it can still carry a value after a colon, so
   this is a limit on what a string can be, never a reason to trust it.
+- `describeZodPath(path)`: a failing path as `param` spells it, with array
+  indexes and declared field names kept and a record key withheld as `_key_`.
 - `isDiagnosticCode(text)`: whether a string has the shape `zodDiagnosticCode`
-  composes (a label, `_invalid`, then the issues). A reporter that reads a
-  *thrown* message admits one with separators only when it passes this test.
+  composes (a label, `_invalid`, then the issues). No boundary uses it today.
 - `DIAGNOSTIC_CODE_MAX_LENGTH`: 120.
 
 One implementation, on purpose. An earlier version lived in one boundary,

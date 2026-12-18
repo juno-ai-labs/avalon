@@ -60,16 +60,19 @@ allowed. Generated declarations and applied migrations are outside the policy.
 ## Failure modes and limits
 
 A field read with a type check falls back to a default when the upstream sends
-something else (`readUsage` treats a missing `cost` as zero). That keeps a
-request alive, and it can hide drift in the upstream's shape. Where a wrong
-value would cost money or authority, parse with a schema and fail by name.
+something else. That keeps a request alive, and it can hide drift in the
+upstream's shape, so a default that touches money says so: `readUsage` uses
+zero for a missing `cost` but sets `cost_missing`, which the server logs as
+`rally_cost_missing`. Where a wrong value would cost money or authority, parse
+with a schema and fail by name.
 
 ## Testing
 
 `pnpm typecheck` proves that each double still matches the interface it claims.
 `apps/platform/test/platform.test.ts` sends a malformed body and asserts the
 field named in the 400. The server suites assert named 400s for refused tools
-and fields, but have no case that goes through `fromZodError` yet.
+and fields; "names a rejected field without echoing a key the caller chose" in
+`packages/server/test/sessions.test.ts` goes through `fromZodError`.
 
 ## Changelog
 

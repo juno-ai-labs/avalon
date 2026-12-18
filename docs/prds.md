@@ -130,6 +130,7 @@ contract changes.
 | `state.md` | **Required.** The state checklist, plus a note where one applies. Nothing else. |
 | `plan.md` | The phased build checklist, with an acceptance gate per phase. Write it only after approval, and only when sequencing matters. |
 | `design.md` | Detail too heavy for the PRD body: wire shapes, schemas, protocols, migration strategy. |
+| `acceptance.md` | The record of running the PRD's acceptance list: what ran, on which models, and what was left undone. |
 | `research.md` | Prior art, provider behavior, or investigation that informed the PRD but is not itself a proposal. |
 | `README.md` | Only for a folder that has grown into a bundle: a short map of which file is actionable. |
 

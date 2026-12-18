@@ -1018,8 +1018,9 @@ Undecided, and what each answer changes.
 1. **Which Postgres, and where.** Answered by analysis on 2026-12-17, as the
    founder asked: Neon, a fixed always-on compute in `aws-us-east-1`,
    reached through Hyperdrive with the direct connection string, and the
-   Worker placed beside it. [The analysis](../../postgres-provider-analysis.md)
-   has the prices and the reasons. Kept here until the founder confirms it.
+   Worker placed beside it. The analysis, now in git history, had the prices
+   and the reasons. Superseded: the founder chose PlanetScale Postgres behind
+   Hyperdrive.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).

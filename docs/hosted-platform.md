@@ -20,7 +20,7 @@ through a public port.
 | `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
 | `apps/platform/src/worker.ts`, `src/node.ts` | Entry points for Workers and for local runs on Node. |
 | `apps/platform/migrations/` | The platform's tables, applied after the store's by `pnpm --filter @rally/platform migrate`. |
-| `apps/console/public/` | The landing page and console: static HTML, CSS, JavaScript and the mark, served as Workers static assets. |
+| `apps/console/public/` | The landing page and console: static HTML, CSS, JavaScript and the mark, served as Workers static assets; and the terms, privacy and refund pages. |
 
 ## How it works
 
@@ -107,8 +107,9 @@ Stripe stops retrying a delivery no retry could fix.
 refunded total, tax included. The platform takes back the purchase's net
 credit times the share of the charge refunded so far, less what earlier
 refunds of that charge took, as a `refund` row keyed by the charge and that
-total: a $100 purchase with $8 tax, refunded $54, takes back $46. The fee is
-not returned, as Stripe keeps its own fee on a refund. It is a transaction
+total: a $100 purchase with $8 tax, refunded $54, takes back $46. The buyer
+gets back that share of everything paid, fee and tax included; Juno bears
+Stripe's processing fee, which Stripe does not return. It is a transaction
 that locks the account's balance row before it sums the charge's earlier
 refunds, so two refunds delivered at once count each other.
 `charge.dispute.created` takes back the disputed share the same way, as a
@@ -172,7 +173,11 @@ fourth, an unconfirmed email, which turns buying off with a button to mail a
 new link. Sign-up lands on credits. The sign-in dialog also asks for a reset
 link, and a mailed link opens the console at `#/verify-email` or
 `#/reset-password`, which confirms the email or asks for the new password,
-then clears the token from the address bar.
+then clears the token from the address bar. The terms, privacy and refund
+policies are three static pages beside it (`terms.html`, `privacy.html`,
+`refunds.html`), linked from the footer and the sign-up dialog; square
+brackets in them mark facts still to fill in, and their text needs legal
+review before launch.
 `/console/api/account` reads the token's account, balance, keys and latest
 ledger rows in one statement, each part scoped to the token's own account in
 the SQL; a sign-up writes the account, its zero balance and its sign-in token
@@ -232,6 +237,14 @@ paid session is credited. A credit Juno grants by hand is one transaction
 that inserts a `grant` row and raises the balance by the same amount, so the
 balance stays the sum of the ledger. Fraud screening is Stripe Radar's, in
 Stripe's dashboard; the platform adds none.
+
+The hosted database is PlanetScale Postgres, reached through Hyperdrive.
+Hyperdrive pools in transaction mode, so the store's `SELECT ... FOR UPDATE`
+transactions work and session-level advisory locks and `LISTEN/NOTIFY` do not.
+Its query cache is off, because writes do not clear it and a cached session
+load could return a stale lease. It takes the direct connection string, not
+the provider's own pooler, which would pool twice. It limits a statement to 60
+seconds and closes idle connections after 10 minutes.
 
 ## Failure modes and limits
 

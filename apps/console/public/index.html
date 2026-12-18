@@ -242,6 +242,12 @@
         <a href="https://github.com/juno-ai-labs/avalon/blob/main/packages/contracts/openapi.json">OpenAPI</a>
         <a href="https://github.com/juno-ai-labs/avalon">Source</a>
       </div>
+      <div class="foot-col">
+        <p>Legal</p>
+        <a href="/terms.html">Terms</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/refunds.html">Refunds</a>
+      </div>
     </footer>
 
     <dialog id="auth-dialog">
@@ -254,6 +260,10 @@
         <label id="auth-email">Email <input name="email" type="email" autocomplete="email" required /></label>
         <label id="auth-password">Password <input name="password" type="password" autocomplete="current-password" required /></label>
         <p class="hint" id="auth-rule" hidden>At least 12 characters.</p>
+        <p class="hint" id="auth-terms" hidden>
+          By creating an account you agree to the <a href="/terms.html" target="_blank">terms</a> and
+          <a href="/privacy.html" target="_blank">privacy policy</a>.
+        </p>
         <p class="error" id="auth-error" role="alert"></p>
         <button class="primary wide" type="submit" id="auth-submit">Sign in</button>
         <p class="switch" id="auth-forgot"></p>

@@ -4,8 +4,9 @@
 multi-person inference and agent API. Two or more people and one agent share
 a conversation; each person can bring their own tools and credentials beside
 the ones the agent shares. A developer calls it from their backend with an
-API key. The [PRD](PRDs/2026-12-17_multi-person-agent-api/prd.md) holds the
-product contract and the [design](PRDs/2026-12-17_multi-person-agent-api/design.md)
+API key. The [product contract](PRDs/2026-08-05_avalon-implementation-brief/prd.md)
+says what Rally promises, the [PRD](PRDs/2026-12-17_multi-person-agent-api/prd.md)
+the change that built it, and the [design](PRDs/2026-12-17_multi-person-agent-api/design.md)
 the full wire shapes; this document is the map of the code.
 
 ## Where the code lives
@@ -25,7 +26,7 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/sse.ts` | `readSse`, which reads the upstream's server-sent events, and `SseWriter`, which writes a streamed response. |
 | `packages/server/src/money.ts` | `costToMicro` and `microToDollars`: the one conversion between dollars and the micro-dollars every stored or compared amount is kept in. Exported from `@rally/server`. |
 | `packages/server/src/sessions/routes.ts` | The session routes: create, read, update, delete, participants, events. |
-| `packages/server/src/sessions/events.ts` | `POST /v1/sessions/{id}/events`: repair, addressing, the one write, then the turn. `FUNCTION_RESULT_WAIT_MS` lives here. |
+| `packages/server/src/sessions/events.ts` | `POST /v1/sessions/{id}/events`: repair, addressing, the one write, then the turn. It applies `FUNCTION_RESULT_WAIT_MS` from `store/types.ts`. |
 | `packages/server/src/sessions/compaction.ts` | When a session compacts, where it cuts, and the `session.compaction` it appends. |
 | `packages/server/src/sessions/turn.ts` | Running a turn under its lease: renewal, MCP calls with receipts, function hand-off, Code Mode, release or hand-over. |
 | `packages/server/src/sessions/mcp.ts` | A small MCP Streamable HTTP client and its failure kinds. |

@@ -1,6 +1,6 @@
 # Claude Code remote sandbox
 
-Rally's agent sessions run in an ephemeral Linux container with no persistent
+Coding-agent sessions on this repository run in an ephemeral Linux container with no persistent
 state and no Cloudflare credentials. This document is the authoritative
 definition of that environment: the setup script, the network policy, and the
 version parity we expect against CI and production. For the day-to-day commands

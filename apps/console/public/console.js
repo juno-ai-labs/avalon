@@ -275,6 +275,7 @@ function setAuthMode(mode, note = "") {
   const choosing = shape.password === "new-password";
   form.elements.password.minLength = choosing ? 12 : 0;
   $("auth-rule").hidden = !choosing;
+  $("auth-terms").hidden = mode !== "signup";
   $("auth-forgot").replaceChildren(...(mode === "login" ? [switchLink("Forgot your password?", "forgot")] : []));
   if (mode === "signup") $("auth-switch").replaceChildren("Have an account? ", switchLink("Sign in", "login"));
   else if (mode === "login") $("auth-switch").replaceChildren("New to Rally? ", switchLink("Create one", "signup"));

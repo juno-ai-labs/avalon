@@ -35,9 +35,9 @@ curl: (56) CONNECT tunnel failed, response 403
 ```
 
 The second is `wrangler dev` trying to reach Cloudflare for a binding it serves
-remotely. The self-host template's bindings (Hyperdrive and the Worker Loader)
-both run locally, so `pnpm dev` should not need it; if it appears, a binding
-with no local mode was added to `wrangler.jsonc`. See
+remotely. The self-host template's one active binding, the Worker Loader, runs
+locally, and so does Hyperdrive if uncommented, so `pnpm dev` should not need
+it; if it appears, a binding with no local mode was added to `wrangler.jsonc`. See
 [the development environment guide](dev-environment.md#5-run-the-server-on-workers-locally).
 
 The general fix is to widen the environment's network policy — the host list is

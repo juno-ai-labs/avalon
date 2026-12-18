@@ -80,7 +80,7 @@ step 5 to try it.
 curl -s http://127.0.0.1:8787/health      # ok
 curl -s -X POST http://127.0.0.1:8787/v1/sessions \
   -H "authorization: Bearer <one of RALLY_API_KEYS>" -H 'content-type: application/json' \
-  -d '{"agent":{"model":"openai/gpt-4o-mini"},"participants":[{"id":"p_maya","name":"Maya"}]}'
+  -d '{"agent":{"model":"deepseek/deepseek-v4.1-flash-1214"},"participants":[{"id":"p_maya","name":"Maya"}]}'
 ```
 
 Creating a session needs only the database. A turn calls OpenRouter, so it needs

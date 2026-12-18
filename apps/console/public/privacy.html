@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy policy · Rally</title>
+    <link rel="icon" href="/mark.png" />
+    <link rel="stylesheet" href="/console.css" />
+    <script type="module" src="/legal.js"></script>
+  </head>
+  <!--
+    Placeholders still to fill before launch, each in square brackets:
+    [contact email], [mailing address], [state of governing law].
+  -->
+  <body>
+    <header class="nav">
+      <a class="brand" href="/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+      <nav class="links">
+        <a href="/terms.html">Terms</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/refunds.html">Refunds</a>
+      </nav>
+    </header>
+    <main class="legal">
+      <h1>Privacy policy</h1>
+      <p class="hint">Last updated December 18, 2026</p>
+      <p>
+        This policy says what the hosted Rally service at this site collects, why, who else sees it, and how long
+        it is kept. Juno AI Labs Inc ("Juno", "we") runs the service and is responsible for this data. It does not
+        cover copies of Rally that others run themselves.
+      </p>
+
+      <h2>What we collect</h2>
+      <ul>
+        <li><b>Your account:</b> your email address, a one-way hash of your password, and when your email was
+          confirmed. We never store your password itself.</li>
+        <li><b>Sign-ins and keys:</b> one-way hashes of your console sign-ins and API keys, the last four
+          characters of each key, and key names. We cannot read a key back.</li>
+        <li><b>Billing:</b> each purchase, fee, refund and model charge, with the model, token counts and cost.
+          Stripe handles your card and billing address; we receive the amount, the tax and a payment reference,
+          never your card number.</li>
+        <li><b>Your network address:</b> when you sign up, a one-way hash of your IP address and the time, to
+          limit how many accounts one network can make. We do not keep the address itself.</li>
+        <li><b>Conversations you store:</b> a session's messages, participants, tool definitions and what the
+          model wrote, kept until you delete the session. The stateless endpoint keeps no content.</li>
+        <li><b>MCP tokens:</b> tokens you give Rally for MCP servers, encrypted at rest and never shown back.</li>
+        <li><b>Logs:</b> our host keeps request logs for a short time to run and debug the service. Rally's own
+          log lines name errors by kind and never include message content.</li>
+      </ul>
+      <p>
+        The console keeps your sign-in and your light or dark choice in your browser's local storage. Rally sets
+        no cookies and runs no advertising or analytics trackers.
+      </p>
+
+      <h2>Why we use it</h2>
+      <ul>
+        <li>To run your requests and your account, charge for what you use, and show you your usage.</li>
+        <li>To email you about your account: confirm-email and password-reset links, and changes to these
+          policies or our prices. We send no marketing email.</li>
+        <li>To keep the service safe: limits on sign-ups and requests, and preventing fraud.</li>
+        <li>To meet legal duties, such as tax and accounting records.</li>
+      </ul>
+      <p>We do not sell your data, and we do not use your content to train models.</p>
+
+      <h2>Who else sees it</h2>
+      <p>We share data only with the companies that run parts of the service for us:</p>
+      <ul>
+        <li><b>Cloudflare</b> hosts the service and sends our email.</li>
+        <li><b>PlanetScale</b> hosts the database.</li>
+        <li><b>OpenRouter</b> receives each request's content and passes it to the model provider you choose.
+          Each provider handles it under its own policies, which OpenRouter lists for each model.</li>
+        <li><b>Stripe</b> takes payments, works out tax and screens payments for fraud.</li>
+      </ul>
+      <p>We may also share data when the law requires it, or to protect people from harm.</p>
+
+      <h2>How long we keep it</h2>
+      <ul>
+        <li>Account and billing records, while your account is open, then as long as tax and accounting law
+          requires.</li>
+        <li>Sessions, until you delete them or close your account.</li>
+        <li>Unused email links stop working after one hour and are deleted when used.</li>
+      </ul>
+
+      <h2>Your choices</h2>
+      <p>
+        You can see your account, keys and usage in the console, and delete sessions through the API. To get a copy
+        of your data, correct it, or close your account and delete it, email [contact email]. Depending on where
+        you live, you may have further rights under laws such as the GDPR or the California Consumer Privacy Act,
+        including the right to complain to a data protection authority. We will answer within 30 days.
+      </p>
+      <p>
+        Your data is processed in the United States. Rally is not meant for children under 18.
+      </p>
+
+      <h2>Changes</h2>
+      <p>If we change this policy in a way that matters, we will email you before the change applies.</p>
+
+      <h2>Contact</h2>
+      <p>Juno AI Labs Inc, [mailing address]. Email [contact email].</p>
+    </main>
+    <footer>
+      <div class="foot-brand">
+        <a class="brand" href="/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+        <p>© 2026 Juno AI Labs Inc</p>
+      </div>
+      <div class="foot-col">
+        <p>Legal</p>
+        <a href="/terms.html">Terms of service</a>
+        <a href="/privacy.html">Privacy policy</a>
+        <a href="/refunds.html">Refund policy</a>
+      </div>
+    </footer>
+  </body>
+</html>

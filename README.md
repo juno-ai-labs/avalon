@@ -60,6 +60,8 @@ packages/contracts   The wire schemas
 apps/self-host       The template a self-hoster deploys: Workers or Node
 apps/platform        The hosted platform: accounts, API keys, credits, Stripe
 apps/console         The hosted platform's web console
+sdks                 Client libraries: TypeScript, Python, Go, Rust, Ruby
+examples             Terminal, browser and OpenAI-migration example apps
 docs                 Architecture, decisions and how we work
 ```
 
@@ -77,6 +79,8 @@ pnpm docs:check
 
 [The documentation index](docs/README.md) lists every document and the area
 each one owns. The product contract is the
+[implementation brief](docs/PRDs/2026-08-05_avalon-implementation-brief/prd.md);
+the change that built this version is the
 [multi-person agent API PRD](docs/PRDs/2026-12-17_multi-person-agent-api/prd.md).
 
 ## License

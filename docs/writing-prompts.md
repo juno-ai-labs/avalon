@@ -89,9 +89,8 @@ instead: tell a named person, say so in the reply, or try once more.
 ### Say each thing once
 
 Two rules that disagree resolve to whichever the model read last, and nothing
-checks them. The same rule stated twice drifts on the next edit. The
-personal-tool note is written twice today, in `tools.ts` and in
-`sessions/turn.ts`; the next change to it should make it one function.
+checks them. The same rule stated twice drifts on the next edit, which is why
+the personal-tool note is one function, `personalToolNote` in `tools.ts`.
 
 ### Keep Rally's text to what the room needs
 
