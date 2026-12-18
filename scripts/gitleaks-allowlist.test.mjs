@@ -59,3 +59,12 @@ test("the test credential key exception admits exactly one value", () => {
   assert.doesNotMatch("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8x", allowlist);
   assert.doesNotMatch("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh9", allowlist);
 });
+
+test("the second test credential key exception admits exactly one value", () => {
+  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("ICEiIy"));
+  assert.equal(patterns.length, 1);
+  const allowlist = new RegExp(patterns[0], "u");
+  assert.match("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8", allowlist);
+  assert.doesNotMatch("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8x", allowlist);
+  assert.doesNotMatch("ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj9", allowlist);
+});
