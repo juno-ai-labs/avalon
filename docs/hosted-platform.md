@@ -117,7 +117,12 @@ refunds, so two refunds delivered at once count each other.
 `won` gives exactly that back as `dispute_won`, once. A lost dispute keeps
 its debit. Either can leave the balance below zero, and the account is then
 refused with 402 like any other. A refund or dispute of a payment that bought
-no credit writes nothing and answers 200.
+no credit, and a won dispute that was never recorded, writes nothing, answers
+200 and logs `rally_stripe_unmatched` with the event type and Stripe's ids.
+Stripe does not promise order, so the line also catches one that arrived
+before the purchase or dispute it follows (Rally was down when the payment
+went through and Stripe was still retrying); the team corrects that account
+by hand. A redelivered event that already applied logs nothing.
 
 **Email.** The `email` port mails two links: confirm-email, sent at sign-up
 and on request, and reset-password. Each is a random token kept only as a
@@ -428,6 +433,11 @@ Deploys moved from a hand-run `wrangler deploy` to a workflow on merge, with
 migrations applied before the new Worker, because migrations only add and
 the running Worker keeps working against the new schema; a workflow that
 deployed first would serve code ahead of its tables.
+A refund or dispute that matches nothing is logged rather than stored and
+applied later, because Stripe delivers out of order only when a retry is
+involved and storing events to replay is a larger design than that case
+warrants; answering an error so Stripe retries was rejected because it would
+retry, and in time disable the endpoint for, charges that are not Rally's.
 Mail to one account is spaced by `EMAIL_GAP_MS`, because without it anyone
 who knows an address could fill its mailbox with reset mail from Juno's
 domain. The gap is claimed by updating the account row rather than by

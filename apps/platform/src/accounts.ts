@@ -371,9 +371,9 @@ export class Accounts {
    * row's reference is the charge and that running total, so a redelivered
    * event writes nothing. A transaction that locks the account's balance
    * first, so two refunds of one charge at once count each other. Returns
-   * whether a row was written.
+   * whether a row was written, or null when no purchase has this payment.
    */
-  async refundCharge(input: { charge: string; paymentIntent: string; refundedCents: number }): Promise<boolean> {
+  async refundCharge(input: { charge: string; paymentIntent: string; refundedCents: number }): Promise<boolean | null> {
     return this.db.transaction(async (query) => {
       const [purchase] = await query<{ account_id: string; net_micro: string; total_cents: string }>(
         `SELECT l.account_id, l.detail ->> 'net_micro' AS net_micro, l.detail ->> 'total_cents' AS total_cents
@@ -381,7 +381,7 @@ export class Accounts {
          WHERE l.kind = 'purchase' AND l.detail ->> 'payment_intent' = $1 FOR UPDATE OF b`,
         [input.paymentIntent],
       );
-      if (!purchase) return false;
+      if (!purchase) return null;
       const [taken] = await query<{ micro: string }>(
         `SELECT coalesce(-sum(amount_micro), 0) AS micro FROM rally_credit_ledger WHERE kind = 'refund' AND detail ->> 'charge' = $1`,
         [input.charge],
@@ -409,40 +409,47 @@ export class Accounts {
   /**
    * Takes back credit for a disputed payment, in proportion to the disputed
    * share of what was charged, once per dispute. One statement. Returns
-   * whether a row was written.
+   * whether a row was written, or null when no purchase has this payment.
    */
-  async openDispute(input: { dispute: string; paymentIntent: string; amountCents: number }): Promise<boolean> {
-    const rows = await this.db.run((query) =>
-      query(
+  async openDispute(input: { dispute: string; paymentIntent: string; amountCents: number }): Promise<boolean | null> {
+    const [row] = await this.db.run((query) =>
+      query<{ matched: boolean; written: boolean }>(
         `WITH purchase AS (
            SELECT account_id, round((detail ->> 'net_micro')::numeric * $3 / (detail ->> 'total_cents')::numeric)::bigint AS micro
            FROM rally_credit_ledger WHERE kind = 'purchase' AND detail ->> 'payment_intent' = $2),
          entry AS (
            INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at)
            SELECT account_id, 'dispute', -micro, $1, $4::jsonb, $5 FROM purchase
-           ON CONFLICT (kind, reference) DO NOTHING RETURNING account_id, amount_micro)
-         UPDATE rally_balances b SET balance_micro = b.balance_micro + entry.amount_micro
-         FROM entry WHERE b.account_id = entry.account_id RETURNING b.account_id`,
+           ON CONFLICT (kind, reference) DO NOTHING RETURNING account_id, amount_micro),
+         debited AS (
+           UPDATE rally_balances b SET balance_micro = b.balance_micro + entry.amount_micro
+           FROM entry WHERE b.account_id = entry.account_id RETURNING b.account_id)
+         SELECT EXISTS (SELECT 1 FROM purchase) AS matched, EXISTS (SELECT 1 FROM debited) AS written`,
         [input.dispute, input.paymentIntent, input.amountCents, JSON.stringify({ payment_intent: input.paymentIntent, amount_cents: input.amountCents }), this.now()],
       ),
     );
-    return rows.length > 0;
+    return row!.matched ? row!.written : null;
   }
 
-  /** Gives back what a dispute took, once, when Juno wins it. One statement. Returns whether a row was written. */
-  async winDispute(dispute: string): Promise<boolean> {
-    const rows = await this.db.run((query) =>
-      query(
+  /**
+   * Gives back what a dispute took, once, when Juno wins it. One statement.
+   * Returns whether a row was written, or null when no dispute was recorded.
+   */
+  async winDispute(dispute: string): Promise<boolean | null> {
+    const [row] = await this.db.run((query) =>
+      query<{ matched: boolean; written: boolean }>(
         `WITH lost AS (SELECT account_id, amount_micro, detail FROM rally_credit_ledger WHERE kind = 'dispute' AND reference = $1),
          entry AS (
            INSERT INTO rally_credit_ledger (account_id, kind, amount_micro, reference, detail, created_at)
            SELECT account_id, 'dispute_won', -amount_micro, $1, detail, $2 FROM lost
-           ON CONFLICT (kind, reference) DO NOTHING RETURNING account_id, amount_micro)
-         UPDATE rally_balances b SET balance_micro = b.balance_micro + entry.amount_micro
-         FROM entry WHERE b.account_id = entry.account_id RETURNING b.account_id`,
+           ON CONFLICT (kind, reference) DO NOTHING RETURNING account_id, amount_micro),
+         credited AS (
+           UPDATE rally_balances b SET balance_micro = b.balance_micro + entry.amount_micro
+           FROM entry WHERE b.account_id = entry.account_id RETURNING b.account_id)
+         SELECT EXISTS (SELECT 1 FROM lost) AS matched, EXISTS (SELECT 1 FROM credited) AS written`,
         [dispute, this.now()],
       ),
     );
-    return rows.length > 0;
+    return row!.matched ? row!.written : null;
   }
 }

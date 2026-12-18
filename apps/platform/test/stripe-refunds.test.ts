@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { TestPlatform } from "./helpers";
 import { openDatabase, paidCheckout, startPlatform } from "./helpers";
 
@@ -104,6 +104,38 @@ describe("Stripe Tax, refunds and disputes", () => {
     expect((await platform.deliver(dispute("charge.dispute.closed", id, paymentIntent, 10_800, "won"))).body).toEqual({ received: true, credited: true });
     expect((await platform.deliver(dispute("charge.dispute.closed", id, paymentIntent, 10_800, "won"))).body).toEqual({ received: true, credited: false });
     expect(await balanceOf(token)).toBe(92);
+  });
+
+  it("logs a refund or dispute that matches no purchase, and nothing for one already applied", async () => {
+    const { paymentIntent } = await buyer("unmatched");
+    const charge = `ch_${randomUUID()}`;
+    await platform.deliver(refunded(charge, paymentIntent, 5_400));
+    const unknown = `pi_${randomUUID()}`;
+    const early = `dp_${randomUUID()}`;
+    const won = `dp_${randomUUID()}`;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const answers = [
+        await platform.deliver(refunded(charge, paymentIntent, 5_400)),
+        await platform.deliver(refunded(`ch_${randomUUID()}`, unknown, 5_400)),
+        await platform.deliver(dispute("charge.dispute.created", early, unknown, 10_800)),
+        await platform.deliver(dispute("charge.dispute.closed", won, unknown, 10_800, "won")),
+      ];
+      expect(answers.map((answer) => answer.body)).toEqual([
+        { received: true, debited: false },
+        { received: true, debited: false },
+        { received: true, debited: false },
+        { received: true, credited: false },
+      ]);
+      const logged = warn.mock.calls.map((call) => JSON.parse(String(call[0])) as Record<string, unknown>).filter((line) => line.event === "rally_stripe_unmatched");
+      expect(logged.map(({ type, payment_intent }) => [type, payment_intent])).toEqual([
+        ["charge.refunded", unknown],
+        ["charge.dispute.created", unknown],
+        ["charge.dispute.closed", unknown],
+      ]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("keeps a lost dispute's debit", async () => {

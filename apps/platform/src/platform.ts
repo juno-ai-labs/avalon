@@ -277,6 +277,17 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     throw new RallyError(404, "not_found", `${request.method} /console/api${route} is not a console route.`);
   }
 
+  /**
+   * Logs a refund or dispute that matches no purchase (or a won dispute that
+   * matches no dispute). Stripe does not promise order, so one that arrives
+   * before the event it follows is answered 200 and changes nothing; the line
+   * is how the team learns of it and corrects the account by hand. Stripe's
+   * ids only, which are not secrets.
+   */
+  function unmatched(type: string, id: string, paymentIntent: string | null): void {
+    console.warn(JSON.stringify({ event: "rally_stripe_unmatched", type, id, payment_intent: paymentIntent }));
+  }
+
   async function stripeWebhook(request: Request, env: Env): Promise<Response> {
     const stripe = config.stripe(env);
     if (!stripe) throw new RallyError(503, "stripe_not_configured", "Stripe is not configured on this deployment.");
@@ -314,19 +325,23 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
           throw new RallyError(400, "charge_incomplete", "The charge has no id, payment_intent or amount_refunded.");
         }
         const debited = await accounts.refundCharge({ charge: object.id, paymentIntent: object.payment_intent, refundedCents: object.amount_refunded });
-        return json({ received: true, debited });
+        if (debited === null) unmatched(event.type, object.id, object.payment_intent);
+        return json({ received: true, debited: debited === true });
       }
       case "charge.dispute.created": {
         if (typeof object.id !== "string" || typeof object.payment_intent !== "string" || typeof object.amount !== "number") {
           throw new RallyError(400, "dispute_incomplete", "The dispute has no id, payment_intent or amount.");
         }
         const debited = await accounts.openDispute({ dispute: object.id, paymentIntent: object.payment_intent, amountCents: object.amount });
-        return json({ received: true, debited });
+        if (debited === null) unmatched(event.type, object.id, object.payment_intent);
+        return json({ received: true, debited: debited === true });
       }
       case "charge.dispute.closed": {
         if (typeof object.id !== "string") throw new RallyError(400, "dispute_incomplete", "The dispute has no id.");
+        // A lost dispute keeps its debit, so only a win needs the dispute recorded.
         const credited = object.status === "won" ? await accounts.winDispute(object.id) : false;
-        return json({ received: true, credited });
+        if (credited === null) unmatched(event.type, object.id, typeof object.payment_intent === "string" ? object.payment_intent : null);
+        return json({ received: true, credited: credited === true });
       }
       default:
         return json({ received: true });
