@@ -50,34 +50,6 @@ function allowlistRegexes(source) {
   return patterns;
 }
 
-test("the placeholder PEM exception admits only a short alphabetic body", () => {
-  const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("PRIVATE KEY"));
-  assert.equal(patterns.length, 1);
-  const allowlist = new RegExp(patterns[0], "u");
-
-  // What it is for: a placeholder in a test that asserts redaction or
-  // configuration handling rather than carrying key material.
-  assert.match(String.raw`-----BEGIN PRIVATE KEY-----\nunused-test-key\n-----END PRIVATE KEY-----`, allowlist);
-  assert.match(String.raw`-----BEGIN RSA PRIVATE KEY-----\nfake\n-----END RSA PRIVATE KEY-----`, allowlist);
-
-  // What it must never admit: real key material is hundreds of base64
-  // characters with digits and `+`, `/`, `=` — none of which the body accepts,
-  // and all of which run far past its 39-character ceiling.
-  const material = `${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQ".repeat(4)}0+/=`;
-  assert.doesNotMatch(String.raw`-----BEGIN PRIVATE KEY-----\n${material}\n-----END PRIVATE KEY-----`, allowlist);
-  // The ceiling itself, from both sides.
-  assert.match(String.raw`-----BEGIN PRIVATE KEY-----\n${"a".repeat(39)}\n-----END PRIVATE KEY-----`, allowlist);
-  assert.doesNotMatch(String.raw`-----BEGIN PRIVATE KEY-----\n${"a".repeat(40)}\n-----END PRIVATE KEY-----`, allowlist);
-  // A single digit disqualifies the body, which is what stops a truncated real
-  // key from reading as a placeholder — base64 of any DER header reaches one
-  // within a couple of dozen characters.
-  assert.doesNotMatch(String.raw`-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0\n-----END PRIVATE KEY-----`, allowlist);
-  // Worth knowing what is *not* excluded: a purely alphabetic prefix short
-  // enough to fit the ceiling passes, because at 39 characters and no digits it
-  // carries no key material — it is a header fragment, not a key.
-  assert.match(String.raw`-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----`, allowlist);
-});
-
 test("the test credential key exception admits exactly one value", () => {
   const patterns = allowlistRegexes(config).filter((pattern) => pattern.includes("AAECAw"));
   assert.equal(patterns.length, 1);

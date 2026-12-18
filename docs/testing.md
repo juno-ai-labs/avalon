@@ -49,8 +49,8 @@ record the result in the PRD's `acceptance.md`.
 
 Its shared-MCP check starts an echo MCP server on this machine, which a
 deployed Rally cannot reach. Against a deployment, set `LIVE_MCP_URL` to a
-public echo server: `scripts/live-mcp-worker.ts` is one, deployed as its own
-Worker (its header has the command). A Rally Worker cannot reach a Worker on
+public echo server: `packages/server/scripts/live-mcp-worker.ts` is one,
+deployed as its own Worker (its header has the command). A Rally Worker cannot reach a Worker on
 its own account's `workers.dev`, so give that one a custom domain on another
 zone or another account. Flow 8 waits for the abandoned turn to store what
 its model wrote, then for its lease to lapse, so a slow model's long call
@@ -234,8 +234,9 @@ blamed on the next test.
 
 **Match the run to the size of the change.** CI runs every suite for each
 revision of an open pull request, so a local run buys confidence rather than
-correctness. Two things qualify that: `ci.yml` triggers on `pull_request` only,
-so a branch with no pull request runs nothing; and `pnpm docs:check` is in no CI
+correctness. Two things qualify that: `ci.yml` runs on pull requests (and when
+the platform deploy calls it on `main`), so a branch with no pull request runs
+nothing; and `pnpm docs:check` is in no CI
 lane, so run it yourself after editing `docs/`.
 
 Run the suite that covers what you touched. Run the full `pnpm test` when the
@@ -272,7 +273,7 @@ check which files import a module. If a rule is worth pinning, something has to
 | You want to enforce | Do this |
 | --- | --- |
 | Only some files may import a module | `no-restricted-imports` in `eslint.config.mjs`, with `files` and `ignores` naming who may. |
-| A code-shape rule | A rule in `scripts/eslint-rules/` (none exists yet), registered in `eslint.config.mjs`. It sees the AST, so it fails on the shape rather than a spelling, and it runs on the file added next month. |
+| A code-shape rule | A custom ESLint rule (none exists yet), registered in `eslint.config.mjs`. It sees the AST, so it fails on the shape rather than a spelling, and it runs on the file added next month. |
 | A config or deploy setting | Not to be tested; the deploy is the test. See [Do not test CI or deployment configuration](#do-not-test-ci-or-deployment-configuration). |
 | A constant must match across packages | Import it from the package that owns it, or derive the second from the first. Never scan a source file for the spelling. |
 | A mock or double was called | Assert the state the call produced, or the arguments the double recorded. `toHaveBeenCalled()` alone asserts that Vitest works. |

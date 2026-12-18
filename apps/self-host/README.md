@@ -108,7 +108,7 @@ Then:
 2. Set the placement region in `wrangler.jsonc` to the database's region.
 3. Set the secrets: `wrangler secret put RALLY_API_KEYS`, `OPENROUTER_API_KEY`,
    `RALLY_CREDENTIAL_KEY`, and `DATABASE_URL` unless you use Hyperdrive.
-4. `pnpm deploy`.
+4. `pnpm run deploy` (plain `pnpm deploy` is a pnpm command of its own).
 
 Code Mode uses the `worker_loaders` binding. Remove it to run without Code
 Mode; sessions that ask for it are then refused with `code_mode_unavailable`.

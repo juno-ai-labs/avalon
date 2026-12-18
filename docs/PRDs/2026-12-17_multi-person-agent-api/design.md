@@ -146,10 +146,7 @@ Result side, on a response and on a turn:
 | `unclear` | The intended actor cannot be told. | only when the item before the message is the agent's own output |
 
 `source` is `model`, `forced` (mode `always` or `never`), or `fallback` (the
-decision model failed and Rally replied). These four decisions are the
-harness's existing contract (`rally_should_act`, `people_only`,
-`rally_and_people_should_act`, `no_clear_request`) under names that do not
-mention Rally.
+decision model failed and Rally replied).
 
 ### Item additions
 
@@ -535,9 +532,9 @@ one capability is a gateway that makes the turn's tool calls.
 6. Steps 1 to 5 repeat until the program returns. Only its return value goes
    to the model.
 
-A program whose calls differ between runs is halted, as today. The pre-run
-check already refuses `Date.now()`, `Math.random()` and similar in a program
-that writes; here it covers every program that calls a function tool.
+A program whose calls differ between runs is halted (`program_changed`). The
+pre-run check refuses `Date.now()`, `Math.random()` and similar in any program
+that calls a tool (`program_not_repeatable`).
 
 ### MCP calls and tokens
 
@@ -576,8 +573,8 @@ that writes; here it covers every program that calls a function tool.
 One `sequence` per session orders everything a developer sees. A human
 message takes its sequence when it is accepted, including while a turn runs.
 The model reads a people-only message that arrived mid-turn at its next turn,
-in its place. The order the model reads is derived from `sequence`; the
-second ordering the conversation object keeps today is not exposed.
+in its place. The order the model reads is derived from `sequence` and the
+turn starts (`readingOrder` in `room.ts`); no second ordering is stored.
 
 ## Self-hosting
 

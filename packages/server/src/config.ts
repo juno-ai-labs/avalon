@@ -128,10 +128,10 @@ export interface RallyServerConfig {
    * When a session compacts: the share of the model's context window, above
    * 0 and at most 1. When a turn that answered made a last model call whose
    * input and output tokens together exceed this share of the window, the
-   * session's transcript is summarized before the turn is released. Unset,
-   * nothing compacts. The number is the team's to set (a defensive limit,
-   * docs/adding-security-defensive-and-other-limits.md); `createRallyServer`
-   * refuses a value outside (0, 1].
+   * session's transcript is summarized after the turn is released, under
+   * `waitUntil`. Unset, nothing compacts. The number is the team's to set (a
+   * defensive limit, docs/adding-security-defensive-and-other-limits.md);
+   * `createRallyServer` refuses a value outside (0, 1].
    */
   compactAt?: number;
   /**

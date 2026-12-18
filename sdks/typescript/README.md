@@ -8,8 +8,12 @@ tried on Deno.
 
 ## Install
 
+The package is not published yet. Build it from a checkout of this repository
+and install the folder:
+
 ```sh
-pnpm add @rally/sdk
+pnpm --filter @rally/sdk build
+npm install ./sdks/typescript   # inside this workspace: "@rally/sdk": "workspace:*"
 ```
 
 ## Configure

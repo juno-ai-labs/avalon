@@ -3,28 +3,27 @@ import * as z from "zod";
 
 import { codeShaped, describeZodIssues, isCodeShaped, zodDiagnosticCode, DIAGNOSTIC_CODE_MAX_LENGTH } from "./zod-diagnostics";
 
-const Summary = z.looseObject({
+const Session = z.looseObject({
   id: z.string().min(1),
-  summary: z.looseObject({ topics_discussed: z.array(z.string()).nullish() }).nullish(),
+  agent: z.looseObject({ tools: z.array(z.string()).nullish() }).nullish(),
 });
 
 function rejection(input: unknown): z.ZodError {
-  const result = Summary.safeParse(input);
+  const result = Session.safeParse(input);
   if (result.success) throw new Error("expected a rejection");
   return result.error;
 }
 
 describe("zod diagnostics", () => {
   it("names the failing path and issue code", () => {
-    expect(describeZodIssues(rejection({ summary: { topics_discussed: [] } })))
+    expect(describeZodIssues(rejection({ agent: { tools: [] } })))
       .toContain("id:invalid_type");
   });
 
   it("names a nested path, which is what locates a provider's shape drift", () => {
-    // The real one: Fireflies answered 200 with a body whose shape had moved.
-    // "unexpected_error" made two identical log lines; the path makes it one edit.
-    expect(describeZodIssues(rejection({ id: "x", summary: { topics_discussed: [{ name: "pricing" }] } })))
-      .toContain("summary.topics_discussed.0");
+    // "unexpected_error" would make two identical log lines; the path makes it one edit.
+    expect(describeZodIssues(rejection({ id: "x", agent: { tools: [{ name: "search" }] } })))
+      .toContain("agent.tools.0");
   });
 
   it("marks a whole-value mismatch with something no field can be mistaken for", () => {
@@ -48,15 +47,14 @@ describe("zod diagnostics", () => {
     expect(describeZodIssues(result.error)).toContain("unrecognized_keys");
   });
 
-  it("never carries a member's data that a record schema put on the path", () => {
+  it("never carries a caller's data that a record schema put on the path", () => {
     // `z.record` keys are the *value's*, not the schema's. A schema keyed by
-    // address or secret would otherwise put it in a log line, an RPC message,
-    // and an operator notice posted to Slack.
+    // address or secret would otherwise put it in a log line or an error response.
     const Directory = z.record(z.string(), z.number());
     for (const key of [
-      "alex@juno-labs.com",
+      "maya@example.test",
       "sk-live-4f9a2c7e11b3",
-      "Board deck — Series A",
+      "Pricing review — Q3",
       "019fc4e0-e515-70a7-8040-271952c34b21",
     ]) {
       const result = Directory.safeParse({ [key]: "not a number" });
@@ -78,7 +76,7 @@ describe("zod diagnostics", () => {
     const Open = z.record(z.string(), z.number());
     const result = Open.safeParse({ "seat (row 3)": "x" });
     if (result.success) throw new Error("expected a rejection");
-    const code = zodDiagnosticCode(result.error, "chart")!;
+    const code = zodDiagnosticCode(result.error, "request")!;
     expect(code).toMatch(/^[a-z0-9_:.-]+$/iu);
     expect(code.length).toBeLessThanOrEqual(DIAGNOSTIC_CODE_MAX_LENGTH);
     // Sanitizing it to `seat_row_3` would still be the value, with the
@@ -88,7 +86,7 @@ describe("zod diagnostics", () => {
     expect(code).toContain("_key_");
   });
 
-  it("truncates rather than emitting a code too long for its narrowest consumer", () => {
+  it("truncates a code at DIAGNOSTIC_CODE_MAX_LENGTH", () => {
     expect(codeShaped("a".repeat(500))).toHaveLength(DIAGNOSTIC_CODE_MAX_LENGTH);
   });
 });
@@ -97,7 +95,7 @@ describe("isCodeShaped", () => {
   it("accepts what codeShaped produces, separators included, and refuses anything that could be prose", () => {
     expect(isCodeShaped(codeShaped("request_invalid:tools.0.server_url:invalid_value"))).toBe(true);
     expect(isCodeShaped("model_not_found")).toBe(true);
-    expect(isCodeShaped("handler_error:ZodError")).toBe(true);
+    expect(isCodeShaped("response_invalid:ZodError")).toBe(true);
     expect(isCodeShaped("Provider included customer@example.com in its response")).toBe(false);
     expect(isCodeShaped('[{"code":"invalid_type","path":["id"]}]')).toBe(false);
     expect(isCodeShaped("")).toBe(false);

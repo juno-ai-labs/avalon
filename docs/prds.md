@@ -148,8 +148,8 @@ prose:
 
 > Created 2026-12-17.
 >
-> Rally stops being an app and becomes an open source API server: inference
-> and agent sessions for conversations with two or more people and one agent.
+> Rally is an open source API server: inference and agent sessions for
+> conversations with two or more people and one agent.
 > Wire shapes are in [`design.md`](design.md).
 ```
 

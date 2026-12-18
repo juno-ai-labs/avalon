@@ -15,7 +15,10 @@ import * as z from "zod";
  * nothing else.
  */
 
-/** The longest a diagnostic code may be and still read as one. */
+/**
+ * The longest a diagnostic code may be and still read as one. The number was
+ * set for a consumer that no longer exists; it is the team's to confirm.
+ */
 export const DIAGNOSTIC_CODE_MAX_LENGTH = 120;
 
 /** How many issues a description names before it stops. */
@@ -49,7 +52,7 @@ const ROOT_PATH = "-root-";
  */
 const WITHHELD_SEGMENT = "_key_";
 
-/** What a declared property name looks like, and what a member's data does not. */
+/** What a declared property name looks like, and what a caller's data does not. */
 const DECLARED_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
 const OUTSIDE_CODE_SHAPE = /[^A-Za-z0-9_:.-]/gu;
@@ -81,7 +84,7 @@ export function isCodeShaped(text: string): boolean {
 /**
  * The failing paths and issue codes, and nothing else.
  *
- * Paths and issue codes are schema shape, not member data, so they may be
+ * Paths and issue codes are schema shape, not a caller's data, so they may be
  * logged and may cross a boundary. The rejected *values* may not, and are left
  * behind. So are the names `unrecognized_keys` reports, which come from the
  * rejected object.

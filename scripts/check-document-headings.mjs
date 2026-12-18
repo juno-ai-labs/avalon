@@ -2,16 +2,14 @@
 /**
  * Catches Markdown headings that a merge or rebase truncated into body text.
  *
- * This exists because it already happened. Rebasing the theme branch onto a
- * `main` that had moved 124 commits ahead ate the `### 2026-0` from the front of
- * eight changelog headings across two documents, leaving lines like
+ * This exists because it already happened. A rebase once ate the `### 2026-0`
+ * from the front of changelog headings, leaving lines like
  *
- *     8-13 — A saved message is rendered outside the application's origin
+ *     8-13 — A turn releases its lease on error
  *
- * One of them was not even the branch's own entry. Nothing failed: the file is
- * still valid Markdown, the text is still there, and the only symptom is that
- * the entry stops being a heading — it disappears from the outline and its body
- * is swallowed into the entry above. `docs/module-documents.md` makes the
+ * Nothing failed: the file is still valid Markdown, the text is still there,
+ * and the only symptom is that the entry stops being a heading — it disappears
+ * from the outline and its body is swallowed into the entry above. `docs/module-documents.md` makes the
  * changelog the one non-negotiable section of a module document, so a heading
  * that quietly stops being one is worth a build failure.
  *
@@ -24,7 +22,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { isEntryPoint } from './entry-point.mjs';
 
 /**
  * A line that begins with something date-like and then an em dash, but is not a
@@ -77,7 +74,7 @@ async function check(directory) {
   return problems;
 }
 
-if (isEntryPoint(import.meta.url)) {
+if (import.meta.main) {
   const problems = await check('docs');
   for (const problem of problems) {
     process.stderr.write(

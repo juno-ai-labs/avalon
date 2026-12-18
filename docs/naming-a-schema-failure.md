@@ -23,10 +23,8 @@ written:
   indexed log field rightly refuses to copy an arbitrary message, because
   provider prose and user content must not land there. Unless it is told that a
   schema rejection's *structure* is safe, it answers with a generic code.
-- **A returned failure drops it.** An adapter that throws gets its code logged;
-  one that returns `{ ok: false, message }` often gets nothing.
 
-Each of the three costs its own diagnosis of the same bug.
+Each of the two costs its own diagnosis of the same bug.
 
 ## What is safe to carry
 
@@ -43,8 +41,7 @@ The line is narrower than "the path is safe":
   `alex@example.com` becomes `alex_example.com`, the same value with the
   punctuation moved.
 - **`issue.keys` on `unrecognized_keys` come from the rejected object**, not the
-  schema. Between two of our own components that is the whole diagnosis of a
-  version skew. From an outside caller or a provider it is whatever they sent.
+  schema: whatever the caller or provider sent.
 
 `describeZodIssues` therefore emits a path segment only when it is an array
 index or looks like a declared property name (a JavaScript identifier), and
@@ -53,23 +50,15 @@ nothing on a `ZodIssue` says which kind it is. The names an
 `unrecognized_keys` issue reports come from the rejected object, so they are
 left out too.
 
-## A returned failure owes a code, not its message
-
-An adapter's `message` is written for a person, and an adapter may fill it from
-a caught provider error. Nothing downstream can tell that text from safe text.
-So a returned failure carries a code the adapter writes itself, naming a
-condition it already tells apart, and the log records that code. It never
-records the message.
-
 ## The primitive
 
 `packages/contracts/src/zod-diagnostics.ts`, imported as
 `@rally/contracts/zod-diagnostics`:
 
-- `describeZodIssues(error, options?)`: the failing paths and issue codes, the
+- `describeZodIssues(error)`: the failing paths and issue codes, the
   first three, with undeclared segments withheld. The whole value is spelled
   `-root-`.
-- `zodDiagnosticCode(error, label, options?)`: `<label>_invalid:<issues>`,
+- `zodDiagnosticCode(error, label)`: `<label>_invalid:<issues>`,
   reduced by `codeShaped`, or `null` for anything that is not a `ZodError`, so a
   caller keeps its own codes for every other failure.
 - `codeShaped(text)`: the text reduced to the character class and length a

@@ -34,9 +34,7 @@
     "@types/node": "latest",
     "eslint": "latest",
     "globals": "latest",
-    "tsx": "latest",
     "typescript": "catalog:",
-    "typescript-eslint": "latest",
-    "vitest": "latest"
+    "typescript-eslint": "latest"
   }
 }

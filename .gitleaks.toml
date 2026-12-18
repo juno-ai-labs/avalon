@@ -7,20 +7,15 @@ paths = [
   '''(^|/)\.env\.local$''',
   '''(^|/)\.dev\.vars(?:\.[^/]*)?$''',
   '''(^|/)node_modules/''',
-  '''(^|/)dist(?:-[^/]+)?/''',
+  '''(^|/)dist/''',
   '''(^|/)coverage/''',
   '''(^|/)\.wrangler/''',
   '''(^|/)\.pnpm-store/''',
 ]
-# Placeholder PEM blocks in tests, which assert redaction and configuration
-# handling rather than carrying key material. The body is deliberately narrow:
-# letters and hyphens only, at most 39 characters, so it admits `fake` or
-# `unused-test-key` while a real key — hundreds of base64 characters with
-# digits, `+`, `/`, and `=` — still fails the gate.
 regexes = [
-  '''-----BEGIN [A-Z ]*PRIVATE KEY-----\\{1,2}n[A-Za-z][A-Za-z-]{0,38}\\{1,2}n-----END [A-Z ]*PRIVATE KEY-{4,5}''',
   # The credential key the server's tests encrypt MCP tokens with, in
-  # packages/server/test/helpers/rally.ts: the base64url of bytes 0..31. It
+  # packages/server/test/helpers/rally.ts and
+  # packages/server/scripts/sdk-test-server.ts: the base64url of bytes 0..31. It
   # protects nothing but test tokens. Pinned literally, so a key-shaped
   # exception cannot hide a real one.
   '''^AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8$''',

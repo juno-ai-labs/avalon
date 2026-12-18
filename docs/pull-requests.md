@@ -217,9 +217,10 @@ collides, a rename or signature change in the same files, a contract both sides
 edited.
 
 The remaining risk is a semantic conflict: two changes Git merges cleanly that
-break each other. `.github/workflows/ci.yml` runs on `pull_request` only, and
-no workflow runs the suite on `main` after a merge, so the first run to see the
-merged result is the _next_ pull request's. That is the cost accepted. A merge
+break each other. `.github/workflows/ci.yml` runs on pull requests, and on
+`main` only when `deploy-platform.yml` calls it for a merge that touches what
+the platform is built from. Any other merge is first tested by the next pull
+request. That is the cost accepted. A merge
 queue with a `merge_group` trigger would test the combined state itself; nobody
 has set one up, and whether its wait is worth it is the team's call.
 

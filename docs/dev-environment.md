@@ -130,8 +130,6 @@ console is at its root. It reads `DATABASE_URL`, `OPENROUTER_API_KEY`, and
 Workers binding, so on Node no link is mailed and an account cannot confirm
 its email, which buying needs. Confirm one by hand:
 `UPDATE rally_accounts SET email_verified_at = 0 WHERE email = '<email>'`.
-The platform's migration is not on `main` yet and was edited in place, so a
-database migrated before needs a fresh one (`CREATE DATABASE`, then migrate).
 
 ## What cannot be verified locally
 
@@ -181,9 +179,9 @@ resolved, so editing a signature in `packages/contracts` re-checks every
 package that uses it.
 
 **The ESLint cache is not, in one way.** It keys on each file's contents and
-the config, not on code the config imports. A rule in `scripts/eslint-rules/`
-lives in its own file, so changing the rule leaves every cached verdict in
-place. **Run `pnpm lint:fresh` after changing a rule.** No custom rule and no
+the config, not on code the config imports. A custom rule kept in its own
+file is not part of the cache key, so changing it leaves every cached verdict
+in place. **Run `pnpm lint:fresh` after changing a rule.** No custom rule and no
 type-aware rule exists today, so the gap is closed for now; it opens with the
 first one.
 

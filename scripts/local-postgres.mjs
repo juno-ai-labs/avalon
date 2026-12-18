@@ -12,7 +12,6 @@ import { execFileSync } from "node:child_process";
 import { chownSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 export const DEFAULT_PORT = 54329;
 
@@ -79,7 +78,7 @@ export function stopPostgres(options = {}) {
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (import.meta.main) {
   const command = process.argv[2];
   if (command === "start") console.log(startPostgres());
   else if (command === "stop") stopPostgres();

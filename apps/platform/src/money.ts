@@ -5,7 +5,7 @@ export const PURCHASE_FEE_PERCENT = 8;
  * Dollars to micro-dollars is the server's conversion, so a usage row and the
  * session's own usage round each call the same way.
  */
-export { MICRO_PER_DOLLAR, costToMicro, microToDollars } from "@rally/server";
+export { costToMicro, microToDollars } from "@rally/server";
 
 /** A purchase in cents split into what is credited, the fee, and the net, in micro-dollars. */
 export function splitPurchase(cents: number): { gross: number; fee: number; net: number } {

@@ -10,7 +10,6 @@
     "./postgres": "./src/store/postgres.ts",
     "./node": "./src/node.ts",
     "./store-suite": "./src/store/suite.ts",
-    "./code-mode": "./src/code-mode/index.ts",
     "./migrate": "./src/store/migrate.ts"
   },
   "files": [

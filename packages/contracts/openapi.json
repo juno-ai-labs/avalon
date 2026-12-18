@@ -297,7 +297,7 @@
         },
         "responses": {
           "200": {
-            "description": "The session.",
+            "description": "The session, with the events the update caused.",
             "content": {
               "application/json": {
                 "schema": {
@@ -634,8 +634,10 @@
           {
             "name": "limit",
             "in": "query",
+            "description": "Events per page. Default 500; `has_more` says whether more follow.",
             "schema": {
-              "type": "integer"
+              "type": "integer",
+              "default": 500
             }
           }
         ],

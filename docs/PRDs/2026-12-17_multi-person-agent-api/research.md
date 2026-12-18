@@ -48,9 +48,9 @@ uses. The one place the rule exists is xAI's Agent SDK (`credentials:
 started the turn"), which is a framework for agents deployed into chat tools
 and does not model the conversation.
 
-Rally's tree already enforces that rule, and more: per-turn execution
-principal, personal versus shared connections, delegation, live re-checks, and
-refusal by name.
+Rally carries that rule as the acting participant: a tool call is authorized
+against the person whose message started the turn, and refused by name
+otherwise.
 
 ### Where a participant fits in each shape
 
@@ -60,7 +60,7 @@ compliant places:
 1. an optional extra field on a message item, for example
    `{"type":"message","role":"user","author":{"id":"..."},"content":[...]}`;
 2. slug-prefixed item types and events (`rally:participant_joined`);
-3. slug-prefixed hosted tools (`rally:connection`), each with a matching item
+3. slug-prefixed hosted tools (`rally:code`), each with a matching item
    type;
 4. an extra top-level request field (`participants: [...]`), sent through the
    OpenAI SDK's `extra_body`.
@@ -73,8 +73,7 @@ said what; it has to trust or verify the authors the caller asserts.
 **In the session shape** the server holds the transcript and the participants,
 so authorship, joins, leaves and per-person credentials are server facts. A
 participant becomes a field on the session and an `author` on the message
-event, and each tool-use event can report whom it acted for. This is what
-Rally's conversation object already is. The cost is that there is no standard
+event, and each tool-use event can report whom it acted for. The cost is that there is no standard
 to be compatible with, only two vendor betas to resemble.
 
 ### What developers now expect, whichever shape
@@ -713,8 +712,8 @@ xAI's **Agent SDK** has per-user MCP connections, declared
 - "in a shared thread, each person sees and settles only their own Connect
   prompt".
 
-This is the same rule Rally already enforces (a personal connection is usable
-only by its owner as principal), shipped as an SDK feature for agents deployed
+This is the rule Rally's personal tools follow (a personal tool runs only when
+its owner is the acting participant), shipped as an SDK feature for agents deployed
 into shared chat tools. It is a framework, not an inference API, and it does
 not model the conversation itself.
 

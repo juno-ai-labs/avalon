@@ -352,7 +352,7 @@ address is kept only as a hash, and only while its sign-up window matters.
 
 ## Changelog
 
-### 2026-12-17 — Credits with an 8% purchase fee replace plans and subscriptions
+### 2026-12-17 — Prepaid credits with an 8% purchase fee
 
 The API is sold the way OpenRouter sells it: prepaid credits, debited at
 provider cost, with the fee on the purchase rather than on tokens (founder

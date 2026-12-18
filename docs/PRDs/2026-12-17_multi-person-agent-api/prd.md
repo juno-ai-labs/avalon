@@ -424,6 +424,12 @@ The hosted platform is built from the same package with its own adapters for
 keys and credits, on the Postgres store. It uses no private door into the
 server.
 
+## Impact on the product contract
+
+The [implementation brief](../2026-08-05_avalon-implementation-brief/prd.md)
+was rewritten for this PRD and states the contract it builds. Nothing here
+moves it.
+
 ## Decision log
 
 ### 2026-12-17 — A turn released after its caller left holds the queue for the next request
@@ -482,8 +488,8 @@ counts toward the session's budget like the addressing decision.
    item vocabulary.** OpenAI's Agents API and Anthropic's Managed Agents are
    nearly the same design. Rally takes OpenAI's side where they differ,
    because its events carry Responses items, so a message, a function call
-   and a tool result look the same in both of Rally's shapes and the harness
-   already speaks Responses to OpenRouter. Rejected: Anthropic's event
+   and a tool result look the same in both of Rally's shapes and the server
+   speaks Responses to OpenRouter. Rejected: Anthropic's event
    vocabulary (a second set of item shapes), and stateful Responses with
    `previous_response_id` (rejected under decision 1). Neither session API is
    a standard, so Rally resembles them and does not claim compatibility.
@@ -570,9 +576,8 @@ counts toward the session's budget like the addressing decision.
 
     What this costs, and is accepted: a turn stops when its request drops
     (non-goal 13); only the request running a turn receives text deltas
-    (non-goal 14); a caller far from the store's region pays one extra round
-    trip per request; and the conversation object's lease, alarm and
-    recovery are redesigned against a store, not reused.
+    (non-goal 14); and a caller far from the store's region pays one extra
+    round trip per request.
 
 13. **A self-hoster passes functions and a store to a factory; they do not
     extend a class.** `createRallyServer(config)` returns a `fetch` handler.
@@ -633,9 +638,8 @@ counts toward the session's budget like the addressing decision.
     calls together. When the results are posted, the next request runs the
     program again from the top. Each call it meets is answered from its
     receipt by position and input, so no MCP call is made twice and the
-    program reaches the same point with the answers in hand. This is the
-    replay Code Mode already uses after a crash
-    ([`code-mode.md`](../../code-mode.md)), now used on purpose. Rejected:
+    program reaches the same point with the answers in hand
+    ([`code-mode.md`](../../code-mode.md)). Rejected:
     - *Forbidding function tools in a program.* The founder ruled on 2026-12-17 that a program calls both kinds.
     - *Holding the request open until the results arrive.* Nothing can
       signal one request from another without a Durable Object, so the
@@ -652,9 +656,8 @@ counts toward the session's budget like the addressing decision.
     made together cost one round trip.
 
     What a future change has to respect: a program that calls a function
-    tool must give the same calls on every run. `code-mode.md` records that
-    the replay path has no test on the real runtime; this design makes that
-    path the normal one, so the test comes with it.
+    tool must give the same calls on every run. The workerd test
+    (acceptance 15) proves replay on the real runtime.
 
 18. **Rally writes the compaction itself.** `POST /v1/responses/compact` is
     part of the Open Responses reference, and the founder ruled on
@@ -687,8 +690,8 @@ counts toward the session's budget like the addressing decision.
 
 20. **The loop lives in the server package.** The founder ruled on
     2026-12-17 that the ideas matter more than any earlier code, so the turn
-    loop is written for one request in `packages/server`. Rejected: building
-    on a loop kernel written for a long-lived process.
+    loop is written for one request in `packages/server`. Rejected: reusing
+    an agent loop written for a long-lived process.
 
 21. **A function result is waited for 60 seconds, and a late one is
     refused.** The number is the founder's, given on 2026-12-17. Nothing
@@ -744,7 +747,7 @@ Sketch only. The authority is the migration the Postgres adapter ships.
 `api_keys` (a hash, never the key), `credit_ledger` (append-only purchases,
 fees, usage and refunds in micro-US-dollars) and a balance per account.
 
-## Regional impact
+## Where data lives
 
 A session's transcript and tokens rest wherever
 the store is. The hosted platform has one Postgres database in one region,
@@ -834,7 +837,8 @@ finishes, text deltas, each tool call with `on_behalf_of`, and the turn's
 usage at the end.
 
 **Model-usability acceptance.** The refusal sentences and the room
-instructions are evaluated on the configured medium fallback model for: a
+instructions are evaluated on the testing models
+([`testing.md`](../../testing.md)) for: a
 personal tool asked for by its owner, the same tool asked for by someone
 else, two people with the same MCP server, a people-only exchange followed by
 a request that refers back to it, and no repeated call after a refusal.
@@ -956,6 +960,6 @@ function result (60 seconds), how long an idle session is kept (until
 deleted), size caps (none in this version), the turn lease and Code Mode's
 quiet window.
 
-Still the team's to set, for the hosted platform: a minimum password length,
-how long a console sign-in lasts, and a sign-up rate limit. Until then there
-is none of each.
+Set by the founder for the hosted platform: a 12-character minimum password,
+a 30-day console sign-in, and 5 sign-ups per address an hour
+(`apps/platform/src/limits.ts`).
