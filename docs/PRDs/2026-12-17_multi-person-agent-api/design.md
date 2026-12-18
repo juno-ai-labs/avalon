@@ -1,7 +1,7 @@
 # Design: multi-person agent API
 
 > Companion to [`prd.md`](prd.md), written 2026-12-17. The wire shapes, the
-> self-host ports and the repository map, at the level needed to build
+> self-host ports, at the level needed to build
 > against. Field names here are the proposal; the contract that ships is the
 > schema in the server package. Nothing here has been run.
 
@@ -725,77 +725,3 @@ the queue as it was before the lock was granted. The suite found this
   because the two steps are not atomic.
 - The port and store interfaces are the public contract. A change to one is
   a major version.
-
-## The repository afterwards
-
-Proposed layout. The clearing change lists each path it removes. Every path
-is under the one dual licence (PRD key design decision 19).
-
-| Path | Licence | Holds |
-| --- | --- | --- |
-| `packages/bind` | AGPL or commercial | The loop kernel, if rollout step 2 keeps it. Otherwise deleted, with a smaller loop in `packages/server`. |
-| `packages/contracts` | AGPL or commercial | The wire schemas and the OpenAPI document generated from them. |
-| `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and the Postgres adapter, the MCP client, addressing, Code Mode, metering. |
-| `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, Hyperdrive binding. |
-| `apps/platform` | AGPL or commercial | The hosted Worker: accounts, keys, credit ledger, Stripe webhook, console API. |
-| `apps/console` | AGPL or commercial | The hosted console. |
-| `apps/site` | AGPL or commercial | The public site and API documentation. |
-
-### What stays, reshaped
-
-| From | Becomes |
-| --- | --- |
-| `packages/bind` | Unchanged if it runs inside one request with small changes. Otherwise its design is kept and its code replaced (PRD key design decision 20). |
-| `packages/agent-harness`: `runHarnessWithBind`, `RunHarnessInput`, the OpenRouter Responses client, the addressing question and cascade | The core of `packages/server`, run inside one request with in-memory ports. Rally's own prompts and plugins come out. The JEV client is pointed at OpenRouter's Decisions route. |
-| `apps/api/src/services/workstream-participant-model-message.ts`: the speaker trailer and `withoutForgedAttribution` | How an author reaches the model. |
-| The hosted-MCP pass-through in `packages/connectors` (discovery, tool listing, calls) | The MCP client. Dynamic client registration, PKCE and refresh come out: the developer supplies the token. |
-| `refusingTool` and `TOOL_REFUSALS` (`apps/api/src/services/tool-refusal.ts`) | The refusal contract in the PRD's Agent behavior section. |
-| `apps/api/src/services/code-mode/` | Code Mode, minus saved Sidekick tools. |
-| `apps/api/src/services/usage-metering.ts` (`emitInferenceUsage`, one idempotent event per model call in micro-US-dollars) | The `usage` port's event and the hosted ledger's input. |
-| The Stripe webhook handling | Credit purchases. Plans, subscriptions and overage go. |
-| Context compaction | Kept for sessions, where it also bounds what `load` reads. Its summary writer, with speaker attribution added, also serves `POST /v1/responses/compact`. |
-
-### What carries over as design, not code
-
-`apps/api/src/durable-objects/agent-loop-do.ts` (9,033 lines) and
-`ordered-transcript-sqlite/` are deleted with the other Durable Objects.
-Four of their ideas are rebuilt against the store:
-
-| Idea | In the new design |
-| --- | --- |
-| A renewable SQL lease held by the running loop | The turn lease with a token, in the store. |
-| One activation per queued message, each with its sender's authority | One queued turn per message, run in order by the lease holder. |
-| Tool receipts written before a call and settled after | `tool_receipts`, read when a turn is found interrupted. |
-| Two orderings over shared facts | One `sequence`; the model's reading order is derived from it. |
-
-The alarm, the eviction recovery and the stream checkpoint have no
-successor: nothing runs between requests, and a dropped turn is interrupted,
-not resumed.
-
-### What goes
-
-`apps/desktop`, `apps/browser`, `apps/mobile`, `apps/mcp`,
-`apps/engineering-mcp`, `apps/release-retention`; `packages/ui`,
-`packages/electron-network`, `packages/skills`, `packages/prompts` (except
-what the server takes), `packages/db` (replaced by the Postgres store's
-schema), the first-party adapters in `packages/connectors`; `plugins/`,
-`canvas-seeds/`, `patches/` that serve removed packages; in `apps/api`,
-every Durable Object, the routes, artifacts, documents, terminal, telemetry,
-pricing, crash and provider bridge Workers, the regional split, Canvases,
-Sidekicks, schedules, memory, sandboxes and elicitation; the lakehouse
-configuration in `config/`; and every document in `docs/` whose subsystem is
-gone. `docs/README.md` is rewritten to index what remains.
-
-`apps/engineering-mcp` is how the team inspects production today. It goes
-with the data it inspects; an operator tool for the hosted platform is a
-later change.
-
-### Taken from history
-
-| From ([research](research.md#deleted-or-reduced-ranked-by-value-to-the-api)) | Use |
-| --- | --- |
-| Represented send (Sideline) | Its rule is now the trust model: the represented person is the author, the key that acted is the audit record, access is checked as the represented person. |
-| Prepared conversations (session import) | `items` on session creation, stored as imported and never claimed as run. |
-| External conversation bindings | Not in this version. The design for mapping a third party's room id to a session when a developer asks for it. |
-| Breakouts | Not in this version. The design for a fork endpoint. |
-| The three storage designs of 2026-08-15, one of them Postgres | Read before writing the Postgres adapter. |

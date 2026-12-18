@@ -1,7 +1,7 @@
 # Multi-person agent API: acceptance record
 
-What was run against the PRD's acceptance list, and what was cleared away
-beside it. Where the PRD has got to is in [`state.md`](state.md).
+What was run against the PRD's acceptance list. Where the PRD has got to is in
+[`state.md`](state.md).
 
 ## Acceptance record
 
@@ -63,21 +63,3 @@ The live runs found these defects, each fixed in the change that found it:
 ## Not done
 
 Nothing in the acceptance list.
-
-## The old product's Cloudflare resources
-
-Deleted on 2026-12-17, as the founder approved: every `avalon-*` and
-`rally-*` Worker (14), Workflow (5), queue (22), KV namespace (2) and D1
-database (6), and the `avalon-global-observability` bucket. On the founder's
-later word, the data room went too: the `dataroom-core` Worker (which served
-`document-lake.com`), its workflow, queue, D1 database, `OAUTH_KV` namespace
-and both `dataroom-blobs` buckets. Kept: `relay`, and the
-`production-relay-oauth` and `INFERENCE_PRICING_CACHE` namespaces; the
-`document-lake.com` zone itself is untouched. `relay` had a service binding to
-`avalon-api-global`; the founder chose to delete that Worker anyway, so
-relay's `RALLY` calls now fail and its next deploy needs the binding removed.
-
-The other nine `avalon-*` and `rally-*` R2 buckets held more than a thousand
-objects each, and a bucket must be empty to be deleted. Each has a lifecycle
-rule that expires every object older than a day; the buckets are deleted
-once Cloudflare has emptied them.

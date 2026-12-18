@@ -26,9 +26,7 @@ written:
 - **A returned failure drops it.** An adapter that throws gets its code logged;
   one that returns `{ ok: false, message }` often gets nothing.
 
-The earlier product hit all three in one week, and each cost its own diagnosis
-of the same bug. That catalogue described the deleted product and is in git
-history.
+Each of the three costs its own diagnosis of the same bug.
 
 ## What is safe to carry
 
@@ -112,7 +110,3 @@ cut off mid-path probably was.
 
 The label is the caller's and describes the *boundary*, not which side was
 wrong. Choose it for the reader of the log.
-
-## Changelog
-
-The earlier entries described the deleted product and are in git history.

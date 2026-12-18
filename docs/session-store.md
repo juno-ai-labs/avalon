@@ -342,12 +342,12 @@ package runs do not drop each other's database.
 
 ## Changelog
 
-### 2026-12-17 — Sessions move from Durable Objects to Postgres behind an interface
+### 2026-12-17 — Sessions live in Postgres behind an interface
 
-Durable Objects were dropped for their start time, and D1 with them (founder
-decisions). Postgres was chosen for row locks and transactions that span the
-lease, the queue and the log; Neon was the recommended host, by an analysis
-now in git history, and PlanetScale was deployed instead. The store is an interface with a
+Durable Objects were ruled out for their start time, and D1 with them
+(founder decisions). Postgres was chosen for row locks and transactions that
+span the lease, the queue and the log; the hosted database is PlanetScale.
+The store is an interface with a
 guarantee suite rather than Postgres code in the server, because self-hosters
 asked to bring their own storage, and a suite is the only way to tell them
 what an adapter must keep. The lock-then-read split was forced by the suite

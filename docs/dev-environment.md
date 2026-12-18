@@ -6,8 +6,7 @@ cache.
 
 AI coding agents: read this at the start of every session, before running a
 setup or server command. If a step here has drifted from reality, fix the step
-in the same change rather than working around it. The container this guide
-assumes is described in [the sandbox environment](sandbox.md).
+in the same change rather than working around it.
 
 ## Prerequisites
 
@@ -169,7 +168,7 @@ Which tests to run for a change is in
 
 `pnpm lint` and `pnpm typecheck` both cache. Both caches are gitignored and CI
 checks out fresh, so neither changes what CI proves. At the tree's current size
-both are fast: measured on the sandbox, `pnpm lint` took about 2s cold and under
+both are fast: measured locally, `pnpm lint` took about 2s cold and under
 1s warm, and a warm `pnpm typecheck` about 4s.
 
 | Gate | Cache |

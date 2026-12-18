@@ -66,7 +66,3 @@ found without false positives. `eslint.config.mjs` holds only the standard
 JavaScript and TypeScript rules today, so the rules above are kept by review.
 A change that adds a lint rule for one of them registers it there and records
 it here.
-
-## Changelog
-
-The earlier entries described the deleted product and are in git history.

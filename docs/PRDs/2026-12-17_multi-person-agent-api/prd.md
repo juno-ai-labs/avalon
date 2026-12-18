@@ -2,12 +2,11 @@
 
 > Created 2026-12-17.
 >
-> Rally stops being an app and becomes an open source API server: inference
-> and agent sessions for conversations with two or more people and one agent.
-> Anyone can run it. Juno also hosts it, as the way to market and to fund the
-> work. Wire shapes, self-host ports and the repository map are in [`design.md`](design.md). Provider research, the audit of this
-> repository and its history are in [`research.md`](research.md). This PRD
-> replaces the standing contract,
+> Rally is an open source API server: inference and agent sessions for
+> conversations with two or more people and one agent. Anyone can run it.
+> Juno also hosts it, as the way to market and to fund the work. Wire shapes
+> and self-host ports are in [`design.md`](design.md). Provider research is
+> in [`research.md`](research.md). The standing contract is
 > [the Rally implementation brief](../2026-08-05_avalon-implementation-brief/prd.md).
 
 ## Summary
@@ -34,19 +33,13 @@ OpenRouter key. Juno also runs it as a hosted platform, which is how the
 server reaches developers and what pays for the work, and charges an 8% fee
 when a developer buys credits. A session is rows in a database and a turn runs inside the
 request that started it, so no request waits for a per-session process to
-start. The Canvases and Sidekicks product, its desktop, browser and mobile
-apps, and its connectors are deleted.
+start.
 
 ## Motivation
 
-**The product did not find a market, and the part that is hard to build has
-no other way out.** This repository has been through four product shapes
-since 2026-07-31 ([research](research.md#timeline)). The last pivot's merge
-(`128d42bae`) says the Channels and Threads product "failed to win market
-interest". Through each shape one thing kept being rebuilt and kept working:
-several people and one agent in one conversation, where each person's turn
-runs with that person's authority. Today it is reachable only through Rally's
-own apps.
+**The hard part has no home.** Several people and one agent in one
+conversation, where each person's turn runs with that person's authority, is
+hard to build and no API offers it.
 
 **No provider offers it.** The research read each provider's live
 documentation on 2026-12-17:
@@ -66,11 +59,9 @@ documentation on 2026-12-17:
 
 **A developer who wants this today builds it.** They prefix names onto
 message text, keep a table of whose token goes with which call, write their
-own rule for when the agent should stay quiet, and learn the lessons this
-repository's changelogs record
-([research](research.md#lessons-the-changelogs-record)): authority belongs to
-a message and never to a session, and a message the agent ignored must still
-be visible to it later.
+own rule for when the agent should stay quiet, and learn two lessons the hard
+way: authority belongs to a message and never to a session, and a message the
+agent ignored must still be visible to it later.
 
 **What is not known.** No customer request, interview or measurement for this
 API is recorded in this repository. The decision to make Rally an API is the
@@ -116,79 +107,69 @@ first evidence will be whether developers send requests.
     is called, a turn makes one read and one small write to the store, and
     starts no per-session process. Addressing is decided before the write,
     so the message and its turn are stored together.
-12. The repository contains the API, its hosted platform and nothing of the
-    old product. Every package is under one dual licence: AGPL-3.0 or
-    commercial.
+12. Every package is under one dual licence: AGPL-3.0 or commercial.
 
 ## Non-goals
 
-1. **Rally's own end-user apps.** The desktop, browser and mobile clients,
-   Canvases, Sidekicks, Activity and Organizations as a product are removed.
-   Rejected: this is the pivot.
-2. **First-party connectors and Rally-run OAuth.** No Gmail, Slack, GitHub,
+1. **First-party connectors and Rally-run OAuth.** No Gmail, Slack, GitHub,
    Linear or Notion adapter, and Rally never sends a person through a consent
    screen. The developer supplies an MCP server URL and a token. Rejected for
    now: OpenAI deprecated its own connector catalogue for the same reason,
    and a generic door serves every provider.
-3. **Participants connecting to Rally directly.** No browser tokens, no
+2. **Participants connecting to Rally directly.** No browser tokens, no
    WebSocket for end users. Every request comes from the developer's backend
    with the developer's key. Deferred: signed participant tokens can be added
    when a developer needs clients to stream without a relay.
-4. **A per-call tool approval pause.** Rally does not stop a tool call to
+3. **A per-call tool approval pause.** Rally does not stop a tool call to
    wait for a person to approve it. Deferred. The reasoning is in key design
    decision 9.
-5. **Artifacts, schedules, sandboxes, memory, background agents and
+4. **Artifacts, schedules, sandboxes, memory, background agents and
    structured elicitation.** Deferred. They may return as hosted tools a
    developer turns on in a session's tool list.
-6. **MCP and Code Mode in the stateless shape.** Stateless requests take
+5. **MCP and Code Mode in the stateless shape.** Stateless requests take
    function tools only. Deferred. In a session Rally runs a JavaScript
    runtime and keeps the turn's state, so it can run a program, call MCP
    servers from it, and hold it while the developer answers a function call.
    A stateless request has nowhere to keep a credential or a program's
    receipts.
-7. **Bring your own model key on the hosted platform.** Deferred. Self-hosters
+6. **Bring your own model key on the hosted platform.** Deferred. Self-hosters
    always use their own upstream key.
-8. **A markup on tokens.** Rejected. The fee is on credit purchases, as at
+7. **A markup on tokens.** Rejected. The fee is on credit purchases, as at
    OpenRouter.
-9. **Stored, versioned agent definitions.** An agent is sent inline with the
+8. **Stored, versioned agent definitions.** An agent is sent inline with the
    request or the session. Deferred.
-10. **Chat Completions and Anthropic Messages surfaces.** Deferred. Responses
+9. **Chat Completions and Anthropic Messages surfaces.** Deferred. Responses
     is where OpenRouter, OpenAI and xAI send new work.
-11. **Webhooks.** Deferred. A request that sends an event can stream what
+10. **Webhooks.** Deferred. A request that sends an event can stream what
     follows, which covers a backend that cannot hold a connection open.
-12. **Listing or searching sessions, projects under an account, per-key
+11. **Listing or searching sessions, projects under an account, per-key
     spend limits.** Deferred. The developer created each session and holds
     its id.
-13. **Delegation as its own grant.** A person "lending" an account to the
+12. **Delegation as its own grant.** A person "lending" an account to the
     agent is not a concept. The developer puts that tool on the agent, where
     it is shared. Rejected for this version: the developer is trusted and
     already decides who shares what.
-14. **Turns that outlive their request.** A turn runs inside the request
+13. **Turns that outlive their request.** A turn runs inside the request
     that started it and stops if that request drops. No background mode.
     Deferred: it needs a queue and a way to carry output to a caller who is
     no longer connected.
-15. **A live stream for observers of a session.** Only the request running a
+14. **A live stream for observers of a session.** Only the request running a
     turn receives text as it is written. Anyone else reads finished items by
     cursor. Deferred: participants never connect to Rally, and the
     developer's backend already relays to its own clients.
-16. **Presence, read state, mentions, notifications, message editing.**
+15. **Presence, read state, mentions, notifications, message editing.**
     Rejected. These belong to the developer's product.
-17. **More than one agent in a conversation.** Deferred.
-18. **Forking a session, or merging two.** Deferred. The retired Breakouts
-    design is the starting point
-    ([research](research.md#deleted-or-reduced-ranked-by-value-to-the-api)).
-19. **Moving the old product's Canvases and Sidekicks to the API.**
-    Rejected. The founder stated on 2026-12-17 that the old product has no
-    customers, so nothing is moved, exported or kept.
-20. **Charging for Code Mode.** Deferred. Each program loads a Dynamic Worker
+16. **More than one agent in a conversation.** Deferred.
+17. **Forking a session, or merging two.** Deferred.
+18. **Charging for Code Mode.** Deferred. Each program loads a Dynamic Worker
     that Cloudflare bills; Juno carries that cost in this version.
-21. **Compaction inside a stateless request.** `context_management` on
+19. **Compaction inside a stateless request.** `context_management` on
     `POST /v1/responses` is rejected by name. Deferred: OpenRouter offers it
     for OpenAI models only, and the developer can call the compact endpoint.
-22. **A list of allowed models.** Rejected. Any OpenRouter model id is
+20. **A list of allowed models.** Rejected. Any OpenRouter model id is
     passed through, and a model that cannot do the job fails with the
     upstream's error.
-23. **Size caps.** No limit on the roster, the request body or the tool list
+21. **Size caps.** No limit on the roster, the request body or the tool list
     in this version. Deferred until something fails for want of one.
 
 ## Product behavior
@@ -443,32 +424,6 @@ The hosted platform is built from the same package with its own adapters for
 keys and credits, on the Postgres store. It uses no private door into the
 server.
 
-## Impact on the product contract
-
-This PRD replaces the whole contract.
-[The Rally implementation brief](../2026-08-05_avalon-implementation-brief/prd.md)
-describes "an AI-native workplace" organized around Canvases and Sidekicks.
-Every clause about Canvases, Sidekicks, Activity, Organizations as a visible
-hierarchy, audiences, guests and the Electron shell is withdrawn. The first
-implementing change rewrites the brief as the API's contract and rewrites the
-Names, Platform and Tool execution sections of the agent rule sheet to match.
-
-Three clauses carry over in new words:
-
-- "Viewing does not create participation" becomes: a participant exists only
-  because the developer named them.
-- "The agent uses typed, authorized tools" becomes: the agent uses the tools
-  the developer supplied, and each call is authorized against the acting
-  participant.
-- "Ordinary authorized external writes execute without a global approval
-  gate, but every attempt is idempotent, visible, and audited" holds as
-  written: no approval pause, every call an event in the session's log.
-
-The impersonation clause ("can impersonate" with audit attribution to the
-operator) becomes the whole trust model: the developer's key posts as any
-participant, the participant is the author, and the key id is the audit
-record.
-
 ## Decision log
 
 ### 2026-12-17 — A turn released after its caller left holds the queue for the next request
@@ -545,21 +500,20 @@ counts toward the session's budget like the addressing decision.
    item. The usual client loop appends output to input, so the developer
    keeps the fact with no extra work and Rally reads it back. Rejected: a
    response-level flag alone. The developer would have to remember, per
-   message, that the agent had ignored it, and the history records what
-   happens when the agent later cannot tell
-   ([research](research.md#lessons-the-changelogs-record), lesson 2).
+   message, that the agent had ignored it, or the agent later cannot tell.
 
 5. **Authority belongs to a message.** The acting participant is the author
    of the message that started the turn, in both shapes. Rejected: a session
    owner, a per-request `acting_participant` the developer sets freely, and
-   letting the model choose whose account to use. The first was shipped and
-   reversed on 2026-08-12. The last puts authority in the model's hands.
+   letting the model choose whose account to use. The first gives one person
+   the authority of every speaker. The last puts authority in the model's
+   hands.
 
 6. **A message from a second person never steers the first person's turn.**
    It queues as its own turn. Rejected: xAI's `preempt` and OpenAI's "a
-   message mid-turn steers" as the default. Both assume one writer. This
-   repository's history never settled whose authority a steered turn has, and
-   queueing means the question does not arise.
+   message mid-turn steers" as the default. Both assume one writer. Whose
+   authority a steered turn has is an open question, and queueing means it
+   does not arise.
 
 7. **Tools live in two places, the agent or a participant, and nowhere
    else.** That one rule gives shared tools, personal tools, and two people
@@ -572,8 +526,7 @@ counts toward the session's budget like the addressing decision.
    name.** Rejected: showing each turn only its speaker's tools. The tool
    list would change with each speaker and break the prompt cache on every
    turn, and the model could not tell a person that a colleague has the tool
-   they need. This keeps rule 14 of the old product's `docs/agent-tools.md`
-   (deleted with it; see git history): never hide a tool, refuse it by name.
+   they need. The rule: never hide a tool, refuse it by name.
 
 9. **No approval pause; an explicit request for one is an error.** OpenAI and
    OpenRouter accept `require_approval` on an MCP tool and default it to
@@ -593,9 +546,8 @@ counts toward the session's budget like the addressing decision.
     new one.
 
 11. **One upstream: OpenRouter, for both models.** Model ids are OpenRouter's.
-    The addressing classifier moves from TypeSafe's own endpoint to
-    OpenRouter's Decisions API, so one key serves both. The direct Azure
-    route is removed. Any OpenRouter model id is accepted and Rally keeps no
+    The addressing classifier uses OpenRouter's Decisions API, so one key
+    serves both. Any OpenRouter model id is accepted and Rally keeps no
     list: the founder ruled on 2026-12-17 that a developer who picks a model
     that cannot call tools owns that failure, and the upstream's error says
     what went wrong. Rejected: keeping several upstreams behind Rally's own
@@ -606,8 +558,8 @@ counts toward the session's budget like the addressing decision.
 12. **No Durable Objects. A session is rows in a store, and a turn runs
     inside the request that started it.** The founder reports that creating
     and waking a Durable Object takes one to two seconds in production, well
-    above what Cloudflare advertises. Rally's own app could work around
-    that; a developer who times each request cannot. This was reported on
+    above what Cloudflare advertises, and a developer who times each request
+    cannot work around it. This was reported on
     2026-12-17 and no measurement of it is recorded in this repository. With
     rows in a store nothing is started per session: a turn is one read, the
     loop the stateless endpoint already runs, and appends. Rejected:
@@ -617,8 +569,8 @@ counts toward the session's budget like the addressing decision.
       no object there is nothing to carry text to a caller who is waiting.
 
     What this costs, and is accepted: a turn stops when its request drops
-    (non-goal 14); only the request running a turn receives text deltas
-    (non-goal 15); a caller far from the store's region pays one extra round
+    (non-goal 13); only the request running a turn receives text deltas
+    (non-goal 14); a caller far from the store's region pays one extra round
     trip per request; and the conversation object's lease, alarm and
     recovery are redesigned against a store, not reused.
 
@@ -659,12 +611,8 @@ counts toward the session's budget like the addressing decision.
     What this costs, and is accepted: one turn runs at a time in a session.
     A second person's request to the agent waits while the first turn runs a
     slow tool or waits up to 60 seconds for a function result. People can
-    still talk to each other meanwhile. This repository's history records
-    the same complaint, long work blocking a room, and fixed it with
-    background agents
-    ([research](research.md#lessons-the-changelogs-record), lesson 5).
-    Non-goals 5 and 14 defer those, so this version does not keep that
-    lesson.
+    still talk to each other meanwhile. Background agents would fix long
+    work blocking a room; non-goals 4 and 13 defer them.
 
 15. **The hosted platform uses only the public ports.** Its keys, credits and
     Stripe code are adapters passed to `createRallyServer`. Rejected: a
@@ -688,8 +636,7 @@ counts toward the session's budget like the addressing decision.
     program reaches the same point with the answers in hand. This is the
     replay Code Mode already uses after a crash
     ([`code-mode.md`](../../code-mode.md)), now used on purpose. Rejected:
-    - *Forbidding function tools in a program*, the earlier draft of this
-      PRD. The founder ruled on 2026-12-17 that a program calls both kinds.
+    - *Forbidding function tools in a program.* The founder ruled on 2026-12-17 that a program calls both kinds.
     - *Holding the request open until the results arrive.* Nothing can
       signal one request from another without a Durable Object, so the
       waiting request would poll the store.
@@ -736,16 +683,12 @@ counts toward the session's budget like the addressing decision.
     server over HTTP needs no licence from Juno. Copying a Rally package
     into a closed product does, so a developer who wants Rally's types
     generates them from the OpenAPI document or buys the commercial
-    licence. Rejected: MIT for Bind and the wire schemas, which an earlier
-    draft of this PRD proposed.
+    licence. Rejected: MIT for the wire schemas.
 
-20. **The loop is rebuilt if the old one does not fit.** The founder ruled
-    on 2026-12-17 that the ideas and lessons matter more than the code, and
-    that Bind need not be kept or published. Rollout step 2 first tries the
-    Bind kernel inside one request, because it exists and is tested. If it
-    needs more than small changes, a smaller loop is written in the server
-    package and `packages/bind` is deleted. Rejected: treating Bind as a
-    fixed part the design must fit around.
+20. **The loop lives in the server package.** The founder ruled on
+    2026-12-17 that the ideas matter more than any earlier code, so the turn
+    loop is written for one request in `packages/server`. Rejected: building
+    on a loop kernel written for a long-lived process.
 
 21. **A function result is waited for 60 seconds, and a late one is
     refused.** The number is the founder's, given on 2026-12-17. Nothing
@@ -801,14 +744,9 @@ Sketch only. The authority is the migration the Postgres adapter ships.
 `api_keys` (a hash, never the key), `credit_ledger` (append-only purchases,
 fees, usage and refunds in micro-US-dollars) and a balance per account.
 
-Nothing is backfilled. The existing product's tables and databases are
-deleted with it; there are no customers whose data has to be kept.
-
 ## Regional impact
 
-The current tree runs a Global registry and regional Workers with bridges
-between them, built for Organizations with a data region. That machinery is
-removed with the product. A session's transcript and tokens rest wherever
+A session's transcript and tokens rest wherever
 the store is. The hosted platform has one Postgres database in one region,
 and its Workers are placed beside it, so a caller on another continent pays
 one long round trip per request and none per query. The region is chosen
@@ -908,49 +846,32 @@ other tool of Rally's own.
 ## Provider configuration
 
 - **OpenRouter:** one key for the hosted platform with access to the
-  Responses and Decisions routes. The TypeSafe key is retired once the
-  classifier has moved.
+  Responses and Decisions routes.
 - **Stripe:** a product for credit purchases through Checkout, and the
-  webhook that credits the ledger. The subscription products of the old
-  plans are archived.
+  webhook that credits the ledger.
 - **Cloudflare:** a new Worker for the API with placement beside the
   database, a Hyperdrive configuration for Postgres, and the Worker Loader
-  binding for Code Mode. The old product's Workers, Durable Object
-  namespaces, queues, databases and buckets are deleted in rollout step 1.
-- **Postgres:** one database for the hosted platform. The provider and the
-  region are chosen by the analysis at the start of rollout step 4 (open
-  question 1).
-- **Google, Slack, GitHub, Linear, Notion, Resend, Apple, Expo:** the
-  provider apps of the old product are retired with it.
+  binding for Code Mode.
+- **Postgres:** one database for the hosted platform, PlanetScale Postgres
+  (open question 1).
 
 ## Rollout
 
 No flag. Each surface ships to everyone when it merges.
 
-1. **Clear the repository.** Tag the last commit of the Canvases and
-   Sidekicks product, then delete it from `main` in one change, keeping the
-   pieces listed in [`design.md`](design.md#the-repository-afterwards).
-   Rewrite the implementation brief and the agent rule sheet in the same
-   change. Delete the old product's deployed Workers, Durable Object
-   namespaces, queues, databases and buckets in the same step. There are no
-   customers, so there is no notice, export or refund to schedule.
-2. **Prove the loop in a request.** Run the Bind kernel with in-memory ports
-   inside one `fetch` call, with no Durable Object. This is believed to work
-   from reading `RunHarnessInput` and has not been run. If it needs more
-   than small changes, write a smaller loop in the server package and delete
-   `packages/bind` (key design decision 20). Everything after this step
-   rests on a loop that runs in a request, so it comes before any other
-   build work.
-3. **The server package and the stateless endpoint.** `createRallyServer`,
+1. **Prove the loop in a request.** The turn loop runs with in-memory ports
+   inside one `fetch` call (key design decision 20). Everything after this
+   step rests on it, so it comes before any other build work.
+2. **The server package and the stateless endpoint.** `createRallyServer`,
    `POST /v1/responses` with participants, authors, addressing and personal
    function tools, with a static key, and the self-host template. The first
    thing that ships is something anyone can deploy.
-4. **The store and sessions.** First choose the hosted Postgres provider
+3. **The store and sessions.** First choose the hosted Postgres provider
    and region by analysis (open question 1). Then the store interface, its
    test suite, the Postgres adapter, the session object, events, the turn
    lease and queue, MCP with supplied tokens, function calls, budget, and
    Code Mode on Workers.
-5. **The hosted platform.** Accounts, keys, the credit ledger, Stripe, the
+4. **The hosted platform.** Accounts, keys, the credit ledger, Stripe, the
    console.
 
 Turning it off: a surface that misbehaves is removed by reverting its change.
@@ -1015,12 +936,9 @@ Hosted spend stops for one account by revoking its keys.
 
 Undecided, and what each answer changes.
 
-1. **Which Postgres, and where.** Answered by analysis on 2026-12-17, as the
-   founder asked: Neon, a fixed always-on compute in `aws-us-east-1`,
-   reached through Hyperdrive with the direct connection string, and the
-   Worker placed beside it. The analysis, now in git history, had the prices
-   and the reasons. Superseded: the founder chose PlanetScale Postgres behind
-   Hyperdrive.
+1. **Which Postgres, and where.** Answered by the founder: PlanetScale
+   Postgres, reached through Hyperdrive with the direct connection string,
+   and the Worker placed beside it.
 
 Numbers that are the team's to set, per
 [`adding-security-defensive-and-other-limits.md`](../../adding-security-defensive-and-other-limits.md).

@@ -78,9 +78,8 @@ inside the request that started it. Nothing runs between requests.
   documents the diff touches: `docs/rally-server.md`, `docs/session-store.md`,
   `docs/hosted-platform.md`, `docs/code-mode.md`. `docs/README.md` indexes the
   rest.
-- Review against this tree. Some documents still describe the deleted product
-  (an Electron app, a Hono API Worker, D1, regions, connectors). Do not review against
-  a rule whose subject no longer exists; report the stale document instead.
+- Review against this tree. Do not review against a rule whose subject no
+  longer exists; report the stale document instead.
 - Every finding names the rule it breaks. A PRD decision the diff reverses is a
   finding unless the PRD's decision log records the change.
 - Report a serious issue outside your lane, marked as outside it.
@@ -280,8 +279,7 @@ suite.
 
 Owns everything the others do not: correctness, edge cases, design and docs.
 
-- **Bugs.** Wrong logic, unhandled error paths, off-by-one, dead code, code
-  left over from the deleted product.
+- **Bugs.** Wrong logic, unhandled error paths, off-by-one, dead code.
 - **The open source server is the product** (decision 22). Every API behavior
   lives in `packages/server`. The hosted platform uses only the public ports
   (decision 15); flag a private hook added for it. The ports and the store

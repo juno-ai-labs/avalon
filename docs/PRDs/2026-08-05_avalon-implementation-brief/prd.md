@@ -2,9 +2,7 @@
 
 > Created 2026-08-05. Rewritten 2026-12-17 for the
 > [multi-person agent API](../2026-12-17_multi-person-agent-api/prd.md),
-> which replaced the Canvases and Sidekicks app with an API; that PRD's
-> "Impact on the product contract" section and decision log are the
-> reasoning. The earlier contract is in git history.
+> whose decision log is the reasoning.
 >
 > The product contract for Rally as a whole. Unlike a per-change PRD, this
 > one stays current: every other document defers to it on what Rally *is*,

@@ -67,7 +67,7 @@ and nothing else, because the OpenAI SDK's stream helper throws on an event
 type it does not know: `addressing` rides on the response object from
 `response.created` on. The Open Responses compliance suite passes
 every HTTP test; its WebSocket tests fail because Rally has no WebSocket mode
-(PRD non-goal 3).
+(PRD non-goal 2).
 
 **Stateful.** `/v1/sessions` keeps the conversation in the store. A session
 has an agent, participants (each with optional tools and MCP tokens), and an
@@ -597,13 +597,12 @@ developers' MCP servers are any host, and many cannot yet.
 
 ## Changelog
 
-### 2026-12-17 — The server replaces the Canvases and Sidekicks product
+### 2026-12-17 — The server is a fetch handler with ports
 
-Rally became an API instead of an app it runs itself
-([PRD](PRDs/2026-12-17_multi-person-agent-api/prd.md)). The server is a fetch
-handler with ports rather than Durable Objects, because Durable Object start
-time (1 to 2 seconds) was acceptable inside the old app and is not for a
-developer calling an API. A turn runs inside the request that started it, so
+Rally is an API ([PRD](PRDs/2026-12-17_multi-person-agent-api/prd.md)). The
+server is a fetch handler with ports rather than Durable Objects, because
+Durable Object start time (1 to 2 seconds) is too slow for a developer calling
+an API. A turn runs inside the request that started it, so
 nothing runs between requests and a dropped request leaves an interrupted
 turn rather than one that resumes. Rejected: a hosted loop that survives the
 request, which needs a runtime that outlives it and is what Durable Objects

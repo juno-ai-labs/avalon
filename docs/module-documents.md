@@ -47,8 +47,8 @@ diff makes sense, the context belongs in `docs/`.
   inside it, and say so in both files.
 - **A point-in-time proposal.** That is a [PRD](prds.md).
 - **A house specification or a process guide.** [`prds.md`](prds.md),
-  [`pull-requests.md`](pull-requests.md), [`dev-environment.md`](dev-environment.md),
-  [`sandbox.md`](sandbox.md), and this document describe how we work rather than
+  [`pull-requests.md`](pull-requests.md), [`dev-environment.md`](dev-environment.md)
+  and this document describe how we work rather than
   a part of the running product. They are registered like everything else, but
   they are not module documents and carry no changelog.
 

@@ -73,7 +73,3 @@ with a schema and fail by name.
 field named in the 400. The server suites assert named 400s for refused tools
 and fields; "names a rejected field without echoing a key the caller chose" in
 `packages/server/test/sessions.test.ts` goes through `fromZodError`.
-
-## Changelog
-
-The earlier entries described the deleted product and are in git history.

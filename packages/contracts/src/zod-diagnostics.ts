@@ -5,8 +5,8 @@ import * as z from "zod";
  * an operator can still read.
  *
  * A `ZodError` knows exactly what was wrong and where. A boundary that reduces
- * it to `invalid_request` or `internal_error` throws that away, and in the
- * earlier product each such boundary cost a separate diagnosis of the same bug.
+ * it to `invalid_request` or `internal_error` throws that away, and each such
+ * boundary costs a separate diagnosis of the same bug.
  * `docs/naming-a-schema-failure.md` records the rule and when to reach for
  * this.
  *
@@ -15,12 +15,7 @@ import * as z from "zod";
  * nothing else.
  */
 
-/**
- * The longest a diagnostic code may be and still read as one.
- *
- * Kept from the earlier product's narrowest consumer, which no longer exists;
- * no current boundary depends on the number.
- */
+/** The longest a diagnostic code may be and still read as one. */
 export const DIAGNOSTIC_CODE_MAX_LENGTH = 120;
 
 /** How many issues a description names before it stops. */
@@ -75,69 +70,30 @@ export function codeShaped(text: string): string {
 /**
  * Whether a string already has the shape `codeShaped` reduces to.
  *
- * The test a boundary applies to a thrown message before copying it into an
- * indexed field or an operator notice. A message in this class carries no
- * whitespace and no punctuation beyond a separator, so it cannot be prose —
- * not a provider's sentence, not a person's content — and it is how a code
- * thrown on purpose is told apart from a message only a log row may keep.
- *
- * One test rather than one per boundary. In the earlier product two boundaries
- * each spelled their own, and the second refused the `:` and `.` the first
- * accepted, so a rejection named on one side was reduced to its fallback on
- * the other.
+ * The test a boundary applies to an upstream's code before copying it into a
+ * log line or a response. A string in this class carries no whitespace and no
+ * punctuation beyond a separator, so it cannot be prose: not a provider's
+ * sentence, not a person's content. One test rather than one per boundary, so
+ * two boundaries never disagree about which separators a code may carry.
  */
 export function isCodeShaped(text: string): boolean {
   return CODE_SHAPE.test(text);
 }
 
-/** The label-and-issues shape `zodDiagnosticCode` composes. */
-const DIAGNOSTIC_CODE = /^[a-z][a-z0-9_]*_invalid:/u;
-
-/**
- * Whether a message is one this module composed, rather than merely
- * code-shaped.
- *
- * `isCodeShaped` says a string cannot be prose. It does not say who wrote it:
- * `table_value_type:${column.name}:string` passes it with a person's column
- * name in the middle, and so does a storage key or an id after a colon. A reporter that reads a *thrown message* therefore admits an
- * arbitrary message only through the narrow constant class it always
- * trusted, and a message with separators only when it has the shape that
- * `zodDiagnosticCode` alone composes — a label,
- * `_invalid`, then the issues. That is provenance by construction rather than
- * proof: a thrown `x_invalid:${value}` would pass. It is the bound the first
- * adoption's reviewers asked for, and the reason a character class is never a
- * reason to trust a value, only a limit on what it can be.
- */
-export function isDiagnosticCode(text: string): boolean {
-  return isCodeShaped(text) && DIAGNOSTIC_CODE.test(text);
-}
-
 /**
  * The failing paths and issue codes, and nothing else.
  *
- * Paths and issue codes are schema shape, not member data — the same line the
- * API's `errorHandler` already draws when it records `validation_issues` — so
- * they may be logged and may cross a boundary. The rejected *values* may not,
- * and are left behind.
+ * Paths and issue codes are schema shape, not member data, so they may be
+ * logged and may cross a boundary. The rejected *values* may not, and are left
+ * behind. So are the names `unrecognized_keys` reports, which come from the
+ * rejected object.
  */
-export function describeZodIssues(
-  error: z.ZodError,
-  options: { readonly namesUnknownKeys?: boolean } = {},
-): string {
+export function describeZodIssues(error: z.ZodError): string {
   const described = error.issues.slice(0, REPORTED_ISSUES).map((issue) => {
     const path = issue.path.length === 0
       ? ROOT_PATH
       : issue.path.map(describeSegment).join(".");
-    // `unrecognized_keys` is the one issue whose subject is not on its path:
-    // Zod reports the offending names in `keys` and leaves `path` empty. Those
-    // names come from the rejected object, so they are the caller's data unless
-    // the caller is one this deployment controls. They are the whole diagnosis
-    // of a version skew between our own components — and nothing at all worth
-    // the risk on a provider's response.
-    const keys = options.namesUnknownKeys === true && issue.code === "unrecognized_keys"
-      ? `:${issue.keys.map(describeSegment).join(".")}`
-      : "";
-    return `${path}:${issue.code}${keys}`;
+    return `${path}:${issue.code}`;
   });
   return described.join(":") || "no_issues";
 }
@@ -166,11 +122,7 @@ function describeSegment(segment: PropertyKey): string {
  * failure, such as an upstream's error code, and reach for this only where it would otherwise have said
  * "something threw".
  */
-export function zodDiagnosticCode(
-  error: unknown,
-  label: string,
-  options: { readonly namesUnknownKeys?: boolean } = {},
-): string | null {
+export function zodDiagnosticCode(error: unknown, label: string): string | null {
   if (!(error instanceof z.ZodError)) return null;
-  return codeShaped(`${label}_invalid:${describeZodIssues(error, options)}`);
+  return codeShaped(`${label}_invalid:${describeZodIssues(error)}`);
 }

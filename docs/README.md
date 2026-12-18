@@ -47,8 +47,6 @@ document is added here in the change that creates it.
 | Document | Owns |
 | --- | --- |
 | [`dev-environment.md`](dev-environment.md) | Installing, the local Postgres, running the server and platform, quality gate caches. |
-| [`sandbox.md`](sandbox.md) | The remote agent container. |
-| [`sandbox-proxy.md`](sandbox-proxy.md) | Outbound HTTPS through the sandbox proxy. |
 | [`testing.md`](testing.md) | Which suite a test belongs in, how much to run, proving a test can fail. |
 | [`coding-practices-and-style.md`](coding-practices-and-style.md) | Repository-wide implementation rules. |
 | [`type-safety-boundaries.md`](type-safety-boundaries.md) | Where a deliberate type escape may live. |

@@ -13,11 +13,6 @@ internal code name and the repository's name; it is not a user-facing name.
 source server is the primary product; the hosted platform is how Juno takes
 it to market and funds it.
 
-Rally was earlier an app Juno ran itself (Canvases and Sidekicks, and before
-that Spaces, Channels and Threads). That product was deleted in the
-[multi-person agent API PRD](docs/PRDs/2026-12-17_multi-person-agent-api/prd.md);
-its code and documents are in git history. Do not reintroduce its names.
-
 ## How we build
 
 **We design using a platform mindset**. We build simple & generic re-usable building blocks that are combined into complex and emergent behavior. For example: Lego Blocks are simple in that they have a set number of modular sizes but these simple shapes can be combined to build anything as they are modular.
@@ -88,8 +83,7 @@ by name, with the owner named, so the person who may make it can ask
 **Read [`docs/dev-environment.md`](docs/dev-environment.md) at the start of every
 session, before running a setup, server, or browser-automation command.** It
 covers installing dependencies, the local Postgres (`pnpm db:start`), running
-the server on Node and on Workers, and running the hosted platform. The
-container it assumes is defined in [`docs/sandbox.md`](docs/sandbox.md).
+the server on Node and on Workers, and running the hosted platform.
 
 ## Quality gates
 
@@ -176,8 +170,7 @@ resolution here.
 **A rejection that reaches a log, an error response, or an operator must name
 the field it rejected.** A `ZodError` knows exactly what was wrong and where;
 a boundary that reduces it to `invalid_request` or `internal_error` throws that
-away, and each such boundary in the earlier product cost a separate diagnosis
-of the same bug. [`docs/naming-a-schema-failure.md`](docs/naming-a-schema-failure.md)
+away, and each such boundary costs a separate diagnosis of the same bug. [`docs/naming-a-schema-failure.md`](docs/naming-a-schema-failure.md)
 holds the rule in full.
 
 - **Use the helpers in `@rally/contracts/zod-diagnostics`.** One
@@ -211,8 +204,8 @@ the last command's exit code, so keep `tee` last. Delete the logs when done.
 is called done.** Today that is the console (`apps/console`). Run the platform
 on Node (`pnpm dev:platform`, see [`docs/dev-environment.md`](docs/dev-environment.md)),
 drive it with Playwright, capture the screens you changed in light and dark,
-and read the images. Playwright is installed globally on the sandbox image; do
-not add a browser driver to the repository.
+and read the images. Use a globally installed Playwright; do not add a browser
+driver to the repository.
 
 ## Documentation
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import * as z from "zod";
 
-import { codeShaped, describeZodIssues, isCodeShaped, isDiagnosticCode, zodDiagnosticCode, DIAGNOSTIC_CODE_MAX_LENGTH } from "./zod-diagnostics";
+import { codeShaped, describeZodIssues, isCodeShaped, zodDiagnosticCode, DIAGNOSTIC_CODE_MAX_LENGTH } from "./zod-diagnostics";
 
 const Summary = z.looseObject({
   id: z.string().min(1),
@@ -38,7 +38,7 @@ describe("zod diagnostics", () => {
     expect(describeZodIssues(collision.error)).not.toContain("-root-");
   });
 
-  it("withholds the offending keys a caller sent unless the caller is one we control", () => {
+  it("withholds the offending keys a caller sent", () => {
     const Strict = z.strictObject({ id: z.string() });
     const result = Strict.safeParse({ id: "x", surprise: 1 });
     if (result.success) throw new Error("expected a rejection");
@@ -46,9 +46,6 @@ describe("zod diagnostics", () => {
     // any boundary but our own: a provider response carries whatever it likes.
     expect(describeZodIssues(result.error)).not.toContain("surprise");
     expect(describeZodIssues(result.error)).toContain("unrecognized_keys");
-    // Across a Durable Object RPC both sides are this deployment, and the name
-    // is the whole diagnosis of a version skew.
-    expect(describeZodIssues(result.error, { namesUnknownKeys: true })).toContain("surprise");
   });
 
   it("never carries a member's data that a record schema put on the path", () => {
@@ -98,30 +95,12 @@ describe("zod diagnostics", () => {
 
 describe("isCodeShaped", () => {
   it("accepts what codeShaped produces, separators included, and refuses anything that could be prose", () => {
-    // The alarm notice accepted `:` and `.`; the logger's own test did not,
-    // so a rejection named on one side of an RPC hop was reduced to its
-    // fallback on the other. One class, shared.
-    expect(isCodeShaped(codeShaped("projection_invalid:evaluators.0.source.connectorType:invalid_value"))).toBe(true);
-    expect(isCodeShaped("sidekick_missing")).toBe(true);
+    expect(isCodeShaped(codeShaped("request_invalid:tools.0.server_url:invalid_value"))).toBe(true);
+    expect(isCodeShaped("model_not_found")).toBe(true);
     expect(isCodeShaped("handler_error:ZodError")).toBe(true);
     expect(isCodeShaped("Provider included customer@example.com in its response")).toBe(false);
     expect(isCodeShaped('[{"code":"invalid_type","path":["id"]}]')).toBe(false);
     expect(isCodeShaped("")).toBe(false);
     expect(isCodeShaped("a".repeat(DIAGNOSTIC_CODE_MAX_LENGTH + 1))).toBe(false);
-  });
-});
-
-describe("isDiagnosticCode", () => {
-  it("admits only what this module composes, not every code-shaped message", () => {
-    // A code-shaped message can still carry a member's column name or an R2
-    // key after a colon; a reporter that copies thrown messages by shape alone
-    // would index them. Only the label-and-issues shape is this module's.
-    expect(isDiagnosticCode("admit_external_event_invalid:event.eventSequence:invalid_type")).toBe(true);
-    expect(isDiagnosticCode(zodDiagnosticCode(rejection({ summary: { topics_discussed: [] } }), "response")!)).toBe(true);
-    expect(isDiagnosticCode("memory_table_value_type:Customer_Email:string")).toBe(false);
-    expect(isDiagnosticCode("inference_lakehouse_payload_object_missing:2026/09/15/run.json")).toBe(false);
-    expect(isDiagnosticCode("workstream_do_schema_hash_mismatch:27")).toBe(false);
-    expect(isDiagnosticCode("sidekick_missing")).toBe(false);
-    expect(isDiagnosticCode("Provider included customer@example.com in its response")).toBe(false);
   });
 });

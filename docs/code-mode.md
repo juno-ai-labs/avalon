@@ -126,12 +126,10 @@ the pinned workerd supports dates only up to early August 2026.
 
 ## Changelog
 
-### 2026-12-17 — Code Mode hands function calls back instead of running saved tools
+### 2026-12-17 — Code Mode hands function calls back
 
-Code Mode came from the old product, where it ran Sidekick custom tools
-inside a Durable Object. In the API, function tools belong to the developer
-and can only run on their backend, so a program cannot wait for them inside
-one request without holding it open. Rejected: holding the request until the
+Function tools belong to the developer and can only run on their backend, so a
+program cannot wait for them inside one request without holding it open. Rejected: holding the request until the
 developer answers, which ties a turn to one connection for an unbounded time.
 Chosen: end the run, hand out the calls, and replay the program from
 receipts. A future change must keep programs repeatable, or replace replay

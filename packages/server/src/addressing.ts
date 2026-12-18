@@ -4,16 +4,13 @@ import { isOutputItem, isUserMessage } from "./room";
 import type { Upstream } from "./upstream";
 import { readUsage } from "./upstream";
 
-/** The decision model's context: the old product's numbers, carried over. */
+/** The decision model's context: the recent messages it sees, and how much of each. */
 const MAX_RECENT_MESSAGES = 10;
 const MAX_RECENT_MESSAGE_CHARACTERS = 1_000;
 
 /**
- * The four answers, with the meaning, inclusions and exclusions of the old
- * product's addressing question (`rally_should_act`, `people_only`,
- * `rally_and_people_should_act`, `no_clear_request`) under names that do not
- * mention Rally. OpenRouter's Decisions API takes each criterion as one
- * description string.
+ * The four answers, each with its meaning, inclusions and exclusions.
+ * OpenRouter's Decisions API takes each criterion as one description string.
  */
 const CRITERIA: Record<AddressingDecision, string> = {
   agent:

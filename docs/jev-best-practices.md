@@ -6,11 +6,7 @@ room expects the agent to act. JEV is most useful when an application can state
 a small decision precisely: give it named state, ask one bounded question, and
 make every answer mean something the code acts on.
 
-This guide covers designing and measuring a JEV request. Its lessons come from
-evaluations of the earlier product's addressing classifier and semantic trigger
-gate. Those corpora, numbers and evaluation tools described the deleted product
-and are in git history. They measured a different request from the one Rally
-sends now, so read them as lessons, not as a baseline for today's classifier.
+This guide covers designing and measuring a JEV request.
 
 ## What Rally sends today
 
@@ -29,9 +25,7 @@ all the trailing messages of a request, with one question per message:
   now?", with a focus rule that limits context to resolving references, the
   addressee, or a continuation.
 - **Answers.** `agent`, `people`, `both` and `unclear`, each one description
-  string in `CRITERIA` with its includes and excludes. They carry over the
-  meaning of the earlier product's four answers under names that do not mention
-  Rally.
+  string in `CRITERIA` with its includes and excludes.
 - **Mapping.** `agent` and `both` reply; `people` does not; `unclear` replies
   only when the item before the message is the agent's own output.
 - **Fallback.** The code reads only the choice, not a confidence. A missing or
