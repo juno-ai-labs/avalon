@@ -1,0 +1,43 @@
+# Rally
+
+> Rally is an open source inference and agent API for conversations between two or more people and one agent. Every message has an author, each person brings their own tools and credentials, and Rally decides when the agent should answer. Hosted at https://rallywith.ai, or self-hosted from https://github.com/juno-ai-labs/avalon.
+
+Rally's `POST /v1/responses` is a superset of the OpenAI Responses API (Open Responses): an OpenAI SDK pointed at `https://rallywith.ai/v1` works unchanged, and Rally adds `participants`, an `author` on each input item, and `addressing`, which decides whether a message is for the agent. `/v1/sessions` keeps the conversation for you instead: its roster, events and turns. Models are any model on OpenRouter.
+
+## Pricing
+
+- Hosted: pay as you go. Model calls cost what OpenRouter charges. Buying credits keeps an 8% fee: $100 buys $92 of credit. No subscription.
+- Self-hosted: free under AGPL-3.0, or under a commercial licence. You bring Postgres and an OpenRouter key; it runs on Cloudflare Workers or Node.
+
+## Sign up and call the API (people and agents)
+
+An agent can do every step over HTTP. Buying credits needs a person: they confirm the email and pay on a Stripe page.
+
+1. `POST https://rallywith.ai/console/api/signup` with `{"email": "...", "password": "at least 12 characters"}` answers `{"token": "rc_..."}`, a console sign-in. Use an email the account's owner reads: Rally mails it a confirm link.
+2. `POST https://rallywith.ai/console/api/keys` with `Authorization: Bearer <console token>` and `{"name": "backend"}` answers `{"key": "rk_live_...", ...}`. The key is shown once.
+3. The owner opens the confirm link. `POST /console/api/verify-email/send` mails a new one (at most one every 20 minutes).
+4. `POST https://rallywith.ai/console/api/checkout` with `{"amount_cents": 1000}` answers `{"url": "https://checkout.stripe.com/..."}`. The owner opens it and pays; the credit lands when Stripe confirms.
+5. `GET https://rallywith.ai/console/api/account` shows the balance, keys and whether the email is confirmed.
+6. Call `POST https://rallywith.ai/v1/responses` with `Authorization: Bearer <key>`. A 402 `insufficient_credits` means the account needs credit.
+
+Every error is `{"error": {"type", "code", "param", "message"}}`; `code` is stable and `param` names the field.
+
+## API
+
+- [OpenAPI document](https://rallywith.ai/openapi.json): every route and schema, generated from the schemas the server parses with.
+- [API catalog](https://rallywith.ai/.well-known/api-catalog): RFC 9727 linkset pointing at the OpenAPI document and health check.
+- [Agent Skill: use the Rally API](https://rallywith.ai/agent-skills/rally-api/SKILL.md): sign up, get a key and make a first multi-person call.
+
+## Docs
+
+- [Moving from the OpenAI SDK](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/moving-from-the-openai-sdk.md): turn a one-person OpenAI app into a multi-person one.
+- [Building a multi-person chat](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/building-a-multi-person-chat.md): sessions, participants, events and turns, with two examples.
+- [SDKs](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/sdks.md): TypeScript, Python, Go, Rust and Ruby clients.
+- [Code Mode](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/code-mode.md): the agent writes one program that calls many tools at once.
+- [The Rally server](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/rally-server.md): how the server works, its ports and its trust model.
+- [Self-hosting](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/apps/self-host/README.md): run Rally on Workers, Node or Docker over your own Postgres.
+
+## Optional
+
+- [Terms](https://rallywith.ai/terms.html), [Privacy](https://rallywith.ai/privacy.html), [Refunds](https://rallywith.ai/refunds.html)
+- [Source code](https://github.com/juno-ai-labs/avalon)

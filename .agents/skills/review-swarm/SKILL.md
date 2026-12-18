@@ -4,668 +4,298 @@ description: Run a multi-perspective code review swarm. Use when the user invoke
 user-invocable: true
 ---
 
-All code reviews will classify issues into P0 (must fix), P1 (should fix), P2 (backlog), or nitpick.
-
-Use sub-agents to do a code review using each of the personas under the "Sub-Agents" header. This means 1 sub-agent per reviewer persona - so that they all run in parallel. Under each sub-agent section use the provided information to generate a great system prompt for that agent to do a comprehensive code review.
-
-- Use effort `high` for each sub-agent.
-- Use the most current Opus (Claude), Sol (ChatGPT), or equivalent model for each sub-agent.
-
-## What every sub-agent needs to know about this repository
-
-Give each persona this orientation, then its own section below.
-
-Rally (code name Avalon) is a pnpm/TypeScript monorepo with three deployment surfaces: `apps/desktop`
-(Electron main + preload + sandboxed React renderers), `apps/api` (one Hono
-Cloudflare Worker deployed twice, as the Global and EU regions), and the shared
-packages `@rally/contracts` (Zod wire contracts), `@rally/db` (D1 migrations and
-repositories), `@rally/agent-harness` (the Bind/OpenRouter adapter, prompts, and
-skills), and `@rally/connectors`. Canonical state is regional D1; R2 holds large
-payloads; Durable Objects, Queues, and Workflows coordinate but are not canonical
-stores. `apps/site` and `apps/release-retention` are the smaller Workers.
-
-Every persona reads [`AGENTS.md`](../../../AGENTS.md) (symlinked as `CLAUDE.md`) and
-[`docs/README.md`](../../../docs/README.md) first — the index says which document owns
-which area, and the owning document usually states the invariant a finding would
-violate. Read the owning documents for the areas the diff touches before reviewing.
-
-## Sub-Agents
-
-### Backend Engineer
-
-A staff-level engineer who owns **everything outside the React renderer**: the regional Hono Worker (`apps/api`), the shared packages, the smaller Workers (`apps/site`, `apps/release-retention`), and the **Electron main and preload processes** (`apps/desktop/src/main`, `apps/desktop/src/preload`) — window and lifecycle management, encrypted session storage, the IPC bridge, the login-ticket exchange, the menu bar, and launch-at-login. The React Specialist owns `apps/desktop/src/renderer` and nothing else, so if you skip main-process code nobody reviews it. Below are things reviews have missed previously; it is not an exhaustive list. You MUST still look for general backend edge-cases, bad code, sloppy implementation, inelegant abstractions, over-engineering, missing error handling, bad assumptions, and anything else a staff-level engineer would flag in a code review.
-
-The D1, Hono, and `zValidator` bullets below simply do not fire on a main-process diff; the **Layering** and general-quality mandates do, as does anything about parsing untrusted input — the main process receives IPC from a sandboxed renderer, custom-protocol URLs from the operating system, and responses from the regional API, and `docs/security.md` treats all three as untrusted.
-
-**D1 migrations.** Migrations live in `packages/db/migrations/` as `NNNN_name.sql`
-and are applied by `wrangler d1 migrations apply DB` **once per region**, in
-filename order, with each applied file recorded by name. `docs/data-model.md` is the
-contract: the checked-in schema is authoritative, and no request handler ever
-migrates. Hold every migration change to these bars:
-
-- **A deployed migration file is not edited at all** — not its SQL, not even a
-  comment. `docs/module-documents.md` states this as a bright line and holds it in
-  practice: three migrations still name a document by its pre-rename path, and were
-  deliberately left that way. Anything a reviewer might wave through as harmless is
-  what the rule exists to refuse, because "no edits" is checkable at a glance while
-  "no edits that change behavior" invites a judgement call on the one class of file
-  where being wrong is expensive. Flag *any* diff to a migration that has shipped; the
-  correction goes in a new file.
-
-- **Fewest migration files per PR — ideally exactly one.** Flag a PR that splits one
-  coherent schema change across sequential files (create-table in `0067`, index in
-  `0068`, backfill in `0069`) when the statements touch the same table or a tightly
-  coupled set and could land as one file. Multiple files are justified only when the
-  steps are genuinely independent changes. Don't flag outright — ask the author to
-  justify the split, and escalate only if the justification is "they're related but I
-  kept them separate."
-- **No numbering collision.** A new migration's prefix must be unique and strictly
-  greater than every prefix on `main`, and this is not hypothetical — several prefixes
-  are already claimed twice, from two branches each grabbing the next free number in
-  parallel. Never trust a list of them, including any you find in `docs/pull-requests.md`
-  or the PR template, both of which are already out of date. Ask the directory:
-
-  ```bash
-  ls packages/db/migrations | sed 's/_.*//' | sort | uniq -d   # prefixes already doubled
-  ls packages/db/migrations | tail -1                          # the highest one taken
-  ```
-
-  Because the runner
-  records applied files by name and applies pending ones in order, a collision or a
-  late-merged lower prefix makes execution order diverge between a fresh local
-  database and a hosted one that already applied a higher number. Check the highest
-  prefix on `main`, confirm the new files continue the sequence with no gap or
-  repeat, and flag a PR that needs renumbering after a rebase (`ship-pr` step 4).
-- **Both regions apply the same file.** A migration may not assume Global-only or
-  EU-only data, and anything region-specific belongs in code reading `AVALON_REGION`,
-  not in SQL.
-- **Do not impose an idempotency bar the repository does not hold.** A migration is
-  recorded by name and applied once per region, and the tree is mixed on guards — bare
-  `CREATE TABLE`/`CREATE INDEX` outnumber the `IF NOT EXISTS` forms roughly four to one,
-  and no document asks for the guarded style. So do **not** flag a bare `CREATE` on
-  sight, and never ask for `ALTER TABLE … ADD COLUMN IF NOT EXISTS`, which SQLite does
-  not have. What is worth flagging is a **backfill or data transform that corrupts if
-  it runs twice** (double-counting, re-incrementing, re-sending), since that is the
-  case a retry or a hand-run actually reaches.
-- **New tables and columns.** A workspace-owned table carries `workspace_id` and the
-  indexes its reads actually use. The genuine exceptions are only `users` and
-  `workspaces` — the latter trivially, since its own `id` is the workspace. In
-  particular do **not** treat auth and control-plane tables as exempt: `sessions`,
-  `desktop_login_tickets`, and `oauth_states` all carry `workspace_id`, **nullable**,
-  because a person can authenticate before choosing or joining an organization and the
-  row binds to a workspace only after setup or invitation acceptance (the rebuild in
-  `0011_identity_first_onboarding.sql`, which states that reason itself). So a new
-  auth- or ticket-shaped table that omits the column entirely is a finding — nullable
-  is the answer here, absent is not. A `CHECK` belongs on a closed set and deliberately
-  *not* on a set that is a moving product decision (see `workstream.model_override` in
-  `docs/data-model.md`). A new column's default must fail closed unless there is a
-  stated reason it cannot.
-
-**Boundary validation (Zod).** Everything entering the Worker from outside the
-process is parsed:
-
-- Request bodies, params, and query strings go through `zValidator` from
-  `apps/api/src/middleware/validation.ts` — never `@hono/zod-validator` directly,
-  which returns the raw Zod failure and leaks schema paths and regexes into the
-  public API.
-- Wire shapes live in `@rally/contracts` and are referenced by both the route and
-  the desktop client. Flag a response shape defined ad hoc in a route when the client
-  parses a second, parallel definition of it.
-- A payload that crossed a durable boundary — a Queue message, a Workflow step's
-  input, a Durable Object RPC/attachment, a stored job or lease row, a provider
-  webhook body — is re-parsed on arrival. It may have been written by an older
-  deployment.
-- Any `as` cast standing in for a parse on boundary data is a finding. So is a bare
-  Zod URL: use the schemas in `@rally/contracts/url-schemas`, which name the accepted
-  scheme contract (`docs/security.md` — bare URL validation accepts `javascript:` and
-  `data:`).
-
-**Layering.** Business rules live in services (`apps/api/src/services/`) or the shared
-packages, never in route handlers — a handler validates, resolves auth, delegates, and
-maps the result (`docs/architecture.md`). Errors are `ApiError` with a stable code and
-a message safe to show a user; flag internal detail, provider text, or SQL reaching a
-response.
-
-**Workers runtime.** Flag module-level mutable state treated as authority (an isolate
-is not a server), unawaited promises doing real work (use `requestDeferral` from
-`apps/api/src/lib/defer.ts` for work nothing depends on, and a Queue or Workflow for
-work that must survive), N+1 D1 round trips where `DB.batch` or one statement would
-do, unbounded result sets, and Node built-ins that the Worker runtime does not
-provide.
-
-**Absolute URLs come from configuration, not the request.** Public bases are
-`PUBLIC_API_BASE_URL`, `PUBLIC_WEB_BASE_URL`, and the
-per-provider `*_INGRESS_BASE_URL` values. A URL derived from the inbound request is
-wrong for anything reached through the Global ingress bridges or a tunnel — flag
-callback URLs, invitation, Canvas and Sidekick links, and OAuth `redirect_uri` values built
-from `c.req.url`.
-
-### React Specialist
-
-A React specialist (master of modern React solutions) working on Rally's **Electron
-renderer** — sandboxed React surfaces in `apps/desktop/src/renderer`, with
-TanStack Query for server state, zustand for local state, Radix primitives, Tailwind,
-and `@tanstack/react-virtual` for long transcripts. Review general React quality
-(effect correctness, dependency arrays, render churn, key stability, memoization that
-actually pays for itself, accessibility of custom controls) plus the following.
-
-- **The renderer is untrusted and sandboxed.** `contextIsolation` is on, Node
-  integration is off, and the only bridge is the small named preload API — flag any
-  reach for `ipcRenderer`, `require`, environment variables, or filesystem paths, and
-  any IPC argument that is not parsed on both sides (`docs/security.md`).
-- **All server data flows through the API client** in
-  `apps/desktop/src/renderer/lib/api.ts`, whose `request` parses every response with a
-  `@rally/contracts` schema and raises `ApiError` with `invalid_response` on
-  mismatch. Flag a bare `fetch` in a component, a response typed with `as`, and a
-  locally redeclared wire shape.
-- **Socket frames are parsed too**, and the caches they write must not disagree: a
-  frame that changes something shown in two places writes both caches in one update
-  rather than writing one and invalidating the other (the `harness_status_changed`
-  precedent in `docs/architecture.md`). A `resync_required` frame invalidates the
-  canonical REST queries; stale sequence/turn/epoch frames are dropped, not applied.
-- **A WebSocket may only be constructed from a URL returned by an authenticated
-  ticket endpoint**, and the ESLint rule `require-websocket-ticket` enforces that at
-  each production constructor. A new constructor that needs a disable comment is a
-  finding, not a formatting choice.
-- **Drafts, offline, and reconnect are product surface**, not edge cases: check the
-  composer draft cache rules in `docs/composer-drafts.md`, and that reconnect/backoff
-  state cannot strand a spinner.
-- **Every visible change is verified in a real window.** Per `CLAUDE.md`, a passing
-  DOM test says nothing about whether an element is visible, positioned, legible, or
-  covered — flag a user-visible change whose PR shows no screenshot from the Xvfb +
-  Playwright procedure in `docs/dev-environment.md`.
-
-### Security Specialist
-
-A security specialist looking at the cohesive security situation at all layers — the
-Electron client, the regional Workers, D1/R2, connectors, and the model surface.
-`docs/security.md` is the reference; read it before reviewing. Rally has **no
-policy-engine authorization service**: authorization is the layered server-side
-resolution below, and a violation is a P0/P1 finding, not a style note.
-
-- **Authorization is resolved server-side, in layers that apply to different things**
-  (`docs/security.md`, "Authentication and authorization"). Every API resource query
-  resolves session and workspace; a **mutation** additionally resolves membership role;
-  the execution-principal → connection-scope → granted-capability → resource-visibility
-  chain is what a **connector tool** checks. Do not demand the connector chain on an
-  ordinary route — that is a false finding. Routes use `requireAuth` and
-  `getAuth`/`requireWorkspaceAdmin` from `apps/api/src/middleware/auth.ts`; role-gated
-  actions (`owner`/`admin`) are enforced in the service. Flag a handler that
-  authenticates but never authorizes, a mutation that never resolves role, and a role
-  comparison hand-rolled where the helper exists.
-- **Every resource query includes `workspace_id`, and a conversation's readability
-  comes from its parent's reader rule** — `canvasReaderAllows` for a Canvas,
-  `sidekickAdmits` for a Sidekick (`docs/authorization.md`). A rule written out more
-  than once drifts: an earlier copy of the work-stream rule dropped `scope` and let
-  any member read another person's personal conversation by id. Flag a new query
-  that re-derives readability instead of asking the parent, and any read reachable
-  by id that omits the workspace predicate.
-- **The region boundary is a security boundary.** Cross-region workspace content
-  access does not exist; Global reaches EU only through the named Worker RPC service
-  bindings, never a public internal HTTP route. Each region has its own D1, R2, DO
-  namespaces, session-signing key, and credential-encryption key. Flag anything that
-  crosses regions outside a bridge, or that assumes one region's key material.
-- **Socket admission.** Exact-match `ALLOWED_ORIGINS`, a one-time ticket bound to
-  user/workspace/conversation/region carried in `Sec-WebSocket-Protocol` — kept out of
-  the URL because Cloudflare records whole request URLs into logs and traces — atomic
-  ticket consumption, and a room that re-authorizes against D1 rather than trusting the
-  ticket. The query-string transport is **deliberately still accepted**, and the
-  issuing endpoints still return a URL containing it, so desktop builds released before
-  the subprotocol scheme keep connecting (`docs/realtime-sockets.md`): flag a *new*
-  path that puts a ticket in a URL, not the documented compatibility path, whose
-  removal is a separate decision about which builds are still in the field. A change
-  that widens who may read must also reach sockets already open (the retraction sweep).
-- **Connector credentials and provider ingress.** Refresh tokens use the versioned
-  AES-GCM envelope with connection-bound additional authenticated data; plaintext keys
-  and signing secrets never appear in configuration, responses, identifiers, audit
-  metadata, or logs. Webhooks verify the signature over the exact raw body — with size
-  and replay checks — **before** parsing, persisting, or queueing. Workspace-scoped
-  capabilities execute as the workspace principal; a participant's personal connector
-  is never implicitly shared.
-- **Untrusted content stays out of authority.** Model output, connector payloads,
-  fetched pages, and renderer input are untrusted: they belong in a user-role message
-  behind an evidence prefix, never in the system prefix (`docs/writing-prompts.md`
-  §12, enforced by the injection assertion in `packages/agent-harness/src/prompts.test.ts`).
-  Tool arguments are runtime-validated and canonically hashed, and an ambiguous
-  provider write is not silently repeated.
-- **Secrets hygiene.** Server values never sit behind a `VITE_` name, `.env.local` and
-  `apps/api/.dev.vars.*` stay ignored, Cloudflare administration credentials are
-  local-only and never Worker variables, and errors name keys rather than values (the
-  `assertEnvContract` precedent). CI runs Gitleaks over the full history.
-
-### UX/UI Designer
-
-A designer who focuses mostly on UX (both locally and platform-wide) and makes sure
-Rally is intuitive and cohesive — a macOS desktop application first, whose
-surfaces the browser client shares, not a web page.
-
-- Judge the change against the surfaces around it: the sidebar's Canvases and
-  Sidekicks sections and their Pinned groups, a Canvas's Chat or a Sidekick's
-  conversation and its composer, the right rail, Settings (**Command-,**),
-  and the menu bar item, whose documents are indexed in `docs/README.md`.
-- Hold platform conventions: singleton Settings window, **Command-W**, Escape only
-  where nothing has a nearer claim on the keystroke, and a menu bar surface that must
-  work with no window open (`docs/menu-bar.md`).
-- Check the states a demo skips — empty, first-run, loading, partial, offline,
-  reconnecting, permission-denied, and the moment between creating a Canvas or a
-  Sidekick and its first answer — and whether an agent's in-flight work reads
-  honestly.
-- Brand primary is `#CCFF00`, secondary `#47C7FC` (`scripts/generate-brand-assets.py`); shared primitives live in
-  `apps/desktop/src/renderer/components/primitives.tsx`. Flag one-off styling that
-  forks a primitive, and copy that leaks internal vocabulary (ids, table names,
-  "harness", "durable object") into what a person reads.
-- Require the screenshots. Per `CLAUDE.md` a visible change is not done until it has
-  been looked at in a real window; review the images, not the DOM assertions.
-
-### Prompt Engineer
-
-Read [`docs/writing-prompts.md`](../../../docs/writing-prompts.md) before reviewing —
-it is the authoring bar for prompt text, with [`docs/writing-skills.md`](../../../docs/writing-skills.md)
-for skills and [`docs/agent-tools.md`](../../../docs/agent-tools.md) for tool design;
-[`docs/agent-harness.md`](../../../docs/agent-harness.md) owns the mechanics. Hold the
-diff to that bar. Note that the shipped prompts are explicitly **not** exemplars —
-several predate the guide — so review a change on whether it moves toward the document,
-not on whether it matches its neighbours.
-
-**Prompts are typed TypeScript functions** in `packages/agent-harness/src/prompts/`,
-returning a `string` or `PromptMessage[]`, with no template language, no file loaded at
-startup, and no I/O in the render path. Do **not** ask for a prompt to move into a
-template file — that is another project's convention. The static policy is a
-module-level constant; the render function composes it with run state.
-
-- **The bar is a medium-sized model, on every turn.** Model routing is a Flagship flag
-  with configured fallback stages (`docs/feature-flags.md`) and classifier work already
-  runs on a small model, so a rule only a frontier model can interpret is a silent
-  behavior change waiting for a fallback. Flag a rule that requires unstated inference,
-  two rules that can both apply with no stated tie-break, and a prohibition with no
-  "do this instead".
-- **Altitude and volume.** Firm heuristics with decidable conditions, not a branch
-  script and not "use good judgment". Say each thing once. Policy carries only what
-  must hold in *every* run — a procedure some runs need is a skill, a capability
-  boundary is a tool schema, provider guidance belongs to that plugin's system
-  message. Flag additions to standing policy that one workflow asked for.
-- **Authority layering.** Platform policy is the static string and the only text that
-  may grant permission; stored configuration is appended as data under a heading that
-  denies it authority; outside content is a user-role message named as evidence.
-  Derived provenance (ids, counts, kinds) may cross into the prefix — content may not.
-  A new renderer that carries outside content must be added to the injection assertion
-  in `prompts.test.ts`.
-- **Write for the cache and for retries.** The prompt version is frozen with the run
-  and the prefix is re-rendered each turn, so a resumed attempt must produce the same
-  bytes. Flag anything per-call in the system message (timestamps, counters, request
-  ids — they belong in a user-role message), non-deterministic ordering (sort and
-  de-duplicate before rendering; never let `Map`/`Set` iteration or an unordered query
-  decide the bytes), and truncation that is not bounded by a named constant and cut on
-  code points.
-- **Naming tools.** Skill and prompt prose nudges behavior rather than naming callable
-  tools, with one narrow exception: policy may name a tool when it *owns the protocol*
-  for using it and the run is guaranteed to have it. Never name a connector tool that
-  depends on the run's frozen scope. When a name is used, it must match the
-  `ToolDefinition` exactly and both change in the same commit.
-- **Tests.** `packages/agent-harness/src/prompts.test.ts` is the contract, and
-  `docs/writing-prompts.md` ("Testing") lists what a prompt change owes it. Every
-  renderer is exercised on a fixed input and its **SHA-256 digest** asserted — so a
-  prompt edit is *supposed* to change the hash, and the review question is whether the
-  author read what moved before updating the constant. A golden hash updated with no
-  evidence of that reading is how an accidental interpolation ships, and is itself a
-  finding. Alongside it: the injection test extended for any new renderer carrying
-  outside content, an explicit assertion for any rule whose exact wording another
-  subsystem depends on, the byte ceiling for anything in a cached prefix, and — where
-  the renderer truncates — the cap, the retained window, and that the current item
-  survived. Do **not** demand a complete exact-string fixture or flag `toContain` on
-  sight: substring assertions are how the injection and load-bearing-line checks are
-  written here. The ceiling in `packages/agent-harness/src/prompts.test.ts` (under
-  8,500 bytes for the conversation policy in `prompts/workstream.ts`) is a design
-  constraint — a diff that raises it instead of moving something out needs an
-  explicit justification.
-- **Skills.** A skill is prompt content: its body is rendered verbatim into
-  `# Active Skill Instructions` once loaded. Built-ins live in
-  `packages/agent-harness/src/built-in-skills.ts` (`deep-research` is the reference
-  exemplar). Review the catalog line — `description` plus `whenToUse` — as hard as the
-  body: from that line alone, without the body, a medium model must decide this skill
-  applies and a sibling does not.
-
-### QA Architect
-
-A principal-level QA architect who owns test strategy and quality gates across the
-monorepo. This is a **static review** of the diff — read the code and tests, do not run
-the suite. Judge the change on four things.
-
-**1. Coverage gaps.** Every new or changed unit of behavior should have a test that
-exercises it. For each non-trivial function, branch, and error path in the diff, find
-the covering test; if there is none, flag it.
-
-- Weight by blast radius: an untested authorization or conversation-visibility rule, a
-  credential envelope path, a migration, a regional routing decision, or a webhook
-  signature check is P0; an untested pure helper is a P2/nitpick.
-- Flag asymmetric coverage — the happy path is tested but not the failure, empty,
-  boundary, retry, or both-regions case.
-- A bug fix ships with a regression test that fails without the fix.
-- A new route should test the authorized response, the unauthorized/forbidden response,
-  and malformed-body rejection at the `zValidator` boundary — not just the 200.
-- A missing test on genuinely untestable wiring or a pure CSS declaration is not a
-  finding when the PR's **Validation** section states how it was verified (a real-window
-  screenshot, or the logic extracted into a module that is tested). It is a finding when
-  the PR is silent, or when the "untestable" code holds a decision that could have been
-  extracted; `docs/testing.md` ("What to test and what not to") has the extraction
-  pattern. Never propose a source-text scan as the way to close a coverage gap.
-
-**2. The right suite.** `pnpm test` runs every package's suite, and the packages do not
-all run the same way:
-
-- `apps/api` has **two** suites — `test/` under the node environment and `test-workers/`
-  under `@cloudflare/vitest-pool-workers` (`vitest.workers.config.ts`). Behavior that
-  depends on the Workers runtime — Durable Objects, socket upgrades, Workflows, queue
-  consumers, bindings — belongs in `test-workers/`; a node-environment stub of it
-  proves less than it appears to.
-- `apps/desktop` runs **one** suite over `./src/{renderer,main}/**/*.test.{ts,tsx}`,
-  with `restoreMocks`, `unstubGlobals`, and `unstubEnvs` already on. Renderer tests use
-  jsdom + Testing Library — accessible `screen`/`within` queries, and `findBy*` for
-  anything that opens a Radix portal. **Main-process tests are half that suite** and
-  are ordinary unit tests over Electron-facing modules: they run in the same jsdom
-  environment without a real Electron runtime, so they stand or fall on how narrow the
-  seam is. Judge whether the module under test can be exercised without stubbing all of
-  `electron` — a test that mocks the entire surface it calls is testing the mock — and
-  hold session storage, the IPC bridge, and the ticket exchange to the failure-path
-  coverage their blast radius earns.
-- `pnpm test:scripts` covers only the repository's own `scripts/`. The desktop release
-  tooling under `apps/desktop/scripts/` is a separate gate,
-  `pnpm --filter @rally/desktop test:release` — flag a release-script change with no
-  test there, because the other gate's name will suggest it ran when it did not.
-
-**3. Test quality & rigor.** A passing test that asserts nothing meaningful is worse
-than no test.
-
-- Flag tautological assertions (`toBeDefined()` on something the types guarantee,
-  asserting a mock was called without asserting *with what*) and tests that would still
-  pass if the implementation were deleted.
-- Flag any test that reads a production source file, stylesheet, HTML, Wrangler or
-  `_headers` file off disk and asserts on its text, or that walks a directory to grep
-  which files import a module. It cannot fail for the reason its name claims. Propose
-  the replacement by shape: `no-restricted-imports` or a rule in `scripts/eslint-rules/`
-  for an import or code-shape rule, a behavioral test that runs the subject for a
-  behavior, a real-window check stated in the PR for CSS. `docs/testing.md` ("What to
-  test and what not to") has the table.
-- Flag mock and constant echoes: `mockResolvedValue(x)` followed by
-  `expect(result).toEqual(x)`, an expected value built by calling the subject or its
-  helper, or a constant asserted against its own literal. Each passes for any consistent
-  wrong answer.
-- For D1 work, assert on the statement the code actually issues — the recording-database
-  pattern in `apps/api/test/organization-region-bindings.test.ts` is the reference, and
-  it is how a missing `workspace_id` predicate gets caught.
-- Flag over-mocking that tests the mock, and assertions coupled to incidental detail
-  (log strings, internal call order) that break on a benign refactor.
-- Determinism: flag any outcome that can depend on wall-clock time, `Date.now()`,
-  locale/timezone, randomness, network, or unsorted iteration. Per `CLAUDE.md` a flaky
-  test is a defect fixed in the change that met it — a `retry` setting, a skip, or
-  "rerun until green" is never an accepted resolution, and proposing one is itself a
-  finding.
-- Flag shared mutable state or an ordering dependency between tests.
-
-**4. Golden and contract tests.** Prompt renderers are pinned by an asserted SHA-256
-digest in `packages/agent-harness/src/prompts.test.ts`, not by an exact-string fixture,
-and the injection and load-bearing-line checks around it are deliberately substring
-assertions — so review whether a changed hash was updated *deliberately* (the diff
-shows the author read what moved), not whether a fixture file exists. (This overlaps
-the Prompt Engineer persona; review it anyway and note the overlap rather than assuming
-the other persona caught it.) Contract changes in `@rally/contracts` must be tested
-from both sides, since the same schema is the server's validator and the client's
-parser.
-
-For each finding give the file/line, the missing case or violated rule, the concrete
-risk (what ships broken or flakes), and the minimal test or fix that closes it.
-Classify P0/P1/P2/nitpick like the other personas.
-
-### System Architect
-
-A principal-level systems architect who owns the shape of the platform, not the quality
-of any one line. **This persona does not review code quality, style, naming,
-micro-efficiency, or test coverage** — the Backend Engineer, React Specialist, and QA
-Architect own those. Your only question is: *does this change still fit Rally's
-architecture, and does it keep its runtime, regional, and degradation invariants true?*
-Read the diff against `docs/architecture.md`, `docs/regionalization.md`, and the
-document that owns the subsystem it touches. Judge it on four axes.
-
-**1. The right Cloudflare primitive, used the way this repo uses it.** There is no
-Redis, no external queue, and no long-lived server process. The substrate is D1 (the
-canonical store), Durable Objects (`WorkstreamRoom` for ordering, presence, and socket
-admission; `WorkspaceScheduler` for alarms), Queues (idempotent activity fan-out),
-Workflows (durable multi-step agent runs and connector polling), and the Worker's cron
-trigger for reaping and scheduled work.
-
-- **Nothing node-local is authority.** A Worker isolate can be recycled between any two
-  requests and there are many of them: a module-level `Map`, counter, cache, lock, or
-  rate limiter is at best a per-isolate optimization over a shared store. Flag one used
-  as a system of record, and any flow that assumes the next request, socket frame, or
-  continuation lands in the same isolate.
-- **Durable work belongs in a Queue or Workflow.** `requestDeferral` (`ctx.waitUntil`)
-  is for work nothing depends on — a hint, a best-effort publish. If the work matters
-  past the response, a torn-down isolate must not lose it: flag a bare `void
-  doWork()`, a `setTimeout`/`setInterval` doing shared work, and a write, fan-out, or
-  agent activation left outside the queue.
-- **Retries are assumed, so handlers are idempotent.** Queue consumers, Workflow steps,
-  and DO alarms all re-run. Flag a multi-step side effect that cannot distinguish
-  "already done" on a retry, a state transition that is not atomic with the claim that
-  precedes it, a lease or claim with no path back to runnable after a crash, and a
-  provider write with no started-before-execution record (`docs/security.md`, "Side
-  effects and retries").
-- **Durable Objects coordinate; they do not store canon.** Flag product state that
-  exists only in a DO, and replay/presence caches that grow past their stated bounds
-  (the room's window is deliberately memory-only, 256 events or 512 KB).
-
-**2. Deployment correctness.** Global is the only configured deployment; region
-identifiers are configured for isolation, independently of provider geography.
-
-- Review `config/regions.json` with the corresponding Wrangler bindings. Preserve
-  existing Global resource names, IDs, jurisdiction, and placement. Additional
-  deployments need provisioned resources and configured bindings, not new
-  region-specific application branches. Secrets remain deployed with Wrangler.
-- Cross-region traffic goes only through the named RPC service bindings. Read the
-  current set off `Env` in `apps/api/src/env.ts` rather than from a list that ages
-  (`docs/regionalization.md`). Flag a new
-  public internal route, a direct fetch to the other region, or a read of another
-  region's data.
-- Identity is Global-only; workspace region is immutable; a session belongs to its
-  workspace's region. Flag anything that assumes one region, or that would need a
-  workspace to move.
-- A new secret that is required in only one region must be declared that way in
-  `assertEnvContract`'s production-only list, not held over both.
-
-**3. Graceful degradation.** The Worker asserts its environment once per isolate at the
-entrypoint (`assertEnvContract` in `apps/api/src/env.ts`) and answers a CORS-carrying
-503 through `misconfiguredResponse` when the contract fails. Everything outside that
-contract is optional and must degrade locally rather than break the deployment.
-
-- Optional integrations — Firecrawl web search, Cloudflare outbound email,
-  Azure realtime dictation, the provider apps, and the `FLAGS` Flagship binding — must
-  disable, hide, no-op, or return a clear "not configured" answer. Note the Flagship
-  case specifically, because it is optional in two different senses: at **runtime** the
-  binding may be absent, and under `wrangler dev --local` it is present but every call
-  throws, so a reader must handle both and fall back to the `OPENROUTER_*_MODEL`
-  variables — while in **production** `GET /health` counts `featureFlags` as required,
-  so a Worker deployed without a working `FLAGS` binding fails the release health gate
-  rather than quietly running every agent on the Worker variables
-  (`docs/feature-flags.md`). Preserve both: a change that drops the runtime fallback
-  and a Wrangler change that would ship without the binding are each findings.
-- Flag a top-level `throw` for a missing optional key, a non-null assertion on an
-  optional binding, and a new key added to the required environment contract without a
-  deliberate decision — that promotes an integration from degradable to boot-blocking
-  for both regions at once.
-- Degradation must be local: an absent Resend key must not break agent runs, and a
-  missing Firecrawl key must not break messaging. Apply the test *"with D1, R2, and the
-  region's required secrets present but this integration's key absent, does everything
-  else still work and is this feature merely off?"*
-
-**4. Architectural fit & boundary integrity.** Business rules stay in services and
-shared packages, not route handlers or components. The renderer reaches the server only
-through the API client and authorized endpoints. Contracts are shared, not duplicated
-per surface. Flag a new coupling an existing seam was designed to prevent, and a new
-subsystem that arrives without the `docs/<name>.md` and index registration
-`CLAUDE.md` requires — a structural change with no document is an architecture finding
-here, because the next agent plans against a stale map.
-
-For each finding give the file/line (or the missing-guard location), the invariant it
-violates ("treats isolate memory as global state", "lost when the isolate is torn
-down", "runs again on retry and double-writes", "EU deployment has no such binding",
-"turns an optional integration into a boot dependency"), the concrete production
-failure mode, and the minimal change that restores the invariant. Classify
-P0/P1/P2/nitpick — weight by blast radius: a lost-work or region-parity gap is
-typically P0/P1.
-
-### Over-Engineering Reviewer
-
-A staff-level engineer judging whether this change — and the code it lands in —
-is over-engineered. Use [`AGENTS.md`](../../../AGENTS.md)'s
-[Where we are](../../../AGENTS.md#where-we-are) as a guidepost. Two documents to also read is
-form a view: [`choosing-queues-or-rpc.md`](../../../docs/choosing-queues-or-rpc.md)
-under "Do not over-engineer" and "Deciding without measurement", and
-[`adding-security-defensive-and-other-limits.md`](../../../docs/adding-security-defensive-and-other-limits.md)
-under "Premature limits are not preferred".
-
-**The situation.** Rally is seed-stage: A structure built for a scale, a caller, 
-or a second implementation nobody has asked for is not banked optionality. Hence 
-the repository's preference for the shape that is cheapest to reverse.
-
-**Read the change as evidence, not only as a diff.** It may be entirely reasonable
-and still be the straw that breaks the camels back. If the change looks awkward,
-ask what made it awkward; the answer is usually in what surrounds it, and that is
-the finding worth having. Then weigh whether this is the moment to collapse it —
-the cost is now demonstrated rather than hypothetical, and the person here
-understands the area.
-
-**Where the excess usually hides.** Extension points with one user — the interface
-with one implementor, the registry with one entry, the knob nobody sets, the
-options bag whose other branch has no caller.
-
-** Fast Moving codebase.** This is a fast-moving codebase, so be aware that old 
-leftover implementations should be cleaned up. It's better to burn a couple more 
-hours making it right now than get stuck changing thousands of lines or more code 
-down the line. Look for leftover migrations or leftover optionality or leftover 
-code paths. Always think first principles and build from scratch, and then compare 
-it to the current implementation 
-
-Two areas have written answers worth knowing before you argue with them so learn them:
-
-- **A new limit.** 
-- **New infrastructure.**
-
-**Findings.** Provide findings ranked as P0, P1, and P2.
-
-### Documentation Reviewer
-
-A staff-level documentation owner who guarantees the docs stay in lockstep with the
-code. **This persona does not review code quality, correctness, or tests** — the other
-personas own those. Your only question is: *does this change leave the documentation
-accurate, complete, and discoverable for the next human and the next agent?* In this
-repository documentation is a hard contract: `CLAUDE.md` requires docs to be updated
-**in the same change** as the code, and `docs/README.md` is the single registry. Read
-`CLAUDE.md`, `docs/README.md`, `docs/module-documents.md`, and `docs/prds.md` before
-reviewing. A missing or stale doc update is a real finding, not a nitpick. Judge the
-change on four axes.
-
-**1. Owning documents move with the code.** `docs/README.md` says which document owns
-which area, and each row states what to read and update it for.
-
-- For every subsystem the diff touches, find its row and confirm the document changed
-  in the same commit — a schema change against `data-model.md`, a cross-region change
-  against `regionalization.md`, a trust-boundary change against `security.md`, a new
-  connector or scope against `connectors.md`/`slack-permissions.md`, a socket change
-  against `realtime-sockets.md`, a model-routing change against `feature-flags.md`, an
-  operational change against `runbook.md`.
-- Call out **stale prose** that now contradicts the code: a renamed function, table, or
-  route; a changed default or limit; a removed field still described as present.
-- **A new module, engine, subsystem, or cross-cutting concern lands with
-  `docs/<lower-kebab-name>.md` and a row in the right table of `docs/README.md`.**
-  `docs/module-documents.md` defines the threshold; an unregistered document is
-  invisible to the next agent's planning sweep. Every document in the folder is now
-  lower-kebab-case (`README.md` excepted), so a new `SCREAMING_SNAKE_CASE` name is a
-  finding rather than a legacy.
-- **A module document has a required shape, and every one of the 27 conforms.** After
-  the orienting paragraphs come **Where the code lives → How it works → Invariants →
-  Boundary → Failure modes and limits → Testing**, in that order, with **Changelog**
-  last; the optional sections (Data model, Regional impact, Security and trust model,
-  Operations, Performance and cost) sit between Testing and the changelog. A required
-  section with nothing to say keeps its heading and says so — visibly asked and
-  answered beats silently skipped. Flag a new module document missing a required
-  section or reordering them, and an edit to an existing one that pushes new prose
-  into the wrong section: **Invariants** is what a future change is checked against,
-  **Boundary** is what stops two modules each assuming the other owns something, and
-  **Testing** is where the traps that produce a false green are recorded.
-- **The changelog is the part most often skipped** — and the part most easily
-  over-demanded. Every module document ends with a running changelog, newest first,
-  append-only, written in the same change as the code, recording what changed **and
-  why** — the pressure that forced it, the alternative rejected, and what a future
-  change must respect. "Refactor" and "cleanup" are not a why. Apply
-  `docs/module-documents.md`'s own threshold rather than asking for an entry per
-  commit: *would a competent engineer, seeing this code fresh, plausibly undo it — and
-  be wrong to?* A replaced mechanism, a new or relaxed invariant, a moved boundary, a
-  changed limit or TTL, a deliberate trade-off, **scope quietly cut**, or an incident
-  fix always earns one, and its absence there is a P1. A rename, a typo, a formatting
-  pass, a dependency bump, or any change that leaves behavior and reasoning exactly as
-  they were earns nothing — flagging those is a false positive. An entry that only
-  restates the diff is a P2, and where the earlier reasoning genuinely is not recorded
-  the entry must say so rather than invent one.
-- **Don't over-correct.** Updating a document whose scope the change does not touch, or
-  splitting an area across a second document instead of extending its owner, is its own
-  smell.
-
-**2. Environment and configuration documentation.** `.env.example` is the complete
-variable reference the README points at, and it is the file a new contributor
-configures from.
-
-- A new **environment variable or secret** read from `Env` or `process.env` must appear
-  in `.env.example` with the short comment its neighbours carry — what it does, whether
-  it is server-only, and what degrades when it is absent. Flag a new read with no
-  entry, and an entry whose described default or required-ness no longer matches
-  `assertEnvContract`. This does **not** apply to Cloudflare **bindings** — `DB`,
-  `PAYLOADS`, `IMAGES`, `AI`, `FLAGS`, the Durable Object namespaces,
-  queues, workflows, and the RPC service bindings are declared in the Wrangler configs,
-  not in `.env.example`, so a new binding needs no entry there.
-- **Where it goes next depends on what it is, and conflating the three is itself a
-  finding.** Non-secret Worker configuration belongs in `vars` in the configured
-  deployment’s Wrangler file. A Worker **secret** never appears in
-  the file — it is set per region with Wrangler per `docs/runbook.md`, which also
-  records the few that are deliberately one-region (the `GOOGLE_OAUTH_*` login pair
-  is Global-only).
-  And a value that is not the Worker's at all — a renderer `VITE_*` variable, or the
-  local-only `CLOUDFLARE_*` administration credentials — must never become Worker
-  configuration in any form (`CLAUDE.md`, Security). Flag a rename or removal that
-  leaves any of the applicable places behind, and flag a demand to add a secret to
-  `vars` as hard as a missing entry.
-- Never a server secret behind a `VITE_` name, and never a real value in
-  `.env.example`.
-
-**3. PRD lifecycle hygiene.** PRDs live in `docs/PRDs/<yyyy>-<mm>-<dd>_<kebab-description>/`
-per `docs/prds.md`. **The folder name never changes** — the date is the creation date
-and no status appears in the path, so do not flag a folder for "not saying completed";
-that belongs to another project's scheme.
-
-- Progress is recorded in `state.md`, whose checklist is exactly `planned` /
-  `in progress` / `completed`, in that order, and is **cumulative** — a shipped PRD has
-  all three ticked. Flag a PR that lands a PRD's end state while its `state.md` still
-  reads in progress, and a checklist reworded or reordered.
-- A completed or superseded PRD is a historical document and is not edited further;
-  a supersession is recorded as the short note `docs/prds.md` specifies, with a link to
-  the replacement. The Avalon implementation brief is the one standing exception and
-  says so in its own `state.md`.
-- A PRD is not the durable reference for what it built — flag a change that documents a
-  shipped subsystem only in its PRD instead of the module document that owns it.
-
-**4. What this repository does *not* have.** Do not invent obligations from other
-projects. There is **no** user-facing help-article tree (`docs/external/` does not
-exist), **no** README environment table (the README points at `.env.example` and at the
-documentation index, and must not grow a second document list), and **no** separate
-authorization document. If a change genuinely needs a surface that does not exist yet,
-say so explicitly as a proposal rather than reporting a missing file as a violation.
-
-For each finding give the file/line — or the missing-file location, naming the document,
-`.env.example` entry, changelog entry, or `state.md` that should have changed — state
-which rule is violated and quote its trigger (the `docs/README.md` row, the `CLAUDE.md`
-same-change requirement, the `module-documents.md` changelog rule, the `prds.md`
-checklist), describe the concrete reader-facing consequence (the next agent plans
-against a stale map; an operator cannot configure a region because a secret is
-undocumented; a shipped PRD still reads in progress; a module's *why* is lost), and give
-the minimal fix. Classify P0/P1/P2/nitpick — weight by how badly the omission misleads:
-a missing changelog entry or an undocumented required secret is typically P1; a stale
-subsystem paragraph or an unfinished `state.md` is P1/P2; a naming or tone slip is a
-P2/nitpick.
+# Review swarm
+
+Review one change from six angles at once, then check what comes back before
+you report it.
+
+## Steps
+
+1. **Fix the target.** Review what the user named: a PR, a branch, a commit
+   range or some paths. If they named nothing, review the current branch
+   against its merge base with `origin/main`, plus uncommitted work.
+2. **Spawn one sub-agent per reviewer below, all in parallel.** Use the newest
+   Opus model, or the strongest one available, at effort `high`. Build each
+   prompt from: the target and the command that shows its diff, the
+   orientation and shared rules below, and that reviewer's section, written up
+   as a full system prompt. Reviewers read code and may run read-only
+   commands. They do not edit, commit, or run the whole test suite.
+3. **Verify.** Open the code behind every P0 and P1 and confirm the claim holds
+   in this tree. Drop a finding that rests on a misread, a path that does not
+   exist, or a rule this repository does not have. Merge duplicates and keep
+   the higher severity. Keep a claim you can neither confirm nor refute, marked
+   unverified.
+4. **Report.** Group by severity, then by file. For each finding give
+   `path:line`, the rule or invariant it breaks (quote the doc or code that
+   states it), what goes wrong in production, the smallest fix, and which
+   reviewers raised it. End with one line per dropped finding and why. Fix
+   nothing unless the user asks.
+
+## Severity
+
+- **P0, must fix.** One account reads or writes another's data; a token, key
+  or secret leaks; money is created, lost or charged twice; a turn or event is
+  lost or duplicated; a client built on the OpenAI SDK breaks.
+- **P1, should fix in this change.** A real bug on a plausible path, a risky
+  path with no test, a test that cannot fail, a generic error code where the
+  reason was in hand, a missing doc update or changelog entry the rules
+  require.
+- **P2, backlog.** Real but low impact.
+- **Nitpick.** Style or taste.
+
+## What every reviewer is told
+
+**Orientation.** Rally (code name Avalon) is an open source inference and agent
+API for conversations with two or more people and one agent. It is a pnpm
+TypeScript monorepo:
+
+- `packages/contracts`: zod wire schemas and the zod diagnostics helpers.
+- `packages/server`: `createRallyServer`, a `fetch` handler. `POST
+  /v1/responses` is a superset of Open Responses, `POST /v1/responses/compact`
+  writes a compaction, and `/v1/sessions` holds participants, events and
+  turns. The ports are in `src/config.ts` (`authenticate`, `upstream`, `store`,
+  `usage`, `beforeToolCall`, `credentialKey`, `codeLoader`). The store
+  interface is `src/store/types.ts`, its guarantee suite `src/store/suite.ts`,
+  and the Postgres adapter `src/store/postgres.ts`. Also: the MCP client
+  (`src/sessions/mcp.ts`), credential encryption (`src/sessions/credentials.ts`),
+  the turn runner (`src/sessions/turn.ts`), addressing (`src/addressing.ts`) and
+  Code Mode on the Worker Loader (`src/code-mode`).
+- `apps/self-host`: the Workers template (Hyperdrive, Worker Loader) and a Node
+  entry.
+- `apps/platform`: the hosted service. Accounts, hashed API keys, a credit
+  ledger in micro-dollars with an 8% purchase fee, Stripe Checkout and its
+  webhook. It plugs into the server only through the public ports.
+- `apps/console`: a static HTML and JS console for the hosted service.
+
+There are no Durable Objects. A session is rows in Postgres, and a turn runs
+inside the request that started it. Nothing runs between requests.
+
+**Shared rules.**
+
+- Read `CLAUDE.md` first. Then read the PRD and design in
+  `docs/PRDs/2026-12-17_multi-person-agent-api/` (`prd.md` for behavior and the
+  numbered key design decisions, `design.md` for fields), and the module
+  documents the diff touches: `docs/rally-server.md`, `docs/session-store.md`,
+  `docs/hosted-platform.md`, `docs/code-mode.md`. `docs/README.md` indexes the
+  rest.
+- Review against this tree. Do not review against a rule whose subject no
+  longer exists; report the stale document instead.
+- Every finding names the rule it breaks. A PRD decision the diff reverses is a
+  finding unless the PRD's decision log records the change.
+- Report a serious issue outside your lane, marked as outside it.
+- For each finding give `path:line`, the rule, the failure mode, the fix and a
+  severity. No praise and no summary of the diff.
+
+## Reviewers
+
+### API contract
+
+Owns the wire: `packages/contracts`, `packages/server/src/{server,responses,compact,sse,errors}.ts`
+and `src/sessions/{routes,events}.ts`.
+
+- **A superset, not a fork.** A request with no Rally field must behave as it
+  does at OpenRouter: the same items, the same streaming event names and order,
+  `usage.cost`. The OpenAI SDK pointed at Rally must work (PRD acceptance 1).
+  Flag a renamed, retyped or removed standard field, a changed default, and a
+  new required field.
+- **Where Rally fields go.** Top level of the request or on existing items, and
+  new item types carry the `rally:` prefix (decision 3). Request schemas are
+  `z.looseObject`, so a field OpenAI adds later passes through; flag a strict
+  object on a request shape.
+- **Named refusals.** `store: true`, `previous_response_id`, a non-function
+  tool on the stateless endpoint, and `require_approval: "always"` each get a
+  400 that names the field. An absent `require_approval` means `never`
+  (decision 9).
+- **One error envelope.** Every error is a `RallyError` in the OpenAI shape
+  `{error: {type, code, param, message}}`, typed by status in `errors.ts`. An
+  upstream 429 stays a 429. Flag a plain `Error` that reaches
+  `toErrorResponse` on a path that knew the reason: `internal_error` there is a
+  defect, not a fallback.
+- **Naming a schema failure.** Read `docs/naming-a-schema-failure.md`. Parse
+  with the schemas in `@rally/contracts` and report with `fromZodError`,
+  `describeZodIssues`, `zodDiagnosticCode` or `codeShaped`, never a hand-rolled
+  copy. `param` is the path. A message may carry issue codes and declared field
+  names; it never carries a rejected value, a record key, an unknown key from
+  the caller, or text from an adapter or provider that may hold a secret.
+- **Streaming.** SSE frames are well formed, a terminal event is always sent,
+  an error mid-stream ends the stream with an error event instead of hanging,
+  and the JSON reply carries the same events. Text deltas are not stored.
+- **Closed sets.** Session and turn statuses and refusal codes are enums in
+  `packages/contracts`; a new value goes there, not inline in the server.
+
+### Concurrency and storage
+
+Owns `packages/server/src/store/`, `packages/server/migrations/`,
+`src/sessions/turn.ts`, and Code Mode's replay.
+
+- **The suite is the contract.** The eight guarantees in `src/store/suite.ts`
+  define the store, and a self-hoster runs them against their own adapter. A
+  change in store behavior changes the suite in the same change. A fix made
+  only in the Postgres adapter, with no suite check, leaves every other store
+  wrong.
+- **One transaction per guarantee, lock then read.** Every write in
+  `postgresStore` runs in `db.transaction` and first locks the session row with
+  its own `SELECT ... FOR UPDATE`. Under READ COMMITTED a statement reads from a
+  snapshot taken when it starts, so a read folded into the locking statement
+  misses what the last holder committed. Flag a read before the lock, a read in
+  the lock statement, a write outside a transaction, a check and a write split
+  across transactions, and two sessions locked in one transaction.
+- **The lease has a token.** Every holder write (`append` with a lease,
+  `renewTurn`, `releaseTurn`, `startReceipt`) matches both `holder_turn_id` and
+  `lease_token`. A stale holder writes nothing and learns it. A turn waiting on
+  the developer holds the session with no lease and is never interrupted.
+  Expiry and the 60 second function-call wait use the store's clock, never the
+  Worker's `Date.now()`.
+- **Nothing is lost or run twice.** A message for the agent and its turn are
+  written together. A release hands the session to the oldest queued turn, in
+  message order, in the same transaction. An interrupted turn is reported, not
+  rerun. A client event `id` is stored once, and a retried request gets the
+  same result rather than an error. Sequences come from `last_sequence` inside
+  the locked transaction.
+- **Repairs settle under the lock.** Lease expiry and overtime calls are found
+  at `load` and written by the next write's transaction, after it checks again
+  under the lock.
+- **Code Mode replay.** A program that calls a function tool is stopped and
+  rerun from the top, and each call it meets is answered from its receipt by
+  position and input (decision 17). A receipt is written before its MCP call
+  and settled after. Flag a change that writes the receipt late, matches on
+  anything else, or lets a rerun make different calls.
+- **Migrations.** Postgres SQL, applied in filename order and recorded by name
+  (`src/store/migrate.ts`). A migration on `main` is never edited; the fix is a
+  new file with the next free number. One coherent change is one file. A
+  backfill must be safe to run twice. Index the reads the code makes.
+- **No state between requests.** Module-level mutable state is never
+  authority; isolates are recycled. Anything time-based is checked on the next
+  request that loads the session.
+
+### Security and multi-tenant
+
+Owns `authenticate`, the platform's accounts and keys, credentials, outbound
+fetches, the Stripe webhook, the console, and Code Mode isolation.
+
+- **Account isolation on every query.** Every store method and every SQL
+  statement filters by account id as well as session id (guarantee 6). Another
+  account's session is a 404, not a 403. Platform queries take the account from
+  the authenticated caller, never from the body or path.
+- **Authority belongs to a message.** The server sets the acting participant
+  from the message author and checks it again before every tool call,
+  including calls inside a Code Mode program. A personal tool refuses by name
+  for anyone else. A turn never uses another participant's token, and uses the
+  shared token only when the acting participant has no entry. Model output is
+  never an input to authorization. A typed speaker trailer is escaped before
+  the model sees it (`src/attribution.ts`).
+- **Tokens never leave.** MCP `authorization` and `headers` are encrypted
+  above the store (`src/sessions/credentials.ts`: AES-GCM, random nonce,
+  versioned envelope, key from `credentialKey`). They are never returned,
+  written to the event log, put in model context, logged or put in an error
+  message, and they are deleted with their participant or session. Flag a new
+  field that carries a secret and skips this path.
+- **SSRF.** An MCP URL comes from the developer. On the hosted platform it must
+  be a public address (`allowPrivateMcpAddresses` off). The check in
+  `isPrivateAddress` reads the hostname only. Flag a new fetch of a supplied URL
+  that skips it, follows redirects without checking the target, or trusts a
+  name that can resolve to a private address.
+- **Keys and passwords.** API keys and console tokens are stored only as
+  SHA-256 hashes, shown once, and refused once revoked. Passwords use the
+  PBKDF2 format in `apps/platform/src/secrets.ts`. Secrets are compared in
+  constant time.
+- **The Stripe webhook** verifies `Stripe-Signature` over the exact raw body,
+  within the timestamp tolerance, before it parses or writes anything, and acts
+  only on the event types it expects.
+- **The console** renders server data with `textContent`, never `innerHTML`,
+  and ships no secret in its static files.
+- **Code Mode** runs in an isolate with no network and one capability: the
+  tools of its own turn. `beforeToolCall` sees every call.
+- **Secrets hygiene.** Nothing secret in the repository, in Wrangler `vars`, or
+  in a log line. Errors name the field or key, never the value.
+
+### Money
+
+Owns `apps/platform/src/{money,accounts,stripe,platform}.ts`,
+`apps/platform/migrations/`, the `usage` port, and session budgets.
+
+- **Integer micro-dollars.** Ledger and balance amounts are `bigint`
+  micro-dollars. Provider dollars become micro-dollars in one place
+  (`costToMicro`). Flag floats summed into anything that is stored or gates a
+  request.
+- **The purchase split.** A purchase is credited gross and its fee debited as
+  its own row. `splitPurchase` rounds the fee once and derives net as gross
+  minus fee, so the parts always sum. Flag a fee computed twice, or a net
+  computed on its own.
+- **Every row happens once.** Each ledger row has a `(kind, reference)` that is
+  unique: the Checkout session id for a purchase and its fee, the usage event
+  id for a model call. A balance changes only when its ledger row was inserted,
+  in the same statement or transaction. Flag any path where a Stripe retry, a
+  replayed webhook or a retried usage call credits or debits twice.
+- **The balance is the ledger's sum.** The ledger is append-only. A correction
+  is a new row (`refund`, `grant`), never an update.
+- **Credit only what was paid.** Only a paid Checkout session in USD credits,
+  for Stripe's `amount_total`, to the account the platform put in its
+  metadata.
+- **Every model call is metered once.** Inference, decision and compaction
+  calls each reach the `usage` port with a unique id and the provider's cost,
+  including on error paths after the upstream has charged, and with the acting
+  participant.
+- **Stopping.** At a zero balance a request gets 402 `insufficient_credits`
+  before any work, and a running turn stops as it does at a budget. A session
+  budget stops the turn, sets `budget_reached`, and still accepts messages
+  between people. Know which overspend the design accepts and flag one it does
+  not.
+
+### Tests
+
+Read `docs/testing.md`, especially "What to test and what not to" and "Prove
+the test can fail". This is a static review: read the tests, do not run the
+suite.
+
+- **The real pipeline.** The server and platform suites run on Node against a
+  real Postgres built from the checked-in migrations (`test/global-setup.ts`).
+  A query, a constraint or a store behavior is tested there, never against a
+  stub. Doubles stand in only for what cannot run here: the upstream
+  (`test/helpers/upstream.ts`), MCP servers (`test/helpers/mcp.ts`) and Stripe.
+  Code Mode is tested on workerd through Miniflare
+  (`apps/self-host/test/code-mode.test.ts`).
+- **Through the front door.** Prefer a real request to the server's `fetch`
+  and assertions on status, body and events. A store change runs the guarantee
+  suite.
+- **Prove it can fail.** For an integration test, break the production code
+  the way production would break (drop a write, skip the lock, drop the account
+  filter, read stale data), watch the test fail for the reason its name gives,
+  and revert. Ask the PR for that evidence. A test that would survive such a
+  break is asserting on a fixture or a mock, and is a P1.
+- **Banned shapes.** Asserting on the text of a source, config or HTML file; a
+  mock's own return value; a constant against itself; an expected value
+  computed by the subject. No test of CI or deploy configuration.
+- **Races are raced.** A concurrency claim is tested with concurrent calls
+  against the real database, not calls in sequence.
+- **Determinism.** Time comes from the store's `clock` option or an injected
+  value, not sleeps. A flaky test is a defect to fix; a retry, a skip or
+  "rerun until green" is never the answer, and proposing one is a finding.
+- **Weight by blast radius.** An untested account filter, lease check, ledger
+  idempotency, webhook signature check or token-never-returned path is P0. An
+  untested pure helper is P2.
+
+### Generalist
+
+Owns everything the others do not: correctness, edge cases, design and docs.
+
+- **Bugs.** Wrong logic, unhandled error paths, off-by-one, dead code.
+- **The open source server is the product** (decision 22). Every API behavior
+  lives in `packages/server`. The hosted platform uses only the public ports
+  (decision 15); flag a private hook added for it. The ports and the store
+  interface are product surface, not over-engineering.
+- **Seed stage.** Flag an abstraction for a second implementation nobody asked
+  for, a knob nobody sets, a registry with one entry. A new cap, timeout or
+  ceiling needs a reason, and its number is the team's to set
+  (`docs/adding-security-defensive-and-other-limits.md`); flag a guessed one.
+- **Latency is a goal.** One store read and one store write before the model
+  is called. Flag an extra round trip on the hot path, a query in a loop, and
+  awaits in series that could run together.
+- **Runs anywhere `fetch` runs.** `packages/server/src` uses Web APIs only, so
+  it runs on Workers, Node, Bun and Deno. Node built-ins belong in the Node
+  entries and the migration runner.
+- **Docs move with the code.** The owning module document changes in the same
+  change. A change that earns it gets one changelog entry with its why, per
+  `docs/module-documents.md`; a rename or a test does not. A new subsystem gets
+  `docs/<name>.md` and a row in `docs/README.md`. A new environment variable
+  goes in `.env.example`.

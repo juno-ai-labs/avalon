@@ -4,15 +4,14 @@ import test from "node:test";
 import { truncatedHeadings } from "./check-document-headings.mjs";
 
 test("catches the damage that prompted this check", () => {
-  // Verbatim from docs/security.md after the theme branch was rebased. The
-  // entry was not the branch's own; the rebase ate `### 2026-0` off the front.
+  // The shape a rebase leaves when it eats `### 2026-0` off a changelog heading.
   const found = truncatedHeadings(
-    "## Changelog\n\n8-13 — A saved message is rendered outside the application's origin\n\nBody.\n",
+    "## Changelog\n\n8-13 — A turn releases its lease on error\n\nBody.\n",
   );
 
   assert.equal(found.length, 1);
   assert.equal(found[0].line, 3);
-  assert.match(found[0].text, /A saved message/u);
+  assert.match(found[0].text, /releases its lease/u);
 });
 
 test("reports every truncated heading, with its line", () => {
@@ -49,6 +48,6 @@ test("leaves fenced code alone", () => {
  * not a heading. The pattern needs both halves of the changelog shape.
  */
 test("does not fire on prose that merely contains an em dash", () => {
-  assert.deepEqual(truncatedHeadings("The 8 regions — all of them — are listed.\n"), []);
+  assert.deepEqual(truncatedHeadings("The 8 guarantees — all of them — are listed.\n"), []);
   assert.deepEqual(truncatedHeadings("8-13 is a ratio, not a date.\n"), []);
 });

@@ -1,135 +1,75 @@
 # Type-safety boundaries
 
-Rally keeps compile-time contracts meaningful by making every deliberate type
-escape local and reviewable. Production values are parsed or converted at
-runtime boundaries; application test doubles implement the smallest capability
-their subject consumes; partial Cloudflare bindings are created by typed test
-builders whose unavoidable completeness assertion lives in one place.
+Rally keeps its compile-time contracts meaningful by keeping every deliberate
+type escape local and easy to review. Values from outside the process are
+parsed or checked at the boundary where they arrive, and a test double
+implements the smallest capability its subject uses.
 
 ## Where the code lives
 
 | Path | Responsibility |
 | --- | --- |
-| `scripts/eslint-rules/type-assertion-boundaries.mjs` | Enforces the production, application-mock, and Cloudflare-test boundaries. |
-| `scripts/type-assertion-boundaries.test.mjs` | Regression tests for those ESLint rules. |
-| `apps/api/test/helpers/cloudflare-test.ts` | Typed builders for partial `Env`, D1, Durable Object, R2, Queue, AI, Flagship, and Images doubles. |
-| `apps/release-retention/test/helpers/cloudflare-test.ts` | The retention Worker's corresponding R2 builder. |
-| `apps/desktop/src/renderer/lib/workstreams-cache.ts` | An example of a typed state boundary: every write to the conversation query cache. |
+| `packages/contracts/src/api.ts` | The zod schemas for every request body the server accepts. |
+| `packages/server/src/errors.ts` | `fromZodError`, which turns a rejected body into a named 400 ([naming a schema failure](naming-a-schema-failure.md)). |
+| `packages/server/src/upstream.ts` | Checks each upstream event and response by hand before the rest of the server reads it. |
 
 ## How it works
 
-Production TypeScript under `apps/**/src` and `packages/**/src` may use ordinary
-narrowing and a justified single assertion, but ESLint rejects `as unknown as`.
-Code crossing a real wire or SDK boundary converts each union member explicitly
-or parses unknown data with a schema. `WorkstreamWakeupRowSchema`, for example,
-parses D1 rows rather than telling the compiler what D1 returned.
+A request body is parsed with its schema before use:
+`ResponsesRequestSchema.safeParse` in `packages/server/src/responses.ts`, for
+example, and `CreateSessionSchema.safeParse` in
+`packages/server/src/sessions/routes.ts`. A failed parse throws through
+`fromZodError`, so the caller learns which field was wrong.
 
-Tests may not erase a value to `unknown` and then assert a Rally-owned imported
-type. A subject declares a small exported capability such as
-`CredentialRefreshAdapter`, `AppSessionDesktopBridge`, or `AutoUpdaterPort`, and
-the fixture uses `satisfies` or implements that port. A return-type change on a
-consumed method therefore fails the fixture at compile time.
+Data from an upstream or an MCP server is checked before it is trusted.
+`Upstream.responses` in `upstream.ts` refuses an event that is not JSON or has
+no string `type`, and `Upstream.decisions` refuses a body that is not an
+object. Where a shape is only partly known, the code reads each field with a
+type check (`readUsage` in `upstream.ts`, the answer checks in
+`addressing.ts`) rather than asserting the whole object.
 
-Cloudflare's ambient interfaces describe complete workerd bindings and are too
-large for focused unit fakes. Tests call `createTestEnv`,
-`createTestD1Database`, `createTestD1Result`, or
-`createCloudflareTestBinding`. Their mapped input types check every supplied
-property and method name while the final assertion that unimplemented runtime
-members exist is confined to the helper. ESLint rejects direct assertions to
-those platform types outside the helper files.
+Rows the server wrote to its own Postgres tables are typed at the `query<T>`
+call, not parsed.
 
-The builders also retain workerd method parameter contracts and whether a
-method is synchronous, asynchronous, or object-returning. Returned workerd
-objects may remain partial because focused tests cannot honestly construct
-runtime brands and every unused method. The retention R2 builder is stricter:
-its methods retain their complete return contracts.
+A test double implements the narrow interface its subject consumes, and uses
+`satisfies` or `implements` against that interface. A return-type change on a
+method the subject uses then fails the double at compile time.
 
 ## Invariants
 
-- **Production code never uses `as unknown as`.** Breaking this makes an SDK,
-  protocol, or cache shape change compile cleanly and fail only at runtime.
-- **Application mocks target the smallest consumed capability and use
-  `satisfies` or `implements`.** Casting a partial object to a broad client lets
-  unrelated missing methods hide a changed return contract.
-- **Cloudflare completeness assertions live only in the two typed builder
-  modules.** Scattered assertions make binding-name and supplied-method drift
-  invisible and prevent a central audit of deliberate test-runtime gaps.
-- **A typed builder validates every supplied member.** It may forgive omitted
-  workerd members, but it must not accept misspelled environment keys or an
-  untyped bag such as `Record<string, unknown>`.
-- **Unknown external data is parsed before use.** Type assertions are not
-  validation; violating this invariant makes malformed stored or remote data
-  reach code whose branches assume a valid discriminant.
+- **Production code does not use `as unknown as`.** It lets an SDK, protocol,
+  or wire shape change compile cleanly and fail only at runtime. The one
+  instance today is in `packages/server/src/sse.ts`, where `TextDecoderStream`
+  is cast to the `TransformStream` type `pipeThrough` expects.
+- **Unknown outside data is parsed or checked before use.** A type assertion is
+  not validation. Without the check, a malformed body or upstream event reaches
+  code whose branches assume a valid shape.
+- **Test doubles target the smallest consumed capability.** Casting a partial
+  object to a broad client lets a missing method hide a changed return type.
+
+None of these has a lint rule today. `eslint.config.mjs` carries only the
+standard TypeScript rules, so review is the guard.
 
 ## Boundary
 
-This module owns type-escape policy and the test-only construction of incomplete
-platform bindings. It does not own the business schemas themselves, React Query
-cache behavior, or the semantics of any Cloudflare binding. Those remain with
-their feature modules; this boundary only decides how code may claim that a
-value satisfies them.
-
-Generated third-party declarations and deployed migrations are outside the
-policy. Ordinary assertions after a runtime check remain allowed. The
-application-contract rule specifically targets the dangerous double assertion,
-not every use of TypeScript's `as` syntax.
+This document owns how code may claim that a value has a type. It does not own
+the schemas themselves, which belong to `@rally/contracts` and the module that
+uses them. Ordinary narrowing, and a single `as` after a runtime check, remain
+allowed. Generated declarations and applied migrations are outside the policy.
 
 ## Failure modes and limits
 
-The lint rules are syntax-aware but not a replacement for TypeScript's semantic
-checker. An application type must be imported from a relative module or an
-`@rally/*` package for the mock rule to recognize it. Capability aliases should
-therefore stay exported and imported rather than duplicated structurally in a
-test.
-
-The Cloudflare builders deliberately accept partial callable surfaces because
-workerd interfaces contain overloads, brands, and runtime-only members that a
-Node unit fake cannot honestly implement. This is a bounded loss of
-completeness, not runtime validation. They reject unrelated parameter types,
-primitive returns from object-returning methods, and sync/async category drift,
-but do not require a complete returned workerd object; integration tests remain
-responsible for the actual binding behavior.
+A field read with a type check falls back to a default when the upstream sends
+something else. That keeps a request alive, and it can hide drift in the
+upstream's shape, so a default that touches money says so: `readUsage` uses
+zero for a missing `cost` but sets `cost_missing`, which the server logs as
+`rally_cost_missing`. Where a wrong value would cost money or authority, parse
+with a schema and fail by name.
 
 ## Testing
 
-`pnpm test:scripts` exercises each accepted and rejected lint shape. `pnpm lint`
-applies the rules repository-wide, while `pnpm typecheck` proves that every
-capability mock and every supplied Cloudflare test member still matches its
-declared contract. Feature suites then exercise the behavior behind those
-ports.
-
-When adding a platform builder, add a failing direct-cast example and a passing
-builder example to `scripts/type-assertion-boundaries.test.mjs`. Do not silence
-the rule at a call site; extend the centralized helper only when the missing
-surface is genuinely a platform-runtime gap.
-
-## Changelog
-
-### 2026-08-12 — Type escapes became explicit boundaries
-
-**What changed:** Production double assertions are lint errors, application
-test doubles use narrow capability ports with `satisfies`, and partial
-Cloudflare bindings are constructed through typed helpers. The existing
-work-stream cache write lint is joined by repository-wide type-assertion rules,
-and stored wake-up rows plus harness SDK messages now cross explicit runtime or
-conversion boundaries.
-
-**Why:** A socket reconciliation wrote the page-shaped result of
-`getWorkstreams()` into a cache whose readers expected an array. React Query's
-key does not carry its value type, and the socket tests asserted partial objects
-through `as unknown as RallyApi`; both the bad cache write and the changed API
-return type therefore compiled. The same audit found hundreds of assertions to
-Cloudflare runtime interfaces and several broad application mocks capable of
-hiding the next contract change.
-
-**Considered and rejected:** A repository-wide ban on every type assertion.
-Cloudflare's branded workerd interfaces cannot be fully implemented by focused
-Node test doubles, and ordinary post-validation narrowing is legitimate. Also
-rejected: a generic `unsafeCast<T>` helper, which would reduce the visible count
-without checking supplied members or expressing why the escape exists.
-
-**Consequences:** Tests that need a new method must add it to the smallest
-production capability and satisfy that port. New Cloudflare fakes may omit
-unused runtime surface only through the centralized builders. Production SDK
-drift must be handled by an explicit converter or runtime parser, which adds
-code but makes unsupported variants fail at the boundary instead of downstream.
+`pnpm typecheck` proves that each double still matches the interface it claims.
+`apps/platform/test/platform.test.ts` sends a malformed body and asserts the
+field named in the 400. The server suites assert named 400s for refused tools
+and fields; "names a rejected field without echoing a key the caller chose" in
+`packages/server/test/sessions.test.ts` goes through `fromZodError`.

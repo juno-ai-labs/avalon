@@ -1,0 +1,23 @@
+# frozen_string_literal: true
+
+require "rake/testtask"
+
+namespace :test do
+  Rake::TestTask.new(:unit) do |t|
+    t.libs << "lib" << "test"
+    t.test_files = FileList["test/unit/**/*_test.rb"]
+    t.warning = true
+  end
+
+  # Starts `pnpm --filter @rally/server sdk-test-server` once for the run.
+  Rake::TestTask.new(:e2e) do |t|
+    t.libs << "lib" << "test"
+    t.test_files = FileList["test/e2e/**/*_test.rb"]
+    t.warning = true
+  end
+end
+
+desc "Run the unit and end-to-end tests"
+task test: ["test:unit", "test:e2e"]
+
+task default: :test

@@ -1,7 +1,7 @@
 # Design: multi-person agent API
 
 > Companion to [`prd.md`](prd.md), written 2026-12-17. The wire shapes, the
-> self-host ports and the repository map, at the level needed to build
+> self-host ports, at the level needed to build
 > against. Field names here are the proposal; the contract that ships is the
 > schema in the server package. Nothing here has been run.
 
@@ -23,13 +23,28 @@
 
   | Status | `code` examples |
   | --- | --- |
-  | 400 | `invalid_field`, `unsupported_field`, `unsupported_tool_type`, `stateless_only`, `approval_not_supported`, `unknown_participant`, `tool_definition_conflict`, `unreadable_compaction` |
+  | 400 | `invalid_field`, `unsupported_field`, `unsupported_tool_type`, `stateless_only`, `approval_not_supported`, `unknown_participant`, `tool_definition_conflict`, `unreadable_compaction`, `upstream_rejected` (the upstream answered 400, 404, 413 or 422) |
   | 401 | `invalid_api_key` |
   | 402 | `insufficient_credits` |
   | 404 | `session_not_found`, `sessions_not_configured` |
   | 409 | `participant_removed` |
   | 429 | `rate_limited` (upstream's, passed through) |
-  | 502 | `upstream_error`, with the upstream's own code |
+  | 502 | `upstream_error`, with the upstream's own code (any other upstream failure, including its 401, 402, 403 and 5xx) |
+
+  An upstream failure names the upstream's code in Rally's own message, for
+  example `The upstream failed (server_error).` or `The upstream rejected the
+  request (HTTP 400, invalid_model). Check the model and the fields sent to
+  it.` A rejection is a 400 so that a client does not retry a request that
+  cannot succeed. The code is the upstream's only when it is code-shaped
+  (letters, digits, `_`, `:`, `.`, `-`, at most 120 characters); otherwise
+  Rally names it `http_<status>`. The upstream's own message
+  is its data: it goes nowhere. The server logs the status and code
+  (`rally_upstream_error`), never the prose, which may quote the request. A streamed request's 200 waits
+  for the upstream to accept the call, at its response headers (founder
+  decision, 2026-12-17), so an upstream that refuses the call keeps its
+  status (a 429 stays a 429) instead of becoming a stream error; a call it
+  accepted that then fails, even at its first event, ends the stream with
+  `response.failed`.
 
 - **Ids** Rally mints `resp_`, `sess_`, `turn_`, `evt_`, `msg_`, `fc_` and
   `nr_` ids. A participant id is the developer's own string, unique within
@@ -46,7 +61,7 @@
   (`unsupported_field`, with a message that points to
   `POST /v1/responses/compact`).
 - **Models** `model` is any OpenRouter model id, passed through unchecked. A
-  model that cannot do what the request asks fails with the upstream's error
+  model that cannot do what the request asks fails with the upstream's code
   as a 502.
 - **Sizes** No cap on the roster, the request body or the tool list in this
   version. The upstream's context limit and the runtime's body limit are the
@@ -96,6 +111,10 @@
   `headers` and `allowed_tools` are each owner's own.
 - `require_approval` on an `mcp` tool: absent or `"never"` is accepted;
   anything else is a 400 (`approval_not_supported`).
+- `allowed_tools` is a list of tool names or `{"tool_names": [...]}`.
+  OpenAI's `read_only` filter is a 400 (`invalid_field`, `param` ending
+  `allowed_tools.read_only`): Rally reads no tool annotations, and ignoring
+  it would show the model every tool on the server.
 - When a tool is listed both on the agent and on the acting participant, the
   participant's entry is used for that turn.
 
@@ -127,10 +146,7 @@ Result side, on a response and on a turn:
 | `unclear` | The intended actor cannot be told. | only when the item before the message is the agent's own output |
 
 `source` is `model`, `forced` (mode `always` or `never`), or `fallback` (the
-decision model failed and Rally replied). These four decisions are the
-harness's existing contract (`rally_should_act`, `people_only`,
-`rally_and_people_should_act`, `no_clear_request`) under names that do not
-mention Rally.
+decision model failed and Rally replied).
 
 ### Item additions
 
@@ -142,7 +158,7 @@ Every item is a Responses item. Rally adds:
 | `function_call`, `mcp_call`, `rally:code_call` | `on_behalf_of`: the acting participant's id, or `null`. |
 | `mcp_call` | `credential`: `"participant"` or `"shared"`, the entry whose token the call used. |
 | `compaction` | The Open Responses item, `{"type": "compaction", "id": "cmp_...", "encrypted_content": "..."}`, made by `POST /v1/responses/compact`. Rally reads back only its own. |
-| new: `rally:no_reply` | `{"type": "rally:no_reply", "id": "nr_...", "reason": "people" \| "unclear" \| "forced"}`. Round-trips as input. |
+| new: `rally:no_reply` | `{"type": "rally:no_reply", "id": "nr_...", "reason": "people" \| "unclear" \| "forced" \| "budget_reached" \| "insufficient_credits"}`. The last two come from sessions only, with `message_id`. `NoReplyReasonSchema` in `@rally/contracts` is the list. Round-trips as input. |
 | new: `rally:refused_call` | `{"type": "rally:refused_call", "id": "rc_...", "call_id", "name", "arguments", "on_behalf_of", "code"}`. A call Rally answered itself with a refusal. It is not a `function_call`, so a client loop never runs it. Round-trips as input, and Rally gives it back to the model as the call and its refusal. |
 | new: `rally:code_call` | `{"type": "rally:code_call", "id", "code", "output", "status", "on_behalf_of"}`. The calls a program made follow it as `mcp_call` and `function_call` items with `parent_id`. |
 
@@ -233,16 +249,19 @@ used in sessions.
 
 ### Streaming
 
-The OpenAI Responses events, unchanged. One Rally event, sent after
-`response.created` when addressing was decided:
+The OpenAI Responses events, unchanged, and no event of Rally's own: the
+OpenAI SDK's stream helper throws on an event type it does not know.
+`addressing` is a field of the response object, so it is on
+`response.created` and every later event that carries the response:
 
 ```
-event: rally:addressing.decided
-data: {"type":"rally:addressing.decided","sequence_number":1,"addressing":{"decision":"people","source":"model"}}
+event: response.created
+data: {"type":"response.created","sequence_number":0,"response":{"id":"resp_01","status":"in_progress","addressing":{"decision":"agent","source":"model"},...}}
 ```
 
-A client that ignores unknown event types loses nothing: the same fact is on
-the final response.
+A function call's `response.output_item.added` carries `arguments: ""`;
+the arguments arrive in the `response.function_call_arguments` events that
+follow, as OpenAI sends them.
 
 ## Stateless: `POST /v1/responses/compact`
 
@@ -301,8 +320,16 @@ model.
   (`unreadable_compaction`) naming its index.
 - A `compaction` item counts as an output item when Rally looks for the
   trailing messages, so the acting participant is found the same way.
-- Sessions compact by the same summary writer, on their own, and never show
-  the item to the developer.
+- Sessions compact by the same summary writer and never show the item to
+  the developer. A session compacts when `compactAt` (a share of the model's
+  context window, in (0, 1]) is set and a turn that answered made a last model
+  call whose input and output tokens exceed that share of the window, as
+  OpenRouter's catalog gives it. The check runs after the turn's release,
+  under `waitUntil`, so neither the turn's end nor the next queued turn waits
+  for it; with no lease left, the write is fenced by the latest compaction
+  the summary's read saw. `compactAt` ships unset, so nothing compacts until the
+  team sets it. The tail also keeps a message a queued turn will answer and
+  each function call with its output.
 
 ## Stateful: sessions
 
@@ -352,8 +379,9 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 
 | Type | Carries |
 | --- | --- |
-| `session.item.added`, `session.item.done` | A Responses item and `turn_id`, which is null for a human message and for `rally:no_reply`. |
-| `session.turn.queued` | `turn_id`, `on_behalf_of`, `message_id`, `behind` (the turn it waits for) |
+| `session.item.done` | A Responses item and `turn_id`, which is null for a human message and for `rally:no_reply`. Stored. |
+| `session.item.added` | The same, when an agent item starts. Sent only on the request that runs the turn; not stored, because the item's `done` event carries all of it. An `mcp_call` is added as its call is sent, after authorization and `beforeToolCall`, with `status: "in_progress"` and `output` and `error` null; its `done` follows when it is answered. |
+| `session.turn.queued` | `turn_id`, `on_behalf_of`, `message_id`, `behind` (the turn it waits for: the turn holding the session, else the queued turn ahead of it; null when there is neither, as when the queue is held) |
 | `session.turn.created` | `turn_id`, `on_behalf_of`, `message_id`, `addressing`. Emitted when the turn starts running. |
 | `session.turn.output_text.delta` | `turn_id`, `item_id`, `delta`. Sent only on the request that runs the turn; not stored. |
 | `session.turn.completed`, `.failed`, `.cancelled`, `.interrupted` | `turn_id`, `usage`, a reason code for a failure, and for an interruption the `call_id`s whose outcome is unknown |
@@ -361,7 +389,7 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 | `session.tool_result.rejected` | `call_id`, `reason` (`overtime` or `not_waiting`) |
 | `session.participant.joined`, `.updated`, `.left` | The participant, without secrets |
 | `session.credential.rejected` | `participant_id` or null for shared, `server_label` |
-| `session.message.requeued` | `message_id`, when a steer from someone other than the acting participant was queued instead |
+| `session.message.requeued` | `message_id`, when a steer could not join a running turn for its author (another participant's turn ran, or none did when the store wrote it), or arrived after that turn's last read; the message is queued as its own turn |
 
 ### How a session request runs
 
@@ -396,16 +424,33 @@ There is no per-session process. Each request is handled by a stateless
    a 30 second lease renewed every 5 seconds; PRD open question 2). Each
    append and each renewal returns what others wrote meanwhile, which is how
    the loop sees a steer, a cancel, and people-only messages.
+   Whether a message steers is decided by the store under the session's
+   lock, not from the request's load. A turn that ends tells the store the
+   last sequence it read; a steer stored after it is queued as its own turn,
+   unless the turn was cancelled (a cancel, or its author leaving, stops the
+   steer too). A turn interrupted in step 2 queues its author's steers
+   stored after its last recorded read the same way: each renewal records
+   the sequence through which the turn gave steers to the model, and a
+   grant records the write that granted it, because a steer can join a
+   turn whose request is already gone, and a turn stores its own events
+   without reading the steers before them.
 6. **Hand over or drain.** When the turn ends, one transaction releases the
    lease, unless a turn is queued; then the holder keeps the lease and runs
-   that turn too, on the same response.
+   that turn too, on the same response. A turn released after its caller
+   left, or out of credit, hands over nothing: the queue is held, and the
+   next events request, whatever it carries, starts its oldest turn in its
+   step 4 write, as does a session update or a participant removal that
+   leaves the session free.
 7. **Wait on the developer.** A function call ends the request with the turn
    in `requires_action`. In the same transaction the lease is cleared and
    the turn stays the session's holder, so nothing is running, nothing
    expires, and no other turn can start. The events request that answers
    the last waiting call, with a result or by finding it overtime, gives the
    turn a new lease in its step 4 write and resumes it at step 5, whatever
-   else that request carries.
+   else that request carries. A waiting turn that is cancelled, or whose
+   author leaves, answers each call it handed out with a `turn_cancelled`
+   refusal in the same write, because the model reads every call on every
+   later turn and an upstream refuses a call with no output.
 
 A message is accepted when the step 4 write commits, and takes its sequence
 then. A message and its turn are stored together, so an accepted message for
@@ -487,15 +532,17 @@ one capability is a gateway that makes the turn's tool calls.
 6. Steps 1 to 5 repeat until the program returns. Only its return value goes
    to the model.
 
-A program whose calls differ between runs is halted, as today. The pre-run
-check already refuses `Date.now()`, `Math.random()` and similar in a program
-that writes; here it covers every program that calls a function tool.
+A program whose calls differ between runs is halted (`program_changed`). The
+pre-run check refuses `Date.now()`, `Math.random()` and similar in any program
+that calls a tool (`program_not_repeatable`).
 
 ### MCP calls and tokens
 
-- Rally lists a server's tools at the first turn after an entry is set or
-  replaced, and keeps the list on that entry's row in the store, so later
-  turns get it in the one load. If the listing fails, the turn runs without
+- Rally lists a server's tools when an entry is set or replaced (a create,
+  a participant's join or update), after the response, and keeps the list on
+  that entry's row in the store, so turns get it in the one load. An entry
+  still without a list is listed by the next turn's request from its load
+  on, beside the addressing decision. If the listing fails, the turn runs without
   that server's tools and the listing is tried again at the next turn. The
   model's catalogue for a server is the union across owners.
 - A call resolves its credential in this order: the acting participant's
@@ -506,7 +553,12 @@ that writes; here it covers every program that calls a function tool.
   connection or its TLS is refused) is refused with `mcp_server_unreachable`
   and its receipt is settled as not run. A call that was sent and got no
   answer is refused with `mcp_call_outcome_unknown` and its receipt is
-  settled as unknown. Only the first tells the model it may try again.
+  settled as unknown. Only the first tells the model it may try again. One
+  MCP request may take 30 seconds (founder decision, 2026-12-17); a listing
+  past it leaves that server out of the turn, and a call past it is answered
+  by the same two codes.
+- A step's tool calls run together, each authorized, checked by
+  `beforeToolCall` and receipted on its own, and are stored in call order.
 - A 401 or 403 from the server refuses the call with `credential_rejected`
   and emits `session.credential.rejected`. The next call with a replaced
   token proceeds.
@@ -521,8 +573,8 @@ that writes; here it covers every program that calls a function tool.
 One `sequence` per session orders everything a developer sees. A human
 message takes its sequence when it is accepted, including while a turn runs.
 The model reads a people-only message that arrived mid-turn at its next turn,
-in its place. The order the model reads is derived from `sequence`; the
-second ordering the conversation object keeps today is not exposed.
+in its place. The order the model reads is derived from `sequence` and the
+turn starts (`readingOrder` in `room.ts`); no second ordering is stored.
 
 ## Self-hosting
 
@@ -587,8 +639,16 @@ Rules the ports keep:
 - **`usage.record` may refuse.** A returned `{refuse: "insufficient_credits"}`
   stops the turn the way a budget does. It runs after each model call, so it
   is what stops a turn that spends the last of a balance partway through.
+  A refusal after the addressing decision stops the turn before its first
+  model call. The call that finished the answer is recorded after the answer
+  is sent (founder decision, 2026-12-17), so its refusal stops nothing.
+- **Every model call is metered once.** That includes a call that failed
+  after the upstream charged for it, and one whose caller went away: Rally
+  reads the call to its end for its usage and starts no other. The request's
+  `max_output_tokens` bounds that read.
 - **`beforeToolCall` is policy.** It can rewrite arguments or refuse with a
-  code and a sentence for the model. It cannot pause.
+  code and a sentence for the model. It cannot pause. One step's calls are
+  checked at once, so it must not depend on their order.
 - **Tokens are encrypted above the store.** The server encrypts with a key
   from `env` and the store holds ciphertext. There is no separate secrets
   port.
@@ -637,6 +697,12 @@ round trip from the server to the database's region, so the two are placed
 together. D1 is not shipped (PRD key design decision 13). A self-hoster who
 wants another database writes a store and runs the suite.
 
+Each transaction locks the session's row in a statement of its own and reads
+in the next. Under READ COMMITTED a statement's subqueries read from a
+snapshot taken when it starts, so a statement that both locks and reads sees
+the queue as it was before the lock was granted. The suite found this
+(guarantees 3, 4 and 5 failed) before the split.
+
 ### What a deployment needs
 
 | Need | Stateless only | With sessions | With Code Mode |
@@ -656,77 +722,3 @@ wants another database writes a store and runs the suite.
   because the two steps are not atomic.
 - The port and store interfaces are the public contract. A change to one is
   a major version.
-
-## The repository afterwards
-
-Proposed layout. The clearing change lists each path it removes. Every path
-is under the one dual licence (PRD key design decision 19).
-
-| Path | Licence | Holds |
-| --- | --- | --- |
-| `packages/bind` | AGPL or commercial | The loop kernel, if rollout step 2 keeps it. Otherwise deleted, with a smaller loop in `packages/server`. |
-| `packages/contracts` | AGPL or commercial | The wire schemas and the OpenAPI document generated from them. |
-| `packages/server` | AGPL or commercial | `createRallyServer`: the Responses route, the session routes, the turn lease and queue, the ports, the store interface with its test suite and the Postgres adapter, the MCP client, addressing, Code Mode, metering. |
-| `apps/self-host` | AGPL or commercial | The Workers template: entry file, Wrangler file, Hyperdrive binding. |
-| `apps/platform` | AGPL or commercial | The hosted Worker: accounts, keys, credit ledger, Stripe webhook, console API. |
-| `apps/console` | AGPL or commercial | The hosted console. |
-| `apps/site` | AGPL or commercial | The public site and API documentation. |
-
-### What stays, reshaped
-
-| From | Becomes |
-| --- | --- |
-| `packages/bind` | Unchanged if it runs inside one request with small changes. Otherwise its design is kept and its code replaced (PRD key design decision 20). |
-| `packages/agent-harness`: `runHarnessWithBind`, `RunHarnessInput`, the OpenRouter Responses client, the addressing question and cascade | The core of `packages/server`, run inside one request with in-memory ports. Rally's own prompts and plugins come out. The JEV client is pointed at OpenRouter's Decisions route. |
-| `apps/api/src/services/workstream-participant-model-message.ts`: the speaker trailer and `withoutForgedAttribution` | How an author reaches the model. |
-| The hosted-MCP pass-through in `packages/connectors` (discovery, tool listing, calls) | The MCP client. Dynamic client registration, PKCE and refresh come out: the developer supplies the token. |
-| `refusingTool` and `TOOL_REFUSALS` (`apps/api/src/services/tool-refusal.ts`) | The refusal contract in the PRD's Agent behavior section. |
-| `apps/api/src/services/code-mode/` | Code Mode, minus saved Sidekick tools. |
-| `apps/api/src/services/usage-metering.ts` (`emitInferenceUsage`, one idempotent event per model call in micro-US-dollars) | The `usage` port's event and the hosted ledger's input. |
-| The Stripe webhook handling | Credit purchases. Plans, subscriptions and overage go. |
-| Context compaction | Kept for sessions, where it also bounds what `load` reads. Its summary writer, with speaker attribution added, also serves `POST /v1/responses/compact`. |
-
-### What carries over as design, not code
-
-`apps/api/src/durable-objects/agent-loop-do.ts` (9,033 lines) and
-`ordered-transcript-sqlite/` are deleted with the other Durable Objects.
-Four of their ideas are rebuilt against the store:
-
-| Idea | In the new design |
-| --- | --- |
-| A renewable SQL lease held by the running loop | The turn lease with a token, in the store. |
-| One activation per queued message, each with its sender's authority | One queued turn per message, run in order by the lease holder. |
-| Tool receipts written before a call and settled after | `tool_receipts`, read when a turn is found interrupted. |
-| Two orderings over shared facts | One `sequence`; the model's reading order is derived from it. |
-
-The alarm, the eviction recovery and the stream checkpoint have no
-successor: nothing runs between requests, and a dropped turn is interrupted,
-not resumed.
-
-### What goes
-
-`apps/desktop`, `apps/browser`, `apps/mobile`, `apps/mcp`,
-`apps/engineering-mcp`, `apps/release-retention`; `packages/ui`,
-`packages/electron-network`, `packages/skills`, `packages/prompts` (except
-what the server takes), `packages/db` (replaced by the Postgres store's
-schema), the first-party adapters in `packages/connectors`; `plugins/`,
-`canvas-seeds/`, `patches/` that serve removed packages; in `apps/api`,
-every Durable Object, the routes, artifacts, documents, terminal, telemetry,
-pricing, crash and provider bridge Workers, the regional split, Canvases,
-Sidekicks, schedules, memory, sandboxes and elicitation; the lakehouse
-configuration in `config/`; and every document in `docs/` whose subsystem is
-gone. `docs/README.md` is rewritten to index what remains.
-
-`apps/engineering-mcp` is how the team inspects production today. It goes
-with the data it inspects; an operator tool for the hosted platform is a
-later change.
-
-### Taken from history
-
-| From ([research](research.md#deleted-or-reduced-ranked-by-value-to-the-api)) | Use |
-| --- | --- |
-| Represented send (Sideline) | Its rule is now the trust model: the represented person is the author, the key that acted is the audit record, access is checked as the represented person. |
-| Prepared conversations (session import) | `items` on session creation, stored as imported and never claimed as run. |
-| External conversation bindings | Not in this version. The design for mapping a third party's room id to a session when a developer asks for it. |
-| Breakouts | Not in this version. The design for a fork endpoint. |
-| The three storage designs of 2026-08-15, one of them Postgres | Read before writing the Postgres adapter. |

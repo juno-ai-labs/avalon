@@ -1,0 +1,40 @@
+{
+  "name": "@rally/server",
+  "version": "2.0.0",
+  "private": true,
+  "description": "The Rally API server: a fetch handler for multi-person inference and agent sessions.",
+  "license": "AGPL-3.0-only OR LicenseRef-Rally-Commercial",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./postgres": "./src/store/postgres.ts",
+    "./node": "./src/node.ts",
+    "./store-suite": "./src/store/suite.ts",
+    "./migrate": "./src/store/migrate.ts"
+  },
+  "files": [
+    "src",
+    "migrations"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "live": "tsx scripts/live-acceptance.ts",
+    "migrate": "tsx --env-file-if-exists=../../.env.local scripts/migrate.ts",
+    "sdk-test-server": "tsx scripts/sdk-test-server.ts"
+  },
+  "dependencies": {
+    "@rally/contracts": "workspace:*",
+    "pg": "^8.16.3",
+    "undici": "^7.30.5",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "@types/pg": "^8.15.5",
+    "openai": "latest",
+    "tsx": "latest",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
