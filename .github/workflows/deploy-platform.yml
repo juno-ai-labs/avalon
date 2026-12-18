@@ -97,3 +97,20 @@ jobs:
 
       - name: Check the live platform answers
         run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors https://rallywith.ai/health
+
+      # /health touches no database. A key that does not exist makes the
+      # Worker look it up through its own database binding: 401 means the
+      # database answered and has the platform's tables; anything else means
+      # it did not.
+      - name: Check the live platform reaches its database
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --header 'authorization: Bearer rk_live_deploy_check' \
+              https://rallywith.ai/v1/sessions/sess_deploy_check || true)
+            if [ "$status" = "401" ]; then exit 0; fi
+            echo "Attempt $attempt: expected 401 for an unknown key, got $status"
+            sleep 3
+          done
+          exit 1

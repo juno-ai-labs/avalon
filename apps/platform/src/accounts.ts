@@ -73,16 +73,19 @@ export class Accounts {
     // a sign-in takes does not say whether the account exists.
     const matched = await verifyPassword(password, row?.password_hash ?? UNMATCHABLE_PASSWORD_HASH);
     if (!row || !matched) return null;
-    return this.issueConsoleToken(row.id);
-  }
-
-  private async issueConsoleToken(accountId: string): Promise<string> {
+    // Only while the password is still the one just checked: a reset that
+    // landed during the check has already ended every sign-in, and a token
+    // issued now for the old password would outlive it.
     const token = randomToken("rc_");
     const tokenHash = await sha256Hex(token);
-    await this.db.run((query) =>
-      query(`INSERT INTO rally_console_tokens (token_hash, account_id, created_at) VALUES ($1, $2, $3)`, [tokenHash, accountId, this.now()]),
+    const issued = await this.db.run((query) =>
+      query(
+        `INSERT INTO rally_console_tokens (token_hash, account_id, created_at)
+         SELECT $1, id, $3 FROM rally_accounts WHERE id = $2 AND password_hash = $4 RETURNING account_id`,
+        [tokenHash, row.id, this.now(), row.password_hash],
+      ),
     );
-    return token;
+    return issued.length > 0 ? token : null;
   }
 
   async signOut(token: string): Promise<void> {

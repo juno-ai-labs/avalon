@@ -105,34 +105,37 @@ function Chat({ roomId, me }: { roomId: string; me: Me }) {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState("");
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
 
   // Every browser, the sender's included, learns about messages the same way:
   // by asking for what came after the last event it has.
   useEffect(() => {
     let after = 0;
-    let stopped = false;
+    const stop = new AbortController();
     async function poll() {
-      while (!stopped) {
-        const response = await fetch(`/api/rooms/${roomId}/events?after=${after}`);
-        if (response.ok) {
-          const update = (await response.json()) as RoomUpdate;
-          after = update.after;
-          setBusy(update.busy);
-          if (update.messages.length > 0) {
-            setMessages((seen) => {
-              const known = new Set(seen.map((message) => message.id));
-              return [...seen, ...update.messages.filter((message) => !known.has(message.id))];
-            });
+      while (!stop.signal.aborted) {
+        try {
+          const response = await fetch(`/api/rooms/${roomId}/events?after=${after}`, { signal: stop.signal });
+          if (response.ok) {
+            const update = (await response.json()) as RoomUpdate;
+            after = update.after;
+            setBusy(update.busy);
+            if (update.messages.length > 0) {
+              setMessages((seen) => {
+                const known = new Set(seen.map((message) => message.id));
+                return [...seen, ...update.messages.filter((message) => !known.has(message.id))];
+              });
+            }
           }
+        } catch {
+          // A dropped connection: keep the cursor and ask again next time.
         }
         await new Promise((resolve) => setTimeout(resolve, POLL_MS));
       }
     }
     void poll();
-    return () => {
-      stopped = true;
-    };
+    return () => stop.abort();
   }, [roomId]);
 
   useEffect(() => {
@@ -141,17 +144,26 @@ function Chat({ roomId, me }: { roomId: string; me: Me }) {
 
   async function send(event?: FormEvent) {
     event?.preventDefault();
-    const text = draft.trim();
+    const sent = draft;
+    const text = sent.trim();
     if (text === "") return;
     setDraft("");
-    await fetch(`/api/rooms/${roomId}/messages`, {
+    setFailed(false);
+    const ok = await fetch(`/api/rooms/${roomId}/messages`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ participantId: me.participantId, text }),
-    });
+    }).then((response) => response.ok, () => false);
+    if (!ok) {
+      // Put the message back unless something new was typed meanwhile.
+      setDraft((current) => (current === "" ? sent : current));
+      setFailed(true);
+    }
   }
 
   function sendOnEnter(event: KeyboardEvent<HTMLTextAreaElement>) {
+    // Enter also confirms an input method's candidate; that is not a send.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && !event.shiftKey) void send(event);
   }
 
@@ -187,7 +199,12 @@ function Chat({ roomId, me }: { roomId: string; me: Me }) {
           </ol>
           <div ref={bottom} />
         </ScrollArea>
-        <CardFooter className="border-t">
+        <CardFooter className="flex-col items-stretch gap-2 border-t">
+          {failed && (
+            <p className="text-sm text-destructive" role="alert">
+              The message was not sent. Try again.
+            </p>
+          )}
           <form onSubmit={send} className="flex w-full items-end gap-2">
             <Textarea
               rows={1}

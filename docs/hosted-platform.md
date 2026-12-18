@@ -229,8 +229,11 @@ in one statement.
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
 - **Only a confirmed email buys credits, and a mailed link works once, for an hour.**
   Guard: `email-links.test.ts`.
-- **A reset ends every sign-in and every other reset link.** Guard:
-  `email-links.test.ts`.
+- **A reset ends every sign-in and every other reset link,** including a
+  sign-in that checked the old password while the reset ran: its token is
+  written only if the password hash is still the one it checked. Guard:
+  `email-links.test.ts`, and `sign-in-race.test.ts`, which holds the token
+  insert behind a lock while the reset commits.
 - **Requests at once never take more than the holds left, and each hold is
   given back.** Guard: `limits.test.ts`, which stages the race behind a lock
   on the balance row and fails when the hold check reads a stale count.
