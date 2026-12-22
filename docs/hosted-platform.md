@@ -453,7 +453,7 @@ writes it, so every sign-in would fail until the new one is live.
 **Consequences:** Once this has deployed, the next migration drops
 `password_hash`, and no code needs to change for it.
 
-Shipped in #PR.
+Shipped in [#1761](https://github.com/juno-ai-labs/avalon/pull/1761).
 
 ### 2026-12-22 — Mailed links replace passwords
 
