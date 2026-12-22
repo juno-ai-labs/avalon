@@ -173,7 +173,7 @@ it("logs an unexpected failure of a session request's event stream by name", asy
 
   await sink.failed(new RangeError("row value secret-value out of range"));
 
-  expect(await sink.json().json()).toEqual({ object: "list", data: [{ type: "error", error: { code: "internal_error", message: "Rally failed while running this request." } }] });
+  expect(await (await sink.json()).json()).toEqual({ object: "list", data: [{ type: "error", error: { code: "internal_error", message: "Rally failed while running this request." } }] });
   expect(JSON.parse(logged(error))).toMatchObject({ event: "rally_unhandled_error", name: "RangeError" });
   expect(logged(error)).not.toContain("secret-value");
 });

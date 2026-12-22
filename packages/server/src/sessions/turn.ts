@@ -41,9 +41,10 @@ export interface TurnState {
   participants: LoadedSession["participants"];
   credentials: LoadedSession["credentials"];
   items: (Item & { sequence: number })[];
-  /** Where turns started, which steers were requeued, and the messages other queued turns will answer, for `readingOrder`. */
+  /** Where turns started and which steers were requeued, for `readingOrder`. */
   turnStarts: TurnStart[];
   requeued: string[];
+  /** The messages other queued turns were started for: left out of this turn's input. */
   queuedMessages: string[];
   turn: TurnRecord;
   pendingCalls: PendingCallRecord[];
@@ -149,6 +150,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   const signal = controller.signal;
   let lost = false;
   let cancelRequested = turn.cancelRequested;
+  /** Ends the model call in flight for this turn when a renewal reads a cancel. */
+  const cancelling = new AbortController();
   let after = state.lastSequence;
   /** Steers read and not yet given to the model, with their sequences. */
   const steer: (Item & { sequence: number })[] = [];
@@ -166,7 +169,10 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       controller.abort();
       return;
     }
-    if (renewal.cancelRequested) cancelRequested = true;
+    if (renewal.cancelRequested) {
+      cancelRequested = true;
+      cancelling.abort();
+    }
     // A budget changed while no append ran, such as during a long model call, reaches the turn here.
     limitMicro = renewal.budgetLimitMicro;
     for (const event of renewal.events) {
@@ -209,6 +215,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
    * answer waits for the release, which stores it with the turn's end.
    */
   const held: Item[] = [];
+  /** The message the model is writing, as far as the caller has seen it: what a cancel keeps. */
+  let writing: { id: string; text: string } | null = null;
   /**
    * The answer's debit (founder decision, 2026-12-17): sent to the usage port
    * once the turn's end has been sent, so on a request's one connection the
@@ -309,6 +317,33 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     const costMicro = unflushedMicro;
     unflushedMicro = 0;
     await store.append(accountId, sessionId, { entries: [], addCost: { costMicro, participant: acting } }).catch(() => undefined);
+  };
+
+  /**
+   * Meters a model call a cancel cut short, once the upstream has finished
+   * it: the turn is released by then, so its cost is added without a lease.
+   * The response stays open for it, since work left after a response has only
+   * 30 seconds on Workers.
+   */
+  const meterUnread = (unread: NonNullable<LoopResult["unread"]>) => {
+    const work = unread.then(async (used) => {
+      if (used === null) return;
+      recordUsageLater(context, {
+        kind: "inference",
+        model: used.model,
+        cost: used.cost,
+        costMissing: used.cost_missing,
+        inputTokens: used.input_tokens,
+        outputTokens: used.output_tokens,
+        participant: acting,
+        sessionId,
+        turnId: turn.id,
+      });
+      const costMicro = costToMicro(used.cost);
+      if (costMicro > 0) await store.append(accountId, sessionId, { entries: [], addCost: { costMicro, participant: acting } });
+    }).catch((error: unknown) => logIfUnexpected(error));
+    sink.keepOpen(work);
+    context.waitUntil(work);
   };
 
   try {
@@ -678,6 +713,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       body,
       input: from,
       signal,
+      cancel: cancelling.signal,
       hooks: {
         dispose: async (calls) => {
           // A step's calls run together, each authorized, checked and
@@ -702,9 +738,11 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
           await sink.live("session.item.added", { turn_id: turn.id, item: item.type === "message" ? { ...item, content: [] } : item });
         },
         onTextDelta: async (itemId, _contentIndex, delta) => {
+          writing = { id: itemId, text: (writing?.id === itemId ? writing.text : "") + delta };
           await sink.live("session.turn.output_text.delta", { turn_id: turn.id, item_id: itemId, delta });
         },
         onItemDone: async (item) => {
+          if (writing?.id === item.id) writing = null;
           if (!handedOutIds.has(String(item.id))) held.push(item);
         },
         // A step's items in one append: what the model wrote before its calls, then what each call became, in its order.
@@ -798,6 +836,14 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     clearInterval(timer);
     const turnUsage = { ...usage, participant: acting };
     const addCost = unflushedMicro > 0 ? { costMicro: unflushedMicro, participant: acting } : undefined;
+    if (result.unread) {
+      meterUnread(result.unread);
+      // What the caller saw is what the turn said. The cut call's reasoning
+      // goes: an upstream refuses reasoning whose message never followed.
+      held.splice(0, held.length, ...held.filter((item) => item.type === "message"));
+      const cut = writing as { id: string; text: string } | null;
+      if (cut) held.push({ type: "message", id: cut.id, role: "assistant", status: "incomplete", content: [{ type: "output_text", text: cut.text, annotations: [] }] });
+    }
     // The answer is stored by the release, with the turn's end: one write, not two.
     const answer = held.splice(0).map(itemDone);
     let release;

@@ -75,7 +75,7 @@ async function carryGranted(context: RequestContext, store: SessionStore, sessio
   } catch (error) {
     await sink.failed(error);
   }
-  return ((await sink.json().json()) as { data: Record<string, unknown>[] }).data;
+  return ((await (await sink.json()).json()) as { data: Record<string, unknown>[] }).data;
 }
 
 function methodNotAllowed(method: string, path: string): RallyError {

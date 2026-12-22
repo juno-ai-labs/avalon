@@ -146,3 +146,24 @@ it("marks what people said to each other during a turn as said to the room, and 
     ["Atlas, 6 times 7?", false],
   ]);
 });
+
+it("does not mark an answered question as said to the room when a later respond is refused for the budget", async () => {
+  const upstream = await new FakeUpstream().start();
+  const rally = await startRally({ upstream });
+  running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
+  const created = await rally.json<{ id: string }>("/v1/sessions", {
+    body: {
+      agent: { model: "deepseek/deepseek-v4.1-flash-1214" },
+      participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }],
+      budget: { limit: 0.001 },
+    },
+  });
+  const path = `/v1/sessions/${created.body.id}`;
+  upstream.queue({ text: "42.", cost: 0.001 }, { text: "Lima." });
+  await rally.json(`${path}/events`, { body: { events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, 6 times 7?", reply: "always" }] } });
+  const refused = await rally.json<{ data: { item?: Record<string, unknown> }[] }>(`${path}/events`, { body: { events: [{ type: "session.input.respond" }] } });
+  expect(refused.body.data[0]!.item).toMatchObject({ type: "rally:no_reply", reason: "budget_reached" });
+  await rally.json(path, { body: { budget: null } });
+  await rally.json(`${path}/events`, { body: { events: [{ type: "session.input.message", author: "p_theo", content: "Atlas, the capital of Peru?", reply: "always" }] } });
+  expect(textOf((upstream.responses[1]!.input as InputItem[])[0])).toBe('<rally_author>{"participant_id":"p_maya","name":"Maya"}</rally_author>\n\nAtlas, 6 times 7?');
+});

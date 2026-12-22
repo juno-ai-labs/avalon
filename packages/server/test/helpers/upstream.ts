@@ -13,6 +13,8 @@ export interface Step {
    * (`upstream.responses.length`), do its write, then resolve the promise.
    */
   hold?: Promise<unknown>;
+  /** Waits on this promise halfway through the text: some of it is sent and the message is not finished. */
+  holdText?: Promise<unknown>;
   cost?: number;
   /** Usage fields to report beside the default token counts. */
   usage?: Record<string, unknown>;
@@ -170,7 +172,8 @@ export class FakeUpstream {
       const itemId = `msg_${this.counter}`;
       yield send("response.output_item.added", { output_index: index, item: { type: "message", id: itemId, role: "assistant", status: "in_progress", content: [] } });
       const half = Math.ceil(step.text.length / 2);
-      for (const delta of [step.text.slice(0, half), step.text.slice(half)]) {
+      for (const [part, delta] of [step.text.slice(0, half), step.text.slice(half)].entries()) {
+        if (part === 1 && step.holdText) await step.holdText;
         if (delta.length > 0) yield send("response.output_text.delta", { item_id: itemId, output_index: index, content_index: 0, delta });
       }
       const item = { type: "message", id: itemId, role: "assistant", status: "completed", content: [{ type: "output_text", text: step.text, annotations: [] }] };

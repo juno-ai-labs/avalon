@@ -10,6 +10,7 @@ import type { StoredEvent } from "../store/types";
 export class EventSink {
   private readonly writer: SseWriter | null;
   private readonly collected: Record<string, unknown>[] = [];
+  private readonly unfinished: Promise<unknown>[] = [];
 
   /** `signal` is the request's: once the caller has gone, a send no longer waits for them. */
   constructor(readonly streaming: boolean, signal?: AbortSignal) {
@@ -34,16 +35,23 @@ export class EventSink {
     else this.collected.push(body);
   }
 
+  /** Work the response must outlast, though nothing it does is sent. */
+  keepOpen(work: Promise<unknown>): void {
+    this.unfinished.push(work);
+  }
+
   get response(): Response {
     if (!this.writer) throw new Error("A JSON sink has no streaming response.");
     return this.writer.response;
   }
 
   async close(): Promise<void> {
+    await Promise.allSettled(this.unfinished);
     await this.writer?.close();
   }
 
-  json(): Response {
+  async json(): Promise<Response> {
+    await Promise.allSettled(this.unfinished);
     return jsonResponse({ object: "list", data: this.collected });
   }
 }

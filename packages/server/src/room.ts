@@ -26,6 +26,15 @@ export function isUserMessage(item: Item): boolean {
   return (item.type === "message" || item.type === undefined) && item.role === "user";
 }
 
+/**
+ * A `rally:no_reply` because the message was for the people. One for a spent
+ * budget or credit says nothing about who it was for, and one that refuses a
+ * `session.input.respond` can name a message the agent answered long ago.
+ */
+function isForPeople(item: Item): boolean {
+  return item.type === "rally:no_reply" && item.reason !== "budget_reached" && item.reason !== "insufficient_credits";
+}
+
 /** Input as items: a bare string is one user message. Items with only a role are messages. */
 export function normalizeInput(input: string | Item[] | undefined): Item[] {
   if (input === undefined) return [];
@@ -78,7 +87,7 @@ export function readingOrder<T extends Item & { sequence: number }>(items: reado
   for (const { messageId, sequence } of turnStarts) if (messageId !== null && !ownStart.has(messageId)) ownStart.set(messageId, sequence);
   // A turn asked for later (`session.input.respond`) can name a message said
   // to the people, which the turns since have read: it is not that turn's own.
-  const toPeople = new Set(items.filter((item) => item.type === "rally:no_reply").map((item) => item.message_id));
+  const toPeople = new Set(items.filter(isForPeople).map((item) => item.message_id));
   const waiting = new Set(queued);
   const late = new Set(requeued);
   const after = new Map<number, T[]>();
@@ -278,7 +287,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
 }
 
 /**
- * Indexes of human messages answered by a `rally:no_reply`: said to the room.
+ * Indexes of human messages a `rally:no_reply` says were for the people: said to the room.
  * A session's names its message, which may no longer sit next to it; a
  * stateless one covers the run of messages before it.
  */
@@ -294,7 +303,7 @@ export function messagesSaidToRoom(items: readonly Item[]): Set<number> {
       run.push(index);
       return;
     }
-    if (item.type === "rally:no_reply") {
+    if (isForPeople(item)) {
       const named = byId.get(item.message_id);
       for (const message of named === undefined ? run : [named]) said.add(message);
     }

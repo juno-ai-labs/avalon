@@ -442,8 +442,8 @@ provider wrote. What to charge for such a call is the usage port's decision.
   read as the heading of the next message, so models credited each person
   with a neighbor's words and copied the tag into their replies. Guard:
   `test/attribution.test.ts`.
-- **Each message is answered by one turn.** A turn's input leaves out what
-  other queued turns will answer. Guard: `test/queued-turn-order.test.ts`.
+- **A turn's input leaves out a message another queued turn was started
+  for.** Otherwise both answer it. Guard: `test/queued-turn-order.test.ts`.
 
 ## Boundary
 
@@ -525,6 +525,17 @@ the process exits.
 - **A function result arrives late.** After 60 seconds the call is repaired
   with `tool_result_not_received`; a result posted afterwards is refused with
   `session.tool_result.rejected` reason `not_waiting`.
+- **A turn is cancelled while the model writes.** The turn learns of the
+  cancel at its next lease renewal, so within `turnLeaseRenewMs`. It then ends
+  at once: no more text is sent, the text already sent is stored as a message
+  with `status: "incomplete"`, the cut call's reasoning is dropped, and the
+  next queued turn starts. The model call is still read to its end and
+  metered, without the lease, and the response stays open until it is, because
+  work left after a response has only 30 seconds on Workers. So a client stops
+  at `session.turn.cancelled` or `session.idle`, not at the end of the stream,
+  and a caller who did not stream gets their JSON once the call ends. The
+  cancelled turn's own `usage` leaves the cut call out; the session's usage has
+  it. Guard: `test/steer-and-cancel.test.ts`.
 - **A turn is cancelled while it waits on the developer.** Each call it
   handed out is answered in the cancelling write with a `turn_cancelled`
   refusal (`TURN_CANCELLED_OUTPUT`). Every top-level `function_call` is sent
@@ -629,32 +640,36 @@ developers' MCP servers are any host, and many cannot yet.
 
 ## Changelog
 
-### 2026-12-22 — Each message is read once, under its author's name
+### 2026-12-22 — Each message is read once, under its author's name, and a cancel ends the answer
 
 **What changed:** The `<rally_author>` tag, and a person's own instructions,
 go before the person's words instead of after them. A turn no longer reads a
 message that another queued turn will answer. A `rally:no_reply` marks the
-message it names as said to the room, not the messages stored beside it.
+message it names as said to the room, not the messages stored beside it. A
+cancel ends a turn mid-answer and keeps the text already sent.
 
-**Why:** A sweep of the hosted platform with scripted group chats found all
-three. With the tag last, the models took it as the heading of the next
-message: asked who had an allergy, they named the person who spoke before.
-Over 12 trials a model, the right speaker was named 4 times by
-`google/gemini-2.5-flash-lite`, 8 by `anthropic/claude-haiku-4.5`, 11 by
-`deepseek/deepseek-v4.1-flash-1214` and 12 by `openai/gpt-4o-mini`; with the
-tag first, 12 of 12 by each. Gemini also copied the tag into 7 of 8 free-form
-replies, and into none of 8 with the tag first. When two people asked while a
-third was being answered, the first queued turn answered both in 5 of 5 runs,
-and the second person's own turn then repeated the answer or added none. The room
-marker was found by reading the code: a message between people sent during a
-turn moves in the reading order while its `rally:no_reply` does not, so the
-marker fell on the question being answered.
+**Why:** A sweep of the hosted platform with scripted group chats found that
+models took a tag placed after a message as the heading of the next one, and
+so credited each person with a neighbor's words: `google/gemini-2.5-flash-lite`
+named the right speaker in 4 of 12 trials, and in 12 of 12 with the tag first.
+It also copied the tag into its replies. When two people asked while a third
+was being answered, the first queued turn answered both, and the second
+person's own turn then repeated the answer or added none. The room marker was
+found by position, but a message between people sent during a turn moves in the
+reading order while its `rally:no_reply` does not, so the marker fell on the
+question being answered.
+
+A cancel now ends a turn while the model is still writing. Before, it was
+read only once the call ended, so a cancelled essay kept streaming for about
+18 seconds.
 
 **Considered and rejected:** Keeping the tag last and telling the model which
-text it belongs to, which left Gemini at 6 of 12 and Claude Haiku at 8 of 12. Telling the
+text it belongs to, which left Gemini at 6 of 12. Telling the
 model not to write the tag, which changed nothing once the tag came first.
 Removing a copied tag from replies, which would hide the misreading rather
-than end it.
+than end it. Aborting the model call on a cancel, which leaves a call the
+upstream charged for unmetered. Closing the response at the cancel, which on
+Workers would cut the metering off after 30 seconds.
 
 **Consequences:** Anything Rally adds to a person's message goes before their
 words. A store returns the message each turn started from (`turnStarts`,

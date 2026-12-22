@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import type { RallyServerConfig, UsageEvent } from "../src/config";
 import type { RunningRally } from "./helpers/rally";
 import { startRally } from "./helpers/rally";
 import { latch, until } from "./helpers/staging";
@@ -11,9 +12,9 @@ afterEach(async () => {
   for (const thing of running.splice(0)) await thing.stop();
 });
 
-async function setUp() {
+async function setUp(config: Partial<RallyServerConfig> = {}) {
   const upstream = await new FakeUpstream().start();
-  const rally = await startRally({ upstream });
+  const rally = await startRally({ upstream, config });
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
     body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
@@ -69,5 +70,49 @@ describe("a steer or a cancel during a turn's last step", () => {
     const ended = carried.filter((event) => ["session.turn.completed", "session.turn.cancelled", "session.turn.failed"].includes(event.type));
     expect(ended.map((event) => event.type)).toEqual(["session.turn.cancelled"]);
     expect(carried.at(-1)!.type).toBe("session.idle");
+  });
+});
+
+describe("a cancel while the model is writing", () => {
+  it("ends the turn with the text so far, answers the next message, and still meters the call once when the upstream finishes", async () => {
+    const recorded: UsageEvent[] = [];
+    const { rally, upstream, id } = await setUp({ turnLeaseRenewMs: 20, usage: { record: (event) => void recorded.push(event) } });
+    const rest = latch();
+    upstream.queue({ text: "Rivers start small, then widen.", holdText: rest.promise, cost: 0.25 }, { text: "42.", cost: 0.5 });
+    const maya = await rally.request(`/v1/sessions/${id}/events`, {
+      body: { events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, on rivers.", reply: "always" }] },
+      stream: true,
+    });
+    const reader = maya.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let streamed = "";
+    const readUntil = async (type: string) => {
+      while (!streamed.includes(`event: ${type}\n`)) {
+        const chunk = await reader.read();
+        if (chunk.done) throw new Error(`The stream ended before ${type}.`);
+        streamed += chunk.value;
+      }
+    };
+    await readUntil("session.turn.output_text.delta");
+    await post(rally, id, [{ type: "session.input.cancel" }]);
+
+    // The upstream is still writing: the turn has ended all the same, with what Maya saw.
+    await readUntil("session.idle");
+    const log = (await rally.json<{ data: Event[] }>(`/v1/sessions/${id}/events`)).body.data;
+    expect(log.filter((event) => event.item?.role === "assistant").map((event) => [event.item!.status, event.item!.content])).toEqual([
+      ["incomplete", [{ type: "output_text", text: "Rivers start sma", annotations: [] }]],
+    ]);
+    expect(log.map((event) => event.type).slice(-2)).toEqual(["session.turn.cancelled", "session.idle"]);
+    expect(recorded).toEqual([]);
+
+    const next = await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, 6 times 7?", reply: "always" }]);
+    expect(next.map((event) => event.type)).toContain("session.turn.completed");
+
+    // Maya's response ends once the cut call is metered, and sends none of the rest.
+    rest.open();
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) streamed += chunk.value;
+    expect(streamed).not.toContain("then widen");
+    expect(recorded.map((event) => event.cost).sort()).toEqual([0.25, 0.5]);
+    const session = (await rally.json<{ usage: { cost: number } }>(`/v1/sessions/${id}`)).body;
+    expect(session.usage.cost).toBe(0.75);
   });
 });
