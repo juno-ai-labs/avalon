@@ -622,7 +622,6 @@ html[data-view="settings"] #landing {
   background: var(--sunk);
   color: var(--ink);
   font-weight: 600;
-  box-shadow: inset 3px 0 0 light-dark(#121316, #ccff00);
 }
 
 .settings main {
