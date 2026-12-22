@@ -253,7 +253,8 @@ async function load() {
   lastShown = read;
   if (!loaded) localStorage.removeItem(TOKEN);
   account = loaded;
-  $("out-of-date").hidden = true;
+  // A newer read may have failed already, and its notice still holds.
+  if (read === lastRead) $("out-of-date").hidden = true;
   render();
   route();
 }
