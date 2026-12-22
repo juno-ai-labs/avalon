@@ -245,9 +245,9 @@ terms, privacy and refund
 policies are three static pages beside it (`terms.html`, `privacy.html`,
 `refunds.html`), linked from the footer and the sign-in dialog. Purchases
 are final, under Delaware law; the text needs legal review before launch.
-`/console/api/account` reads the token's account, balance, keys and latest
-ledger rows in one statement, each part scoped to the token's own account in
-the SQL.
+`/console/api/account` reads the token's account, balance, keys, every payment
+row of the ledger and the latest 50 model calls in one statement, each part
+scoped to the token's own account in the SQL.
 
 **The documentation site.** `/docs/` is static HTML that `apps/docs` writes
 into `apps/console/public/docs`, a folder git ignores. The platform's `dev`,
@@ -442,6 +442,27 @@ A client address is kept only as a hash.
 | `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
+
+### 2026-12-22 — The console always lists every payment
+
+**What changed:** `/console/api/account` answers every ledger row that is not
+`usage`, plus the latest 50 that are. It used to answer the latest 50 of any
+kind. Migration 0004 adds a partial index over the payment rows.
+
+**Why:** Each model call writes a ledger row, so about 50 calls pushed a
+purchase out of the answer and Credits said "No purchases yet" to someone who
+had paid.
+
+**Considered and rejected:** A higher row count, which only delays the same
+failure. A second endpoint or a second field for payments: `ledger` keeps its
+shape, so a console tab opened before the deploy still works.
+
+**Consequences:** A new ledger kind counts as a payment here unless the query
+says otherwise, and Credits shows it only once `PAYMENTS` in `console.js` names
+it. One written per call must be limited as `usage` is, or it makes the answer
+grow without end.
+
+Shipped in [#1766](https://github.com/juno-ai-labs/avalon/pull/1766).
 
 ### 2026-12-22 — What passwords left behind is cleared
 
