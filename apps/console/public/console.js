@@ -215,6 +215,7 @@ function render() {
           $("keys-error").textContent = `Rally did not confirm that ${key.name} is revoked, so it may still work. ${error.message}`;
         }
         await refresh();
+        if (account?.keys.find(({ id }) => id === key.id)?.revoked_at) $("keys-error").textContent = "";
       });
       action.append(revoke);
     }
@@ -463,12 +464,16 @@ $("new-key").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = new FormData(event.target).get("name");
   $("new-key-error").textContent = "";
+  // A second click would make a second key.
+  event.submitter.disabled = true;
   let created;
   try {
     created = await api("/keys", { body: { name } });
   } catch (error) {
     $("new-key-error").textContent = error.message;
     return;
+  } finally {
+    event.submitter.disabled = false;
   }
   $("new-key-value").textContent = created.key;
   $("new-key").hidden = true;
