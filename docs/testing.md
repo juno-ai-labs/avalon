@@ -78,12 +78,12 @@ Two traps follow from that:
   package's tests against one Postgres server drop each other's database
   mid-run. Give the second session its own cluster (`RALLY_PG_PORT` and
   `RALLY_PG_DIR`, then point `DATABASE_URL` at it) rather than sharing.
-- **Tests in a package share one database.** The server and self-host configs
-  set `fileParallelism: false`. Each test makes its own account and session
-  with fresh ids, so tests do not need to clean up rows, but a test must not
-  assume a table is empty. The platform's files do run in parallel, so its
-  `signUp` helper (`apps/platform/test/helpers.ts`) gives every account an
-  email no other test uses.
+- **Tests in a package share one database.** The server, self-host and platform
+  configs set `fileParallelism: false`. Each test makes its own account and
+  session with fresh ids, so tests do not need to clean up rows, but a test must
+  not assume a table is empty. The platform's `signUp` helper
+  (`apps/platform/test/helpers.ts`) gives every account an email no other test
+  uses.
 
 ## Where a new test goes
 

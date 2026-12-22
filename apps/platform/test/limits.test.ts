@@ -78,12 +78,45 @@ describe("the platform's limits", () => {
     }
   });
 
+  it("counts an IPv6 caller by its /64, however the address is written", async () => {
+    const [a, b] = [randomUUID().slice(0, 4), randomUUID().slice(0, 4)];
+    const sameNetwork = [`2001:db8:${a}:${b}::1`, `2001:0DB8:${a}:${b}:0:0:0:2`, `2001:db8:${a}:${b}:ffff::`, `2001:db8:${a}:${b}:1:2:3:4`, `2001:db8:${a}:${b}::5`];
+    for (const address of sameNetwork) expect((await askFrom(address)).status).toBe(201);
+    expect((await askFrom(`2001:db8:${a}:${b}::6`)).code).toBe("too_many_signups");
+    expect((await askFrom(`2001:db9:${a}:${b}::1`)).status).toBe(201);
+  });
+
+  it("deletes a window once nothing in it counts", async () => {
+    const count = async () => (await db.query<{ rows: number }>(`SELECT count(*)::int AS rows FROM rally_signup_windows WHERE stamps[cardinality(stamps)] <= $1`, [clock - SIGNUP_WINDOW_MS])).rows[0]!.rows;
+    const start = clock;
+    try {
+      await askFrom(`old-${randomUUID()}`);
+      clock = start + SIGNUP_WINDOW_MS;
+      expect(await count()).toBeGreaterThan(0);
+      await askFrom(`new-${randomUUID()}`);
+      expect(await count()).toBe(0);
+    } finally {
+      clock = start;
+    }
+  });
+
   it("signs in an account from an address whose sign-ups are used up", async () => {
     const email = `known-${randomUUID()}@example.test`;
     await platform.signIn(email);
     const address = `known-${randomUUID()}`;
     for (let index = 0; index < SIGNUPS_PER_ADDRESS; index += 1) expect((await askFrom(address)).status).toBe(201);
-    expect((await askFrom(address)).code).toBe("too_many_signups");
+    // A refused sign-up mails nothing, so it does not count as mail once the sign-ups are free again.
+    const refused = `refused-${randomUUID()}@example.test`;
+    const start = clock;
+    try {
+      clock = start + SIGNUP_WINDOW_MS - 1;
+      for (let index = 0; index < SIGN_IN_EMAILS_PER_REQUESTER; index += 1) expect((await askFrom(address, refused)).code).toBe("too_many_signups");
+      clock = start + SIGNUP_WINDOW_MS;
+      expect((await askFrom(address, refused)).status).toBe(201);
+    } finally {
+      clock = start;
+    }
+    for (let index = 1; index < SIGNUPS_PER_ADDRESS; index += 1) await askFrom(address);
     expect((await askFrom(address, email)).status).toBe(201);
   });
 

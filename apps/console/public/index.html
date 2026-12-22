@@ -339,6 +339,7 @@
             <p id="email"></p>
           </div>
           <button class="ghost" id="sign-out">Sign out</button>
+          <button class="ghost" id="sign-out-everywhere">Sign out everywhere</button>
         </section>
       </main>
     </div>
@@ -383,7 +384,7 @@
         <p class="hint" id="auth-note" role="status"></p>
         <label id="auth-email">Email <input name="email" type="email" autocomplete="email" required /></label>
         <p class="shown-code" id="auth-shown" hidden></p>
-        <label id="auth-code" hidden>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*(\d\s*){6}" title="Six digits" /></label>
+        <label id="auth-code" hidden>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*(\d\s*){6}" title="Six digits" required disabled /></label>
         <p class="hint" id="auth-terms">
           New to Rally? The link makes your account, and opening it means you agree to the
           <a href="/terms.html" target="_blank">terms</a> and <a href="/privacy.html" target="_blank">privacy policy</a>.

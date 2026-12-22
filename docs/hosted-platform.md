@@ -126,12 +126,12 @@ by hand. A redelivered event that already applied logs nothing.
 
 **Signing in.** There are no passwords, and signing up and signing in are one
 flow. `POST /console/api/sign-in` takes an email and answers a random request
-secret, which the browser keeps in `localStorage`; the email gets a link. What
+secret, which the browser keeps in `localStorage` and sends when it asks again,
+so the link in any of its mails works there; the email gets a link. What
 opening the link does depends on where it is opened:
 
 - **In the browser that asked**, `POST /console/api/sign-in/open` gets the
-  link with that browser's request secrets, finds the one that mailed it, and
-  answers a console token.
+  link with that browser's request secret and answers a console token.
 - **Anywhere else**, the same call signs nobody in and answers a six-digit
   code. The person types it into the browser that asked, which sends it with
   its request secret to `POST /console/api/sign-in/code` and gets the token.
@@ -140,21 +140,22 @@ So a console token goes only to whoever holds the request secret, and only once
 someone who reads the mailbox has opened the link. The code does not exist as
 far as `/code` is concerned until then. It is worked out from the link
 (`codeFor`), so opening the link twice, or a mail scanner opening it first,
-shows the same code and uses nothing up. A browser sends every unfinished
-request it holds, not only the last, because people ask twice and then open
-the first mail. An agent signs up the same way: its person opens the link and
+shows the same code and uses nothing up. One secret covers every link a
+browser asked for, because people ask twice and then open the first mail. An agent signs up the same way: its person opens the link and
 passes on the code.
 
-Finishing a sign-in is one statement (`finishSignIn`): it marks the sign-in
-used, makes the account and its zero balance if the email has none, confirms
-the email and writes the console token. A `rally_sign_ins` row lasts until the
-first request after its hour is up deletes it.
+Finishing a sign-in is one statement (`finishSignIn`). A `rally_sign_ins` row
+lasts until the first request after its hour is up deletes it. **Sign out**
+ends one console sign-in; **Sign out everywhere**
+(`POST /console/api/logout/everywhere`) ends all of the account's.
 
 Accounts made before 2026-12-22 had passwords and could have an unconfirmed
 email. A console token of an unconfirmed account no longer works. When the
 owner of its email first signs in, the account's API keys are revoked and its
 old sign-ins deleted: someone may have signed up with an address they did not
-own and made them. Confirmed accounts keep both.
+own and made them. Confirmed accounts keep both. Any account's `password_hash`
+is cleared at its first sign-in by link, so a password sign-in still running on
+the Worker before this change cannot write a token afterwards.
 
 **Email.** The link carries its token in the URL fragment
 (`#/sign-in?token=`), so it never reaches a server log, and starts with the
@@ -174,8 +175,7 @@ Two limits are counted per hour by client address, which is Cloudflare's
 `CF-Connecting-IP`, and a caller cannot set that on Workers:
 
 - `SIGN_IN_EMAILS_PER_REQUESTER` (5) sign-in emails to one email from one
-  client address, over which the answer is 429 `too_many_sign_in_emails`. The
-  two are counted together so a stranger cannot use up the owner's share.
+  client address, over which the answer is 429 `too_many_sign_in_emails`.
 - `SIGNUPS_PER_ADDRESS` (5) sign-ins to emails with no account from one client
   address, over which it is 429 `too_many_signups`. An address that has used
   these up can tell an email with an account from one without, by which is
@@ -183,8 +183,9 @@ Two limits are counted per hour by client address, which is Cloudflare's
 
 Each is a row in `rally_signup_windows` holding a SHA-256 and the times of
 recent requests, taken with an upsert whose condition Postgres re-reads under
-the row's lock, so requests at once cannot all pass (`windowSlot`). With no
-address (Node behind no Cloudflare proxy) both are skipped.
+the row's lock, so requests at once cannot all pass (`windowSlot`), and deleted
+by the first request after nothing in it counts. An IPv6 address is counted by
+its /64. A refused sign-up does not count as mail. With no address (Node behind no Cloudflare proxy) both are skipped.
 
 **Setting it up.** In Stripe: turn on Stripe Tax (an origin address and the
 registrations where Juno collects), and point a webhook endpoint at
@@ -227,7 +228,7 @@ link clears its token from the address bar, and a tab left waiting follows
 when another tab of its browser signs in. A new account lands on credits. The
 terms, privacy and refund
 policies are three static pages beside it (`terms.html`, `privacy.html`,
-`refunds.html`), linked from the footer and the sign-up dialog. Purchases
+`refunds.html`), linked from the footer and the sign-in dialog. Purchases
 are final, under Delaware law; the text needs legal review before launch.
 `/console/api/account` reads the token's account, balance, keys and latest
 ledger rows in one statement, each part scoped to the token's own account in
@@ -278,6 +279,10 @@ one knows what to tell its person.
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
 - **A console token goes only to the browser that asked, once per link, within
   the hour, and only after the link was opened.** Guard: `sign-in.test.ts`.
+- **An owner can end every console sign-in of their account.** Guard:
+  `sign-in.test.ts`.
+- **A mailed link starts with `CONSOLE_URL`.** Guard: `linkToken` in
+  `test/helpers.ts`, which every sign-in in the tests goes through.
 - **A sign-in takes at most 5 codes, tried at once included.** Guard:
   `sign-in.test.ts`, which holds the row until every guess waits on it.
 - **Only a confirmed email has a console sign-in, so only one buys credits.**
@@ -321,9 +326,10 @@ seconds and closes idle connections after 10 minutes.
   checkout answers `503 stripe_not_configured`.
 - **Email not configured.** Nobody can sign in to the console; `/sign-in`
   answers `503 email_not_configured`. API keys still work.
-- **Email Service down.** The same, and it is the cost of having no password:
-  nobody new signs in until mail flows. Sign-ins under way elsewhere last
-  their 30 days.
+- **Email Service down.** `/sign-in` still answers 201 and the console says to
+  check the inbox; only `rally_email_failed` in the log shows it. Nobody signs
+  in until mail flows, which is the cost of having no password. Console
+  sign-ins already made last their 30 days.
 - **A send that fails** is logged as `rally_email_failed` with its code; the
   console's "Send another link" tries again.
 - **Abandoned holds.** A request whose isolate dies before its scope closes
@@ -370,12 +376,14 @@ statement per console read, sign-in step and credit), `sign-in.test.ts`,
 `FakeStripe.refuseNext` answers the next Checkout request with an error.
 `FakeEmail` stands in for Cloudflare Email Service and keeps each message;
 `linkToken` reads a link's token from one. `ask` starts a sign-in, `signIn`
-finishes one in the same browser, and `signUp` adds a key. The race tests hold the account's balance row
-locked from the test's own connection until the requests wait on it.
+finishes one in the same browser, and `signUp` adds a key. The race
+tests hold a row or table locked from the test's own connection until the
+requests wait on it.
 
 Traps: queue a model step only for a request that will reach the model, or
-later steps shift by one. The files run in parallel over one database, so
-`signUp` gives each account a fresh email and a test reads only its own
+later steps shift by one. The files share one database and run one after
+another, because a test that moves its clock on an hour deletes every sign-in
+older than that. `signUp` gives each account a fresh email and a test reads only its own
 account's rows. An account needs credit (`credit`) before any API request, or
 the 402 answers first.
 
@@ -383,26 +391,27 @@ the 402 answers first.
 
 There are no passwords: whoever reads the mailbox owns the account. Console
 tokens, API keys, sign-in links and request secrets are 32 random bytes and
-stored hashed. A sign-in needs both the mailbox and the browser that asked, so
-a link that leaks from a mailbox or is opened by a scanner signs nobody in, and
-nobody can be signed in to someone else's account by being sent a link. What
-remains is persuasion: someone who asks for a sign-in to another person's email
-and talks them into opening the link and reading out the code gets in. The page
-and the email both say to give no one a code. A code is stored as it is, since
-it works only beside the request secret. The webhook trusts only a body whose
+stored hashed. A sign-in needs both the mailbox and the browser that asked, and
+nobody can be signed in to someone else's account by being sent a link. Someone
+who asks for a sign-in to another person's email holds the browser's half, so
+three things would let them in: getting the link itself, getting its owner to
+open it and read out the code, or guessing the code once the link has been
+opened. A mail scanner that runs the page's script opens it, so that last one
+needs no mistake by the owner; it is 5 guesses in 1,000,000 for each link. The
+page and the email both say to give no one a code you did not ask for. A code
+is stored as it is, since it works only beside the request secret. The webhook trusts only a body whose
 HMAC matches the endpoint secret. The console sends its token as a bearer
 header rather than a cookie, so a cross-site form cannot act as the user.
-Mailed links are carried in the URL fragment and built from the configured `CONSOLE_URL`. A client
-address is kept only as a hash.
+A client address is kept only as a hash.
 
 ## Data model
 
 | Table | Holds |
 | --- | --- |
-| `rally_accounts` | Email and when it was confirmed. `password_hash`, `verify_mailed_at` and `reset_mailed_at` are no longer read; a later migration drops them. |
+| `rally_accounts` | Email and when it was confirmed. `password_hash` is only ever cleared; `verify_mailed_at` and `reset_mailed_at` are unused since 2026-12-22. |
 | `rally_console_tokens` | Hashes of console sign-in tokens, with when each began. |
 | `rally_sign_ins` | Sign-ins asked for: the email, hashes of the request secret and link, the code once shown, guesses, when used. |
-| `rally_email_links` | Nothing new. The password platform's links; a later migration drops it. |
+| `rally_email_links` | Unused since 2026-12-22. |
 | `rally_signup_windows` | The times of recent requests by a hash: of a client address for sign-ups, of a client address and email for sign-in mail. |
 | `rally_api_keys` | Key hash, name, last four characters, revoked time. |
 | `rally_credit_ledger` | Append-only `purchase`, `fee`, `usage`, `refund`, `dispute`, `dispute_won`, `grant` rows in micro-dollars, unique on `(kind, reference)`. |
@@ -414,29 +423,35 @@ address is kept only as a hash.
 
 **What changed:** The console signs people up and in with a mailed link and no
 password. Opened in the browser that asked, the link signs in. Opened in any
-other, it shows a six-digit code to type into the one that asked. The
-`/signup`, `/login`, `/forgot-password`, `/reset-password` and `/verify-email`
-routes are gone. An account is made when its first link is finished, so every
-new account has a confirmed email. The gap of one email per 20 minutes is
-replaced by 5 sign-in emails an hour per email and client address, and a
-sign-in takes 5 codes.
+other, it shows a six-digit code to type into the one that asked. An account is
+made when its first link is finished. This reverses the 12-character password,
+the confirm and reset emails and the 20 minute gap between them, all founder
+decisions recorded in the 2026-12-17 entry. In their place are 5 sign-in emails
+an hour per email and client address, and 5 codes per sign-in (founder
+decisions).
 
-**Why:** The founder asked for it. A link that simply signed in wherever it was
-opened was rejected: a person who asks on a laptop and reads mail on a phone
-would be signed in on the wrong one, and a leaked or forwarded link would be
-enough on its own. The 20 minute gap could not carry over, because mail is now
-the only way in: it would hold up anyone who lost one email. A cap on the
-mailbox alone was rejected because anyone who knows an address could use it up
-and lock its owner out.
+**Why:** Passwords needed four flows (sign up, sign in, confirm, reset), and an
+account, with keys, could exist before anyone showed they owned its email. One
+mailed link does all four jobs and proves the email first.
 
-**Consequences:** `/open` must never answer a token without a matching request
-secret, and `/code` must never accept a code before the link was opened; each
-alone would let one of the two halves sign in. Both counts stay in the
-statement that checks them. A mail outage now stops new sign-ins. An account
-left with an unconfirmed email is signed out until its owner opens a link.
-Migration 0002 only adds, because it runs while the Worker before it still
-serves; once this has deployed, a migration should drop `password_hash`,
-`verify_mailed_at`, `reset_mailed_at` and `rally_email_links`.
+**Considered and rejected:** A link that signs in wherever it is opened: a
+person who asks on a laptop and reads mail on a phone is signed in on the wrong
+one, and the link alone would be enough to get in. Keeping the 20 minute gap:
+mail is now the only way in, so one lost email would be a 20 minute wait. A cap
+on the mailbox alone: anyone who knows an address could use it up and lock its
+owner out.
+
+**Consequences:** `/open` must never answer a token without the request secret
+of the browser that asked, and `/code` must never accept a code before the link
+was opened; either would let half a sign-in through. Both counts stay in the
+statement that checks them. A mail outage stops new sign-ins. An account left
+with an unconfirmed email is signed out until its owner opens a link. "Sign out
+everywhere" exists because a password reset used to end every sign-in and
+nothing else did. Migration 0002 only adds, because the Worker before it still
+serves while it runs; once this has deployed, a migration should drop
+`password_hash`, `verify_mailed_at`, `reset_mailed_at` and `rally_email_links`.
+
+Shipped in [#1758](https://github.com/juno-ai-labs/avalon/pull/1758).
 
 ### 2026-12-17 — Prepaid credits with an 8% purchase fee
 

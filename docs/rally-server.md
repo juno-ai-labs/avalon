@@ -605,7 +605,7 @@ Tokens are encrypted above the store with a key the store never sees, and
 bound to the row and server they belong to.
 
 Rally's own cryptography is symmetric or a hash: AES-256-GCM for tokens,
-SHA-256 for key hashes, HMAC-SHA256 and PBKDF2-SHA256 on the hosted platform.
+SHA-256 for key hashes, HMAC-SHA256 on the hosted platform.
 At these sizes a quantum computer halves their strength at most, which leaves
 about 128 bits, so they need no change. The only public-key cryptography on
 any path is TLS, and Rally sets no TLS version, cipher or key-exchange group

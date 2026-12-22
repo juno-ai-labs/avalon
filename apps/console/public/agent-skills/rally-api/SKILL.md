@@ -20,7 +20,7 @@ curl -s https://rallywith.ai/console/api/sign-in \
 # Ask the owner to open the link and give you the six-digit code it shows.
 curl -s https://rallywith.ai/console/api/sign-in/code \
   -H "Content-Type: application/json" \
-  -d '{"requests": ["rq_..."], "code": "123456"}'
+  -d '{"request": "rq_...", "code": "123456"}'
 # => {"token": "rc_...", "created": true}   (a console sign-in)
 
 # Create a key. It is shown once; keep it in a secret store, never in a browser.

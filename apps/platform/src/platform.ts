@@ -40,11 +40,12 @@ export interface PlatformConfig {
 /** How many ledger rows the console's overview shows. A display choice, not a limit on anything. */
 const RECENT_LEDGER_ROWS = 50;
 
-const signInBody = z.object({ email: z.string().email() });
-// `requests` are the secrets of the sign-ins this browser asked for and has
-// not finished: more than one when it asked again before the first mail came.
-const openBody = z.object({ token: z.string().min(1), requests: z.array(z.string().min(1)).default([]) });
-const codeBody = z.object({ requests: z.array(z.string().min(1)).min(1), code: z.string().regex(/^\d{6}$/u) });
+// `request` is the secret `/sign-in` answers. A browser passes the one it has
+// when it asks again, so the link in either mail works there.
+const requestSecret = z.string().regex(/^rq_[\w-]{43}$/u);
+const signInBody = z.object({ email: z.string().email(), request: requestSecret.optional() });
+const openBody = z.object({ token: z.string().min(1), request: requestSecret.optional() });
+const codeBody = z.object({ request: requestSecret, code: z.string().regex(/^\d{6}$/u) });
 const keyBody = z.object({ name: z.string().min(1) });
 const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
 
@@ -183,7 +184,7 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       if (!email) throw new RallyError(503, "email_not_configured", "Email is not available on this deployment, so nobody can sign in.");
       const to = body.email.toLowerCase();
       // The same answer whether or not the email has an account.
-      const started = await accounts.startSignIn(to, clientAddress(request));
+      const started = await accounts.startSignIn(to, clientAddress(request), body.request);
       if (started === "too_many_sign_in_emails") {
         throw new RallyError(429, "too_many_sign_in_emails", "Rally mailed this address several sign-in links in the last hour. Open the newest one, or try again later.");
       }
@@ -195,13 +196,13 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     }
     if (route === "/sign-in/open" && request.method === "POST") {
       const body = await parse(request, openBody);
-      const opened = await accounts.openLink(body.token, body.requests);
+      const opened = await accounts.openLink(body.token, body.request);
       if (!opened) throw new RallyError(400, "link_invalid", "This link was used already, is too old, or is not one Rally sent. Ask for a new one.");
       return json(opened);
     }
     if (route === "/sign-in/code" && request.method === "POST") {
       const body = await parse(request, codeBody);
-      const entered = await accounts.enterCode(body.requests, body.code);
+      const entered = await accounts.enterCode(body.request, body.code);
       if (entered === "wrong") throw new RallyError(400, "code_wrong", "That is not the code. Open the newest link Rally mailed and type the code it shows.");
       if (entered === "ended") throw new RallyError(400, "sign_in_ended", "This sign-in has ended. Ask for a new link.");
       return json(entered);
@@ -228,6 +229,10 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
 
     if (route === "/logout" && request.method === "POST") {
       await accounts.signOut(token);
+      return json({ ok: true });
+    }
+    if (route === "/logout/everywhere" && request.method === "POST") {
+      await accounts.signOutEverywhere(account.accountId);
       return json({ ok: true });
     }
     if (route === "/keys" && request.method === "POST") {

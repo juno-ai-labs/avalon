@@ -432,6 +432,16 @@ moves it.
 
 ## Decision log
 
+### 2026-12-22 — The hosted console has no passwords
+
+**Decided:** People sign up and in to the hosted console with a mailed link,
+and with a six-digit code when it opens in another browser. This replaces the
+12-character minimum password the founder set on 2026-12-17.
+
+**Why:** One mailed link does the work of sign-up, sign-in, confirm and reset,
+and no account exists before its email is proved. The reasoning and the limits
+are in [`hosted-platform.md`](../../hosted-platform.md#changelog).
+
 ### 2026-12-17 — A turn released after its caller left holds the queue for the next request
 
 **Decided:** A session turn that reaches its release after the request

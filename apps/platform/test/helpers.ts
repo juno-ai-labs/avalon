@@ -65,9 +65,9 @@ export class FakeEmail implements EmailConfig {
   }
 }
 
-/** The link token in a mailed message, as the console reads it from the address bar. */
+/** The link token in a mailed message, as the console reads it from the address bar. The link must start with the configured console address, never the request's. */
 export function linkToken(message: EmailMessage): string {
-  const match = /#\/[a-z-]+\?token=([^\s]+)/u.exec(message.text);
+  const match = /^https:\/\/console\.rally\.test\/#\/sign-in\?token=(\S+)$/mu.exec(message.text);
   if (!match) throw new Error("The message has no link.");
   return decodeURIComponent(match[1]!);
 }
@@ -114,8 +114,8 @@ export interface TestPlatform {
   deliver(event: unknown, timestamp?: number): Promise<{ status: number; body: Body }>;
   /** A new account with one API key, under an email no other test uses. */
   signUp(name: string): Promise<Account>;
-  /** Asks for a sign-in to `email`, as from `address` when given, returning the browser's request secret and the mailed link's token. */
-  ask(email: string, address?: string): Promise<{ request: string; link: string }>;
+  /** Asks for a sign-in to `email`, from a browser already holding `request` when given, returning the browser's request secret and the mailed link's token. */
+  ask(email: string, request?: string): Promise<{ request: string; link: string }>;
   /** Signs in by asking and opening the link in the same browser. Returns the console token. */
   signIn(email: string): Promise<string>;
   accountIdOf(token: string): Promise<string>;
@@ -202,15 +202,15 @@ export async function startPlatform(overrides: Partial<PlatformConfig> = {}): Pr
       });
       return { status: response.status, body: (await response.json()) as Body };
     },
-    async ask(address: string, from?: string) {
+    async ask(address: string, request?: string) {
       const before = email.sent.length;
-      const asked = await call("/console/api/sign-in", { body: { email: address }, ...(from ? { address: from } : {}) });
+      const asked = await call("/console/api/sign-in", { body: { email: address, request } });
       expect(asked.status).toBe(201);
       return { request: asked.body.request, link: linkToken(await email.next(address.toLowerCase(), before)) };
     },
     async signIn(address: string) {
       const { request, link } = await platform.ask(address);
-      const opened = await call("/console/api/sign-in/open", { body: { token: link, requests: [request] } });
+      const opened = await call("/console/api/sign-in/open", { body: { token: link, request } });
       expect(opened.status).toBe(200);
       return opened.body.token;
     },

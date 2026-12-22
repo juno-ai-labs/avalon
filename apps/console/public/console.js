@@ -13,9 +13,9 @@ const count = new Intl.NumberFormat("en-US");
 const day = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 const moment = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-// The sign-ins this browser asked for and has not finished, and where to go
-// after. Kept in localStorage because the mailed link opens in a new tab.
-const PENDING = "rally_sign_ins";
+// The sign-in this browser asked for and has not finished (its secret, and the
+// email last mailed), and where to go after. Kept in localStorage because the mailed link opens in a new tab.
+const PENDING = "rally_sign_in";
 const NEXT = "rally_sign_in_next";
 
 let account = null;
@@ -77,18 +77,18 @@ applyTheme(localStorage.getItem(THEME) ?? "system");
 // --- Routing -----------------------------------------------------------------
 
 // A link Rally mailed: "#/sign-in?token=...". The token is in the fragment, so
-// it never reaches a server log. In the browser that asked, it signs in. In
-// any other, it shows a code to type into the one that asked.
+// it never reaches a server log.
 async function openLink() {
   const link = location.hash.match(/^#\/sign-in\?token=([^&]+)/);
   if (!link) return false;
   history.replaceState(null, "", "#/");
   try {
-    const opened = await api("/sign-in/open", { body: { token: decodeURIComponent(link[1]), requests: pendingRequests() } });
+    const opened = await api("/sign-in/open", { body: { token: decodeURIComponent(link[1]), request: pending()?.request } });
     if (opened.token) await signedIn(opened);
     else openAuth("show", { code: opened.code });
   } catch (error) {
-    openAuth("ask", { error: error.message });
+    if (account) location.hash = "#/settings/credits";
+    else openAuth("ask", { error: error.message });
   }
   return true;
 }
@@ -233,12 +233,7 @@ const AUTH_STEPS = {
 
 let authStep = "ask";
 
-function pending() {
-  const stored = JSON.parse(localStorage.getItem(PENDING) ?? "[]");
-  return stored.filter((one) => one.expires_at > Date.now());
-}
-
-const pendingRequests = () => pending().map((one) => one.request);
+const pending = () => JSON.parse(localStorage.getItem(PENDING) ?? "null");
 
 function switchLink(label, step) {
   const button = document.createElement("button");
@@ -252,23 +247,23 @@ function switchLink(label, step) {
 function openAuth(step, { code = "", error = "" } = {}) {
   authStep = step;
   const form = $("auth");
-  const sentTo = pending().at(-1)?.email;
+  const sentTo = pending()?.email;
   $("auth-title").textContent = AUTH_STEPS[step].title;
   $("auth-submit").textContent = AUTH_STEPS[step].submit ?? "";
   $("auth-submit").hidden = step === "show";
   $("auth-error").textContent = error;
   $("auth-email").hidden = step !== "ask";
-  form.elements.email.required = step === "ask";
+  form.elements.email.disabled = step !== "ask";
   $("auth-terms").hidden = step !== "ask";
   $("auth-code").hidden = step !== "sent";
-  form.elements.code.required = step === "sent";
+  form.elements.code.disabled = step !== "sent";
   form.elements.code.value = "";
   $("auth-shown").hidden = step !== "show";
   $("auth-shown").textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
   $("auth-note").textContent = {
     ask: "",
     sent: `Rally mailed a link to ${sentTo}. Open it in this browser and you are signed in. If it opens somewhere else, type the code it shows here.`,
-    show: "Type this code in the browser where you asked to sign in. If you did not ask, close this page and give no one the code.",
+    show: "Type this code in the browser where you asked to sign in, or give it to the agent you asked to sign up for you. If you did not ask, close this page and give no one the code.",
   }[step];
   if (step === "sent") $("auth-switch").replaceChildren(switchLink("Send another link", "ask"));
   else if (step === "show") $("auth-switch").replaceChildren(switchLink("Sign in on this browser instead", "ask"));
@@ -278,24 +273,33 @@ function openAuth(step, { code = "", error = "" } = {}) {
   if (step === "sent") form.elements.code.focus();
 }
 
+const destination = () => localStorage.getItem(NEXT) ?? "#/settings/credits";
+
 /** Keeps a finished sign-in and goes on to where the person was headed. */
 async function signedIn({ token, created }) {
-  const next = localStorage.getItem(NEXT) ?? "#/settings/credits";
+  // A new account's next step is buying credits. Written before the token,
+  // whose change tells this browser's other tabs to follow to the same place.
+  if (created) localStorage.setItem(NEXT, "#/settings/credits");
   localStorage.setItem(TOKEN, token);
   localStorage.removeItem(PENDING);
-  localStorage.removeItem(NEXT);
+  try {
+    await load();
+  } catch {
+    throw new Error("You are signed in, but the console did not load. Reload the page.");
+  }
   $("auth-dialog").close();
-  await load();
-  // A new account's next step is buying credits.
-  location.hash = created ? "#/settings/credits" : next;
+  location.hash = destination();
 }
 
-// The link signed in from another tab of this browser, so this one follows.
+// Another tab of this browser signed in or out. Show the same account here,
+// since every request reads the shared token, and go on if this tab waited.
 window.addEventListener("storage", async (event) => {
-  if (event.key !== TOKEN || !event.newValue || account) return;
-  $("auth-dialog").close();
+  if (event.key !== TOKEN) return;
+  const waiting = $("auth-dialog").open;
   await load();
-  if (account) location.hash = "#/settings/credits";
+  if (!waiting || !account) return;
+  $("auth-dialog").close();
+  location.hash = destination();
 });
 
 for (const button of document.querySelectorAll("[data-open]")) {
@@ -321,18 +325,18 @@ $("auth").addEventListener("submit", async (event) => {
   try {
     if (authStep === "ask") {
       const email = form.get("email");
-      const asked = await api("/sign-in", { body: { email } });
-      localStorage.setItem(PENDING, JSON.stringify([...pending(), { ...asked, email }]));
+      const asked = await api("/sign-in", { body: { email, request: pending()?.request } });
+      localStorage.setItem(PENDING, JSON.stringify({ request: asked.request, email }));
       openAuth("sent");
     } else {
-      await signedIn(await api("/sign-in/code", { body: { requests: pendingRequests(), code: form.get("code").replace(/\s/g, "") } }));
+      await signedIn(await api("/sign-in/code", { body: { request: pending()?.request, code: form.get("code").replace(/\s/g, "") } }));
       event.target.reset();
     }
   } catch (error) {
     // A sign-in out of guesses, or too old, needs a new link.
-    if (error.code === "sign_in_ended" || (authStep === "sent" && pending().length === 0)) {
+    if (error.code === "sign_in_ended") {
       localStorage.removeItem(PENDING);
-      openAuth("ask", { error: "This sign-in has ended. Ask for a new link." });
+      openAuth("ask", { error: error.message });
     } else {
       $("auth-error").textContent = error.message;
     }
@@ -341,13 +345,21 @@ $("auth").addEventListener("submit", async (event) => {
   }
 });
 
-$("sign-out").addEventListener("click", async () => {
-  await api("/logout", { method: "POST" }).catch(() => undefined);
-  localStorage.removeItem(TOKEN);
-  account = null;
-  render();
-  location.hash = "#/";
-});
+for (const [id, path] of [["sign-out", "/logout"], ["sign-out-everywhere", "/logout/everywhere"]]) {
+  $(id).addEventListener("click", async () => {
+    try {
+      await api(path, { method: "POST" });
+    } catch (error) {
+      // Leaving this browser works regardless. Ending the others has to be true.
+      if (path !== "/logout" && error.status !== 401) return alert(error.message);
+    }
+    localStorage.removeItem(TOKEN);
+    localStorage.removeItem(NEXT);
+    account = null;
+    render();
+    location.hash = "#/";
+  });
+}
 
 // --- Keys ------------------------------------------------------------------
 

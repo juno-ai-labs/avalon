@@ -6,11 +6,11 @@
 ALTER TABLE rally_accounts ALTER COLUMN password_hash DROP NOT NULL;
 
 -- A sign-in someone asked for and has not finished. The browser that asked
--- holds the request secret and the mailbox gets the link; each is kept only
--- as a hash. A row is deleted once its link is too old to work.
+-- holds the request secret, which every link it asks for shares, and the
+-- mailbox gets the link; each is kept only as a hash. A row is deleted once its link is too old to work.
 CREATE TABLE IF NOT EXISTS rally_sign_ins (
-  request_hash text PRIMARY KEY,
-  link_hash text NOT NULL UNIQUE,
+  link_hash text PRIMARY KEY,
+  request_hash text NOT NULL,
   email text NOT NULL,
   created_at bigint NOT NULL,
   -- Set when the link is opened in a browser that did not ask. Kept as it is
@@ -19,4 +19,5 @@ CREATE TABLE IF NOT EXISTS rally_sign_ins (
   code_guesses integer NOT NULL DEFAULT 0,
   used_at bigint
 );
+CREATE INDEX IF NOT EXISTS rally_sign_ins_request ON rally_sign_ins (request_hash);
 CREATE INDEX IF NOT EXISTS rally_sign_ins_created ON rally_sign_ins (created_at);
