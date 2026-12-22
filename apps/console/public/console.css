@@ -350,15 +350,20 @@ section h2 {
   display: grid;
   gap: 0.7rem;
   font-size: 0.95rem;
+  --name-column: 3.9rem;
 }
 
 .chat p {
   margin: 0;
 }
 
+/* Names take the first column. Messages and notes share the second. */
+.chat .line {
+  display: grid;
+  grid-template-columns: var(--name-column) 1fr;
+}
+
 .name {
-  display: inline-block;
-  min-width: 3.6rem;
   font-weight: 650;
 }
 
@@ -374,14 +379,16 @@ section h2 {
 .call {
   font-size: 0.8rem;
   color: var(--faint);
-  padding-left: 3.6rem;
+  padding-left: var(--name-column);
 }
 
 .call code {
   color: var(--muted);
 }
 
-.agent {
+/* The highlight extends past the columns so its text stays on them. */
+.chat .agent {
+  margin-inline: -0.75rem;
   padding: 0.6rem 0.75rem;
   border-radius: 10px;
   background: color-mix(in srgb, var(--volt) 16%, transparent);
