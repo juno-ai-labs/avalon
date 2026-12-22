@@ -1,8 +1,0 @@
-{
-  "mcpServers": {
-    "rally": {
-      "type": "http",
-      "url": "https://mcp.rallywith.ai/mcp"
-    }
-  }
-}

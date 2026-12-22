@@ -1,0 +1,41 @@
+// The hosted Rally platform on Cloudflare Workers. Secrets are listed in src/config.ts.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "rally-platform",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-08-01",
+  // enable_request_signal: before the 2026-11-17 compatibility date, a
+  // request's signal never fires when its caller disconnects, and Rally stops
+  // starting model calls for a caller that left only by that signal.
+  "compatibility_flags": ["nodejs_compat", "enable_request_signal"],
+  // Run beside the database (PlanetScale, AWS us-west-2): a turn makes several
+  // round trips to it.
+  "placement": { "region": "aws:us-west-2" },
+  // The console and the API on one host. Adding it needs Zone > Workers Routes
+  // Edit on rallywith.ai; later deploys that leave it alone do not.
+  "routes": [{ "pattern": "rallywith.ai", "custom_domain": true }],
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      // `wrangler hyperdrive create <name> --connection-string=<PlanetScale direct URL> --caching-disabled`.
+      // The deploy workflow writes the real id from the PLATFORM_HYPERDRIVE_ID
+      // secret; the repository is public and keeps only this placeholder.
+      "id": "<hyperdrive-id>",
+      "localConnectionString": "postgres://postgres:postgres@127.0.0.1:54329/postgres"
+    }
+  ],
+  "worker_loaders": [{ "binding": "LOADER" }],
+  // Cloudflare Email Service, for confirm-email and reset-password links, sent
+  // from rallywith.ai (onboarded for Email Sending) and locked to that sender.
+  "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@rallywith.ai"] }],
+  "vars": { "EMAIL_FROM": "noreply@rallywith.ai", "CONSOLE_URL": "https://rallywith.ai" },
+  // The console is static files; API routes reach the Worker first, and so
+  // does the homepage, which answers an agent's Accept: text/markdown with
+  // llms.txt and carries the discovery Link headers.
+  "assets": {
+    "directory": "../console/public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/", "/index.html", "/v1/*", "/health", "/openapi.json", "/.well-known/*", "/console/api/*", "/stripe/*"]
+  },
+  "observability": { "enabled": true }
+}

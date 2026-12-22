@@ -1,0 +1,19 @@
+{
+  "name": "@rally/example-cli-chat",
+  "private": true,
+  "type": "module",
+  "description": "A terminal chat where several people and one agent share a Rally session.",
+  "scripts": {
+    "start": "node src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@rally/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

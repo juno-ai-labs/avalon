@@ -9,8 +9,7 @@
 The question this research serves: Rally is becoming an API for conversations
 with two or more humans and one agent, where each human brings their own tools
 and credentials next to shared ones. Which existing agent API should it sit
-closest to, what would a developer have to change to move to it, and what in
-this repository already implements the hard part?
+closest to, and what would a developer have to change to move to it?
 
 ## What the four providers agree on
 
@@ -49,9 +48,9 @@ uses. The one place the rule exists is xAI's Agent SDK (`credentials:
 started the turn"), which is a framework for agents deployed into chat tools
 and does not model the conversation.
 
-Rally's tree already enforces that rule, and more: per-turn execution
-principal, personal versus shared connections, delegation, live re-checks, and
-refusal by name.
+Rally carries that rule as the acting participant: a tool call is authorized
+against the person whose message started the turn, and refused by name
+otherwise.
 
 ### Where a participant fits in each shape
 
@@ -61,7 +60,7 @@ compliant places:
 1. an optional extra field on a message item, for example
    `{"type":"message","role":"user","author":{"id":"..."},"content":[...]}`;
 2. slug-prefixed item types and events (`rally:participant_joined`);
-3. slug-prefixed hosted tools (`rally:connection`), each with a matching item
+3. slug-prefixed hosted tools (`rally:code`), each with a matching item
    type;
 4. an extra top-level request field (`participants: [...]`), sent through the
    OpenAI SDK's `extra_body`.
@@ -74,8 +73,7 @@ said what; it has to trust or verify the authors the caller asserts.
 **In the session shape** the server holds the transcript and the participants,
 so authorship, joins, leaves and per-person credentials are server facts. A
 participant becomes a field on the session and an `author` on the message
-event, and each tool-use event can report whom it acted for. This is what
-Rally's conversation object already is. The cost is that there is no standard
+event, and each tool-use event can report whom it acted for. The cost is that there is no standard
 to be compatible with, only two vendor betas to resemble.
 
 ### What developers now expect, whichever shape
@@ -250,10 +248,8 @@ models are listed by `GET /api/v1/models?output_modalities=decisions`; the
 examples use `typesafe/jev-1.13`. A `/systemone` route is "compatible with the
 TypeSafe SDKs".
 
-Rally's addressing classifier asks the same kind of question today, but calls
-TypeSafe directly (`JEV_SYSTEM_ONE_URL = "https://api.typesafe.ai/v1/systemone"`
-in `packages/agent-harness/src/jev/client.ts`) with its own credential. Moving
-it to OpenRouter's route leaves one upstream and one key for both the
+Rally's addressing classifier asks the same kind of question. Calling it
+through OpenRouter's route leaves one upstream and one key for both the
 conversation model and the decision model.
 
 ### Async
@@ -716,8 +712,8 @@ xAI's **Agent SDK** has per-user MCP connections, declared
 - "in a shared thread, each person sees and settles only their own Connect
   prompt".
 
-This is the same rule Rally already enforces (a personal connection is usable
-only by its owner as principal), shipped as an SDK feature for agents deployed
+This is the rule Rally's personal tools follow (a personal tool runs only when
+its owner is the acting participant), shipped as an SDK feature for agents deployed
 into shared chat tools. It is a framework, not an inference API, and it does
 not model the conversation itself.
 
@@ -810,295 +806,6 @@ on OpenAI tool types, new top-level request fields (`max_turns`), vendor
 - <https://docs.grok.com/developers/advanced-api-usage/websocket-mode.md>
 - <https://docs.grok.com/build/agents-window/agent-sdk/guides/per-user-connections.md>
 - <https://docs.grok.com/openapi.json>
-
-## What this repository already has
-
-A map of the current tree against the new direction. Paths are from the
-repository root.
-
-### The pieces
-
-| Piece | Where | State |
-| --- | --- | --- |
-| Loop kernel (**Bind**) | `packages/bind` | In-repo package, vendored 2026-11-09 from the sibling Monad repository. Depends only on `zod`. Owns turn and tool iteration, plugin and skill disclosure, transcript healing, provider routing with a circuit breaker. Its transcript type is OpenAI Chat Completions messages. |
-| Host adapter | `packages/agent-harness` (`runHarnessWithBind`, `RunHarnessInput`) | A callback-port interface (`persistActivation`, `reauthorizePlugin`, `beforeToolCall`, `compaction`, and others) around Bind, with the OpenRouter and Azure clients. Rally prompts and plugins are mixed in. |
-| Conversation object | `apps/api/src/durable-objects/agent-loop-do.ts` (9,033 lines) | One persistent loop per conversation, held by a renewable SQL lease and an alarm. Recovers after eviction from the lease, frozen run scope, tool receipts and stream checkpoint. |
-| Ordered transcript | `durable-objects/ordered-transcript-sqlite/` | Shared facts with two orderings: `transcript_sequence` for people and `loop_sequence` for the model. |
-| Connectors | `packages/connectors` | Registry, manifest, one credential door (`withAuthorizedConnection`), and a generic hosted-MCP pass-through with discovery, dynamic client registration, PKCE and refresh. |
-| Metering | `apps/api/src/services/usage-metering.ts` | One idempotent `UsageEvent` per model call, in micro-USD of provider cost. |
-
-### Model routes
-
-Streamed OpenRouter turns already use OpenRouter's **Responses API**
-(`openRouterResponsesRequest`, `toResponsesInput`,
-`createResponsesStreamReducer` in `packages/agent-harness/src/index.ts`). Azure
-turns use Chat Completions. Storage stays in Chat-message shape and the client
-translates at the boundary. There is no Anthropic Messages path.
-
-### Multi-person, as built
-
-- **Participants** are rows in the conversation object:
-  `participants(user_id, participation_reason, added_by_user_id, status,
-  participant_epoch, ...)`. Sending a message seats its author; an accepted
-  mention seats the person mentioned.
-- **Authorship** is stored per turn (`participant_transcript_turns.actor` is
-  `human`, `assistant`, `external` or `system`, with `author_user_id`), and a
-  pending input freezes the author's name and avatar.
-- **Speaker identity reaches the model as a trailer** on each `role:"user"`
-  message: `<rally_author>{"person_id":...,"display_name":...}</rally_author>`,
-  with `<rally_mentions>` beside it. A person who types those tags has the
-  bracket escaped (`withoutForgedAttribution`). The OpenAI `name` field is not
-  used.
-- **A person's own instructions** ride inside their own user message as
-  `<user_system_prompt>`, never in the system prompt, with a line telling the
-  model to ignore them for other people's requests.
-- **Addressing** is a classifier (JEV) that labels each human message
-  `agent_action`, `human_only`, `both` or `uncertain`. A message between people
-  is written to the transcript without starting a run, under the header
-  `SAID TO THE ROOM, NOT TO RALLY`.
-- **Two people at once**: each queued input becomes its own activation and
-  carries its sender's execution principal. Pending inputs are visible to all
-  and can be reordered. `runMode` is `steer` or `queue`.
-- **Read state** is a per-person cursor over an attention ordinal
-  (`member_attention`).
-
-### Whose tools, whose credentials
-
-This is the part no provider API has.
-
-- The acting identity is an `ExecutionPrincipal`: `{type:"user", userId}` or
-  `{type:"workspace", workspaceId}`.
-- Connection eligibility is one filter in `loadHarnessTools`
-  (`apps/api/src/services/integrations.ts`): a connection is offered when it is
-  workspace-scoped, or personal and owned by the principal, or personal and
-  owned by a person who delegated to this Sidekick.
-- "A conversation participant does not expose their personal connections by
-  joining." Each person's turn sees their own personal connections plus the
-  shared ones.
-- Each eligible connection becomes a plugin, narrowed to its granted scopes and
-  frozen for the run. Authority is checked again before every model call and
-  every tool call, and within an attempt the checks can only remove authority.
-- A tool is never hidden because of who started the turn. It is offered and
-  refuses by name with a recovery sentence (`refusingTool`, `TOOL_REFUSALS`).
-- Sidekick delegation adds per-operation account choice
-  (`executeSidekickAccountOperation`): try an eligible person's account, fall
-  back only on a refusal the adapter marks as having had no effect.
-- Tokens are AES-GCM encrypted per connection and per owner in
-  `connector_connections`, with a `CHECK` that a personal connection has an
-  owner and a workspace one does not.
-
-### What is missing for an API
-
-1. **No API keys or service accounts.** Token audiences are `desktop` and
-   `mcp` only. Every route assumes a Rally user session.
-2. **No third-party end users.** People are rows in Rally's own `users` and
-   `workspace_members`.
-3. **No agent definition outside a Sidekick.** Prompts and the loop-type matrix
-   are wired to Canvases and Sidekicks.
-4. **No HTTP conversation surface.** A conversation is driven over a ticketed
-   WebSocket with desktop-only frames. There is no "send a message, stream the
-   reply" endpoint and no OpenAI- or Anthropic-shaped surface.
-5. **No client-executed tools.** Tools are server-side plugins. Nothing returns
-   a tool call to the caller.
-6. **No storage interface.** Durable Object SQL is called directly. A
-   self-hoster gets Cloudflare or nothing.
-7. **No markup.** Usage is passed through at provider cost against plan
-   credit, billed per Organization. The per-call cost is exact, so a multiplier
-   has one obvious home (`emitInferenceUsage`).
-
-### Licence
-
-`LICENSE` is AGPL-3.0 and `LICENSING.md` declares a dual licence,
-`AGPL-3.0-only OR LicenseRef-Rally-Commercial`, with a CLA for outside
-contributors. One discrepancy to settle before an open source release: the
-`agent-harness.md` changelog of 2026-11-09 calls `packages/bind` "MIT-licensed
-runtime source from Monad", while its `package.json` now carries the dual
-licence.
-
-## What the repository's history holds
-
-Read from the full history of `main`: 11,263 commits from 2026-07-31
-(`af8d51444`) to 2026-12-14 (`66e70f724`). Retired documents and changelogs
-were read at their last commits; most deleted code was sized, not read line by
-line. Each entry can be opened with `git show <hash>:<path>`.
-
-### Timeline
-
-| Era | Dates | Commits | Product shape |
-| --- | --- | --- | --- |
-| Prototype | 07-31 to 08-17 | `af8d51444` .. `7f71a8b84` | Work streams: a multiplayer room per task with the agent in it. One D1, one room object, a Workflow per run. |
-| Durable Object hierarchy | 08-19 to 09-19 | `4e4cf11c8` .. `431e3dd0e` | WorkspaceDO, WorkstreamDO, one loop per substream. Private by default, Projects, Sidekicks, agent teams. |
-| Spaces | 09-20 to 10-10 | `fc48d1fbd` .. `3fe286b01` | Organization, Space, Channel, Breakout. Slack rooms bound to Spaces. |
-| Channels and Threads | 10-10 to 11-09 | `06256db84` .. `ce6157e65` | Same storage, renamed. Merge-back, memory, Sidekick delegation, Code Mode. |
-| Canvases and Sidekicks | 11-09 to now | `128d42bae` .. `66e70f724` | A Canvas (chat plus artifacts) and Sidekicks. |
-
-`ce6157e65` (2026-11-09) is the last commit with the whole multi-person
-product. The pivot merge `128d42bae` deleted 520 files and about 156,000
-lines. Its stated reason: the Channels, Threads and Breakouts product "failed
-to win market interest"; the evidence "is not recorded here".
-
-### Deleted or reduced, ranked by value to the API
-
-| # | Subsystem | Last full | Verdict |
-| --- | --- | --- | --- |
-| 1 | **Represented send** (Sideline): a directed "can impersonate" grant lets one authenticated principal post as another member. The represented person stays the author; a separate audit keeps who acted; access is checked as the represented person. `services/impersonation-service.ts` (298 lines), `packages/contracts/src/impersonation.ts`. | `ce6157e65` | **Take the code.** It is a developer's backend holding one API key and posting for its end users. |
-| 2 | **External conversation bindings**, room half: a generic map from `(installation, path[])` to a conversation with `deliver / hold / spawn / suspended / none`. Nothing in the key is Slack-specific. Storage survives at HEAD. | `ce6157e65` | **Take the code.** It is "a third party's chat surface is a session". |
-| 3 | **Slack rooms as multi-human conversations**: a channel bound to a Space, where anyone in the room could continue a conversation with one agent, across linked, unlinked and unmappable identities. `services/slack-agent-service.ts` (4,966 lines then, 2,829 now). | `ce6157e65` | Take the design and its changelog. The only place several humans in different identity states ran against one agent. |
-| 4 | **Prepared conversations** (session import): ordered user and assistant content with provenance, made into a conversation without claiming Rally executed it. `docs/session-import.md`. | `ce6157e65` | Take the design. It is "create a session from a client-supplied `messages[]`". |
-| 5 | **Breakouts**: a private child conversation with its own roster, started from a versioned context recipe. `substream-context.ts` (327), `docs/substream-creation.md`. | `ce6157e65` | Take the design for a fork endpoint. Leave merge-back. |
-| 6 | **Three competing storage designs** for the same contract: Durable Objects, Supabase/Postgres, and a hybrid. The comparison recommended Postgres authority with "a clean WorkstreamDO extraction boundary"; the team built Durable Objects, and why is not recorded. `docs/PRDs/2026-08-15_*`, `2026-08-16_hybrid-*`. | `eef27f70e` | Take the design. It is a worked answer to a storage hook for self-hosters. |
-| 7 | **The prototype server**: the whole product in 51 server files, with a REST surface close to an agent API (`POST /workstreams`, `/:id/messages`, `/:id/participants`, `/:id/stop`, `GET /:id/socket`). | `bbfc04c17` | Design only. It shows how small the contract is. |
-| 8 | **Generic inbound webhook connector** and **per-conversation email addresses**. | `10769805d`, `6ca2e41a8` | Design only. The only third-party ingress the product ever had. |
-| 9 | **Space access sources**: one object lending readers to another. "It was correct, and expensive." `docs/space-access-sources.md` at `ce6157e65` has twelve lessons. | `bcef1fac7` | Lessons only. Read before layering shared tools over personal ones. |
-| 10 | Spaces, Channels, listing rules, the hosted parent (about 11,000 lines). | `ce6157e65` | Leave. Product hierarchy, not API machinery. |
-
-### Never existed
-
-- **A per-call tool approval flow.** Searches for eight approval identifiers
-  across all history returned no commits. The prototype's contract already
-  said writes "execute without a global approval gate".
-- **A public API, SDK or API key surface.** The first external programmatic
-  surface is `apps/mcp` (2026-11-09), which is in the tree today.
-- **A rule for whose authority applies when a second person steers another
-  person's live run.**
-
-### Harness lineage
-
-A hand-rolled OpenRouter loop in a Workflow (08-02) was replaced by
-`@juno-ai/bind` within two days; the reason is not recorded. The loop moved
-into a per-conversation Durable Object (08-17 to 08-28). Model routing gained
-the OpenRouter SDK (08-29), Azure-first routes, and the Responses API (10-09).
-Bind was vendored into `packages/bind` on 11-09 because a kernel change
-"needed a Monad change and a separate package release". The licence record on
-Bind is inconsistent: one pull request calls the import MIT-licensed, and the
-relicensing commit `fb5f9c6ec` says it "was private and never published under
-MIT".
-
-### Lessons the changelogs record
-
-These were each learned by shipping the other answer first.
-
-1. **Authority is per message, never per session.** A Slack thread was pinned
-   to whoever linked first, and a colleague was told the thread "is already
-   running with another Rally member's personal authority". Reversed
-   2026-08-12: "Each message runs as whoever sent it." A "continue as me"
-   button was rejected as "still asking a conversation to have one owner".
-2. **Silence is not invisibility.** Messages judged human-to-human never
-   reached the model: "a product defect in every room with more than one
-   person in it" (2026-09-05). They are now appended as "said to the room"
-   turns.
-3. **Every human turn names its author.** "A work stream has more than one
-   participant, so 'the user' is not a run-level fact" (2026-09-11). A run
-   asked to message "me" searched the directory for the string `me`.
-4. **Ordering beats delivery mechanics.** An unaddressed "Agreed" landed above
-   the queued request it agreed with; an open question takes its answer out of
-   turn; a new room message cancels a stale question that had blocked a queue
-   "for days".
-5. **Long work must not block the room.** "Three participants were having a
-   fluid conversation until Rally began a long-running task." The fix was
-   background agents in child conversations.
-6. **The first message needs its own decision.** Naming a conversation or
-   addressing a colleague "elicited an unwanted agent reply".
-7. **Lending an account and supplying events are two grants, each given by
-   the person's own act.** Delegation was "one boolean per person" that "an
-   agent could enroll a member" into "with no act of theirs". It was split.
-8. **A shared room widens trust.** A per-person sandbox "deleted its files,
-   each time a different person acted". Reversed to one shared sandbox,
-   accepting that a file fetched through one person's connector is readable by
-   every participant's runs.
-9. **Routing content across audiences needs a source-to-target fence.** "A
-   missing viewer and one permitted viewer are both insufficient authorization
-   for a wider target."
-10. **A memory the model must choose to write goes unwritten.** "Nine memories
-    across every production Organization after two months."
-11. **Do not mint hidden conversations**, and do not stack parent objects: a
-    three-layer design was collapsed because every request paid two sequential
-    parent calls while "the busiest Channel parent in production held 4
-    children".
-12. **Private by default.** Workspace-readable creation leaked Slack
-    private-channel conversations.
-
-## How a self-hoster extends a Durable Object server
-
-Read from Cloudflare's documentation and the named projects' repositories on
-2026-12-17. Nothing was run in workerd.
-
-The PRD later dropped Durable Objects (key design decision 12), so the server
-this section describes is not the one proposed. It is kept as the evidence
-against extending a base class and for a thin template over a package.
-
-### Five mechanisms
-
-| Mechanism | The self-hoster writes | Upgrade story | Main risk |
-| --- | --- | --- | --- |
-| Class extension (`extends Agent`, `extends Server`) | A subclass overriding hooks | `npm update`, but a subclass couples to protected internals | Our internals become public API |
-| **Factory returning a finished class** | A config object of functions, then one `export` line | `npm update`; the port interfaces are the only contract | The constructor is fixed, so config is module-scope or read from `env` |
-| Service binding with a `WorkerEntrypoint` | A second small Worker | Independent deploys; the bound Worker deploys first | Deploy ordering, two configs |
-| Dynamic Workers, Workers for Platforms | Code strings or uploaded scripts | Code lives in data | Beta status and extra billing, for code the self-hoster already trusts |
-| Template or fork | Everything | Manual merges | Drift; every fix is a merge conflict |
-
-### What Cloudflare's own libraries do
-
-- **Re-exporting a finished class is a shipped idiom.**
-  `export { YServer as MyYServer } from "y-partyserver"` and
-  `export { S3Gateway } from "@cloudflare/sandbox"`.
-- **A factory that returns a configured class is too.** Sentry documents
-  `export const MyDurableObject =
-  Sentry.instrumentDurableObjectWithSentry((env) => options, Base)`. The
-  options callback takes `env`, which is how config reaches bindings.
-- **The constructor cannot change.** "Developers cannot add or update
-  parameters from the constructor." It is always `(ctx, env)`.
-- **The export name is permanent identity.** A rename needs a tombstone and
-  three deploys. Since 2026-07-04 a declarative `exports` map replaces
-  `migrations`; the switch is one-way, and `apps/api/wrangler.global.jsonc`
-  still uses `migrations`. "A class that appears only in your code is ignored
-  until you declare it", so each object class added later is a config edit for
-  every self-hoster.
-- **The Agents SDK is moving from inheritance to composition.** `agents` is at
-  0.37.0 and pre-1.0. Its runtime documentation now describes `Agent` as "a
-  preset of the same runtime" and shows capabilities installed on a plain
-  Durable Object, each taking its dependencies through a constructor.
-- **Building the conversation object on `Agent` would fight it.** The SDK's
-  lifecycle "installs the `fetch`, `alarm`, `webSocketMessage` handlers ... Do
-  not define those methods yourself" and "owns the object's single alarm".
-  `AgentLoopDO` overrides both and has its own schema and leases. No multi-user
-  chat guide was found in the Agents documentation.
-- **Service bindings** are documented as "zero overhead or added latency ...
-  both Workers run on the same thread", with no extra request fee.
-  `ctx.exports` (on by default from compatibility date 2025-11-17) gives the
-  same call to a `WorkerEntrypoint` exported from the *same* entry module,
-  with no second deploy; the Sandbox SDK uses it.
-- **Dynamic Workers** need the paid plan and bill per loaded Worker. They fit
-  code the operator does not trust (Code Mode), not a self-hoster's own hooks.
-- **Projects that stay upgradable keep the template thin and the logic in
-  npm**: EmDash (`emdash({ database: d1() })`), OpenAuth
-  (`issuer({ storage, ... })`), `agents-starter`. The Deploy to Cloudflare
-  button copies the repository with no upstream link, lacks full monorepo
-  support, and applies D1 migrations from the `deploy` script.
-
-### Storage a hook could switch between
-
-| Backend | Transcript | Participant credentials | Usage ledger |
-| --- | --- | --- | --- |
-| Durable Object SQLite (10 GB per object, synchronous, 30-day recovery) | Best | Fine if encrypted | A per-conversation buffer only |
-| D1 | Poor: cross-object and asynchronous | Workable | Good default |
-| Hyperdrive to the self-hoster's Postgres | As a mirror, not on the loop's write path | Good | Best where billing already lives there |
-| R2 | Archives and large payloads | No | Raw dumps |
-| KV | No | No: stale reads on revocation | No |
-| Secrets Store | n/a | No: account-level static secrets, still open beta | n/a |
-
-### Sources
-
-- <https://developers.cloudflare.com/agents/runtime/>
-- <https://developers.cloudflare.com/agents/runtime/lifecycle/>
-- <https://developers.cloudflare.com/durable-objects/reference/durable-objects-migrations/>
-- <https://docs.sentry.io/platforms/javascript/guides/cloudflare/install/wrangler.md>
-- <https://github.com/cloudflare/partykit/tree/main/packages/y-partyserver>
-- <https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/>
-- <https://developers.cloudflare.com/workers/runtime-apis/context/>
-- <https://developers.cloudflare.com/dynamic-workers/pricing/>
-- <https://developers.cloudflare.com/workers/platform/deploy-buttons/>
-- <https://developers.cloudflare.com/sandbox/coding-agents/openai-agents-api/>
 
 ## How comparable servers and SDKs let a developer plug in
 

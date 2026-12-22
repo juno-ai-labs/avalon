@@ -3,17 +3,17 @@ The full specification is docs/pull-requests.md. Read it before filling this in.
 
 This repository is public. Do not put personal information, device
 identifiers, real resource IDs, or secrets anywhere in this pull request, its
-commits, or its screenshots (tracked Wrangler config excepted): see
+commits, or its screenshots: see
 docs/pull-requests.md#this-repository-is-public.
 
-Open this pull request ready for review — this repository does not use draft
-pull requests. If the change isn't ready for a reviewer, leave it on the branch.
+Open this pull request ready for review. This repository does not use draft
+pull requests; if the change is not ready for a reviewer, leave it on the branch.
 
 The five sections below are required and always keep their headings. If one has
-genuinely nothing to say, write `N/A — <reason>` rather than deleting it.
+nothing to say, write `N/A: <reason>` rather than deleting it.
 
 Optional sections are collected at the bottom. Uncomment the ones that apply and
-delete the rest — do not leave empty headings behind.
+delete the rest. Do not leave empty headings behind.
 
 Who must check the CLA box below, and who deletes it: see
 docs/pull-requests.md#contributor-license-agreement.
@@ -24,38 +24,35 @@ docs/pull-requests.md#contributor-license-agreement.
 ## Summary
 
 <!--
-One or two paragraphs. Lead with the user- or system-visible outcome, not a file
-list, and keep rationale to a single framing clause. This is what appears in
-notifications and in the merge commit, so keep it self-contained: a reviewer
-should be able to read only this section and know whether the PR concerns them.
+One or two paragraphs. Lead with the outcome a user or developer sees, not a
+file list, and keep rationale to one framing clause. This appears in
+notifications and the merge commit, so keep it self-contained: a reviewer
+should be able to read only this and know whether the change concerns them.
 -->
 
 ## Motivation
 
 <!--
-Why this is worth making now, in enough depth that a reviewer who was not in the
-room understands the problem before reading the solution.
+Why this is worth making now, so a reviewer who was not in the room
+understands the problem before reading the solution.
 
 - Bug fix: the symptom, how it triggers, who is affected and how badly, and the
   root cause where known.
-- Feature: the job to be done, the gap in the product today, the cost of not
-  doing it. Link the issue, PRD section, or request behind it.
+- Feature: the job to be done, the gap today, the cost of not doing it. Link
+  the issue, PRD section, or request behind it.
 - Refactor, chore, or tooling: the friction removed and what it unblocks.
 -->
 
 ## Key changes
 
 <!--
-The substantive changes, grouped by area with bold lead-ins. Every
-reviewer-relevant change appears here.
+The substantive changes, grouped by area with bold lead-ins. Every change a
+reviewer needs to see appears here.
 
-**Worker:**
+**Server:**
 - …
 
-**Desktop renderer:**
-- …
-
-**Connectors:**
+**Platform:**
 - …
 
 **Contracts:**
@@ -65,83 +62,83 @@ reviewer-relevant change appears here.
 ## Implementation details
 
 <!--
-How it works underneath: the data flow, the validation path, the Durable Object
-or Workflow boundary it crosses, why this approach over the obvious alternative.
-The mechanics a reviewer would otherwise reverse-engineer from the diff.
+How it works underneath: the data flow, the validation path, the store or
+upstream boundary it crosses, and why this approach over the obvious one.
 -->
 
 ## Notable internals
 
 <!--
-The subtle, easy-to-miss parts a future maintainer needs. If a reviewer would
-ask "wait, why does that work?", answer it here.
+The subtle parts a future maintainer needs. If a reviewer would ask "why does
+that work?", answer it here.
 -->
 
-<!-- OPTIONAL SECTIONS — uncomment what applies, delete the rest.
+<!-- OPTIONAL SECTIONS: uncomment what applies, delete the rest.
 
 ## Key design decisions
 
-1. <decision> — <rationale>
+1. <decision>: <reason>
 
 ## Architecture highlights
 
-- <new tables, bindings, Durable Objects, Workflows, adapters, registry entries>
+- <new tables, store methods, endpoints, adapters>
 
 ## Database migrations
 
-Required whenever this PR adds a migration under `packages/db/migrations/`.
-Confirm the numeric prefix is unique and strictly greater than every migration
-on the base branch — 0039, 0041, and 0046 are each already claimed twice, so
-check rather than assume — and flag any merge-time renumber hazard under
-Reviewer notes.
+Required whenever this change adds a migration under packages/server/migrations/
+or apps/platform/migrations/. Confirm the numeric prefix is unique and greater
+than every migration on the base branch.
 
-- `NNNN_name.sql` — <what it does; safe to re-run? does it differ by region?>
+- `NNNN_name.sql`: <what it does; safe on a database that already has rows?>
 
-## Regional impact
+## Self-host impact
 
-Required in spirit for identity, the Global registry, cross-region bridges,
-provider ingress routing, or data residency. See docs/regionalization.md.
+Required whenever someone running apps/self-host or their own createRallyServer
+must change something on upgrade.
+
+- <the new variable, secret, binding, migration, or option, and what breaks
+  without it>
 
 ## Security and trust model
 
-Required in spirit whenever the change touches renderer isolation, connector
-credential scope, session or ticket handling, webhook signature verification,
-untrusted model or provider payloads, or secrets placement. See docs/security.md.
+Required in spirit whenever the change touches API key handling, MCP credential
+storage, who may use a tool, Stripe webhook verification, untrusted model,
+upstream or MCP payloads, or where secrets live.
 
 Also required when the change added a defensive limit and left it open: one row
 per limit, so the team can set the numbers. `rg "LIMIT UNSET"` finds them all.
 See docs/adding-security-defensive-and-other-limits.md.
 
 - <the trust surface this opens or closes>
-- <`CONSTANT` in `path` — bounds <what>; open at <value>; trips <how>; derive
-  from <the arithmetic, with its divisors shown>; safe to ship open because
+- <`CONSTANT` in `path`: bounds <what>; open at <value>; trips <how>; derive
+  from <the arithmetic, with every assumption shown>; safe to ship open because
   <reason>>
 
 ## Provider configuration
 
-- <the Slack, GitHub, Linear, Notion, Google, Resend, or Cloudflare setting that
-  must be applied outside the repo, in which region, and what breaks without it>
+- <the OpenRouter, Stripe, Cloudflare, or Postgres provider setting that must be
+  applied outside the repository, and what breaks without it>
 
 ## Related or new documentation
 
-A PR that creates or substantially changes an architecture or large module also
-carries that module's document in docs/ and a new entry in its Changelog saying
-why the change was made. See docs/module-documents.md.
+A change that creates or substantially changes a large module also carries that
+module's document in docs/ and a new entry in its Changelog saying why. See
+docs/module-documents.md.
 
-- <the docs/ files added or updated in this change, naming any module document
-  whose Changelog gained an entry>
+- <the docs/ files added or updated, naming any module document whose Changelog
+  gained an entry>
 
 ## Reviewer notes
 
-- <merge hazards, deferred work, known-failing checks>
+- <migration number collisions, deferred work, known-failing checks>
 - <each limit left open above, named again here as deferred work>
 
 ## Validation
 
 - `pnpm lint`, `pnpm typecheck`, and the tests covering what you touched
-  (docs/testing.md#how-much-to-run): <outcome, or "none — documentation-only">
-- <`pnpm test:scripts` and the Wrangler dry-run builds, where those moved>
-- <for visible changes: the screens captured from a running window>
+  (docs/testing.md#how-much-to-run): <outcome, or "none, documentation only">
+- <`pnpm test:scripts` and `pnpm build`, where those moved>
+- <for visible console changes: the screens captured from a real browser>
 - <pre-existing failures, called out as pre-existing>
 
 -->

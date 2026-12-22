@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Terms of service · Rally</title>
+    <link rel="icon" href="/mark.png" />
+    <link rel="stylesheet" href="/console.css" />
+    <script type="module" src="/legal.js"></script>
+  </head>
+  <body>
+    <header class="nav">
+      <a class="brand" href="/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+      <nav class="links">
+        <a href="/terms.html">Terms</a>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/refunds.html">Refunds</a>
+      </nav>
+    </header>
+    <main class="legal">
+      <h1>Terms of service</h1>
+      <p class="hint">Last updated December 18, 2026</p>
+      <p>
+        These terms cover the hosted Rally service that Juno AI Labs Inc ("Juno", "we") runs at this site: the
+        console, the API, and the credits you buy to use it. By making an account you agree to them. If you use
+        Rally for a company, you agree for that company and confirm you may.
+      </p>
+      <p>
+        Rally's source code is open source under the GNU Affero General Public License, version 3, or a commercial
+        license from Juno. Running Rally yourself is governed by that license, not by these terms.
+      </p>
+
+      <h2>Your account</h2>
+      <ul>
+        <li>You must be at least 18, give a real email address you can read, and keep your password to yourself.</li>
+        <li>You are responsible for everything done with your account and your API keys. Keep keys in your
+          backend's secrets, never in a browser or an app you ship. Revoke a key at once if you think it leaked.</li>
+        <li>You need a confirmed email to buy credits.</li>
+      </ul>
+
+      <h2>Credits and payment</h2>
+      <ul>
+        <li>Rally is prepaid. You buy credits in US dollars through Stripe; we never see your card number.</li>
+        <li>Juno keeps a fee of 8% of each purchase. Sales tax, where it applies, is added at checkout. The rest
+          becomes credit: a $100 purchase gives $92 of credit.</li>
+        <li>Each model call is charged against your credit at the price the model's provider charges, with no
+          markup. The console lists every charge.</li>
+        <li>When your credit reaches zero, the API refuses new requests until you buy more. A request already
+          running when your credit runs out may finish, and your balance can go a little below zero; the next
+          purchase covers that first.</li>
+        <li>Credits have no expiry date, cannot be moved to another account, and are not cash.</li>
+        <li>Purchases are final; see our <a href="/refunds.html">refund policy</a>. If you dispute a payment with your bank,
+          we remove the credit that payment bought while the dispute is open.</li>
+        <li>We may change prices or the fee for future purchases. We will post the change here and email you at
+          least 30 days before it applies. Credit you already hold keeps its value.</li>
+      </ul>
+
+      <h2>Your content</h2>
+      <ul>
+        <li>What you and your users send to Rally, and what models write back, is yours. You give us permission to
+          store, process and send it only as needed to run the service for you.</li>
+        <li>To answer a request we send its content to OpenRouter, which passes it to the model provider you
+          choose. That provider's terms and policies also apply to your use of its model.</li>
+        <li>Sessions are kept until you delete them through the API. The stateless endpoint keeps no content.</li>
+        <li>You must have the right to send us what you send, including the personal data of the people in your
+          conversations, and you must tell them what your app does with it.</li>
+        <li>Tokens you give Rally for MCP servers are encrypted at rest and used only to call those servers for
+          the person they belong to.</li>
+      </ul>
+
+      <h2>What you may not do</h2>
+      <ul>
+        <li>Break the law, or help someone else break it.</li>
+        <li>Break the usage policies of the model providers whose models you use.</li>
+        <li>Attack, overload or probe Rally or anyone else's systems through it, or try to get around its limits
+          or another account's access.</li>
+        <li>Make accounts in bulk, share an account to get around limits, or pay with a card you may not use.</li>
+        <li>Send content that sexually exploits children, or that is meant to harass, threaten or defraud people.</li>
+      </ul>
+      <p>
+        If you break these rules we may refuse requests, revoke keys or close your account. Where we can, we will
+        tell you why first and give you a chance to fix it.
+      </p>
+
+      <h2>The service</h2>
+      <ul>
+        <li>We work to keep Rally running, but we do not promise it will always be available, fast or free of
+          errors. Models can be wrong; check what they write before you rely on it.</li>
+        <li>We may change or stop features. If we shut the hosted service down, we will give at least 30 days'
+          notice, so you can use your credit first.</li>
+        <li>Rally limits how many accounts can be made from one network and how many requests one account can run
+          at once. These limits can change.</li>
+      </ul>
+
+      <h2>Closing your account</h2>
+      <p>
+        You can stop using Rally at any time. To close your account and delete its data, email <a href="mailto:help@rallywith.ai">help@rallywith.ai</a>.
+        We may close an account that breaks these terms. Closing an account does not refund its credit.
+      </p>
+
+      <h2>Liability</h2>
+      <p>
+        Rally is provided "as is". To the extent the law allows, Juno gives no warranties beyond those in these
+        terms, is not liable for indirect or consequential losses, lost profits or lost data, and is liable for no
+        more in total than what you paid us in the 12 months before the claim. Nothing here limits liability the
+        law does not let us limit.
+      </p>
+      <p>
+        You will cover Juno's costs from claims by others that arise from your content or your breach of these
+        terms.
+      </p>
+
+      <h2>Changes and law</h2>
+      <p>
+        We may update these terms. For a change that matters, we will email you at least 30 days before it applies;
+        using Rally after that means you accept it. These terms are governed by the laws of the State of
+        Delaware, United States.
+      </p>
+
+      <h2>Contact</h2>
+      <p>Juno AI Labs Inc, 2261 Market Street STE 13905, San Francisco, CA 94114. Email <a href="mailto:help@rallywith.ai">help@rallywith.ai</a>.</p>
+    </main>
+    <footer>
+      <div class="foot-brand">
+        <a class="brand" href="/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+        <p>© 2026 Juno AI Labs Inc</p>
+      </div>
+      <div class="foot-col">
+        <p>Legal</p>
+        <a href="/terms.html">Terms of service</a>
+        <a href="/privacy.html">Privacy policy</a>
+        <a href="/refunds.html">Refund policy</a>
+      </div>
+    </footer>
+  </body>
+</html>

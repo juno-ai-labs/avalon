@@ -1,0 +1,116 @@
+name: Deploy platform
+
+# Deploys the hosted platform (apps/platform, with the console as its static
+# assets) to Cloudflare Workers when a merge to main changes what it is built
+# from. The same checks as a pull request run first, on the merged commit.
+# Then the migrations apply, then the Worker deploys, then /health must answer.
+#
+# Repository secrets, in the `production` environment:
+#   CLOUDFLARE_API_TOKEN    Account > Workers Scripts Edit; Zone > Workers
+#                           Routes Edit on rallywith.ai
+#   CLOUDFLARE_ACCOUNT_ID   the account the Worker deploys to
+#   PLATFORM_HYPERDRIVE_ID  the Hyperdrive config in front of the database
+#   PLATFORM_DATABASE_URL   the database's direct connection string, for
+#                           migrations only
+#
+# The Worker's own secrets (Stripe, OpenRouter, the credential key) are set
+# once with `wrangler secret put` and are not this workflow's.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/platform/**"
+      - "apps/console/**"
+      - "packages/server/**"
+      - "packages/contracts/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "tsconfig.base.json"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/deploy-platform.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time, and never cancel one partway: a run stopped between
+# its migrations and its deploy leaves the schema ahead of the code. Queued
+# runs wait; only the newest waiting run is kept.
+concurrency:
+  group: deploy-platform
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: production
+      url: https://rallywith.ai
+    steps:
+      - name: Check out the revision
+        uses: actions/checkout@v5
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.13.1
+          run_install: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.24"
+          cache: pnpm
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Point the Hyperdrive binding at production
+        env:
+          HYPERDRIVE_ID: ${{ secrets.PLATFORM_HYPERDRIVE_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$HYPERDRIVE_ID" || { echo "PLATFORM_HYPERDRIVE_ID is not set"; exit 1; }
+          sed -i "s/<hyperdrive-id>/$HYPERDRIVE_ID/" apps/platform/wrangler.jsonc
+          grep -q "\"id\": \"$HYPERDRIVE_ID\"" apps/platform/wrangler.jsonc
+
+      # Migrations only add, so the running Worker keeps working against the
+      # new schema until the deploy below replaces it.
+      - name: Apply the server's and the platform's migrations
+        env:
+          DATABASE_URL: ${{ secrets.PLATFORM_DATABASE_URL }}
+        run: pnpm --filter @rally/platform run migrate
+
+      - name: Deploy the Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: pnpm --filter @rally/platform run deploy
+
+      - name: Check the live platform answers
+        run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors https://rallywith.ai/health
+
+      # /health touches no database. A key that does not exist makes the
+      # Worker look it up through its own database binding: 401 means the
+      # database answered and has the platform's tables; anything else means
+      # it did not.
+      - name: Check the live platform reaches its database
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5 6 7 8 9 10; do
+            status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+              --header 'authorization: Bearer rk_live_deploy_check' \
+              https://rallywith.ai/v1/sessions/sess_deploy_check || true)
+            if [ "$status" = "401" ]; then exit 0; fi
+            echo "Attempt $attempt: expected 401 for an unknown key, got $status"
+            sleep 3
+          done
+          exit 1

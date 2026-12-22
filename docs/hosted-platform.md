@@ -1,0 +1,470 @@
+# The hosted platform
+
+The hosted platform is how Juno runs Rally for developers who do not want to
+host it: accounts, API keys, prepaid credits bought with Stripe, and a small
+console. It is one deployment of the open source server with Juno's adapters
+in two ports. It adds no API behavior; anything it needs from the server goes
+through a public port.
+
+## Where the code lives
+
+| Path | Responsibility |
+| --- | --- |
+| `apps/platform/src/platform.ts` | `createPlatform`: the server with the `authenticate` and `usage` adapters, the console API, and the Stripe webhook. |
+| `apps/platform/src/accounts.ts` | `Accounts`: every read and write of the platform's tables. |
+| `apps/platform/src/money.ts` | `PURCHASE_FEE_PERCENT` (8), `splitPurchase`, and the server's `costToMicro` and `microToDollars`, re-exported from `@rally/server` so the ledger and a session's usage round each call the same way. The one place the platform computes money. |
+| `apps/platform/src/stripe.ts` | Creating a Checkout session, with Stripe Tax, and verifying a webhook signature. |
+| `apps/platform/src/email.ts` | The `email` port, its Cloudflare Email Service implementation, and the confirm-email and reset-password messages. |
+| `apps/platform/src/limits.ts` | Every limit on accounts and requests: password length, sign-in age, sign-ups per address, requests in flight, when a hold is abandoned, and how long a mailed link works. |
+| `apps/platform/src/secrets.ts` | PBKDF2 password hashes, random tokens, constant-time comparison, HMAC. |
+| `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
+| `apps/platform/src/discovery.ts` | The homepage as markdown for a client that asks for it, the Link headers that point agents at the API, and the Agent Skills index. |
+| `apps/platform/src/worker.ts`, `src/node.ts` | Entry points for Workers and for local runs on Node. |
+| `apps/platform/migrations/` | The platform's tables, applied after the store's by `pnpm --filter @rally/platform migrate`. |
+| `apps/console/public/` | The landing page and console: static HTML, CSS, JavaScript and the mark, served as Workers static assets; and the terms, privacy and refund pages. |
+
+## How it works
+
+**A request to the API.** `authenticate` hashes the bearer key and, in one
+statement, finds the key's account and its balance and takes an in-flight
+hold: a random id and its start time added to `rally_balances.holds`, only
+when the balance is above zero and the account holds fewer than
+`REQUESTS_IN_FLIGHT` (20, founder decision). An unknown or revoked key is a
+401. A balance at or below zero is a 402 `insufficient_credits`, and a full
+account a 429 `too_many_requests_in_flight`, both before any model call.
+Otherwise the request runs as that account. The hold is an `UPDATE`, which
+Postgres re-reads under the row's lock, so requests at once cannot all take
+the last hold. It is given back when the request's scope closes, after the
+response and its `waitUntil` work, on the request's own connection: one more
+statement, off the response's path. A hold whose isolate died first is never
+given back, so a hold older than `HOLD_ABANDONED_MS` (30 seconds, founder
+decision) counts as gone. A request still running past 30 seconds, such as a
+long streamed turn, stops counting toward the 20: the cap bounds requests
+younger than that.
+
+**One connection per request.** On Workers, the key check, the session store
+and the ledger debits of one request share one database connection, by
+founder decision (2026-12-17): the platform passes `postgresRequestScope` as
+the server's `requestScope`, and its ports find the request's connection
+with `postgresFor(env, url)`. The connection opens at the request's first
+statement and is closed after the response and every piece of work the
+request handed to `waitUntil`, without the response waiting. Each call had
+opened its own: seven for a session turn, three before its first byte. A
+console or webhook request gets one the same way. On Node the platform uses
+the server's shared pool.
+
+**A model call.** The server sends each call's provider cost to `usage.record`.
+The adapter inserts a `usage` ledger row keyed by the event's id and lowers
+the balance in the same statement. If the balance is then at or below zero it
+answers `{refuse: "insufficient_credits"}`, and the server stops the turn the
+way a budget does. The call that finished an answer, one that made no tool
+call, is the exception (founder decision, 2026-12-17): the server debits it
+under `waitUntil` once the answer has been sent, so its refusal stops
+nothing, the answer reads `completed`, and the account's next request is
+refused at authentication. The balance can go below zero, by the cost of the call that
+crossed it: the call already happened. The cost is converted to micro-dollars
+with the server's `costToMicro` (nearest micro-dollar, half up), the
+conversion a session's usage and budget use, so a session's usage equals the
+sum of its calls' ledger rows. A call the upstream reported no cost for
+(`costMissing`) debits nothing; its row carries `cost_missing: true` in
+`detail`, beside the server's `rally_cost_missing` log line, so it can be
+found and settled. Whether to charge an estimate for such a call is a money
+decision not yet made.
+
+**How far the balance can go below zero.** The balance is checked once, when
+a request is authenticated, and lowered after each model call. Nothing holds
+credit for a call that has not finished. So requests that run at the same
+time can each pass the check while the balance is still positive and each
+spend past zero. The design accepts this overspend: each request in flight
+when the balance crosses zero finishes the model call it has under way, plus
+the addressing decision before it when it made one. The next model call it
+would make is refused, and every request after that gets 402. Closing the
+gap would need credit reserved before each call: a write before every model
+call, to save at most one call per concurrent request.
+
+**A purchase.** The console asks `/console/api/checkout` for a Checkout
+session for an amount in cents; Stripe takes the payment. Stripe then posts
+`checkout.session.completed` to `/stripe/webhook`. After checking the
+signature, the platform writes a `purchase` row for the gross amount and a
+`fee` row for 8% of it, and raises the balance by the rest: a $100.00 purchase
+credits $92.00. Checkout runs with Stripe Tax (`automatic_tax`), the price
+marked tax-exclusive, so the buyer pays tax on top and the platform credits
+`amount_subtotal`, the price before tax; tax is not Juno's to credit. Buying
+needs a confirmed email: checkout answers 403 `email_not_verified` until the
+account's owner opens the link mailed at sign-up. The purchase row keeps the
+payment intent, what was charged with tax (`total_cents`) and the net credit
+(`net_micro`), which a refund or dispute takes back from. Both rows are keyed by the Checkout session id, so a retried
+delivery credits nothing. A completed session whose payment is not `paid` yet
+(a bank debit, say) credits nothing; Stripe's later
+`checkout.session.async_payment_succeeded` for it credits it, once. The
+credit is one statement: the fee row and the balance change follow from the
+purchase row's insert, so a redelivery that inserts no purchase changes
+nothing. A session
+in a currency other than US dollars is refused with 400 `currency_not_usd`. A
+session whose account no longer exists credits nothing and answers 200, so
+Stripe stops retrying a delivery no retry could fix.
+
+**A refund or a dispute.** `charge.refunded` carries the charge's running
+refunded total, tax included. The platform takes back the purchase's net
+credit times the share of the charge refunded so far, less what earlier
+refunds of that charge took, as a `refund` row keyed by the charge and that
+total: a $100 purchase with $8 tax, refunded $54, takes back $46. The buyer
+gets back that share of everything paid, fee and tax included; Juno bears
+Stripe's processing fee, which Stripe does not return. It is a transaction
+that locks the account's balance row before it sums the charge's earlier
+refunds, so two refunds delivered at once count each other.
+`charge.dispute.created` takes back the disputed share the same way, as a
+`dispute` row keyed by the dispute; `charge.dispute.closed` with status
+`won` gives exactly that back as `dispute_won`, once. A lost dispute keeps
+its debit. Either can leave the balance below zero, and the account is then
+refused with 402 like any other. A refund or dispute of a payment that bought
+no credit, and a won dispute that was never recorded, writes nothing, answers
+200 and logs `rally_stripe_unmatched` with the event type and Stripe's ids.
+Stripe does not promise order, so the line also catches one that arrived
+before the purchase or dispute it follows (Rally was down when the payment
+went through and Stripe was still retrying); the team corrects that account
+by hand. A redelivered event that already applied logs nothing.
+
+**Email.** The `email` port mails two links: confirm-email, sent at sign-up
+and on request, and reset-password. Each is a random token kept only as a
+hash in `rally_email_links` and deleted when opened. The link carries the
+token in the URL fragment (`#/verify-email?token=`), so it never reaches a
+server log, and starts with the configured `CONSOLE_URL`, never the
+request's host, so a forged `Host` cannot send a reset link elsewhere. A send
+runs under `waitUntil` after the response, so a reset request answers alike,
+and as fast, for an email with no account; a failed send is logged as
+`rally_email_failed` with the provider's code only. A reset sets the new
+password, uses up the account's other reset links, ends every console
+sign-in, confirms the email (the link reached that inbox) and signs in
+afresh, in one statement. When the email was unconfirmed until that reset,
+it also revokes every API key: someone may have signed up with an address
+they did not own and made keys, and the reset is the owner taking the
+account. A key made after the owner opened a confirm link they did not ask
+for survives a reset; that path needs the owner's click. On Workers the port is Cloudflare Email Service's
+`send_email` binding (`EMAIL`), with `EMAIL_FROM` and `CONSOLE_URL`; without
+them sign-up still works, but nobody can confirm an email or so buy credits,
+and the resend and reset routes answer 503 `email_not_configured`.
+An account gets at most one confirm email and one reset email in
+`EMAIL_GAP_MS` (20 minutes, founder decision), each kind on its own clock so
+the confirm email from sign-up does not hold up a reset. One update of the
+account row (`verify_mailed_at`, `reset_mailed_at`) checks the gap and claims
+the send, so requests at once mail one link. A resend inside the gap answers
+429 `email_sent_recently`; a reset request inside it answers 200 like any
+other and mails nothing.
+
+**Sign-ups.** A password needs `MIN_PASSWORD_LENGTH` (12) characters, at
+sign-up and reset; sign-in takes any length. A console sign-in ends
+`CONSOLE_SIGN_IN_MS` (30 days) after it began. At most
+`SIGNUPS_PER_ADDRESS` (5) sign-ups come from one client address in an hour
+(all three founder decisions). The address is Cloudflare's
+`CF-Connecting-IP`, which a caller cannot set on Workers, kept only as a
+SHA-256 in `rally_signup_windows` with the times of its recent sign-ups. The
+sign-up statement takes a slot with an upsert whose condition Postgres
+re-reads under the row's lock, so sign-ups at once cannot all pass, and an
+attempt counts once it reaches the database, even one whose email is taken.
+With no address (Node behind no Cloudflare proxy) the limit is skipped. Over
+it is a 429 `too_many_signups`.
+
+**Setting it up.** In Stripe: turn on Stripe Tax (an origin address and the
+registrations where Juno collects), and point a webhook endpoint at
+`/stripe/webhook` with the events `checkout.session.completed`,
+`checkout.session.async_payment_succeeded`, `charge.refunded`,
+`charge.dispute.created` and `charge.dispute.closed`. In Cloudflare:
+`rallywith.ai` is onboarded to Email Service, and `wrangler.jsonc` sends from
+`noreply@rallywith.ai`, locks the binding to that sender, and serves the
+console and API at `https://rallywith.ai`, placed in AWS us-west-2 beside the
+PlanetScale database. Set the Worker's secrets once with `wrangler secret
+put`.
+
+**Deploying.** `.github/workflows/deploy-platform.yml` deploys on a merge to
+`main` that changes the platform, the console, the server or the contracts,
+and on demand. It runs the pull request checks on the merged commit, writes
+the Hyperdrive id into `wrangler.jsonc` from a secret (the repository is
+public), applies both sets of migrations over the direct connection string,
+deploys, and fails unless `/health` answers. One deploy runs at a time and
+none is cancelled partway, since a run stopped between migrating and
+deploying would leave the schema ahead of the code. Its four secrets live in
+the `production` environment; the workflow's header lists them and the
+Cloudflare token's permissions.
+
+**The console.** One static page in plain JavaScript over `/console/api`,
+with hash routes and no build step. `#/` is the public landing page (what
+Rally is, a request example, pricing); `#/settings/credits`, `keys`,
+`activity` and `account` are the signed-in settings area, and visiting one
+signed out opens the sign-in dialog. Its layout is a nod to OpenRouter's
+landing and settings pages, in Rally's own words, mark and colours. Credits
+shows the balance, preset amounts with the fee worked out before you pay, and
+purchases; keys creates a key in a dialog that shows it once; activity lists
+recent model calls from the ledger with tokens and cost. Checkout returns to
+`#/settings/credits`. The sign-in token is a random bearer kept in
+`localStorage` and stored only as a hash. The page shows three states the PRD
+names: no key yet, no credit (requests will return 402), and Stripe not
+configured (purchases off with the reason; keys and usage still work); and a
+fourth, an unconfirmed email, which turns buying off with a button to mail a
+new link. Sign-up lands on credits. The sign-in dialog also asks for a reset
+link, and a mailed link opens the console at `#/verify-email` or
+`#/reset-password`, which confirms the email or asks for the new password,
+then clears the token from the address bar. The terms, privacy and refund
+policies are three static pages beside it (`terms.html`, `privacy.html`,
+`refunds.html`), linked from the footer and the sign-up dialog. Purchases
+are final, under Delaware law; the text needs legal review before launch.
+`/console/api/account` reads the token's account, balance, keys and latest
+ledger rows in one statement, each part scoped to the token's own account in
+the SQL; a sign-up writes the account, its zero balance and its sign-in token
+in one statement.
+
+**For agents and AI search.** A person's agent can find Rally, sign up, buy
+credit and call it with no page rendered, so the site is written to be read
+by one. `robots.txt` allows every crawler and states Content Signals
+(`search=yes, ai-input=yes, ai-train=yes`); `sitemap.xml` lists the public
+pages; `llms.txt` summarizes Rally, its pricing and the sign-up steps over
+HTTP. A request for `/` that prefers `text/markdown` to `text/html` gets
+`llms.txt`, with `Vary: accept`, and every answer for `/` carries Link
+headers to the API catalog, the OpenAPI document and the markdown. The
+landing page holds the same facts as JSON-LD (`SoftwareApplication` and a
+`FAQPage`) and as a visible FAQ, and renders its request example without
+JavaScript. `/.well-known/agent-skills/index.json` lists the skills under
+`/agent-skills/`, each with a SHA-256 of the file as served. The server's
+`/openapi.json` and `/.well-known/api-catalog` answer on the platform's host
+too. A 402 names the page where the owner buys credit, and a purchase refused
+for an unconfirmed email names the call that mails a new link, so an agent
+that meets either knows what to tell its person.
+
+## Invariants
+
+- **The fee is taken on purchase only, never on tokens.** Usage is debited at
+  provider cost. Guard: acceptance 10 in `apps/platform/test/platform.test.ts`
+  checks $100.00 becomes $92.00 and a $0.25 call lowers it by $0.25.
+- **Each purchase and each model call reaches the ledger once.** The ledger is
+  unique on `(kind, reference)` and the balance changes only when a row is
+  inserted. Guard: the redelivery step in acceptance 10.
+- **A zero balance refuses before any model call.** Guard: acceptance 10
+  asserts the upstream received no request; it fails when the balance check
+  is removed.
+- **The balance is the sum of the ledger.** Every balance change is in the
+  same statement or transaction as its ledger row. Guard: acceptance 10 fails
+  when the usage write is dropped.
+- **A key and a console token are stored only as SHA-256 hashes**, and a key
+  is shown once. Guard: by construction in `accounts.ts`; no test reads the
+  table.
+- **One account never sees or changes another's.** A console token revokes
+  and lists only its own account's keys and ledger, and an API key gets 404,
+  never 403, for another account's session on every route. Guard:
+  `cross-account.test.ts`.
+- **Each model call is debited once, for the participant it acted for, and a
+  refusal stops the turn**, unless the call finished the answer, which is
+  debited after it is sent. Guard: `usage.test.ts`, for a session turn and a
+  stateless call.
+- **A webhook credits only a paid, US-dollar session, signed within the
+  tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
+- **Only a confirmed email buys credits, and a mailed link works once, for an hour.**
+  Guard: `email-links.test.ts`.
+- **One confirm and one reset email per gap, requests at once included.**
+  Guard: `email-gap.test.ts`, which holds the link table so three reset
+  requests all read before any writes.
+- **A reset ends every sign-in and every other reset link,** including a
+  sign-in that checked the old password while the reset ran: its token is
+  written only if the password hash is still the one it checked. Guard:
+  `email-links.test.ts`, and `sign-in-race.test.ts`, which holds the token
+  insert behind a lock while the reset commits.
+- **Requests at once never take more than the holds left, and each hold is
+  given back.** Guard: `limits.test.ts`, which stages the race behind a lock
+  on the balance row and fails when the hold check reads a stale count.
+- **At most 5 sign-ups an hour from one address, sent at once included.**
+  Guard: `limits.test.ts`.
+- **A refund or dispute takes back the net credit in proportion, once, and
+  two refunds at once count each other.** Guard: `stripe-refunds.test.ts`,
+  which stages the race and fails without the balance-row lock.
+- **Credit is the price before tax.** Guard: `stripe-refunds.test.ts`.
+- **An MCP server on a private address is refused**, because the platform
+  leaves `allowPrivateMcpAddresses` off. Guard: `private-mcp.test.ts`.
+
+## Boundary
+
+The platform owns accounts, keys, the ledger, Stripe and the console. It owns
+no API behavior: the server's ports are its only door. It shares the
+session store's Postgres database, its pools on Node and each request's one
+connection on Workers (`postgresRequestScope`, `postgresFor`), but not its
+tables. An asynchronous payment that fails credits nothing, because only a
+paid session is credited. A credit Juno grants by hand is one transaction
+that inserts a `grant` row and raises the balance by the same amount, so the
+balance stays the sum of the ledger. Fraud screening is Stripe Radar's, in
+Stripe's dashboard; the platform adds none.
+
+The hosted database is PlanetScale Postgres, reached through Hyperdrive.
+Hyperdrive pools in transaction mode, so the store's `SELECT ... FOR UPDATE`
+transactions work and session-level advisory locks and `LISTEN/NOTIFY` do not.
+Its query cache is off, because writes do not clear it and a cached session
+load could return a stale lease. It takes the direct connection string, not
+the provider's own pooler, which would pool twice. It limits a statement to 60
+seconds and closes idle connections after 10 minutes.
+
+## Failure modes and limits
+
+- **Stripe not configured.** `/console/api/account` reports purchases off;
+  checkout answers `503 stripe_not_configured`.
+- **Email not configured.** Sign-up works and mails nothing; resend and reset
+  answer `503 email_not_configured`; nobody can buy credits. On Node in
+  development, set `rally_accounts.email_verified_at` by hand.
+- **A send that fails** is logged as `rally_email_failed` with its code; the
+  console's "Send a new link" tries again.
+- **Abandoned holds.** A request whose isolate dies before its scope closes
+  (a deploy, a crash) keeps its hold for 30 seconds, until the next request
+  that takes a hold drops it.
+- **Stripe unreachable or refusing.** Checkout answers 502 with Stripe's code
+  as `stripe_<code>`, or `stripe_http_<status>` when Stripe sent none or one
+  that is not code-shaped. The message is Rally's: its own words for a code
+  the caller can act on (`stripe_amount_too_small`), else "Stripe refused the
+  checkout (<code>)." Stripe's own message never reaches the reply or the
+  log, which records `rally_stripe_error` with the status and code only. The
+  ledger is unchanged.
+- **A webhook with a bad or old signature.** 400 with the reason
+  (`signature_mismatch`, `signature_expired`). The tolerance is 300 seconds,
+  Stripe's own default.
+- **A turn stopped for credits holds the queue.** Turns queued behind it wait,
+  the same as at a budget, so one request makes one refused call, not one per
+  queued turn. The next message after a top-up starts the oldest queued turn.
+- **Known gap: a caller who leaves can cost the platform a call it never
+  debits.** The server hands a departed caller's work to `ctx.waitUntil`, and
+  Workers keeps that work alive at most 30 seconds after the disconnect. A
+  model call still running then is cut off and never reaches `usage.record`,
+  so its cost is OpenRouter's charge to Juno with no ledger row; an MCP
+  receipt cut off the same way stays `started`. The team has not decided
+  whether to act on it ([rally-server.md](rally-server.md#failure-modes-and-limits)).
+- **An unexpected error** is answered `500 internal_error` and logged as
+  `rally_unhandled_error` by the server's `logUnexpectedError`: its name and
+  where it was thrown, never its message, which can hold a value from a
+  request or a row.
+- **PBKDF2 iterations** are 100,000, the most Workers' Web Crypto accepts.
+- **A mailed link** works for `EMAIL_LINK_MS` (one hour, founder decision)
+  and once, and each kind goes to an account at most once in `EMAIL_GAP_MS`
+  (20 minutes, founder decision).
+
+## Testing
+
+`pnpm --filter @rally/platform test` runs the platform on Node against a
+fresh database with both sets of migrations. `startPlatform` in
+`test/helpers.ts` serves it with `FakeStripe`, which stands in for Stripe's
+API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
+`signWebhook`, which signs the way Stripe does. The files are
+`platform.test.ts` (acceptance 10 and the console), `cross-account.test.ts`,
+`usage.test.ts`, `stripe-webhook.test.ts`, `stripe-checkout-errors.test.ts`,
+`private-mcp.test.ts`, `platform-errors.test.ts`, `connections.test.ts` (runs
+as Workers, by its user agent, and counts one connection per request and one
+statement per console read, sign-up and credit), `sign-in-timing.test.ts`,
+`email-links.test.ts`, `limits.test.ts` and `stripe-refunds.test.ts`.
+`FakeStripe.refuseNext` answers the next Checkout request with an error.
+`FakeEmail` stands in for Cloudflare Email Service and keeps each message;
+`linkToken` reads a link's token from one. `signUp` confirms the account's
+email, as buying needs it. The race tests hold the account's balance row
+locked from the test's own connection until the requests wait on it.
+
+Traps: queue a model step only for a request that will reach the model, or
+later steps shift by one. The files run in parallel over one database, so
+`signUp` gives each account a fresh email and a test reads only its own
+account's rows. An account needs credit (`credit`) before any API request, or
+the 402 answers first.
+
+## Security and trust model
+
+Passwords are PBKDF2-SHA256 with a random salt. A sign-in for an unknown
+email verifies against `UNMATCHABLE_PASSWORD_HASH`, at the same cost, so how
+long a sign-in takes does not say whether an account exists; it had returned
+before hashing. Console tokens and API keys
+are 32 random bytes and stored hashed. The webhook trusts only a body whose
+HMAC matches the endpoint secret. The console sends its token as a bearer
+header rather than a cookie, so a cross-site form cannot act as the user.
+Mailed links are random tokens kept only as hashes and used once, carried in
+the URL fragment, and built from the configured `CONSOLE_URL`. A client
+address is kept only as a hash, and only while its sign-up window matters.
+
+## Data model
+
+| Table | Holds |
+| --- | --- |
+| `rally_accounts` | Email, password hash, when the email was confirmed. |
+| `rally_console_tokens` | Hashes of console sign-in tokens, with when each began. |
+| `rally_email_links` | Hashes of unopened confirm-email and reset-password links. |
+| `rally_signup_windows` | A client address's hash and the times of its recent sign-ups. |
+| `rally_api_keys` | Key hash, name, last four characters, revoked time. |
+| `rally_credit_ledger` | Append-only `purchase`, `fee`, `usage`, `refund`, `dispute`, `dispute_won`, `grant` rows in micro-dollars, unique on `(kind, reference)`. |
+| `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
+
+## Changelog
+
+### 2026-12-17 — Prepaid credits with an 8% purchase fee
+
+The API is sold the way OpenRouter sells it: prepaid credits, debited at
+provider cost, with the fee on the purchase rather than on tokens (founder
+decision). Hosted customers cannot bring their own model key in this
+version. The platform is built only from the server's public ports so the
+open source server stays the product and the hosted platform cannot grow a
+private path into it. A future change that needs a new hook adds a port
+anyone can use. The balance is checked once per request rather than reserved
+per call, so concurrent requests can each overspend by the call they have in
+flight. Reserving credit instead would put a store write before every model
+call. The Worker sets `enable_request_signal`, because before the 2026-11-17
+compatibility date a request's signal never fires on a disconnect and a
+departed caller's turn kept starting calls the account was then charged for.
+A refused checkout no longer passes Stripe's message on: with a wrong or
+rotated secret key Stripe's message quotes part of that key, and any
+signed-up user who pressed Buy would have seen it. A fourth review found the
+platform and the server each converting dollars to micro-dollars, so the
+platform now imports the server's `costToMicro`: one rounding rule for the
+ledger and the session budget. A call with no reported cost is recorded on
+its ledger row rather than priced, because no estimate has been decided. A
+latency review counted a session turn's connections on Workers: the key
+check, each store call and each debit opened its own, seven in all. The
+founder chose one per request, shared through the server's `requestScope`
+port so the platform keeps using only public ports. The console's overview,
+a sign-up and a purchase credit were three to five round trips each and are
+now one statement each, keeping each balance change in the statement of its
+ledger row. The same review found a sign-in for an unknown email returning
+before the password hash, so its timing told whether an account existed; it
+now verifies against a hash nothing matches. The founder then chose to
+debit the call that finished an answer after the answer is sent, since a
+refusal could only relabel it; a turn's other calls, and the addressing
+decision before an answer, are still debited before the turn goes on.
+
+Before opening the platform to the public the founder chose the launch
+blockers' answers: Cloudflare Email Service for mail, a confirmed email to
+buy (a card thief then needs an inbox too), a 12-character password, a
+30-day sign-in, 5 sign-ups per address an hour, 20 requests in flight per
+account, Stripe Tax in Checkout, refunds and disputes from the webhook
+rather than by hand, and still charging nothing for a call with no reported
+cost. Both counted limits are one atomic statement, an update or upsert
+Postgres re-reads under the row's lock, because a read-then-write let
+requests sent at once all pass, and the key check stays one statement before
+the model call. The in-flight hold is given back in the request scope's
+close rather than by a timer, since nothing runs between requests. A refund
+is keyed by the charge's running refunded total because Stripe's
+`charge.refunded` no longer lists the refunds themselves, and it takes back
+net of the fee in proportion to the charge, tax included, so a partial
+refund never takes back more than was credited. Mailed links take their
+origin from configuration because a reset link built from a request's
+`Host` can be pointed at an attacker's site. The founder set a hold to
+count as abandoned after 30 seconds, so a crashed request cannot lock an
+account out, at the cost of a request older than that no longer counting
+toward the cap, and a mailed link to work for an hour. Anything
+changing this must keep both limits atomic and the key check one statement.
+Deploys moved from a hand-run `wrangler deploy` to a workflow on merge, with
+migrations applied before the new Worker, because migrations only add and
+the running Worker keeps working against the new schema; a workflow that
+deployed first would serve code ahead of its tables.
+A refund or dispute that matches nothing is logged rather than stored and
+applied later, because Stripe delivers out of order only when a retry is
+involved and storing events to replay is a larger design than that case
+warrants; answering an error so Stripe retries was rejected because it would
+retry, and in time disable the endpoint for, charges that are not Rally's.
+Mail to one account is spaced by `EMAIL_GAP_MS`, because without it anyone
+who knows an address could fill its mailbox with reset mail from Juno's
+domain. The gap is claimed by updating the account row rather than by
+counting recent links, because a count read in one statement and a send in
+the next let requests at once each mail a link. The platform's schema is one
+migration while nothing is deployed; the first change after a deploy adds a
+new file.
+The site serves the same facts to agents as to people (`llms.txt`, markdown
+for `/`, an Agent Skills index, JSON-LD) because a person's agent is a way
+Rally gets found and adopted, and an agent reads markup, not a rendered page.
+The markdown is the hand-written `llms.txt` rather than HTML converted on the
+fly, so it costs nothing per request and says what an agent needs.

@@ -1,0 +1,20 @@
+{
+  "name": "@rally/example-openai-migration",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "before": "node src/before.ts",
+    "after": "node src/after.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "openai": "^7.74.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

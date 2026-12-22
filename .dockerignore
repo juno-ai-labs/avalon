@@ -1,0 +1,11 @@
+# The image builds the Node server from the workspace; nothing else goes in.
+**/node_modules
+**/dist
+**/.wrangler
+.git
+**/.env
+**/.env.local
+**/.dev.vars*
+sdks/rust/target
+sdks/python/.venv
+sdks/ruby/vendor
