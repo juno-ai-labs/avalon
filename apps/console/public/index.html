@@ -319,6 +319,7 @@
           <div class="empty-card" id="no-key" hidden>
             <p>No keys yet. Create one to make your first request.</p>
           </div>
+          <p class="error" id="keys-error" role="alert"></p>
           <table id="keys">
             <thead><tr><th>Name</th><th>Key</th><th>Created</th><th>Status</th><th></th></tr></thead>
             <tbody></tbody>
@@ -406,6 +407,7 @@
       <form id="new-key">
         <h2>Create a key</h2>
         <label>Name <input name="name" placeholder="production" required /></label>
+        <p class="error" id="new-key-error" role="alert"></p>
         <div class="row end">
           <button class="ghost" type="button" data-close>Cancel</button>
           <button class="primary" type="submit">Create</button>

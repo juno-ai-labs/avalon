@@ -161,7 +161,7 @@ function showNav() {
 }
 
 function describeUsage(row) {
-  return row.detail.kind === "decision" ? "Addressing" : "Conversation";
+  return { decision: "Addressing", compaction: "Compaction" }[row.detail.kind] ?? "Conversation";
 }
 
 function render() {
@@ -207,7 +207,13 @@ function render() {
       revoke.textContent = "Revoke";
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${key.name}? Requests with it will be refused.`)) return;
-        await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
+        $("keys-error").textContent = "";
+        try {
+          await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
+        } catch (error) {
+          // A lost answer may still have revoked it, so this claims neither.
+          $("keys-error").textContent = `Rally did not confirm that ${key.name} is revoked, so it may still work. ${error.message}`;
+        }
         await refresh();
       });
       action.append(revoke);
@@ -230,7 +236,7 @@ function render() {
       cell(describeUsage(row)),
       cell(count.format(row.detail.input_tokens ?? 0), "number"),
       cell(count.format(row.detail.output_tokens ?? 0), "number"),
-      cell(precise.format(Math.abs(row.amount_usd)), "number"),
+      cell(row.detail.cost_missing ? "Not reported" : precise.format(Math.abs(row.amount_usd)), "number"),
     );
     usageRows.append(tr);
   }
@@ -447,6 +453,7 @@ for (const [id, path] of [["sign-out", "/logout"], ["sign-out-everywhere", "/log
 // --- Keys ------------------------------------------------------------------
 
 $("create-key").addEventListener("click", () => {
+  $("new-key-error").textContent = "";
   $("new-key").hidden = false;
   $("new-key-shown").hidden = true;
   $("key-dialog").showModal();
@@ -455,7 +462,14 @@ $("create-key").addEventListener("click", () => {
 $("new-key").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = new FormData(event.target).get("name");
-  const created = await api("/keys", { body: { name } });
+  $("new-key-error").textContent = "";
+  let created;
+  try {
+    created = await api("/keys", { body: { name } });
+  } catch (error) {
+    $("new-key-error").textContent = error.message;
+    return;
+  }
   $("new-key-value").textContent = created.key;
   $("new-key").hidden = true;
   $("new-key-shown").hidden = false;
