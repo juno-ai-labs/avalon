@@ -144,8 +144,8 @@ each publish. The first release of each package needs this setup, once:
   push the tag. A pending publisher does not reserve the name.
 - **RubyGems.** Add a pending trusted publisher at
   <https://rubygems.org/profile/oidc/pending_trusted_publishers> for gem
-  `rallywithai`, set the repository variable `RUBYGEMS_OWNER_ID` to the account
-  id that page shows, then push the tag.
+  `rallywithai`, from the account whose id the workflow passes as `owner`, then
+  push the tag.
 - **npm.** A package must exist before npm can trust a workflow, so publish the
   first version by hand and push no tag for it. An owner of the `juno-ai-labs`
   npm organization runs `npm login`, then in `sdks/typescript`

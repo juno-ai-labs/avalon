@@ -6,10 +6,6 @@ name: Publish SDKs
 # No registry token is stored here. Each registry trusts this repository, this
 # file's name and the `registries` environment, and gives the job a
 # short-lived token, so renaming either one breaks every publish.
-#
-# Repository variable:
-#   RUBYGEMS_OWNER_ID  the RubyGems account that will own the gem. RubyGems
-#                      needs it only for the first release of a new gem.
 
 on:
   push:
@@ -122,7 +118,9 @@ jobs:
         run: test "$(ruby -r ./lib/rally/version -e 'puts Rally::VERSION')" = "${GITHUB_REF_NAME##*/v}"
       - uses: rubygems/configure-rubygems-credentials@v2.2.0
         with:
-          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
+          # The RubyGems account that owns the gem. RubyGems rejects the first
+          # push of a new gem without it.
+          owner: "259204"
       - run: gem build rallywithai.gemspec --output rallywithai.gem
       - run: gem push rallywithai.gem
 
