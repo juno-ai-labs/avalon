@@ -2,14 +2,17 @@
 -- none of the columns and table dropped here. password_hash stays until a
 -- later deploy, because that Worker still writes it.
 
--- The Worker with passwords was still finishing requests while the one without
--- them went live (2026-12-22, 20:34:21 to 20:34:31 UTC). If an email's owner
--- opened their first link in that moment, a sign-in or key being made by
--- whoever had signed up with that email could land just after the statement
--- that ends those, and outlive it. So, for accounts that existed before their
--- email was confirmed, and were confirmed in the ten minutes from that deploy:
--- end the sign-ins and keys made within ten seconds of it. The sign-in made at
--- that exact time is the owner's own.
+-- The Worker with passwords was still finishing requests while the one
+-- without them went live. The deploy step of the GitHub Actions run took
+-- from 20:34:21 to 20:34:31 UTC on 2026-12-22. If an email's owner opened
+-- their first link in that moment, a sign-in or key being made by whoever
+-- had signed up with that email could land just after the statement that
+-- ends those, and outlive it. So, for accounts that existed before their
+-- email was confirmed, and were confirmed in the ten minutes from that
+-- deploy: end the sign-ins and keys made within ten seconds of it. Ten
+-- minutes because Cloudflare does not report when the last request on the
+-- old Worker finished; ten seconds because one such request should take far
+-- less. The sign-in made at that exact time is the owner's own.
 DELETE FROM rally_console_tokens t USING rally_accounts a
 WHERE a.id = t.account_id
   AND a.created_at < a.email_verified_at

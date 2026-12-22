@@ -422,7 +422,7 @@ A client address is kept only as a hash.
 
 | Table | Holds |
 | --- | --- |
-| `rally_accounts` | Email and when it was confirmed. `password_hash` is unused since 2026-12-22; the next deploy can drop it. |
+| `rally_accounts` | Email and when it was confirmed. `password_hash` is unused since 2026-12-22. |
 | `rally_console_tokens` | Hashes of console sign-in tokens, with when each began. |
 | `rally_sign_ins` | Sign-ins asked for: the email, hashes of the request secret and link, the code once shown, guesses, when used. |
 | `rally_signup_windows` | The times of recent requests by a hash: of a client address for sign-ups, of a client address and email for sign-in mail. |
