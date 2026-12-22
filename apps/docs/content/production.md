@@ -1,7 +1,6 @@
 ---
 title: Going to production
 description: What to check before real people use it: identity, keys, retries, limits and long requests.
-mirrors: docs/rally-server.md, docs/hosted-platform.md, docs/sdks.md
 ---
 ## Identity
 
@@ -40,11 +39,7 @@ Your own server has the last three. The first is the hosted API's.
 
 A turn runs inside the request that started it, and can take a while when the agent uses tools. Stream it, or set a long client timeout: the request also runs the turns that queue behind yours. If a caller leaves, no new model call starts. The one in flight has 30 seconds to finish on the hosted API, and is paid for.
 
-## Checklist
+## In your app
 
-- The key is only on the backend.
-- `author` comes from your sign-in.
-- Function calls run as `on_behalf_of`.
-- Events carry an `id`.
-- Sessions have a budget.
-- Your app shows nothing for `rally:no_reply`, and something helpful for `session.turn.failed`.
+- Give each session a [budget](/docs/credits-and-costs#give-a-session-a-budget).
+- Show nothing for `rally:no_reply`, and something helpful for `session.turn.failed`.

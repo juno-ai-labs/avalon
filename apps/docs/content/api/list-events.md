@@ -1,7 +1,6 @@
 ---
 title: List events
 description: Read the session's log, in order, from any point.
-mirrors: docs/rally-server.md
 operation: listEvents
 sample: session-lifecycle#list
 ---

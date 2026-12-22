@@ -1,7 +1,6 @@
 ---
 title: Post events
 description: Say something, answer a function call, ask for an answer, or stop a turn.
-mirrors: docs/rally-server.md
 operation: postEvents
 sample: session#message
 ---

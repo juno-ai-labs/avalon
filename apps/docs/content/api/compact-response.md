@@ -1,7 +1,6 @@
 ---
 title: Compact a transcript
 description: Replace the older part of a transcript with a summary.
-mirrors: docs/rally-server.md
 operation: compactResponse
 sample: compact
 ---

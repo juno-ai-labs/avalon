@@ -17,7 +17,7 @@
     <meta property="og:image" content="https://rallywith.ai/mark.png" />
     <meta name="twitter:card" content="summary" />
     <!-- The landing is in the page for crawlers; a signed-in settings link hides it before the first paint. -->
-    <script>if (location.hash.startsWith("#/settings/") && localStorage.getItem("rally_console_token")) document.documentElement.dataset.view = "settings";</script>
+    <script>if ((location.pathname + location.hash).includes("/settings") && localStorage.getItem("rally_console_token")) document.documentElement.dataset.view = "settings";</script>
     <link rel="icon" href="/mark.png" />
     <link rel="stylesheet" href="/console.css" />
     <script type="application/ld+json">
@@ -103,9 +103,9 @@
   </head>
   <body>
     <header class="nav">
-      <a class="brand" href="#/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+      <a class="brand" href="/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
       <nav class="links">
-        <a href="#pricing" data-landing>Pricing</a>
+        <a href="/#pricing" data-landing>Pricing</a>
         <a class="always" href="/docs/">Docs</a>
         <a href="https://github.com/juno-ai-labs/avalon">GitHub</a>
       </nav>
@@ -114,8 +114,8 @@
         <button class="primary" data-open>Get API key</button>
       </div>
       <div class="actions" id="nav-in" hidden>
-        <a class="button ghost" href="#/settings/credits" id="nav-balance"></a>
-        <a class="avatar" href="#/settings/account" id="nav-avatar" title="Account"></a>
+        <a class="button ghost" href="/settings/credits" id="nav-balance"></a>
+        <a class="avatar" href="/settings/account" id="nav-avatar" title="Account"></a>
       </div>
     </header>
 
@@ -129,7 +129,7 @@
           </p>
           <div class="cta">
             <button class="primary large" data-open>Get API key</button>
-            <a class="button ghost large" href="https://github.com/juno-ai-labs/avalon">Self-host it</a>
+            <a class="button ghost large" href="/docs/self-hosting">Self-host it</a>
           </div>
           <dl class="facts">
             <div><dt>2+</dt><dd>people per session</dd></div>
@@ -216,7 +216,7 @@
               <li>Your Postgres, your OpenRouter key</li>
               <li>Workers or Node</li>
             </ul>
-            <a class="button ghost" href="/docs/self-hosting">Read the code</a>
+            <a class="button ghost" href="/docs/self-hosting">Start a server</a>
           </article>
           <article class="plan featured">
             <h3>Hosted</h3>
@@ -263,10 +263,10 @@
     <div id="settings" class="settings" hidden>
       <aside>
         <p class="aside-title">Settings</p>
-        <a href="#/settings/credits" data-tab="credits">Credits</a>
-        <a href="#/settings/keys" data-tab="keys">API keys</a>
-        <a href="#/settings/activity" data-tab="activity">Activity</a>
-        <a href="#/settings/account" data-tab="account">Account</a>
+        <a href="/settings/credits" data-tab="credits">Credits</a>
+        <a href="/settings/keys" data-tab="keys">API keys</a>
+        <a href="/settings/activity" data-tab="activity">Activity</a>
+        <a href="/settings/account" data-tab="account">Account</a>
         <p class="notice" id="out-of-date" role="status" hidden>The latest numbers did not load, so these may be out of date.</p>
       </aside>
 
@@ -352,7 +352,7 @@
 
     <footer>
       <div class="foot-brand">
-        <a class="brand" href="#/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
+        <a class="brand" href="/"><span class="tile"><img src="/mark.png" alt="" /></span>rally</a>
         <p>© 2026 Juno AI Labs Inc</p>
         <div class="theme" role="radiogroup" aria-label="Theme">
           <button data-theme="light" title="Light" aria-label="Light"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1v1.5M8 13.5V15M1 8h1.5M13.5 8H15M3 3l1 1M12 12l1 1M3 13l1-1M12 4l1-1"/></svg></button>
@@ -362,9 +362,9 @@
       </div>
       <div class="foot-col">
         <p>Product</p>
-        <a href="#pricing" data-landing>Pricing</a>
-        <a href="#/settings/keys">API keys</a>
-        <a href="#/settings/credits">Credits</a>
+        <a href="/#pricing" data-landing>Pricing</a>
+        <a href="/settings/keys">API keys</a>
+        <a href="/settings/credits">Credits</a>
       </div>
       <div class="foot-col">
         <p>Developers</p>
@@ -406,6 +406,7 @@
       <form id="new-key">
         <h2>Create a key</h2>
         <label>Name <input name="name" placeholder="production" required /></label>
+        <p class="error" id="new-key-error" role="alert"></p>
         <div class="row end">
           <button class="ghost" type="button" data-close>Cancel</button>
           <button class="primary" type="submit">Create</button>

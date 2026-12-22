@@ -1,7 +1,6 @@
 ---
 title: Create a response
 description: Send a conversation and get the agent's answer. Rally keeps nothing.
-mirrors: docs/rally-server.md
 operation: createResponse
 sample: quickstart
 ---

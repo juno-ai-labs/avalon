@@ -1,7 +1,6 @@
 ---
 title: Code Mode
 description: Let the agent write one short program that calls many tools, instead of one model step per call.
-mirrors: docs/code-mode.md
 ---
 With Code Mode the agent gets a `code_execute` tool that runs JavaScript. The program calls the session's other tools, in a loop or all at once, and returns only what matters. That saves model steps and tokens.
 

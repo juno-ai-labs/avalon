@@ -222,18 +222,21 @@ the `production` environment; the workflow's header lists them and the
 Cloudflare token's permissions.
 
 **The console.** One static page in plain JavaScript over `/console/api`,
-with hash routes and no build step. `#/` is the public landing page (what
-Rally is, a request example, pricing); `#/settings/credits`, `keys`,
+with no build step. `/` is the public landing page (what
+Rally is, a request example, pricing); `/settings/credits`, `keys`,
 `activity` and `account` are the signed-in settings area, and visiting one
 signed out opens the sign-in dialog. Its layout is a nod to OpenRouter's
 landing and settings pages, in Rally's own words, mark and colours. Credits
 shows the balance, preset amounts with the fee worked out before you pay, and
 purchases; keys creates a key in a dialog that shows it once; activity lists
-recent model calls from the ledger with tokens and cost. Every open of a
+recent model calls from the ledger with tokens and cost, or "Not reported" for
+a call with `cost_missing` that debited nothing. Every open of a
 settings page, and every return to its browser tab, reads the account again;
 the last numbers stay up until the new ones arrive, and a notice appears if
 that read fails. Checkout returns to
-`#/settings/credits`. The sign-in token is a random bearer kept in
+`/settings/credits`. The platform serves the one page for every
+`/settings/` address, and an old `#/settings/<tab>` link moves to its new
+address. The sign-in token is a random bearer kept in
 `localStorage` and stored only as a hash. The page shows three states the PRD
 names: no key yet, no credit (requests will return 402), and Stripe not
 configured (purchases off with the reason; keys and usage still work). The
@@ -249,11 +252,9 @@ are final, under Delaware law; the text needs legal review before launch.
 row of the ledger and the latest 50 model calls in one statement, each part
 scoped to the token's own account in the SQL.
 
-**The documentation site.** `/docs/` is static HTML that `apps/docs` writes
-into `apps/console/public/docs`, a folder git ignores. The platform's `dev`,
-`build` and `deploy` scripts generate it first, so a deploy always carries it.
-The console links to it from every header and footer, and the self-host plan
-links to its self-hosting section. [docs-site.md](docs-site.md) owns it.
+**The documentation site.** The platform serves `/docs/` from its own assets.
+The console links to it from every header and footer, and its two self-host
+buttons open the self-hosting section. [docs-site.md](docs-site.md) owns it.
 
 **For agents and AI search.** A person's agent can find Rally, sign up, buy
 credit and call it with no page rendered, so the site is written to be read
@@ -442,6 +443,24 @@ A client address is kept only as a hash.
 | `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
+
+### 2026-12-22 — The console's pages have paths
+
+**What changed:** The settings pages moved from `#/settings/<tab>` to
+`/settings/<tab>`. The platform answers every `/settings/` address with the
+console's one page, whose script shows the tab the path names.
+
+**Why:** The founder asked for addresses without the `#`. It was there only
+because static files could not answer a path with no file behind it.
+
+**Considered and rejected:** Workers assets' single-page mode, which answers
+every unknown address with the page and a 200, so a mistyped one would no
+longer be a 404.
+
+**Consequences:** Old `#/settings/<tab>` links are in sent 402 answers and
+bookmarks, so `route()` still opens them.
+
+Shipped in [#1771](https://github.com/juno-ai-labs/avalon/pull/1771).
 
 ### 2026-12-22 — The console always lists every payment
 

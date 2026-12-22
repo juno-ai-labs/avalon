@@ -2,8 +2,7 @@
 
 A chat for several people and one agent, one terminal per person, on one
 Rally session. About 190 lines over [`@juno-ai-labs/rally`](../../sdks/typescript).
-The walkthrough is in
-[`docs/building-a-multi-person-chat.md`](../../docs/building-a-multi-person-chat.md).
+The guide is [Build a multi-person chat](https://rallywith.ai/docs/build-a-chat).
 
 ## Run it
 

@@ -1,7 +1,6 @@
 ---
 title: Create a session
 description: Start a conversation that Rally keeps.
-mirrors: docs/rally-server.md
 operation: createSession
 sample: session#create
 ---

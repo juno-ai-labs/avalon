@@ -1,7 +1,6 @@
 ---
 title: Addressing
 description: How Rally decides whether a message is for the agent or for the people, and how to take that decision yourself.
-mirrors: docs/rally-server.md, docs/building-a-multi-person-chat.md
 ---
 In a group, most messages are not for the agent. Rally asks a small decision model about each new message before the agent's model runs. If the message is for the people, the agent stays quiet.
 

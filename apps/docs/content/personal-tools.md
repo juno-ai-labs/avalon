@@ -1,7 +1,6 @@
 ---
 title: Personal tools with MCP
 description: Each person connects their own MCP servers. The agent uses a person's token only when it acts for that person.
-mirrors: docs/rally-server.md
 ---
 MCP servers give an agent tools over HTTP: calendars, issue trackers, databases. In a [session](/docs/sessions), Rally calls them for you.
 

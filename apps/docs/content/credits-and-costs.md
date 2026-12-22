@@ -1,7 +1,6 @@
 ---
 title: Credits and costs
 description: What a request costs on the hosted API, where to read it, and how to cap what a session spends.
-mirrors: docs/hosted-platform.md, docs/rally-server.md
 ---
 ## What you pay
 
@@ -25,6 +24,8 @@ Every response carries it in US dollars.
 ```
 
 `addressing_cost` is the decision that a message was for the agent. `participant` is the person the answer acted for, so you can split costs by person. A session adds up each person's turns in `usage.by_participant`. Addressing decisions belong to no one there, nor do turns no person started, so they are only in `usage.cost`.
+
+On the hosted platform, [Activity](/#/settings/activity) in the console lists your latest model calls and what each one cost. "Not reported" means the upstream sent no cost for that call, not that the call was free. No credit was taken for it, and "Total shown" leaves it out.
 
 ## Give a session a budget
 

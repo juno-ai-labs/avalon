@@ -1,7 +1,7 @@
 // The Rally landing page and console: plain browser JavaScript over the
 // platform's /console/api routes. The sign-in token lives in localStorage and
-// goes out as a bearer. Routes are hashes: "#/" is the landing page and
-// "#/settings/<tab>" the settings area.
+// goes out as a bearer. "/" is the landing page and "/settings/<tab>" the
+// settings area, both served as index.html.
 
 const TOKEN = "rally_console_token";
 const THEME = "rally_theme";
@@ -90,7 +90,7 @@ applyTheme(localStorage.getItem(THEME) ?? "system");
 async function openLink() {
   const link = location.hash.match(/^#\/sign-in\?token=([^&]+)/);
   if (!link) return false;
-  history.replaceState(null, "", "#/");
+  history.replaceState(null, "", "/");
   try {
     const opened = await api("/sign-in/open", { body: { token: decodeURIComponent(link[1]), request: pending()?.request } });
     if (opened.token) await signedIn(opened);
@@ -105,13 +105,18 @@ async function openLink() {
   return true;
 }
 
+const here = () => location.pathname + location.hash;
+
 function route() {
-  const match = location.hash.match(/^#\/settings\/(\w+)/);
-  const tab = match && TABS.includes(match[1]) ? match[1] : null;
+  // Settings pages were at "#/settings/<tab>" until 2026-12, and those links still open.
+  const old = location.hash.match(/^#(\/settings\/\w+|\/$)/);
+  if (old) history.replaceState(null, "", old[1]);
+  const match = location.pathname.match(/^\/settings(?:\/([^/]+))?/);
+  const tab = match ? (TABS.includes(match[1]) ? match[1] : "credits") : null;
   if (match && !account) {
-    localStorage.setItem(NEXT, location.hash);
+    localStorage.setItem(NEXT, `/settings/${tab}`);
     openAuth("ask");
-    history.replaceState(null, "", "#/");
+    history.replaceState(null, "", "/");
   }
   const inSettings = tab !== null && account !== null;
   $("landing").hidden = inSettings;
@@ -123,31 +128,43 @@ function route() {
   for (const panel of document.querySelectorAll("[data-panel]")) {
     panel.hidden = panel.dataset.panel !== tab;
   }
-  if (routed === location.hash) return;
-  routed = location.hash;
-  if (!inSettings && location.hash.startsWith("#") && !location.hash.startsWith("#/")) {
+  if (routed === here()) return;
+  routed = here();
+  if (!inSettings && location.hash) {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } else {
     window.scrollTo(0, 0);
   }
 }
 
-window.addEventListener("hashchange", async () => {
+/** Opens a page of the console without loading the document again. */
+function go(path) {
+  if (path !== here()) history.pushState(null, "", path);
+  else if (path === "/") window.scrollTo(0, 0);
+  route();
+  return refresh();
+}
+
+// Back, forward, and a new fragment, which a mailed link pasted into this tab is.
+window.addEventListener("popstate", async () => {
   if (await openLink()) return;
   route();
   await refresh();
 });
 
-// Coming back to this browser tab, or clicking a link to the settings page
-// already open, changes no hash.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[href]");
+  if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (link.origin !== location.origin || !/^\/(settings\/\w+)?$/.test(link.pathname)) return;
+  // A section of the page already open is the browser's to scroll to.
+  if (link.hash && link.pathname === location.pathname) return;
+  event.preventDefault();
+  go(link.pathname + link.hash);
+});
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") refresh();
 });
-for (const link of document.querySelectorAll('a[href^="#/settings/"]')) {
-  link.addEventListener("click", () => {
-    if (link.hash === location.hash) refresh();
-  });
-}
 
 // --- Account ---------------------------------------------------------------
 
@@ -161,7 +178,7 @@ function showNav() {
 }
 
 function describeUsage(row) {
-  return row.detail.kind === "decision" ? "Addressing" : "Conversation";
+  return { decision: "Addressing", compaction: "Compaction" }[row.detail.kind] ?? "Conversation";
 }
 
 function render() {
@@ -207,8 +224,17 @@ function render() {
       revoke.textContent = "Revoke";
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${key.name}? Requests with it will be refused.`)) return;
-        await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
+        let failed = null;
+        try {
+          await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
+        } catch (error) {
+          failed = error;
+        }
         await refresh();
+        // A lost answer may still have revoked it, so the list decides.
+        if (failed && !account?.keys.find(({ id }) => id === key.id)?.revoked_at) {
+          alert(`Rally did not confirm that ${key.name} is revoked, so it may still work. ${failed.message}`);
+        }
       });
       action.append(revoke);
     }
@@ -230,7 +256,7 @@ function render() {
       cell(describeUsage(row)),
       cell(count.format(row.detail.input_tokens ?? 0), "number"),
       cell(count.format(row.detail.output_tokens ?? 0), "number"),
-      cell(precise.format(Math.abs(row.amount_usd)), "number"),
+      cell(row.detail.cost_missing && row.amount_usd === 0 ? "Not reported" : precise.format(Math.abs(row.amount_usd)), "number"),
     );
     usageRows.append(tr);
   }
@@ -331,9 +357,9 @@ function openAuth(step, { code = "", error = "" } = {}) {
   if (step === "shown") $("auth-shown").focus();
 }
 
-/** To where the person was headed. Fires no hashchange, since the account was read a moment ago. */
+/** To where the person was headed. Reads no account, since it was read a moment ago. */
 function goOn() {
-  history.pushState(null, "", localStorage.getItem(NEXT) ?? "#/settings/credits");
+  history.pushState(null, "", localStorage.getItem(NEXT) ?? "/settings/credits");
   route();
 }
 
@@ -341,7 +367,7 @@ function goOn() {
 async function signedIn({ token, created }) {
   // A new account's next step is buying credits. Written before the token,
   // whose change tells this browser's other tabs to follow to the same place.
-  if (created) localStorage.setItem(NEXT, "#/settings/credits");
+  if (created) localStorage.setItem(NEXT, "/settings/credits");
   localStorage.setItem(TOKEN, token);
   localStorage.removeItem(PENDING);
   try {
@@ -375,10 +401,10 @@ window.addEventListener("storage", async (event) => {
 for (const button of document.querySelectorAll("[data-open]")) {
   button.addEventListener("click", () => {
     if (account) {
-      location.hash = "#/settings/keys";
+      go("/settings/keys");
       return;
     }
-    localStorage.setItem(NEXT, "#/settings/keys");
+    localStorage.setItem(NEXT, "/settings/keys");
     openAuth("ask");
   });
 }
@@ -439,7 +465,7 @@ for (const [id, path] of [["sign-out", "/logout"], ["sign-out-everywhere", "/log
     localStorage.removeItem(NEXT);
     account = null;
     render();
-    location.hash = "#/";
+    go("/");
     if (!ended) openAuth("ask", { error: "This browser's sign-in had already ended, so no other was. Sign in again to end the others." });
   });
 }
@@ -447,6 +473,7 @@ for (const [id, path] of [["sign-out", "/logout"], ["sign-out-everywhere", "/log
 // --- Keys ------------------------------------------------------------------
 
 $("create-key").addEventListener("click", () => {
+  $("new-key-error").textContent = "";
   $("new-key").hidden = false;
   $("new-key-shown").hidden = true;
   $("key-dialog").showModal();
@@ -455,7 +482,22 @@ $("create-key").addEventListener("click", () => {
 $("new-key").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = new FormData(event.target).get("name");
-  const created = await api("/keys", { body: { name } });
+  $("new-key-error").textContent = "";
+  // A second click would make a second key.
+  event.submitter.disabled = true;
+  let created;
+  try {
+    created = await api("/keys", { body: { name } });
+  } catch (error) {
+    // With no answer the key may exist, and nobody can see its value now.
+    $("new-key-error").textContent = error.status
+      ? error.message
+      : `Rally did not confirm the key was made. If it is in your list, revoke it and make another. ${error.message}`;
+    if (error.status !== 401) await refresh();
+    return;
+  } finally {
+    event.submitter.disabled = false;
+  }
   $("new-key-value").textContent = created.key;
   $("new-key").hidden = true;
   $("new-key-shown").hidden = false;
@@ -514,7 +556,7 @@ $("buy").addEventListener("submit", async (event) => {
 $("landing-request").textContent = request(location.origin);
 $("first-request").textContent = request(location.origin);
 
-if (location.search) history.replaceState(null, "", `/${location.hash}`);
+if (location.search) history.replaceState(null, "", here());
 let loadFailed = false;
 try {
   if (localStorage.getItem(TOKEN)) await load();

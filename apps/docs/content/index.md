@@ -2,7 +2,6 @@
 title: Build agents that work with a whole group
 label: Overview
 description: Rally is an open source inference and agent API for conversations with two or more people and one agent. It knows who said what, whose tools to use, and when to stay quiet.
-mirrors: README.md
 ---
 <p class="home-actions"><a class="button primary large" href="/docs/quickstart">Start in five minutes</a><a class="button ghost large" href="/docs/api">API reference</a></p>
 

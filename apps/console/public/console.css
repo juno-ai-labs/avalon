@@ -933,6 +933,7 @@ dialog {
   color: var(--ink);
   padding: 1.75rem;
   width: min(420px, calc(100% - 2rem));
+  overflow-wrap: anywhere;
   box-shadow: 0 30px 80px -20px rgb(0 0 0 / 0.45);
 }
 
@@ -1171,5 +1172,9 @@ footer {
 @media (max-width: 400px) {
   .nav .links {
     display: none;
+  }
+
+  .nav .actions {
+    margin-left: auto;
   }
 }

@@ -1,7 +1,6 @@
 ---
 title: Compaction
 description: Shorten a long transcript to a summary and the messages nobody has answered yet.
-mirrors: docs/rally-server.md
 ---
 Each request with [Responses](/docs/api/create-response) carries the whole conversation, so a long one costs more each time and can outgrow the model's context. Compact it, then carry on from the result.
 

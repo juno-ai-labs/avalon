@@ -1,7 +1,6 @@
 ---
 title: SDKs
 description: Libraries for TypeScript, Python, Go, Rust and Ruby. Each covers the whole API.
-mirrors: docs/sdks.md, sdks/typescript/README.md, sdks/python/README.md, sdks/go/README.md, sdks/rust/README.md, sdks/ruby/README.md
 ---
 Anything that speaks HTTP works with Rally, and so does an [OpenAI SDK](/docs/openai-sdk). The Rally SDKs add types for participants, addressing, sessions and events. They are MIT licensed, so a closed-source app can ship one.
 

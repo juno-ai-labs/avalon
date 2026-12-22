@@ -1,7 +1,6 @@
 ---
 title: Docker
 description: Build one image and run it anywhere, with steps for Railway and Render.
-mirrors: apps/self-host/README.md
 ---
 The `Dockerfile` at the root of the repository builds the server for Node. Each time the container starts it applies database migrations, then serves on `$PORT`.
 

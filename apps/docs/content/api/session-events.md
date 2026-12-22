@@ -1,7 +1,6 @@
 ---
 title: Session events
 description: Everything a session can tell you, and which events are kept in the log.
-mirrors: docs/rally-server.md
 ---
 Every event in the log has an `id`, a `sequence`, a `type` and `created_at`.
 

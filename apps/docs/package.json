@@ -7,7 +7,6 @@
   "type": "module",
   "scripts": {
     "generate": "tsx src/main.ts",
-    "mirrors": "tsx src/mirrors.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run && node scripts/run-samples.mjs curl typescript"
   },

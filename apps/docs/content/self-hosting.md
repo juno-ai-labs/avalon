@@ -2,7 +2,6 @@
 title: Self-hosting
 label: Overview
 description: Run the whole Rally server on your own infrastructure, with your own Postgres and your own OpenRouter key.
-mirrors: apps/self-host/README.md, README.md
 ---
 The open source server is the product, and the hosted API runs the same one. Self-hosting is free under AGPL-3.0, or under a [commercial licence](https://github.com/juno-ai-labs/avalon/blob/main/LICENSES/LicenseRef-Rally-Commercial.txt).
 
