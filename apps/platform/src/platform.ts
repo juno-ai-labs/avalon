@@ -37,8 +37,8 @@ export interface PlatformConfig {
   now?: () => number;
 }
 
-/** How many ledger rows the console's overview shows. A display choice, not a limit on anything. */
-const RECENT_LEDGER_ROWS = 50;
+/** How many model calls the console's overview shows, beside every payment. A display choice, not a limit on anything. */
+const RECENT_USAGE_ROWS = 50;
 
 // `request` is the secret `/sign-in` answers. A browser passes the one it has
 // when it asks again, so the link in either mail to one address works there.
@@ -219,7 +219,7 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     const notSignedIn = () => new RallyError(401, "not_signed_in", "Sign in to the console first.");
     if (route === "/account" && request.method === "GET") {
       // The token's account, balance, keys and ledger in one read.
-      const overview = token ? await accounts.overview(token, RECENT_LEDGER_ROWS) : null;
+      const overview = token ? await accounts.overview(token, RECENT_USAGE_ROWS) : null;
       if (!overview) throw notSignedIn();
       const stripe = config.stripe(env);
       return json({
