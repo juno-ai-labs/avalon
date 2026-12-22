@@ -31,7 +31,7 @@ The server logs one JSON object per line, with an `event` name. No log line hold
 | `rally_mcp_timeout` | An MCP request took more than 30 seconds. | Look at that server. |
 | `rally_addressing_fallback` | The decision model failed, so the agent answered. | Nothing, unless it repeats. |
 | `rally_turn_failed` | A turn ended with an error. | Read its `code`. |
-| `rally_cost_missing` | OpenRouter reported no cost for a call. | Decide how to bill it. |
+| `rally_cost_missing` | OpenRouter reported no cost for a call. | Nothing, unless you track costs or set session budgets. That call's cost is unknown, and a budget does not count it. |
 | `rally_compaction_skipped`, `rally_compaction_failed` | A long session was not summarized. | Read the `reason` or `code`. |
 | `rally_unhandled_error` | A fault in the server. | Please [report it](https://github.com/juno-ai-labs/avalon/issues). |
 

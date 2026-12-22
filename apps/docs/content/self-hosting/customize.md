@@ -1,6 +1,6 @@
 ---
 title: Customize
-description: Check keys your way, bill your customers, set a tool policy, or bring your own database.
+description: Check keys your way, track costs, set a tool policy, or bring your own database.
 mirrors: docs/rally-server.md, docs/session-store.md, apps/self-host/README.md
 ---
 The server is one function, `createRallyServer`, and you pass it functions. Edit `src/node.ts` or `src/worker.ts` in `apps/self-host`. Each function gets `env`, so one configuration works on Workers and on Node.
@@ -51,27 +51,25 @@ authenticate: async (request) => {
   const customer = await findCustomerByKey(bearerToken(request));
   if (!customer) return null; // 401
   if (customer.suspended) return { refuse: { status: 403, code: "account_suspended" } };
-  if (customer.balance <= 0) return { refuse: { status: 402, code: "insufficient_credits" } };
   return { accountId: customer.id, keyId: customer.keyId };
 },
 ```
 
-## Bill for usage
+## Track costs
 
-`record` runs once for each model call, addressing decisions and summaries included.
+A self-hosted server does not bill you or your users. You pay OpenRouter directly. By default the server logs the cost of each model call. Pass `usage` to send the costs somewhere else.
 
 ```typescript title="usage"
 usage: {
   record: async (event) => {
-    const balance = await charge(event.accountId, event.id, event.cost);
-    if (balance <= 0) return { refuse: "insufficient_credits" };
+    await saveCost(event.id, event.accountId, event.cost);
   },
 },
 ```
 
-`event.id` is unique, so use it to charge each call once. `cost` is in US dollars. When `costMissing` is `true`, OpenRouter reported no cost, and what to charge is up to you. A refusal stops the turn before its next model call.
+`record` runs once for each model call, addressing decisions and summaries included. `event.id` is unique, and `cost` is in US dollars. When `costMissing` is `true`, OpenRouter did not report the full cost, so `cost` is too low, usually 0. The call was not free.
 
-The call that finishes an answer is recorded after the answer is sent, so refusing it stops nothing. That is why `authenticate` above checks the balance too: it refuses the next request.
+An error in `record` can fail the turn. If you only track costs, catch it yourself.
 
 ## Check tool calls
 
@@ -90,3 +88,12 @@ An MCP tool's name is `<server_label>__<tool>`, and its `call.kind` is `mcp`. A 
 ## Use another database
 
 Write an object with the `SessionStore` type and run `storeGuarantees` from `@rally/server/store-suite` against it. The suite checks the promises the server relies on, such as one turn at a time and no lost messages. [The store's document](https://github.com/juno-ai-labs/avalon/blob/main/docs/session-store.md) explains each one.
+
+## If you charge your own customers
+
+This is optional. The server has no prices, balances or payments, so those are yours to build. Charge once for each `event.id`. Two functions let you stop a customer who has run out:
+
+- Return `{ refuse: "insufficient_credits" }` from `usage.record`, and the turn stops before its next model call.
+- Return `{ refuse: { status: 402, code: "insufficient_credits", message: "..." } }` from `authenticate`, and the next request is refused.
+
+You need both. The call that finishes an answer is recorded after the answer is sent, so refusing it there stops nothing.

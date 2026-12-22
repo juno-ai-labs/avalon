@@ -159,7 +159,7 @@ decrypted by a quantum computer later:
 
 `createRallyServer` takes functions, not classes. Replace `staticKeys` with
 your own `authenticate` to check keys your way, pass `usage` to send each
-model call's cost to your billing, pass `beforeToolCall` to rewrite or refuse
+model call's cost wherever you track it, pass `beforeToolCall` to rewrite or refuse
 tool calls, or pass your own `store` (it must pass
 `storeGuarantees` from `@rally/server/store-suite`). See
 [`docs/rally-server.md`](../../docs/rally-server.md).
