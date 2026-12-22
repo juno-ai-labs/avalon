@@ -32,7 +32,11 @@ async function api(path, { method, body } = {}) {
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch((error) => {
+    // A success cut off partway is a failure, not an empty answer.
+    if (response.ok) throw error;
+    return {};
+  });
   if (!response.ok) {
     const error = new Error(data.error?.message ?? `The console answered ${response.status}.`);
     error.status = response.status;
@@ -134,12 +138,12 @@ window.addEventListener("hashchange", async () => {
   await refresh();
 });
 
-// Coming back to this browser tab, or clicking the settings tab already open,
-// changes no hash.
+// Coming back to this browser tab, or clicking a link to the settings page
+// already open, changes no hash.
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") refresh();
 });
-for (const link of document.querySelectorAll("[data-tab]")) {
+for (const link of document.querySelectorAll('a[href^="#/settings/"]')) {
   link.addEventListener("click", () => {
     if (link.hash === location.hash) refresh();
   });
@@ -204,7 +208,7 @@ function render() {
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${key.name}? Requests with it will be refused.`)) return;
         await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
-        await load();
+        await refresh();
       });
       action.append(revoke);
     }
@@ -259,7 +263,7 @@ async function load() {
   route();
 }
 
-/** Every open of a settings page reads the account again. What was last read stays up meanwhile. */
+/** Reads the account again for the settings page on screen, and says so there if that fails. */
 async function refresh() {
   if (!account || $("settings").hidden) return;
   try {
@@ -456,7 +460,7 @@ $("new-key").addEventListener("submit", async (event) => {
   $("new-key").hidden = true;
   $("new-key-shown").hidden = false;
   event.target.reset();
-  await load();
+  await refresh();
 });
 
 $("copy-key").addEventListener("click", async () => {

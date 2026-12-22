@@ -625,6 +625,10 @@ html[data-view="settings"] #landing {
   box-shadow: inset 3px 0 0 light-dark(#121316, #ccff00);
 }
 
+.settings aside .notice {
+  margin: 0.75rem 0.75rem 0;
+}
+
 .settings main {
   max-width: 760px;
   overflow-x: auto;
@@ -1062,7 +1066,11 @@ footer {
   .settings aside {
     position: static;
     flex-direction: row;
-    overflow-x: auto;
+    flex-wrap: wrap;
+  }
+
+  .settings aside .notice {
+    flex-basis: 100%;
   }
 
   .aside-title {
