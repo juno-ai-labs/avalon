@@ -19,6 +19,11 @@ const PENDING = "rally_sign_in";
 const NEXT = "rally_sign_in_next";
 
 let account = null;
+// Counts the reads of the account, so an older answer never replaces a newer one.
+let lastRead = 0;
+let lastShown = 0;
+// The route on screen. Showing it again with fresh numbers leaves the scroll alone.
+let routed = null;
 
 async function api(path, { method, body } = {}) {
   const token = localStorage.getItem(TOKEN);
@@ -114,6 +119,8 @@ function route() {
   for (const panel of document.querySelectorAll("[data-panel]")) {
     panel.hidden = panel.dataset.panel !== tab;
   }
+  if (routed === location.hash) return;
+  routed = location.hash;
   if (!inSettings && location.hash.startsWith("#") && !location.hash.startsWith("#/")) {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } else {
@@ -122,8 +129,21 @@ function route() {
 }
 
 window.addEventListener("hashchange", async () => {
-  if (!(await openLink())) route();
+  if (await openLink()) return;
+  route();
+  await refresh();
 });
+
+// Coming back to this browser tab, or clicking the settings tab already open,
+// changes no hash.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refresh();
+});
+for (const link of document.querySelectorAll("[data-tab]")) {
+  link.addEventListener("click", () => {
+    if (link.hash === location.hash) refresh();
+  });
+}
 
 // --- Account ---------------------------------------------------------------
 
@@ -217,6 +237,7 @@ function render() {
 
 async function load() {
   const token = localStorage.getItem(TOKEN);
+  const read = ++lastRead;
   let loaded = null;
   try {
     loaded = await api("/account");
@@ -225,10 +246,23 @@ async function load() {
   }
   // Another tab changed who is signed in meanwhile, so this answer is not theirs.
   if (localStorage.getItem(TOKEN) !== token) return load();
+  if (read < lastShown) return;
+  lastShown = read;
   if (!loaded) localStorage.removeItem(TOKEN);
   account = loaded;
+  $("out-of-date").hidden = true;
   render();
   route();
+}
+
+/** Every open of a settings page reads the account again. What was last read stays up meanwhile. */
+async function refresh() {
+  if (!account || $("settings").hidden) return;
+  try {
+    await load();
+  } catch {
+    $("out-of-date").hidden = false;
+  }
 }
 
 // --- Sign in ---------------------------------------------------------------

@@ -233,7 +233,10 @@ signed out opens the sign-in dialog. Its layout is a nod to OpenRouter's
 landing and settings pages, in Rally's own words, mark and colours. Credits
 shows the balance, preset amounts with the fee worked out before you pay, and
 purchases; keys creates a key in a dialog that shows it once; activity lists
-recent model calls from the ledger with tokens and cost. Checkout returns to
+recent model calls from the ledger with tokens and cost. Every open of a
+settings page, and every return to its browser tab, reads the account again;
+the last numbers stay up until the new ones arrive, and a notice says so if
+they do not. Checkout returns to
 `#/settings/credits`. The sign-in token is a random bearer kept in
 `localStorage` and stored only as a hash. The page shows three states the PRD
 names: no key yet, no credit (requests will return 402), and Stripe not
