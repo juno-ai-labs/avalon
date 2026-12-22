@@ -39,9 +39,9 @@ async function live(id: string): Promise<{ signIns: number; keys: number }> {
   return result.rows[0]!;
 }
 
-it("ends every sign-in and key of an older account confirmed during the deploy, and no other account's", async () => {
+it("ends every sign-in and key of a password account confirmed during the deploy, and no other account's", async () => {
   const older = FROM - 86_400_000;
-  const ended = [await account(older, FROM), await account(older, TO)];
+  const ended = [await account(older, FROM), await account(older, TO), await account(FROM + 5, FROM)];
   const kept = [
     await account(older, FROM - 1), // confirmed before the deploy
     await account(older, TO + 1), // and after it

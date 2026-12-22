@@ -385,7 +385,9 @@ API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `private-mcp.test.ts`, `platform-errors.test.ts`, `connections.test.ts` (runs
 as Workers, by its user agent, and counts one connection per request and one
 statement per console read, sign-in step and credit), `sign-in.test.ts`,
-`limits.test.ts` and `stripe-refunds.test.ts`.
+`limits.test.ts`, `stripe-refunds.test.ts`, `discovery.test.ts` (the console's
+static files) and `after-passwords.test.ts` (which accounts migration 0003
+signs out).
 `FakeStripe.refuseNext` answers the next Checkout request with an error.
 `FakeEmail` stands in for Cloudflare Email Service and keeps each message;
 `linkToken` reads a link's token from one. `ask` starts a sign-in, `signIn`
@@ -436,9 +438,8 @@ A client address is kept only as a hash.
 
 **What changed:** The Worker no longer writes `password_hash`. Migration 0003
 drops `verify_mailed_at`, `reset_mailed_at` and `rally_email_links`. It also
-ends every sign-in and key of an account that existed before its email was
-confirmed and was confirmed in the ten minutes from the deploy that removed
-passwords. Its owner signs in again.
+ends every sign-in and key of an account made with a password and confirmed in
+the ten minutes from the deploy that removed passwords. Its owner signs in again.
 
 **Why:** Nothing read those columns and that table any more. A sign-in or key
 being written by the Worker with passwords, just as an email's owner first
