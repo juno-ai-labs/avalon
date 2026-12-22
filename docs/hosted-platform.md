@@ -14,9 +14,9 @@ through a public port.
 | `apps/platform/src/accounts.ts` | `Accounts`: every read and write of the platform's tables. |
 | `apps/platform/src/money.ts` | `PURCHASE_FEE_PERCENT` (8), `splitPurchase`, and the server's `costToMicro` and `microToDollars`, re-exported from `@rally/server` so the ledger and a session's usage round each call the same way. The one place the platform computes money. |
 | `apps/platform/src/stripe.ts` | Creating a Checkout session, with Stripe Tax, and verifying a webhook signature. |
-| `apps/platform/src/email.ts` | The `email` port, its Cloudflare Email Service implementation, and the confirm-email and reset-password messages. |
-| `apps/platform/src/limits.ts` | Every limit on accounts and requests: password length, sign-in age, sign-ups per address, requests in flight, when a hold is abandoned, and how long a mailed link works. |
-| `apps/platform/src/secrets.ts` | PBKDF2 password hashes, random tokens, constant-time comparison, HMAC. |
+| `apps/platform/src/email.ts` | The `email` port, its Cloudflare Email Service implementation, and the sign-in message. |
+| `apps/platform/src/limits.ts` | Every limit on accounts and requests: sign-in age, sign-ups per address, sign-in mail per requester, guesses at a code, requests in flight, when a hold is abandoned, and how long a mailed link works. |
+| `apps/platform/src/secrets.ts` | Random tokens, the code a link shows, constant-time comparison, HMAC. |
 | `apps/platform/src/config.ts` | The configuration read from `env`, and the list of secrets. |
 | `apps/platform/src/discovery.ts` | The homepage as markdown for a client that asks for it, the Link headers that point agents at the API, and the Agent Skills index. |
 | `apps/platform/src/worker.ts`, `src/node.ts` | Entry points for Workers and for local runs on Node. |
@@ -90,8 +90,7 @@ signature, the platform writes a `purchase` row for the gross amount and a
 credits $92.00. Checkout runs with Stripe Tax (`automatic_tax`), the price
 marked tax-exclusive, so the buyer pays tax on top and the platform credits
 `amount_subtotal`, the price before tax; tax is not Juno's to credit. Buying
-needs a confirmed email: checkout answers 403 `email_not_verified` until the
-account's owner opens the link mailed at sign-up. The purchase row keeps the
+needs a confirmed email, which every console sign-in has. The purchase row keeps the
 payment intent, what was charged with tax (`total_cents`) and the net credit
 (`net_micro`), which a refund or dispute takes back from. Both rows are keyed by the Checkout session id, so a retried
 delivery credits nothing. A completed session whose payment is not `paid` yet
@@ -125,45 +124,67 @@ before the purchase or dispute it follows (Rally was down when the payment
 went through and Stripe was still retrying); the team corrects that account
 by hand. A redelivered event that already applied logs nothing.
 
-**Email.** The `email` port mails two links: confirm-email, sent at sign-up
-and on request, and reset-password. Each is a random token kept only as a
-hash in `rally_email_links` and deleted when opened. The link carries the
-token in the URL fragment (`#/verify-email?token=`), so it never reaches a
-server log, and starts with the configured `CONSOLE_URL`, never the
-request's host, so a forged `Host` cannot send a reset link elsewhere. A send
-runs under `waitUntil` after the response, so a reset request answers alike,
-and as fast, for an email with no account; a failed send is logged as
-`rally_email_failed` with the provider's code only. A reset sets the new
-password, uses up the account's other reset links, ends every console
-sign-in, confirms the email (the link reached that inbox) and signs in
-afresh, in one statement. When the email was unconfirmed until that reset,
-it also revokes every API key: someone may have signed up with an address
-they did not own and made keys, and the reset is the owner taking the
-account. A key made after the owner opened a confirm link they did not ask
-for survives a reset; that path needs the owner's click. On Workers the port is Cloudflare Email Service's
-`send_email` binding (`EMAIL`), with `EMAIL_FROM` and `CONSOLE_URL`; without
-them sign-up still works, but nobody can confirm an email or so buy credits,
-and the resend and reset routes answer 503 `email_not_configured`.
-An account gets at most one confirm email and one reset email in
-`EMAIL_GAP_MS` (20 minutes, founder decision), each kind on its own clock so
-the confirm email from sign-up does not hold up a reset. One update of the
-account row (`verify_mailed_at`, `reset_mailed_at`) checks the gap and claims
-the send, so requests at once mail one link. A resend inside the gap answers
-429 `email_sent_recently`; a reset request inside it answers 200 like any
-other and mails nothing.
+**Signing in.** There are no passwords, and signing up and signing in are one
+flow. `POST /console/api/sign-in` takes an email and answers a random request
+secret, which the browser keeps in `localStorage`; the email gets a link. What
+opening the link does depends on where it is opened:
 
-**Sign-ups.** A password needs `MIN_PASSWORD_LENGTH` (12) characters, at
-sign-up and reset; sign-in takes any length. A console sign-in ends
-`CONSOLE_SIGN_IN_MS` (30 days) after it began. At most
-`SIGNUPS_PER_ADDRESS` (5) sign-ups come from one client address in an hour
-(all three founder decisions). The address is Cloudflare's
-`CF-Connecting-IP`, which a caller cannot set on Workers, kept only as a
-SHA-256 in `rally_signup_windows` with the times of its recent sign-ups. The
-sign-up statement takes a slot with an upsert whose condition Postgres
-re-reads under the row's lock, so sign-ups at once cannot all pass, and an
-attempt counts once it reaches the database, even one whose email is taken.
-With no address (Node behind no Cloudflare proxy) the limit is skipped. Over
-it is a 429 `too_many_signups`.
+- **In the browser that asked**, `POST /console/api/sign-in/open` gets the
+  link with that browser's request secrets, finds the one that mailed it, and
+  answers a console token.
+- **Anywhere else**, the same call signs nobody in and answers a six-digit
+  code. The person types it into the browser that asked, which sends it with
+  its request secret to `POST /console/api/sign-in/code` and gets the token.
+
+So a console token goes only to whoever holds the request secret, and only once
+someone who reads the mailbox has opened the link. The code does not exist as
+far as `/code` is concerned until then. It is worked out from the link
+(`codeFor`), so opening the link twice, or a mail scanner opening it first,
+shows the same code and uses nothing up. A browser sends every unfinished
+request it holds, not only the last, because people ask twice and then open
+the first mail. An agent signs up the same way: its person opens the link and
+passes on the code.
+
+Finishing a sign-in is one statement (`finishSignIn`): it marks the sign-in
+used, makes the account and its zero balance if the email has none, confirms
+the email and writes the console token. A `rally_sign_ins` row lasts until the
+first request after its hour is up deletes it.
+
+Accounts made before 2026-12-22 had passwords and could have an unconfirmed
+email. A console token of an unconfirmed account no longer works. When the
+owner of its email first signs in, the account's API keys are revoked and its
+old sign-ins deleted: someone may have signed up with an address they did not
+own and made them. Confirmed accounts keep both.
+
+**Email.** The link carries its token in the URL fragment
+(`#/sign-in?token=`), so it never reaches a server log, and starts with the
+configured `CONSOLE_URL`, never the request's host, so a forged `Host` cannot
+send it elsewhere. A send runs under `waitUntil` after the response; a failed
+one is logged as `rally_email_failed` with the provider's code only. On Workers
+the `email` port is Cloudflare Email Service's `send_email` binding (`EMAIL`),
+with `EMAIL_FROM` and `CONSOLE_URL`; without them nobody can sign in and
+`/sign-in` answers 503 `email_not_configured`. On Node the mail is printed to
+the server's output.
+
+**Limits on sign-ins.** All are founder decisions. A console sign-in ends
+`CONSOLE_SIGN_IN_MS` (30 days) after it began, and a link and its code
+`EMAIL_LINK_MS` (one hour) after they were asked for. A sign-in takes at most
+`CODE_GUESSES` (5) codes, counted by the update that checks each, then ends.
+Two limits are counted per hour by client address, which is Cloudflare's
+`CF-Connecting-IP`, and a caller cannot set that on Workers:
+
+- `SIGN_IN_EMAILS_PER_REQUESTER` (5) sign-in emails to one email from one
+  client address, over which the answer is 429 `too_many_sign_in_emails`. The
+  two are counted together so a stranger cannot use up the owner's share.
+- `SIGNUPS_PER_ADDRESS` (5) sign-ins to emails with no account from one client
+  address, over which it is 429 `too_many_signups`. An address that has used
+  these up can tell an email with an account from one without, by which is
+  refused; before that the answers are alike.
+
+Each is a row in `rally_signup_windows` holding a SHA-256 and the times of
+recent requests, taken with an upsert whose condition Postgres re-reads under
+the row's lock, so requests at once cannot all pass (`windowSlot`). With no
+address (Node behind no Cloudflare proxy) both are skipped.
 
 **Setting it up.** In Stripe: turn on Stripe Tax (an origin address and the
 registrations where Juno collects), and point a webhook endpoint at
@@ -199,19 +220,18 @@ recent model calls from the ledger with tokens and cost. Checkout returns to
 `#/settings/credits`. The sign-in token is a random bearer kept in
 `localStorage` and stored only as a hash. The page shows three states the PRD
 names: no key yet, no credit (requests will return 402), and Stripe not
-configured (purchases off with the reason; keys and usage still work); and a
-fourth, an unconfirmed email, which turns buying off with a button to mail a
-new link. Sign-up lands on credits. The sign-in dialog also asks for a reset
-link, and a mailed link opens the console at `#/verify-email` or
-`#/reset-password`, which confirms the email or asks for the new password,
-then clears the token from the address bar. The terms, privacy and refund
+configured (purchases off with the reason; keys and usage still work). The
+sign-in dialog has three steps: ask for a link, wait for it with a field for
+the code, and, where a link opens in another browser, show the code. Opening a
+link clears its token from the address bar, and a tab left waiting follows
+when another tab of its browser signs in. A new account lands on credits. The
+terms, privacy and refund
 policies are three static pages beside it (`terms.html`, `privacy.html`,
 `refunds.html`), linked from the footer and the sign-up dialog. Purchases
 are final, under Delaware law; the text needs legal review before launch.
 `/console/api/account` reads the token's account, balance, keys and latest
 ledger rows in one statement, each part scoped to the token's own account in
-the SQL; a sign-up writes the account, its zero balance and its sign-in token
-in one statement.
+the SQL.
 
 **For agents and AI search.** A person's agent can find Rally, sign up, buy
 credit and call it with no page rendered, so the site is written to be read
@@ -226,9 +246,8 @@ landing page holds the same facts as JSON-LD (`SoftwareApplication` and a
 JavaScript. `/.well-known/agent-skills/index.json` lists the skills under
 `/agent-skills/`, each with a SHA-256 of the file as served. The server's
 `/openapi.json` and `/.well-known/api-catalog` answer on the platform's host
-too. A 402 names the page where the owner buys credit, and a purchase refused
-for an unconfirmed email names the call that mails a new link, so an agent
-that meets either knows what to tell its person.
+too. A 402 names the page where the owner buys credit, so an agent that meets
+one knows what to tell its person.
 
 ## Invariants
 
@@ -257,20 +276,17 @@ that meets either knows what to tell its person.
   stateless call.
 - **A webhook credits only a paid, US-dollar session, signed within the
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
-- **Only a confirmed email buys credits, and a mailed link works once, for an hour.**
-  Guard: `email-links.test.ts`.
-- **One confirm and one reset email per gap, requests at once included.**
-  Guard: `email-gap.test.ts`, which holds the link table so three reset
-  requests all read before any writes.
-- **A reset ends every sign-in and every other reset link,** including a
-  sign-in that checked the old password while the reset ran: its token is
-  written only if the password hash is still the one it checked. Guard:
-  `email-links.test.ts`, and `sign-in-race.test.ts`, which holds the token
-  insert behind a lock while the reset commits.
+- **A console token goes only to the browser that asked, once per link, within
+  the hour, and only after the link was opened.** Guard: `sign-in.test.ts`.
+- **A sign-in takes at most 5 codes, tried at once included.** Guard:
+  `sign-in.test.ts`, which holds the row until every guess waits on it.
+- **Only a confirmed email has a console sign-in, so only one buys credits.**
+  Guard: `sign-in.test.ts`, with an account as the password platform left it.
 - **Requests at once never take more than the holds left, and each hold is
   given back.** Guard: `limits.test.ts`, which stages the race behind a lock
   on the balance row and fails when the hold check reads a stale count.
-- **At most 5 sign-ups an hour from one address, sent at once included.**
+- **At most 5 sign-ups an hour from one address, and 5 sign-in emails an hour
+  to one email from one address, sent at once included.**
   Guard: `limits.test.ts`.
 - **A refund or dispute takes back the net credit in proportion, once, and
   two refunds at once count each other.** Guard: `stripe-refunds.test.ts`,
@@ -303,11 +319,13 @@ seconds and closes idle connections after 10 minutes.
 
 - **Stripe not configured.** `/console/api/account` reports purchases off;
   checkout answers `503 stripe_not_configured`.
-- **Email not configured.** Sign-up works and mails nothing; resend and reset
-  answer `503 email_not_configured`; nobody can buy credits. On Node in
-  development, set `rally_accounts.email_verified_at` by hand.
+- **Email not configured.** Nobody can sign in to the console; `/sign-in`
+  answers `503 email_not_configured`. API keys still work.
+- **Email Service down.** The same, and it is the cost of having no password:
+  nobody new signs in until mail flows. Sign-ins under way elsewhere last
+  their 30 days.
 - **A send that fails** is logged as `rally_email_failed` with its code; the
-  console's "Send a new link" tries again.
+  console's "Send another link" tries again.
 - **Abandoned holds.** A request whose isolate dies before its scope closes
   (a deploy, a crash) keeps its hold for 30 seconds, until the next request
   that takes a hold drops it.
@@ -335,10 +353,6 @@ seconds and closes idle connections after 10 minutes.
   `rally_unhandled_error` by the server's `logUnexpectedError`: its name and
   where it was thrown, never its message, which can hold a value from a
   request or a row.
-- **PBKDF2 iterations** are 100,000, the most Workers' Web Crypto accepts.
-- **A mailed link** works for `EMAIL_LINK_MS` (one hour, founder decision)
-  and once, and each kind goes to an account at most once in `EMAIL_GAP_MS`
-  (20 minutes, founder decision).
 
 ## Testing
 
@@ -351,12 +365,12 @@ API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `usage.test.ts`, `stripe-webhook.test.ts`, `stripe-checkout-errors.test.ts`,
 `private-mcp.test.ts`, `platform-errors.test.ts`, `connections.test.ts` (runs
 as Workers, by its user agent, and counts one connection per request and one
-statement per console read, sign-up and credit), `sign-in-timing.test.ts`,
-`email-links.test.ts`, `limits.test.ts` and `stripe-refunds.test.ts`.
+statement per console read, sign-in step and credit), `sign-in.test.ts`,
+`limits.test.ts` and `stripe-refunds.test.ts`.
 `FakeStripe.refuseNext` answers the next Checkout request with an error.
 `FakeEmail` stands in for Cloudflare Email Service and keeps each message;
-`linkToken` reads a link's token from one. `signUp` confirms the account's
-email, as buying needs it. The race tests hold the account's balance row
+`linkToken` reads a link's token from one. `ask` starts a sign-in, `signIn`
+finishes one in the same browser, and `signUp` adds a key. The race tests hold the account's balance row
 locked from the test's own connection until the requests wait on it.
 
 Traps: queue a model step only for a request that will reach the model, or
@@ -367,30 +381,62 @@ the 402 answers first.
 
 ## Security and trust model
 
-Passwords are PBKDF2-SHA256 with a random salt. A sign-in for an unknown
-email verifies against `UNMATCHABLE_PASSWORD_HASH`, at the same cost, so how
-long a sign-in takes does not say whether an account exists; it had returned
-before hashing. Console tokens and API keys
-are 32 random bytes and stored hashed. The webhook trusts only a body whose
+There are no passwords: whoever reads the mailbox owns the account. Console
+tokens, API keys, sign-in links and request secrets are 32 random bytes and
+stored hashed. A sign-in needs both the mailbox and the browser that asked, so
+a link that leaks from a mailbox or is opened by a scanner signs nobody in, and
+nobody can be signed in to someone else's account by being sent a link. What
+remains is persuasion: someone who asks for a sign-in to another person's email
+and talks them into opening the link and reading out the code gets in. The page
+and the email both say to give no one a code. A code is stored as it is, since
+it works only beside the request secret. The webhook trusts only a body whose
 HMAC matches the endpoint secret. The console sends its token as a bearer
 header rather than a cookie, so a cross-site form cannot act as the user.
-Mailed links are random tokens kept only as hashes and used once, carried in
-the URL fragment, and built from the configured `CONSOLE_URL`. A client
-address is kept only as a hash, and only while its sign-up window matters.
+Mailed links are carried in the URL fragment and built from the configured `CONSOLE_URL`. A client
+address is kept only as a hash.
 
 ## Data model
 
 | Table | Holds |
 | --- | --- |
-| `rally_accounts` | Email, password hash, when the email was confirmed. |
+| `rally_accounts` | Email and when it was confirmed. `password_hash`, `verify_mailed_at` and `reset_mailed_at` are no longer read; a later migration drops them. |
 | `rally_console_tokens` | Hashes of console sign-in tokens, with when each began. |
-| `rally_email_links` | Hashes of unopened confirm-email and reset-password links. |
-| `rally_signup_windows` | A client address's hash and the times of its recent sign-ups. |
+| `rally_sign_ins` | Sign-ins asked for: the email, hashes of the request secret and link, the code once shown, guesses, when used. |
+| `rally_email_links` | Nothing new. The password platform's links; a later migration drops it. |
+| `rally_signup_windows` | The times of recent requests by a hash: of a client address for sign-ups, of a client address and email for sign-in mail. |
 | `rally_api_keys` | Key hash, name, last four characters, revoked time. |
 | `rally_credit_ledger` | Append-only `purchase`, `fee`, `usage`, `refund`, `dispute`, `dispute_won`, `grant` rows in micro-dollars, unique on `(kind, reference)`. |
 | `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
+
+### 2026-12-22 — Mailed links replace passwords
+
+**What changed:** The console signs people up and in with a mailed link and no
+password. Opened in the browser that asked, the link signs in. Opened in any
+other, it shows a six-digit code to type into the one that asked. The
+`/signup`, `/login`, `/forgot-password`, `/reset-password` and `/verify-email`
+routes are gone. An account is made when its first link is finished, so every
+new account has a confirmed email. The gap of one email per 20 minutes is
+replaced by 5 sign-in emails an hour per email and client address, and a
+sign-in takes 5 codes.
+
+**Why:** The founder asked for it. A link that simply signed in wherever it was
+opened was rejected: a person who asks on a laptop and reads mail on a phone
+would be signed in on the wrong one, and a leaked or forwarded link would be
+enough on its own. The 20 minute gap could not carry over, because mail is now
+the only way in: it would hold up anyone who lost one email. A cap on the
+mailbox alone was rejected because anyone who knows an address could use it up
+and lock its owner out.
+
+**Consequences:** `/open` must never answer a token without a matching request
+secret, and `/code` must never accept a code before the link was opened; each
+alone would let one of the two halves sign in. Both counts stay in the
+statement that checks them. A mail outage now stops new sign-ins. An account
+left with an unconfirmed email is signed out until its owner opens a link.
+Migration 0002 only adds, because it runs while the Worker before it still
+serves; once this has deployed, a migration should drop `password_hash`,
+`verify_mailed_at`, `reset_mailed_at` and `rally_email_links`.
 
 ### 2026-12-17 — Prepaid credits with an 8% purchase fee
 

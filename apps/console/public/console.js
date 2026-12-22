@@ -13,9 +13,12 @@ const count = new Intl.NumberFormat("en-US");
 const day = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 const moment = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
+// The sign-ins this browser asked for and has not finished, and where to go
+// after. Kept in localStorage because the mailed link opens in a new tab.
+const PENDING = "rally_sign_ins";
+const NEXT = "rally_sign_in_next";
+
 let account = null;
-let afterSignIn = null;
-let resetToken = null;
 
 async function api(path, { method, body } = {}) {
   const token = localStorage.getItem(TOKEN);
@@ -28,6 +31,7 @@ async function api(path, { method, body } = {}) {
   if (!response.ok) {
     const error = new Error(data.error?.message ?? `The console answered ${response.status}.`);
     error.status = response.status;
+    error.code = data.error?.code;
     throw error;
   }
   return data;
@@ -72,45 +76,29 @@ applyTheme(localStorage.getItem(THEME) ?? "system");
 
 // --- Routing -----------------------------------------------------------------
 
-// A link Rally mailed: "#/verify-email?token=..." or "#/reset-password?token=...".
-// The token is in the fragment, so it never reaches a server log.
+// A link Rally mailed: "#/sign-in?token=...". The token is in the fragment, so
+// it never reaches a server log. In the browser that asked, it signs in. In
+// any other, it shows a code to type into the one that asked.
 async function openLink() {
-  const link = location.hash.match(/^#\/(verify-email|reset-password)\?token=([^&]+)/);
+  const link = location.hash.match(/^#\/sign-in\?token=([^&]+)/);
   if (!link) return false;
-  const token = decodeURIComponent(link[2]);
   history.replaceState(null, "", "#/");
-  if (link[1] === "reset-password") {
-    resetToken = token;
-    openAuth("reset", "#/settings/credits");
-    return true;
-  }
-  let note;
   try {
-    await api("/verify-email", { body: { token } });
-    note = "Your email is confirmed. You can buy credits now.";
+    const opened = await api("/sign-in/open", { body: { token: decodeURIComponent(link[1]), requests: pendingRequests() } });
+    if (opened.token) await signedIn(opened);
+    else openAuth("show", { code: opened.code });
   } catch (error) {
-    note = error.message;
-  }
-  if (account) {
-    await load();
-    flash(note);
-    location.hash = "#/settings/credits";
-  } else {
-    openAuth("login", "#/settings/credits", note);
+    openAuth("ask", { error: error.message });
   }
   return true;
-}
-
-function flash(text) {
-  $("flash").textContent = text;
-  $("flash").hidden = false;
 }
 
 function route() {
   const match = location.hash.match(/^#\/settings\/(\w+)/);
   const tab = match && TABS.includes(match[1]) ? match[1] : null;
   if (match && !account) {
-    openAuth("login", location.hash);
+    localStorage.setItem(NEXT, location.hash);
+    openAuth("ask");
     history.replaceState(null, "", "#/");
   }
   const inSettings = tab !== null && account !== null;
@@ -157,13 +145,9 @@ function render() {
   $("balance").textContent = cents.format(account.balance_usd);
   $("no-credit").hidden = account.balance_usd > 0;
   $("email").textContent = account.email;
-  $("email-status").textContent = account.email_verified ? "Confirmed" : "Not confirmed";
-  $("email-status").className = account.email_verified ? "status ok" : "status off";
 
-  const off = !account.purchase.available || !account.email_verified;
+  const off = !account.purchase.available;
   $("purchase-off").hidden = account.purchase.available;
-  $("unverified").hidden = account.email_verified || !account.purchase.available;
-  $("unverified-email").textContent = account.email;
   for (const input of $("buy").querySelectorAll("button, input")) input.disabled = off;
   updateSum();
 
@@ -241,58 +225,87 @@ async function load() {
 
 // --- Sign in ---------------------------------------------------------------
 
-let authMode = "login";
-
-const AUTH_MODES = {
-  login: { title: "Sign in", submit: "Sign in", email: true, password: "current-password" },
-  signup: { title: "Create your account", submit: "Create account", email: true, password: "new-password" },
-  forgot: { title: "Reset your password", submit: "Mail me a link", email: true, password: null },
-  reset: { title: "Choose a new password", submit: "Set password", email: false, password: "new-password" },
+const AUTH_STEPS = {
+  ask: { title: "Sign in or sign up", submit: "Mail me a link" },
+  sent: { title: "Check your inbox", submit: "Sign in" },
+  show: { title: "Your sign-in code" },
 };
 
-function switchLink(label, mode) {
+let authStep = "ask";
+
+function pending() {
+  const stored = JSON.parse(localStorage.getItem(PENDING) ?? "[]");
+  return stored.filter((one) => one.expires_at > Date.now());
+}
+
+const pendingRequests = () => pending().map((one) => one.request);
+
+function switchLink(label, step) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "link";
   button.textContent = label;
-  button.addEventListener("click", () => setAuthMode(mode));
+  button.addEventListener("click", () => openAuth(step));
   return button;
 }
 
-function setAuthMode(mode, note = "") {
-  authMode = mode;
-  const shape = AUTH_MODES[mode];
+function openAuth(step, { code = "", error = "" } = {}) {
+  authStep = step;
   const form = $("auth");
-  $("auth-title").textContent = shape.title;
-  $("auth-submit").textContent = shape.submit;
-  $("auth-note").textContent = note;
-  $("auth-error").textContent = "";
-  $("auth-email").hidden = !shape.email;
-  form.elements.email.required = shape.email;
-  $("auth-password").hidden = shape.password === null;
-  form.elements.password.required = shape.password !== null;
-  form.elements.password.autocomplete = shape.password ?? "off";
-  // A new password needs 12 characters; signing in takes whatever was set.
-  const choosing = shape.password === "new-password";
-  form.elements.password.minLength = choosing ? 12 : 0;
-  $("auth-rule").hidden = !choosing;
-  $("auth-terms").hidden = mode !== "signup";
-  $("auth-forgot").replaceChildren(...(mode === "login" ? [switchLink("Forgot your password?", "forgot")] : []));
-  if (mode === "signup") $("auth-switch").replaceChildren("Have an account? ", switchLink("Sign in", "login"));
-  else if (mode === "login") $("auth-switch").replaceChildren("New to Rally? ", switchLink("Create one", "signup"));
-  else $("auth-switch").replaceChildren(switchLink("Back to sign in", "login"));
+  const sentTo = pending().at(-1)?.email;
+  $("auth-title").textContent = AUTH_STEPS[step].title;
+  $("auth-submit").textContent = AUTH_STEPS[step].submit ?? "";
+  $("auth-submit").hidden = step === "show";
+  $("auth-error").textContent = error;
+  $("auth-email").hidden = step !== "ask";
+  form.elements.email.required = step === "ask";
+  $("auth-terms").hidden = step !== "ask";
+  $("auth-code").hidden = step !== "sent";
+  form.elements.code.required = step === "sent";
+  form.elements.code.value = "";
+  $("auth-shown").hidden = step !== "show";
+  $("auth-shown").textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
+  $("auth-note").textContent = {
+    ask: "",
+    sent: `Rally mailed a link to ${sentTo}. Open it in this browser and you are signed in. If it opens somewhere else, type the code it shows here.`,
+    show: "Type this code in the browser where you asked to sign in. If you did not ask, close this page and give no one the code.",
+  }[step];
+  if (step === "sent") $("auth-switch").replaceChildren(switchLink("Send another link", "ask"));
+  else if (step === "show") $("auth-switch").replaceChildren(switchLink("Sign in on this browser instead", "ask"));
+  else $("auth-switch").replaceChildren(...(sentTo ? [switchLink("Enter a code", "sent")] : []));
+  if (!$("auth-dialog").open) $("auth-dialog").showModal();
+  if (step === "ask") form.elements.email.focus();
+  if (step === "sent") form.elements.code.focus();
 }
 
-function openAuth(mode, next, note) {
-  afterSignIn = next;
-  setAuthMode(mode, note);
-  if (!$("auth-dialog").open) $("auth-dialog").showModal();
+/** Keeps a finished sign-in and goes on to where the person was headed. */
+async function signedIn({ token, created }) {
+  const next = localStorage.getItem(NEXT) ?? "#/settings/credits";
+  localStorage.setItem(TOKEN, token);
+  localStorage.removeItem(PENDING);
+  localStorage.removeItem(NEXT);
+  $("auth-dialog").close();
+  await load();
+  // A new account's next step is buying credits.
+  location.hash = created ? "#/settings/credits" : next;
 }
+
+// The link signed in from another tab of this browser, so this one follows.
+window.addEventListener("storage", async (event) => {
+  if (event.key !== TOKEN || !event.newValue || account) return;
+  $("auth-dialog").close();
+  await load();
+  if (account) location.hash = "#/settings/credits";
+});
 
 for (const button of document.querySelectorAll("[data-open]")) {
   button.addEventListener("click", () => {
-    if (account) location.hash = "#/settings/keys";
-    else openAuth(button.dataset.open, "#/settings/keys");
+    if (account) {
+      location.hash = "#/settings/keys";
+      return;
+    }
+    localStorage.setItem(NEXT, "#/settings/keys");
+    openAuth("ask");
   });
 }
 
@@ -304,37 +317,27 @@ $("auth").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = new FormData(event.target);
   $("auth-error").textContent = "";
+  $("auth-submit").disabled = true;
   try {
-    if (authMode === "forgot") {
-      await api("/forgot-password", { body: { email: form.get("email") } });
-      $("auth-note").textContent = "If an account uses this email, Rally mailed it a link. It works once.";
-      return;
+    if (authStep === "ask") {
+      const email = form.get("email");
+      const asked = await api("/sign-in", { body: { email } });
+      localStorage.setItem(PENDING, JSON.stringify([...pending(), { ...asked, email }]));
+      openAuth("sent");
+    } else {
+      await signedIn(await api("/sign-in/code", { body: { requests: pendingRequests(), code: form.get("code").replace(/\s/g, "") } }));
+      event.target.reset();
     }
-    const { token } =
-      authMode === "reset"
-        ? await api("/reset-password", { body: { token: resetToken, password: form.get("password") } })
-        : await api(`/${authMode}`, { body: { email: form.get("email"), password: form.get("password") } });
-    localStorage.setItem(TOKEN, token);
-    const mode = authMode;
-    resetToken = null;
-    $("auth-dialog").close();
-    event.target.reset();
-    await load();
-    if (mode === "signup") flash(`Rally mailed a link to ${account.email}. Open it to confirm your email, then buy credits.`);
-    if (mode === "reset") flash("Your password is changed, and every other sign-in has ended.");
-    // A new account's next step is confirming its email and buying credits.
-    location.hash = mode === "signup" ? "#/settings/credits" : (afterSignIn ?? "#/settings/credits");
   } catch (error) {
-    $("auth-error").textContent = error.message;
-  }
-});
-
-$("resend-verify").addEventListener("click", async () => {
-  try {
-    await api("/verify-email/send", { method: "POST" });
-    flash(`Rally mailed a new link to ${account.email}.`);
-  } catch (error) {
-    flash(error.message);
+    // A sign-in out of guesses, or too old, needs a new link.
+    if (error.code === "sign_in_ended" || (authStep === "sent" && pending().length === 0)) {
+      localStorage.removeItem(PENDING);
+      openAuth("ask", { error: "This sign-in has ended. Ask for a new link." });
+    } else {
+      $("auth-error").textContent = error.message;
+    }
+  } finally {
+    $("auth-submit").disabled = false;
   }
 });
 
@@ -342,7 +345,6 @@ $("sign-out").addEventListener("click", async () => {
   await api("/logout", { method: "POST" }).catch(() => undefined);
   localStorage.removeItem(TOKEN);
   account = null;
-  $("flash").hidden = true;
   render();
   location.hash = "#/";
 });

@@ -12,11 +12,16 @@ Rally (https://rallywith.ai) is an inference and agent API for conversations bet
 Every step is plain HTTP. Errors are `{"error": {"type", "code", "param", "message"}}`.
 
 ```bash
-# Sign up. Use an email the account's owner reads: Rally mails a confirm link there.
-curl -s https://rallywith.ai/console/api/signup \
+# Sign up or sign in; the steps are the same. Rally mails the owner a link.
+curl -s https://rallywith.ai/console/api/sign-in \
+  -H "Content-Type: application/json" -d '{"email": "owner@example.com"}'
+# => {"request": "rq_...", "expires_at": ...}
+
+# Ask the owner to open the link and give you the six-digit code it shows.
+curl -s https://rallywith.ai/console/api/sign-in/code \
   -H "Content-Type: application/json" \
-  -d '{"email": "owner@example.com", "password": "at least twelve characters"}'
-# => {"token": "rc_..."}   (a console sign-in)
+  -d '{"requests": ["rq_..."], "code": "123456"}'
+# => {"token": "rc_...", "created": true}   (a console sign-in)
 
 # Create a key. It is shown once; keep it in a secret store, never in a browser.
 curl -s https://rallywith.ai/console/api/keys \
@@ -27,12 +32,9 @@ curl -s https://rallywith.ai/console/api/keys \
 
 ## 2. Get credits (needs the owner)
 
-A new account has no credit, and API calls answer 402 `insufficient_credits` until it does. Two steps need the person who owns the email:
+A new account has no credit, and API calls answer 402 `insufficient_credits` until it does. `POST /console/api/checkout` with the console token and `{"amount_cents": 1000}` answers `{"url": ...}`, a Stripe page. Give the owner that URL; credit lands once they pay. Credit is the amount less an 8% fee; model calls cost what OpenRouter charges.
 
-1. They open the confirm link Rally mailed. If it was lost, `POST /console/api/verify-email/send` with the console token mails a new one (at most one every 20 minutes).
-2. `POST /console/api/checkout` with `{"amount_cents": 1000}` answers `{"url": ...}`, a Stripe page. Give the owner that URL; credit lands once they pay. Credit is the amount less an 8% fee; model calls cost what OpenRouter charges.
-
-`GET /console/api/account` with the console token shows `email_verified`, `balance_usd` and the keys.
+`GET /console/api/account` with the console token shows `balance_usd` and the keys.
 
 ## 3. Make a first call
 

@@ -1,7 +1,17 @@
 import type { Db } from "@rally/server/postgres";
-import { CONSOLE_SIGN_IN_MS, EMAIL_GAP_MS, EMAIL_LINK_MS, HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS } from "./limits";
+import {
+  CODE_GUESSES,
+  CONSOLE_SIGN_IN_MS,
+  EMAIL_LINK_MS,
+  HOLD_ABANDONED_MS,
+  REQUESTS_IN_FLIGHT,
+  SIGNUPS_PER_ADDRESS,
+  SIGNUP_WINDOW_MS,
+  SIGN_IN_EMAILS_PER_REQUESTER,
+  SIGN_IN_EMAIL_WINDOW_MS,
+} from "./limits";
 import { costToMicro, splitPurchase } from "./money";
-import { UNMATCHABLE_PASSWORD_HASH, hashPassword, randomId, randomToken, sha256Hex, verifyPassword } from "./secrets";
+import { codeFor, randomId, randomToken, sha256Hex } from "./secrets";
 
 export interface KeyView {
   id: string;
@@ -20,72 +30,142 @@ export interface LedgerView {
   created_at: number;
 }
 
+/** A finished sign-in: the console token, and whether it made the account. */
+export interface SignedIn {
+  token: string;
+  created: boolean;
+}
+
+/**
+ * An upsert that takes one of `max` slots in the last `windowMs` for `key`,
+ * returning a row only when it got one. Its condition is re-read under the
+ * row's lock, so attempts at once cannot all pass. Each argument is SQL.
+ */
+function windowSlot(key: string, now: string, windowMs: string, max: string, when: string): string {
+  const live = `array(SELECT s FROM unnest(w.stamps) s WHERE s > ${now}::bigint - ${windowMs}::bigint)`;
+  return `INSERT INTO rally_signup_windows AS w (address_hash, stamps) SELECT ${key}, ARRAY[${now}::bigint] WHERE ${when}
+    ON CONFLICT (address_hash) DO UPDATE SET stamps = ${live} || ${now}::bigint WHERE cardinality(${live}) < ${max}::int
+    RETURNING 1`;
+}
+
 /** The hosted platform's accounts, keys and ledger, over the same Postgres as the store. */
 export class Accounts {
   constructor(private readonly db: Db, private readonly now: () => number = Date.now) {}
 
   /**
-   * Creates an account with a zero balance, signs it in and makes its
-   * confirm-email link, as one statement: the balance, the sign-in and the
-   * link are written only when the account row is. With a client address,
-   * the address's sign-up window takes this attempt first, and a full window
-   * writes nothing; the upsert re-reads the window's row under its lock, so
-   * attempts at once cannot all pass.
+   * Starts a sign-in for an email, whether or not it has an account: a secret
+   * for the browser that asked and a link for the mailbox, as one statement.
+   * With a client address, the email's sign-in mail from that address is
+   * counted first, and an email with no account then takes one of the
+   * address's sign-ups; a full window writes no sign-in. The same statement
+   * deletes the sign-ins whose link is too old to work.
    */
-  async signUp(
-    email: string,
-    password: string,
-    addressHash: string | null,
-  ): Promise<{ accountId: string; token: string; verifyLink: string } | "email_taken" | "too_many_signups"> {
-    const accountId = randomId("acct");
-    const token = randomToken("rc_");
-    const verifyLink = randomToken("rv_");
-    const [passwordHash, tokenHash, linkHash] = await Promise.all([hashPassword(password), sha256Hex(token), sha256Hex(verifyLink)]);
+  async startSignIn(email: string, address: string | null): Promise<{ request: string; link: string; expiresAt: number } | "too_many_sign_in_emails" | "too_many_signups"> {
+    const request = randomToken("rq_");
+    const link = randomToken("rl_");
     const now = this.now();
+    const [requestHash, linkHash, addressHash, mailHash] = await Promise.all([
+      sha256Hex(request),
+      sha256Hex(link),
+      address === null ? null : sha256Hex(address),
+      address === null ? null : sha256Hex(`${address} ${email}`),
+    ]);
     const [row] = await this.db.run((query) =>
-      query<{ windowed: boolean; id: string | null }>(
-        `WITH slot AS (
-           INSERT INTO rally_signup_windows AS w (address_hash, stamps) SELECT $8, ARRAY[$6::bigint] WHERE $8::text IS NOT NULL
-           ON CONFLICT (address_hash) DO UPDATE
-             SET stamps = array(SELECT s FROM unnest(w.stamps) s WHERE s > $6::bigint - $7::bigint) || $6::bigint
-             WHERE cardinality(array(SELECT s FROM unnest(w.stamps) s WHERE s > $6::bigint - $7::bigint)) < $9::int
-           RETURNING 1),
-         account AS (
-           INSERT INTO rally_accounts (id, email, password_hash, created_at, verify_mailed_at)
-           SELECT $1, $2, $3, $6, $6 WHERE $8::text IS NULL OR EXISTS (SELECT 1 FROM slot)
-           ON CONFLICT (email) DO NOTHING RETURNING id),
-         balance AS (INSERT INTO rally_balances (account_id) SELECT id FROM account),
-         signed_in AS (INSERT INTO rally_console_tokens (token_hash, account_id, created_at) SELECT $4, id, $6 FROM account),
-         link AS (INSERT INTO rally_email_links (token_hash, account_id, purpose, created_at) SELECT $5, id, 'verify', $6 FROM account)
-         SELECT $8::text IS NULL OR EXISTS (SELECT 1 FROM slot) AS windowed, (SELECT id FROM account) AS id`,
-        [accountId, email, passwordHash, tokenHash, linkHash, now, SIGNUP_WINDOW_MS, addressHash, SIGNUPS_PER_ADDRESS],
+      query<{ mail: boolean; signup: boolean }>(
+        `WITH expired AS (DELETE FROM rally_sign_ins WHERE created_at <= $4::bigint - $5::bigint),
+         mail_slot AS (${windowSlot("$6", "$4", "$7", "$8", "$6::text IS NOT NULL")}),
+         mail AS (SELECT 1 WHERE $6::text IS NULL OR EXISTS (SELECT 1 FROM mail_slot)),
+         fresh AS (SELECT 1 FROM mail WHERE $9::text IS NOT NULL AND NOT EXISTS (SELECT 1 FROM rally_accounts WHERE email = $3)),
+         signup_slot AS (${windowSlot("$9", "$4", "$10", "$11", "EXISTS (SELECT 1 FROM fresh)")}),
+         signup AS (SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM fresh) OR EXISTS (SELECT 1 FROM signup_slot)),
+         started AS (
+           INSERT INTO rally_sign_ins (request_hash, link_hash, email, created_at)
+           SELECT $1, $2, $3, $4 FROM mail, signup)
+         SELECT EXISTS (SELECT 1 FROM mail) AS mail, EXISTS (SELECT 1 FROM signup) AS signup`,
+        [requestHash, linkHash, email, now, EMAIL_LINK_MS, mailHash, SIGN_IN_EMAIL_WINDOW_MS, SIGN_IN_EMAILS_PER_REQUESTER, addressHash, SIGNUP_WINDOW_MS, SIGNUPS_PER_ADDRESS],
       ),
     );
-    if (!row?.windowed) return "too_many_signups";
-    return row.id ? { accountId, token, verifyLink } : "email_taken";
+    if (!row!.mail) return "too_many_sign_in_emails";
+    if (!row!.signup) return "too_many_signups";
+    return { request, link, expiresAt: now + EMAIL_LINK_MS };
   }
 
-  async signIn(email: string, password: string): Promise<string | null> {
-    const [row] = await this.db.run((query) =>
-      query<{ id: string; password_hash: string }>(`SELECT id, password_hash FROM rally_accounts WHERE email = $1`, [email]),
-    );
-    // An unknown email costs the same hash as a wrong password, so how long
-    // a sign-in takes does not say whether the account exists.
-    const matched = await verifyPassword(password, row?.password_hash ?? UNMATCHABLE_PASSWORD_HASH);
-    if (!row || !matched) return null;
-    // Only while the password is still the one just checked: a reset that
-    // landed during the check has already ended every sign-in, and a token
-    // issued now for the old password would outlive it.
-    const token = randomToken("rc_");
-    const tokenHash = await sha256Hex(token);
-    const issued = await this.db.run((query) =>
+  /**
+   * Opens a mailed link. In a browser holding the secret of the request that
+   * mailed it, this finishes the sign-in. In any other it answers the code to
+   * type into the browser that asked, the same code each time, and signs
+   * nobody in. Null when the link is unknown, used or too old.
+   */
+  async openLink(link: string, requests: string[]): Promise<SignedIn | { code: string } | null> {
+    const linkHash = await sha256Hex(link);
+    if (requests.length > 0) {
+      const [done] = await this.finishSignIn(
+        `UPDATE rally_sign_ins SET used_at = $3
+         WHERE link_hash = $5 AND request_hash = ANY($6::text[]) AND used_at IS NULL AND created_at > $3::bigint - $4::bigint
+         RETURNING email, true AS matched, false AS open`,
+        [linkHash, await Promise.all(requests.map(sha256Hex))],
+      );
+      if (done?.id) return { token: done.token, created: done.created };
+    }
+    const code = await codeFor(link);
+    const shown = await this.db.run((query) =>
       query(
-        `INSERT INTO rally_console_tokens (token_hash, account_id, created_at)
-         SELECT $1, id, $3 FROM rally_accounts WHERE id = $2 AND password_hash = $4 RETURNING account_id`,
-        [tokenHash, row.id, this.now(), row.password_hash],
+        `UPDATE rally_sign_ins SET code = $2
+         WHERE link_hash = $1 AND used_at IS NULL AND code_guesses < $5::int AND created_at > $3::bigint - $4::bigint RETURNING email`,
+        [linkHash, code, this.now(), EMAIL_LINK_MS, CODE_GUESSES],
       ),
     );
-    return issued.length > 0 ? token : null;
+    return shown.length > 0 ? { code } : null;
+  }
+
+  /**
+   * Finishes a sign-in with the code its link showed in another browser. A
+   * guess counts against every live request it is tried on, in the update
+   * that checks it, so guesses at once cannot pass `CODE_GUESSES`. `ended`
+   * when none of the requests can take another guess.
+   */
+  async enterCode(requests: string[], code: string): Promise<SignedIn | "wrong" | "ended"> {
+    const [done] = await this.finishSignIn(
+      `UPDATE rally_sign_ins SET code_guesses = code_guesses + 1, used_at = CASE WHEN code = $6 THEN $3::bigint END
+       WHERE request_hash = ANY($5::text[]) AND used_at IS NULL AND code_guesses < $7::int AND created_at > $3::bigint - $4::bigint
+       RETURNING email, used_at IS NOT NULL AS matched, code_guesses < $7::int AS open`,
+      [await Promise.all(requests.map(sha256Hex)), code, CODE_GUESSES],
+    );
+    if (done?.id) return { token: done.token, created: done.created };
+    return done?.open ? "wrong" : "ended";
+  }
+
+  /**
+   * Runs `tried`, an update of sign-ins, and in the same statement signs in
+   * the email of the one it matched: makes the account and its balance when
+   * the email has none, and confirms the email, which the link reached. An
+   * account whose email was unconfirmed until now also loses its keys and
+   * sign-ins: whoever made them, back when a password was enough, may not own
+   * the address. `tried` numbers its own parameters from $5.
+   */
+  private async finishSignIn(tried: string, params: unknown[]): Promise<{ id: string | null; created: boolean; open: boolean; token: string }[]> {
+    const token = randomToken("rc_");
+    const tokenHash = await sha256Hex(token);
+    const rows = await this.db.run((query) =>
+      query<{ id: string | null; created: boolean; open: boolean }>(
+        `WITH tried AS (${tried}),
+         used AS (SELECT email FROM tried WHERE matched LIMIT 1),
+         unconfirmed AS (SELECT id FROM rally_accounts WHERE email = (SELECT email FROM used) AND email_verified_at IS NULL),
+         account AS (
+           INSERT INTO rally_accounts (id, email, created_at, email_verified_at) SELECT $2, email, $3, $3 FROM used
+           ON CONFLICT (email) DO UPDATE SET email_verified_at = coalesce(rally_accounts.email_verified_at, excluded.email_verified_at)
+           RETURNING id),
+         balance AS (INSERT INTO rally_balances (account_id) SELECT id FROM account WHERE id = $2),
+         keys_revoked AS (
+           UPDATE rally_api_keys SET revoked_at = $3 WHERE account_id = (SELECT id FROM unconfirmed) AND revoked_at IS NULL),
+         signed_out AS (DELETE FROM rally_console_tokens WHERE account_id = (SELECT id FROM unconfirmed)),
+         signed_in AS (INSERT INTO rally_console_tokens (token_hash, account_id, created_at) SELECT $1, id, $3 FROM account)
+         SELECT (SELECT id FROM account) AS id, EXISTS (SELECT 1 FROM account WHERE id = $2) AS created,
+                EXISTS (SELECT 1 FROM tried WHERE open) AS open`,
+        [tokenHash, randomId("acct"), this.now(), EMAIL_LINK_MS, ...params],
+      ),
+    );
+    return rows.map((row) => ({ ...row, token }));
   }
 
   async signOut(token: string): Promise<void> {
@@ -93,116 +173,21 @@ export class Accounts {
     await this.db.run((query) => query(`DELETE FROM rally_console_tokens WHERE token_hash = $1`, [tokenHash]));
   }
 
-  /** The signed-in account, or null when the token is unknown, signed out or older than `CONSOLE_SIGN_IN_MS`. */
-  async consoleAccount(token: string): Promise<{ accountId: string; email: string; emailVerified: boolean } | null> {
+  /**
+   * The signed-in account, or null when the token is unknown, signed out or
+   * older than `CONSOLE_SIGN_IN_MS`, or its account's email is unconfirmed: a
+   * sign-in from when a password was enough does not show who owns the email.
+   */
+  async consoleAccount(token: string): Promise<{ accountId: string; email: string } | null> {
     const tokenHash = await sha256Hex(token);
     const [row] = await this.db.run((query) =>
-      query<{ id: string; email: string; email_verified_at: number | null }>(
-        `SELECT a.id, a.email, a.email_verified_at FROM rally_console_tokens t JOIN rally_accounts a ON a.id = t.account_id
-         WHERE t.token_hash = $1 AND t.created_at > $2`,
+      query<{ id: string; email: string }>(
+        `SELECT a.id, a.email FROM rally_console_tokens t JOIN rally_accounts a ON a.id = t.account_id
+         WHERE t.token_hash = $1 AND t.created_at > $2 AND a.email_verified_at IS NOT NULL`,
         [tokenHash, this.now() - CONSOLE_SIGN_IN_MS],
       ),
     );
-    return row ? { accountId: row.id, email: row.email, emailVerified: row.email_verified_at !== null } : null;
-  }
-
-  /**
-   * A new confirm-email link for an account: `verified` when its email is
-   * confirmed already, `too_soon` when one was mailed in the last
-   * `EMAIL_GAP_MS`. The gap is checked and claimed in one update of the
-   * account row, so two requests at once mail one link.
-   */
-  async verifyLink(accountId: string): Promise<string | "verified" | "too_soon"> {
-    const link = randomToken("rv_");
-    const now = this.now();
-    const [row] = await this.db.run(async (query) =>
-      query<{ sent: boolean; verified: boolean }>(
-        `WITH account AS (
-           UPDATE rally_accounts SET verify_mailed_at = $3
-           WHERE id = $2 AND email_verified_at IS NULL AND (verify_mailed_at IS NULL OR verify_mailed_at <= $3::bigint - $4::bigint)
-           RETURNING id),
-         link AS (INSERT INTO rally_email_links (token_hash, account_id, purpose, created_at) SELECT $1, id, 'verify', $3 FROM account)
-         SELECT EXISTS (SELECT 1 FROM account) AS sent,
-                EXISTS (SELECT 1 FROM rally_accounts WHERE id = $2 AND email_verified_at IS NOT NULL) AS verified`,
-        [await sha256Hex(link), accountId, now, EMAIL_GAP_MS],
-      ),
-    );
-    if (row?.sent) return link;
-    return row?.verified ? "verified" : "too_soon";
-  }
-
-  /** Confirms the email of the link's account and uses the link up. False when the link is unknown, used or too old. */
-  async verifyEmail(link: string): Promise<boolean> {
-    const linkHash = await sha256Hex(link);
-    const now = this.now();
-    const rows = await this.db.run((query) =>
-      query(
-        `WITH link AS (
-           DELETE FROM rally_email_links WHERE token_hash = $1 AND purpose = 'verify' AND created_at > $2::bigint - $3::bigint
-           RETURNING account_id)
-         UPDATE rally_accounts SET email_verified_at = coalesce(email_verified_at, $2)
-         WHERE id = (SELECT account_id FROM link) RETURNING id`,
-        [linkHash, now, EMAIL_LINK_MS],
-      ),
-    );
-    return rows.length > 0;
-  }
-
-  /**
-   * A reset-password link for the account with this email, or null when
-   * there is none or one was mailed in the last `EMAIL_GAP_MS`. The caller
-   * answers the same either way. The gap is checked and claimed in one update
-   * of the account row, so two requests at once mail one link.
-   */
-  async resetLink(email: string): Promise<string | null> {
-    const link = randomToken("rp_");
-    const now = this.now();
-    const rows = await this.db.run(async (query) =>
-      query(
-        `WITH account AS (
-           UPDATE rally_accounts SET reset_mailed_at = $3
-           WHERE email = $2 AND (reset_mailed_at IS NULL OR reset_mailed_at <= $3::bigint - $4::bigint)
-           RETURNING id)
-         INSERT INTO rally_email_links (token_hash, account_id, purpose, created_at)
-         SELECT $1, id, 'reset', $3 FROM account RETURNING account_id`,
-        [await sha256Hex(link), email, now, EMAIL_GAP_MS],
-      ),
-    );
-    return rows.length > 0 ? link : null;
-  }
-
-  /**
-   * Sets a new password from a reset link, as one statement: uses up the
-   * link and the account's other reset links, ends every sign-in, confirms
-   * the email (the link reached that inbox) and signs in afresh. When the
-   * email was unconfirmed until now, it also revokes every API key: whoever
-   * made those may have signed up with an address they did not own, and the
-   * reset is the owner taking the account. Returns the new console token, or
-   * null when the link is unknown, used or too old.
-   */
-  async resetPassword(link: string, password: string): Promise<string | null> {
-    const token = randomToken("rc_");
-    const [linkHash, passwordHash, tokenHash] = await Promise.all([sha256Hex(link), hashPassword(password), sha256Hex(token)]);
-    const rows = await this.db.run((query) =>
-      query(
-        `WITH link AS (
-           DELETE FROM rally_email_links WHERE token_hash = $1 AND purpose = 'reset' AND created_at > $4::bigint - $5::bigint
-           RETURNING account_id),
-         unconfirmed AS (
-           SELECT id FROM rally_accounts WHERE id = (SELECT account_id FROM link) AND email_verified_at IS NULL),
-         account AS (
-           UPDATE rally_accounts SET password_hash = $2, email_verified_at = coalesce(email_verified_at, $4)
-           WHERE id = (SELECT account_id FROM link) RETURNING id),
-         other_links AS (DELETE FROM rally_email_links WHERE account_id = (SELECT id FROM account) AND purpose = 'reset' AND token_hash <> $1),
-         signed_out AS (DELETE FROM rally_console_tokens WHERE account_id = (SELECT id FROM account)),
-         keys_revoked AS (
-           UPDATE rally_api_keys SET revoked_at = $4 WHERE account_id = (SELECT id FROM unconfirmed) AND revoked_at IS NULL),
-         signed_in AS (INSERT INTO rally_console_tokens (token_hash, account_id, created_at) SELECT $3, id, $4 FROM account)
-         SELECT id FROM account`,
-        [linkHash, passwordHash, tokenHash, this.now(), EMAIL_LINK_MS],
-      ),
-    );
-    return rows.length > 0 ? token : null;
+    return row ? { accountId: row.id, email: row.email } : null;
   }
 
   /**
@@ -269,17 +254,17 @@ export class Accounts {
   /**
    * The console's overview for a sign-in token, in one statement: the account
    * the token belongs to, its balance, its keys and its `recent` latest
-   * ledger rows. Null when the token is unknown or signed out. Every read is
+   * ledger rows. Null when `consoleAccount` would be. Every read is
    * scoped to the token's own account in the SQL.
    */
   async overview(
     token: string,
     recent: number,
-  ): Promise<{ accountId: string; email: string; emailVerified: boolean; balanceMicro: number; keys: KeyView[]; ledger: LedgerView[] } | null> {
+  ): Promise<{ accountId: string; email: string; balanceMicro: number; keys: KeyView[]; ledger: LedgerView[] } | null> {
     const tokenHash = await sha256Hex(token);
     const [row] = await this.db.run((query) =>
-      query<{ id: string; email: string; email_verified_at: number | null; balance_micro: number | null; keys: KeyView[]; ledger: LedgerView[] }>(
-        `SELECT a.id, a.email, a.email_verified_at, b.balance_micro,
+      query<{ id: string; email: string; balance_micro: number | null; keys: KeyView[]; ledger: LedgerView[] }>(
+        `SELECT a.id, a.email, b.balance_micro,
            (SELECT coalesce(json_agg(k ORDER BY k.created_at DESC), '[]') FROM (
               SELECT id, name, hint, created_at, revoked_at FROM rally_api_keys WHERE account_id = a.id) k) AS keys,
            (SELECT coalesce(json_agg(l ORDER BY l.id DESC), '[]') FROM (
@@ -287,7 +272,7 @@ export class Accounts {
               WHERE account_id = a.id ORDER BY id DESC LIMIT $2) l) AS ledger
          FROM rally_console_tokens t JOIN rally_accounts a ON a.id = t.account_id
          LEFT JOIN rally_balances b ON b.account_id = a.id
-         WHERE t.token_hash = $1 AND t.created_at > $3`,
+         WHERE t.token_hash = $1 AND t.created_at > $3 AND a.email_verified_at IS NOT NULL`,
         [tokenHash, recent, this.now() - CONSOLE_SIGN_IN_MS],
       ),
     );
@@ -295,7 +280,6 @@ export class Accounts {
       ? {
           accountId: row.id,
           email: row.email,
-          emailVerified: row.email_verified_at !== null,
           balanceMicro: row.balance_micro ?? 0,
           keys: row.keys,
           ledger: row.ledger,

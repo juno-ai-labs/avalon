@@ -5,11 +5,10 @@ import { postgresFor, postgresRequestScope, postgresStore } from "@rally/server/
 import * as z from "zod";
 import { Accounts } from "./accounts";
 import { homepage, skillsIndex } from "./discovery";
-import { resetMessage, sendLater, verifyMessage } from "./email";
+import { sendLater, signInMessage } from "./email";
 import type { EmailConfig } from "./email";
-import { EMAIL_GAP_MS, MIN_PASSWORD_LENGTH } from "./limits";
 import { PURCHASE_FEE_PERCENT, microToDollars } from "./money";
-import { randomId, sha256Hex } from "./secrets";
+import { randomId } from "./secrets";
 import { StripeUnavailable, createCheckout, verifyWebhook } from "./stripe";
 import type { StripeConfig } from "./stripe";
 
@@ -22,14 +21,14 @@ export interface PlatformConfig {
   /** Null when Stripe is not configured: purchases are off and everything else works. */
   stripe: (env: Env) => StripeConfig | null;
   /**
-   * Null when email is not configured: sign-up works, but no email can be
-   * confirmed and no password reset, so nobody can buy credits.
+   * Null when email is not configured: nobody can sign in to the console,
+   * and API keys still work.
    */
   email?: (env: Env) => EmailConfig | null;
   /**
-   * The caller's address, for the sign-up limit. Defaults to Cloudflare's
+   * The caller's address, for the limits on sign-ups and sign-in mail. Defaults to Cloudflare's
    * `CF-Connecting-IP`, which Workers set and a caller cannot. Null skips
-   * the limit, as on Node behind no Cloudflare proxy.
+   * them, as on Node behind no Cloudflare proxy.
    */
   clientAddress?: (request: Request) => string | null;
   /** Serves the console's files for any path that is not an API route. */
@@ -41,11 +40,11 @@ export interface PlatformConfig {
 /** How many ledger rows the console's overview shows. A display choice, not a limit on anything. */
 const RECENT_LEDGER_ROWS = 50;
 
-const credentialsBody = z.object({ email: z.string().email(), password: z.string().min(1) });
-const signUpBody = z.object({ email: z.string().email(), password: z.string().min(MIN_PASSWORD_LENGTH) });
-const linkBody = z.object({ token: z.string().min(1) });
-const emailBody = z.object({ email: z.string().email() });
-const resetBody = z.object({ token: z.string().min(1), password: z.string().min(MIN_PASSWORD_LENGTH) });
+const signInBody = z.object({ email: z.string().email() });
+// `requests` are the secrets of the sign-ins this browser asked for and has
+// not finished: more than one when it asked again before the first mail came.
+const openBody = z.object({ token: z.string().min(1), requests: z.array(z.string().min(1)).default([]) });
+const codeBody = z.object({ requests: z.array(z.string().min(1)).min(1), code: z.string().regex(/^\d{6}$/u) });
 const keyBody = z.object({ name: z.string().min(1) });
 const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
 
@@ -179,44 +178,33 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
   async function consoleApi(request: Request, env: Env, route: string, url: URL, later: (work: Promise<unknown>) => void): Promise<Response> {
     const accounts = accountsFor(env);
     const email = emailFor(env);
-    const emailOff = () => new RallyError(503, "email_not_configured", "Email is not available on this deployment.");
-    if (route === "/signup" && request.method === "POST") {
-      const body = await parse(request, signUpBody);
-      const address = clientAddress(request);
+    if (route === "/sign-in" && request.method === "POST") {
+      const body = await parse(request, signInBody);
+      if (!email) throw new RallyError(503, "email_not_configured", "Email is not available on this deployment, so nobody can sign in.");
       const to = body.email.toLowerCase();
-      const created = await accounts.signUp(to, body.password, address ? await sha256Hex(address) : null);
-      if (created === "too_many_signups") {
-        throw new RallyError(429, "too_many_signups", "Too many accounts were made from this network recently. Try again later.");
-      }
-      if (created === "email_taken") throw new RallyError(409, "email_taken", "An account with this email exists. Sign in instead.");
-      if (email) sendLater(email, verifyMessage(email, to, created.verifyLink), later);
-      return json({ token: created.token }, 201);
-    }
-    if (route === "/verify-email" && request.method === "POST") {
-      const body = await parse(request, linkBody);
-      if (!(await accounts.verifyEmail(body.token))) throw linkRefused();
-      return json({ ok: true });
-    }
-    if (route === "/forgot-password" && request.method === "POST") {
-      const body = await parse(request, emailBody);
-      if (!email) throw emailOff();
-      const to = body.email.toLowerCase();
-      const link = await accounts.resetLink(to);
       // The same answer whether or not the email has an account.
-      if (link) sendLater(email, resetMessage(email, to, link), later);
-      return json({ ok: true });
+      const started = await accounts.startSignIn(to, clientAddress(request));
+      if (started === "too_many_sign_in_emails") {
+        throw new RallyError(429, "too_many_sign_in_emails", "Rally mailed this address several sign-in links in the last hour. Open the newest one, or try again later.");
+      }
+      if (started === "too_many_signups") {
+        throw new RallyError(429, "too_many_signups", "Too many accounts were started from this network recently. Try again later.");
+      }
+      sendLater(email, signInMessage(email, to, started.link), later);
+      return json({ request: started.request, expires_at: started.expiresAt }, 201);
     }
-    if (route === "/reset-password" && request.method === "POST") {
-      const body = await parse(request, resetBody);
-      const token = await accounts.resetPassword(body.token, body.password);
-      if (!token) throw linkRefused();
-      return json({ token });
+    if (route === "/sign-in/open" && request.method === "POST") {
+      const body = await parse(request, openBody);
+      const opened = await accounts.openLink(body.token, body.requests);
+      if (!opened) throw new RallyError(400, "link_invalid", "This link was used already, is too old, or is not one Rally sent. Ask for a new one.");
+      return json(opened);
     }
-    if (route === "/login" && request.method === "POST") {
-      const body = await parse(request, credentialsBody);
-      const token = await accounts.signIn(body.email.toLowerCase(), body.password);
-      if (!token) throw new RallyError(401, "invalid_credentials", "The email or password is not right.");
-      return json({ token });
+    if (route === "/sign-in/code" && request.method === "POST") {
+      const body = await parse(request, codeBody);
+      const entered = await accounts.enterCode(body.requests, body.code);
+      if (entered === "wrong") throw new RallyError(400, "code_wrong", "That is not the code. Open the newest link Rally mailed and type the code it shows.");
+      if (entered === "ended") throw new RallyError(400, "sign_in_ended", "This sign-in has ended. Ask for a new link.");
+      return json(entered);
     }
 
     const token = bearerToken(request);
@@ -228,7 +216,6 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const stripe = config.stripe(env);
       return json({
         email: overview.email,
-        email_verified: overview.emailVerified,
         balance_usd: microToDollars(overview.balanceMicro),
         fee_percent: PURCHASE_FEE_PERCENT,
         keys: overview.keys,
@@ -239,16 +226,6 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     const account = token ? await accounts.consoleAccount(token) : null;
     if (!token || !account) throw notSignedIn();
 
-    if (route === "/verify-email/send" && request.method === "POST") {
-      if (!email) throw emailOff();
-      const link = await accounts.verifyLink(account.accountId);
-      if (link === "verified") throw new RallyError(409, "email_already_verified", "This account's email is confirmed already.");
-      if (link === "too_soon") {
-        throw new RallyError(429, "email_sent_recently", `A confirm link was mailed in the last ${EMAIL_GAP_MS / 60_000} minutes. Check your inbox, or ask again later.`);
-      }
-      sendLater(email, verifyMessage(email, account.email, link), later);
-      return json({ ok: true });
-    }
     if (route === "/logout" && request.method === "POST") {
       await accounts.signOut(token);
       return json({ ok: true });
@@ -269,9 +246,6 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       const body = await parse(request, checkoutBody);
       const stripe = config.stripe(env);
       if (!stripe) throw new RallyError(503, "stripe_not_configured", "Purchases are not available on this deployment.");
-      if (!account.emailVerified) {
-        throw new RallyError(403, "email_not_verified", "Confirm the account's email before buying credits: open the link Rally mailed, or POST /console/api/verify-email/send for a new one.");
-      }
       try {
         const checkoutUrl = await createCheckout(stripe, {
           accountId: account.accountId,
@@ -359,10 +333,6 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
         return json({ received: true });
     }
   }
-}
-
-function linkRefused(): RallyError {
-  return new RallyError(400, "link_invalid", "This link was used already, or it is not one Rally sent. Ask for a new one.");
 }
 
 function usageDetail(event: UsageEvent): Record<string, unknown> {

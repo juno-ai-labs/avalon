@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { watchPostgres } from "../../../packages/server/test/helpers/postgres-wire";
 import { until } from "../../../packages/server/test/helpers/staging";
 import type { TestPlatform } from "./helpers";
-import { PASSWORD, paidCheckout, startPlatform } from "./helpers";
+import { paidCheckout, startPlatform } from "./helpers";
 
 let platform: TestPlatform;
 
@@ -56,12 +56,14 @@ describe("the hosted platform on Workers", () => {
     expect([turn.connects, turn.ends]).toEqual([1, 1]);
   });
 
-  it("signs up, credits a purchase and reads the account overview in one statement each", async () => {
+  it("asks for and finishes a sign-in, credits a purchase and reads the account overview in one statement each", async () => {
     const email = `one-${randomUUID()}@example.test`;
-    const signedUp = await onWire(() => platform.call("/console/api/signup", { body: { email, password: PASSWORD } }));
-    expect([signedUp.result.status, signedUp.statements]).toEqual([201, ["WITH"]]);
-    await platform.verify(email);
-    const token = signedUp.result.body.token;
+    const asked = await onWire(() => platform.ask(email));
+    expect(asked.statements).toEqual(["WITH"]);
+    const { request, link } = asked.result;
+    const opened = await onWire(() => platform.call("/console/api/sign-in/open", { body: { token: link, requests: [request] } }));
+    expect([opened.result.status, opened.statements]).toEqual([200, ["WITH"]]);
+    const token = opened.result.body.token;
     const accountId = await platform.accountIdOf(token);
 
     const credited = await onWire(() => platform.deliver(paidCheckout(accountId, `cs_${randomUUID()}`, 10_000)));

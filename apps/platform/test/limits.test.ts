@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS } from "../src/limits";
+import { HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS, SIGN_IN_EMAILS_PER_REQUESTER, SIGN_IN_EMAIL_WINDOW_MS } from "../src/limits";
 import type { TestPlatform } from "./helpers";
-import { PASSWORD, openDatabase, startPlatform } from "./helpers";
+import { openDatabase, startPlatform } from "./helpers";
 
 let platform: TestPlatform;
 let db: pg.Client;
@@ -19,15 +19,10 @@ afterAll(async () => {
   await platform.close();
 });
 
-/** A sign-up from `address`, as Cloudflare reports the caller's address. */
-async function signUpFrom(address: string): Promise<{ status: number; code: string | undefined }> {
-  const response = await fetch(`${platform.base}/console/api/signup`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "cf-connecting-ip": address },
-    body: JSON.stringify({ email: `window-${randomUUID()}@example.test`, password: PASSWORD }),
-  });
-  const body = (await response.json()) as { error?: { code: string } };
-  return { status: response.status, code: body.error?.code };
+/** Asks for a sign-in from `address`, as Cloudflare reports the caller's address; by default for an email with no account. */
+async function askFrom(address: string, email = `window-${randomUUID()}@example.test`): Promise<{ status: number; code: string | undefined }> {
+  const { status, body } = await platform.call("/console/api/sign-in", { body: { email }, address });
+  return { status, code: body.error?.code };
 }
 
 async function heldBy(accountId: string): Promise<number> {
@@ -67,17 +62,48 @@ async function waitFor(condition: () => Promise<boolean>, what: string): Promise
 describe("the platform's limits", () => {
   it("takes at most 5 sign-ups from one address an hour, sent at once included", async () => {
     const address = `198.51.100.${Math.floor(Math.random() * 250)}`;
-    const results = await Promise.all(Array.from({ length: SIGNUPS_PER_ADDRESS + 3 }, () => signUpFrom(address)));
+    const results = await Promise.all(Array.from({ length: SIGNUPS_PER_ADDRESS + 3 }, () => askFrom(address)));
     expect(results.filter((result) => result.status === 201)).toHaveLength(SIGNUPS_PER_ADDRESS);
     expect(results.filter((result) => result.status !== 201)).toEqual(Array(3).fill({ status: 429, code: "too_many_signups" }));
 
-    expect((await signUpFrom(`203.0.113.${Math.floor(Math.random() * 250)}`)).status).toBe(201);
+    expect((await askFrom(`203.0.113.${Math.floor(Math.random() * 250)}`)).status).toBe(201);
     const start = clock;
     try {
       clock = start + SIGNUP_WINDOW_MS - 1;
-      expect((await signUpFrom(address)).status).toBe(429);
+      expect((await askFrom(address)).status).toBe(429);
       clock = start + SIGNUP_WINDOW_MS;
-      expect((await signUpFrom(address)).status).toBe(201);
+      expect((await askFrom(address)).status).toBe(201);
+    } finally {
+      clock = start;
+    }
+  });
+
+  it("signs in an account from an address whose sign-ups are used up", async () => {
+    const email = `known-${randomUUID()}@example.test`;
+    await platform.signIn(email);
+    const address = `known-${randomUUID()}`;
+    for (let index = 0; index < SIGNUPS_PER_ADDRESS; index += 1) expect((await askFrom(address)).status).toBe(201);
+    expect((await askFrom(address)).code).toBe("too_many_signups");
+    expect((await askFrom(address, email)).status).toBe(201);
+  });
+
+  it("mails one address at most 5 sign-in links an hour from one requester, sent at once included, and still mails it for another", async () => {
+    const email = `flood-${randomUUID()}@example.test`;
+    await platform.signIn(email);
+    const before = platform.email.sent.filter((message) => message.to === email).length;
+    const [stranger, owner] = [`stranger-${randomUUID()}`, `owner-${randomUUID()}`];
+    const results = await Promise.all(Array.from({ length: SIGN_IN_EMAILS_PER_REQUESTER + 3 }, () => askFrom(stranger, email)));
+    expect(results.filter((result) => result.status === 201)).toHaveLength(SIGN_IN_EMAILS_PER_REQUESTER);
+    expect(results.filter((result) => result.status !== 201)).toEqual(Array(3).fill({ status: 429, code: "too_many_sign_in_emails" }));
+    expect(platform.email.sent.filter((message) => message.to === email).length - before).toBe(SIGN_IN_EMAILS_PER_REQUESTER);
+
+    expect((await askFrom(owner, email)).status).toBe(201);
+    const start = clock;
+    try {
+      clock = start + SIGN_IN_EMAIL_WINDOW_MS - 1;
+      expect((await askFrom(stranger, email)).status).toBe(429);
+      clock = start + SIGN_IN_EMAIL_WINDOW_MS;
+      expect((await askFrom(stranger, email)).status).toBe(201);
     } finally {
       clock = start;
     }

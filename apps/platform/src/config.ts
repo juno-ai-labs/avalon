@@ -12,11 +12,11 @@ import type { PlatformConfig } from "./platform";
  *   STRIPE_SECRET_KEY      Stripe's secret key; without it purchases are off
  *   STRIPE_WEBHOOK_SECRET  the signing secret of the webhook endpoint
  * Variables:
- *   EMAIL_FROM             the sender of confirm-email and reset links, on a
+ *   EMAIL_FROM             the sender of sign-in links, on a
  *                          domain onboarded to Cloudflare Email Service
  *   CONSOLE_URL            the console's address, which every mailed link starts with
  * With the `EMAIL` send_email binding, all three turn email on; without any
- * of them, nobody can confirm an email, so nobody can buy credits.
+ * of them, nobody can sign in to the console. API keys still work.
  */
 export const platformConfig: Omit<PlatformConfig, "assets"> = {
   databaseUrl: postgresUrl,

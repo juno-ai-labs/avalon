@@ -11,13 +11,13 @@ Rally's `POST /v1/responses` is a superset of the OpenAI Responses API (Open Res
 
 ## Sign up and call the API (people and agents)
 
-An agent can do every step over HTTP. Buying credits needs a person: they confirm the email and pay on a Stripe page.
+An agent can do every step over HTTP, with its person's help twice: they pass on a sign-in code, and they pay on a Stripe page. There are no passwords, and signing up and signing in are the same steps.
 
-1. `POST https://rallywith.ai/console/api/signup` with `{"email": "...", "password": "at least 12 characters"}` answers `{"token": "rc_..."}`, a console sign-in. Use an email the account's owner reads: Rally mails it a confirm link.
-2. `POST https://rallywith.ai/console/api/keys` with `Authorization: Bearer <console token>` and `{"name": "backend"}` answers `{"key": "rk_live_...", ...}`. The key is shown once.
-3. The owner opens the confirm link. `POST /console/api/verify-email/send` mails a new one (at most one every 20 minutes).
+1. `POST https://rallywith.ai/console/api/sign-in` with `{"email": "..."}` answers `{"request": "rq_...", "expires_at": ...}` and mails that address a link. Use an email the account's owner reads (at most five links an hour).
+2. The owner opens the link and gives you the six-digit code it shows. `POST https://rallywith.ai/console/api/sign-in/code` with `{"requests": ["rq_..."], "code": "123456"}` answers `{"token": "rc_...", "created": true}`, a console sign-in; `created` says whether it made the account. Five wrong codes end the sign-in.
+3. `POST https://rallywith.ai/console/api/keys` with `Authorization: Bearer <console token>` and `{"name": "backend"}` answers `{"key": "rk_live_...", ...}`. The key is shown once.
 4. `POST https://rallywith.ai/console/api/checkout` with `{"amount_cents": 1000}` answers `{"url": "https://checkout.stripe.com/..."}`. The owner opens it and pays; the credit lands when Stripe confirms.
-5. `GET https://rallywith.ai/console/api/account` shows the balance, keys and whether the email is confirmed.
+5. `GET https://rallywith.ai/console/api/account` shows the balance and keys.
 6. Call `POST https://rallywith.ai/v1/responses` with `Authorization: Bearer <key>`. A 402 `insufficient_credits` means the account needs credit.
 
 Every error is `{"error": {"type", "code", "param", "message"}}`; `code` is stable and `param` names the field.

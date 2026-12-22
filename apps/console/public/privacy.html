@@ -19,7 +19,7 @@
     </header>
     <main class="legal">
       <h1>Privacy policy</h1>
-      <p class="hint">Last updated December 18, 2026</p>
+      <p class="hint">Last updated December 22, 2026</p>
       <p>
         This policy says what the hosted Rally service at this site collects, why, who else sees it, and how long
         it is kept. Juno AI Labs Inc ("Juno", "we") runs the service and is responsible for this data. It does not
@@ -28,15 +28,17 @@
 
       <h2>What we collect</h2>
       <ul>
-        <li><b>Your account:</b> your email address, a one-way hash of your password, and when your email was
-          confirmed. We never store your password itself.</li>
+        <li><b>Your account:</b> your email address and when it was confirmed. Accounts have no password. An account
+          made before December 22, 2026 may still have a one-way hash of the one it had; we no longer use it.</li>
+        <li><b>Sign-ins in progress:</b> the email address a sign-in link was asked for, whether or not it has an
+          account, deleted some time after the link expires.</li>
         <li><b>Sign-ins and keys:</b> one-way hashes of your console sign-ins and API keys, the last four
           characters of each key, and key names. We cannot read a key back.</li>
         <li><b>Billing:</b> each purchase, fee, refund and model charge, with the model, token counts and cost.
           Stripe handles your card and billing address; we receive the amount, the tax and a payment reference,
           never your card number.</li>
-        <li><b>Your network address:</b> when you sign up, a one-way hash of your IP address and the time, to
-          limit how many accounts one network can make. We do not keep the address itself.</li>
+        <li><b>Your network address:</b> when you ask for a sign-in link, a one-way hash of your IP address and the
+          time, to limit how many links and accounts one network can ask for. We do not keep the address itself.</li>
         <li><b>Conversations you store:</b> a session's messages, participants, tool definitions and what the
           model wrote, kept until you delete the session. The stateless endpoint keeps no content.</li>
         <li><b>MCP tokens:</b> tokens you give Rally for MCP servers, encrypted at rest and never shown back.</li>
@@ -51,7 +53,7 @@
       <h2>Why we use it</h2>
       <ul>
         <li>To run your requests and your account, charge for what you use, and show you your usage.</li>
-        <li>To email you about your account: confirm-email and password-reset links, and changes to these
+        <li>To email you about your account: sign-in links, and changes to these
           policies or our prices. We send no marketing email.</li>
         <li>To keep the service safe: limits on sign-ups and requests, and preventing fraud.</li>
         <li>To meet legal duties, such as tax and accounting records.</li>
@@ -74,7 +76,7 @@
         <li>Account and billing records, while your account is open, then as long as tax and accounting law
           requires.</li>
         <li>Sessions, until you delete them or close your account.</li>
-        <li>Unused email links stop working after one hour and are deleted when used.</li>
+        <li>Sign-in links stop working after one hour or once used.</li>
       </ul>
 
       <h2>Your choices</h2>
