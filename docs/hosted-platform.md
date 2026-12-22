@@ -164,11 +164,7 @@ Accounts made before 2026-12-22 had passwords and could have an unconfirmed
 email. A console token of an unconfirmed account no longer works. When the
 owner of its email first signs in, the account's API keys are revoked and its
 old sign-ins deleted: someone may have signed up with an address they did not
-own and made them. Confirmed accounts keep both. Any account's `password_hash`
-is cleared at its first sign-in by link, so a password sign-in on the Worker
-before this change writes no token if its write starts after that. One already
-under way at that moment still lands, as does a key being made; the changelog's
-2026-12-22 entry has the cleanup.
+own and made them. Confirmed accounts keep both.
 
 **Email.** The link carries its token in the URL fragment
 (`#/sign-in?token=`), so it never reaches a server log, and starts with the
@@ -389,7 +385,9 @@ API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `private-mcp.test.ts`, `platform-errors.test.ts`, `connections.test.ts` (runs
 as Workers, by its user agent, and counts one connection per request and one
 statement per console read, sign-in step and credit), `sign-in.test.ts`,
-`limits.test.ts` and `stripe-refunds.test.ts`.
+`limits.test.ts`, `stripe-refunds.test.ts`, `discovery.test.ts` (the console's
+static files) and `after-passwords.test.ts` (which accounts migration 0003
+signs out).
 `FakeStripe.refuseNext` answers the next Checkout request with an error.
 `FakeEmail` stands in for Cloudflare Email Service and keeps each message;
 `linkToken` reads a link's token from one. `ask` starts a sign-in, `signIn`
@@ -426,16 +424,40 @@ A client address is kept only as a hash.
 
 | Table | Holds |
 | --- | --- |
-| `rally_accounts` | Email and when it was confirmed. `password_hash` is only ever cleared; `verify_mailed_at` and `reset_mailed_at` are unused since 2026-12-22. |
+| `rally_accounts` | Email and when it was confirmed. `password_hash` is unused since 2026-12-22. |
 | `rally_console_tokens` | Hashes of console sign-in tokens, with when each began. |
 | `rally_sign_ins` | Sign-ins asked for: the email, hashes of the request secret and link, the code once shown, guesses, when used. |
-| `rally_email_links` | Unused since 2026-12-22. |
 | `rally_signup_windows` | The times of recent requests by a hash: of a client address for sign-ups, of a client address and email for sign-in mail. |
 | `rally_api_keys` | Key hash, name, last four characters, revoked time. |
 | `rally_credit_ledger` | Append-only `purchase`, `fee`, `usage`, `refund`, `dispute`, `dispute_won`, `grant` rows in micro-dollars, unique on `(kind, reference)`. |
 | `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
+
+### 2026-12-22 — What passwords left behind is cleared
+
+**What changed:** The Worker no longer writes `password_hash`. Migration 0003
+drops `verify_mailed_at`, `reset_mailed_at` and `rally_email_links`. It also
+ends every sign-in and key of an account made with a password and confirmed in
+the ten minutes from the deploy that removed passwords. Its owner signs in again.
+
+**Why:** Nothing read those columns and that table any more. A sign-in or key
+being written by the Worker with passwords, just as an email's owner first
+signed in, would have outlived the step that ends them, and left whoever signed
+up with that email inside the owner's account.
+
+**Considered and rejected:** The rule the entry below gives, everything made
+within a minute of a confirmation around the deploy, except the sign-in made
+exactly then. It matches a new person who signs up by link and makes a key at
+once, misses keys a leftover sign-in made later, and cannot tell the owner's
+sign-in from another made in the same millisecond.
+Dropping `password_hash` now: the Worker serving while the migration runs still
+writes it, so every sign-in would fail until the new one is live.
+
+**Consequences:** Once this has deployed, the next migration drops
+`password_hash`, and no code needs to change for it.
+
+Shipped in [#1761](https://github.com/juno-ai-labs/avalon/pull/1761).
 
 ### 2026-12-22 — Mailed links replace passwords
 

@@ -82,8 +82,9 @@ jobs:
           sed -i "s/<hyperdrive-id>/$HYPERDRIVE_ID/" apps/platform/wrangler.jsonc
           grep -q "\"id\": \"$HYPERDRIVE_ID\"" apps/platform/wrangler.jsonc
 
-      # Migrations only add, so the running Worker keeps working against the
-      # new schema until the deploy below replaces it.
+      # Migrations never remove what the running Worker still reads or writes,
+      # so it keeps working against the new schema until the deploy below
+      # replaces it.
       - name: Apply the server's and the platform's migrations
         env:
           DATABASE_URL: ${{ secrets.PLATFORM_DATABASE_URL }}

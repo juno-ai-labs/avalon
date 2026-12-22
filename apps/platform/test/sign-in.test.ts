@@ -298,7 +298,7 @@ describe("an account from when a password was enough", () => {
     const email = newEmail("old");
     const { token, key } = await platform.signUp("old");
     await db.query(
-      `UPDATE rally_accounts SET email = $1, password_hash = 'pbkdf2', email_verified_at = $2
+      `UPDATE rally_accounts SET email = $1, email_verified_at = $2
        WHERE id = (SELECT account_id FROM rally_console_tokens WHERE token_hash = $3)`,
       [email, confirmed ? clock : null, await sha256Hex(token)],
     );
@@ -324,17 +324,5 @@ describe("an account from when a password was enough", () => {
     expect([account.status, account.body.keys[0]?.revoked_at]).toEqual([200, expect.any(Number)]);
     expect((await call("/console/api/account", { token: old.token })).status).toBe(401);
     expect((await platform.respond(old.key)).status).toBe(401);
-  });
-
-  it.each([true, false])("gives no token to a password sign-in whose write the Worker before starts after the owner opened a link, confirmed (%s)", async (confirmed) => {
-    const old = await oldAccount(confirmed);
-    await platform.signIn(old.email);
-    // That Worker's code is gone, so this is its last statement, sent after it had checked the password.
-    const late = await db.query(
-      `INSERT INTO rally_console_tokens (token_hash, account_id, created_at)
-       SELECT $1, id, $3 FROM rally_accounts WHERE email = $2 AND password_hash = $4 RETURNING account_id`,
-      [`late-${randomUUID()}`, old.email, clock, "pbkdf2"],
-    );
-    expect(late.rowCount).toBe(0);
   });
 });
