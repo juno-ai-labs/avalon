@@ -752,6 +752,7 @@ export function postgresStore(connection: string | Db, options: PostgresStoreOpt
           items: EventRow[];
           holder: TurnRow | null;
           queued: TurnRow[];
+          started: Record<string, number>;
           pending: PendingRow[];
           receipts: { turn_id: string; key: string; kind: "mcp"; call_id: string; name: string; status: ReceiptRecord["status"]; result: unknown }[];
           stored: string[];
@@ -775,6 +776,9 @@ export function postgresStore(connection: string | Db, options: PostgresStoreOpt
              (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
                 WHERE e.session_id = s.id AND e.type IN ('session.item.done', 'session.turn.created', 'session.message.requeued')
                   AND e.sequence >= coalesce((SELECT coalesce((cmp.payload->>'from_sequence')::bigint, cmp.sequence) FROM cmp), 0)) AS items,
+             (SELECT coalesce(json_object_agg(t.id, t.message_sequence), '{}') FROM rally_events e JOIN rally_turns t ON t.session_id = e.session_id AND t.id = e.turn_id
+                WHERE e.session_id = s.id AND e.type = 'session.turn.created'
+                  AND e.sequence >= coalesce((SELECT coalesce((cmp.payload->>'from_sequence')::bigint, cmp.sequence) FROM cmp), 0)) AS started,
              (SELECT row_to_json(t) FROM rally_turns t WHERE t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
              (SELECT coalesce(json_agg(t ORDER BY t.message_sequence, t.created_at), '[]') FROM rally_turns t WHERE t.session_id = s.id AND t.status = 'queued') AS queued,
              (SELECT coalesce(json_agg(pc ORDER BY pc.emitted_at, pc.id), '[]') FROM rally_pending_calls pc
@@ -804,7 +808,7 @@ export function postgresStore(connection: string | Db, options: PostgresStoreOpt
         })),
         // The compaction's summary first, then the items from its `from_sequence` on (guarantee 13).
         items: [...(row.compaction ? [item(row.compaction)] : []), ...row.items.filter((event) => event.type === "session.item.done").map(item)] as LoadedSession["items"],
-        turnStarts: row.items.filter((event) => event.type === "session.turn.created").map((event) => ({ turnId: String(event.turn_id), sequence: event.sequence, messageId: typeof event.payload.message_id === "string" ? event.payload.message_id : null })),
+        turnStarts: row.items.filter((event) => event.type === "session.turn.created").map((event) => ({ turnId: String(event.turn_id), sequence: event.sequence, messageId: typeof event.payload.message_id === "string" ? event.payload.message_id : null, messageSequence: row.started[String(event.turn_id)]! })),
         requeued: row.items.filter((event) => event.type === "session.message.requeued").map((event) => ({ messageId: String(event.payload.message_id), turnId: String(event.turn_id) })),
         holder: row.holder ? toTurn(row.holder) : null,
         queued: row.queued.map(toTurn),

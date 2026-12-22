@@ -145,8 +145,10 @@ export interface StoredEvent {
 export interface TurnStart {
   turnId: string;
   sequence: number;
-  /** The message that started the turn, or null when none did. */
+  /** The message the turn answers, or null when none. */
   messageId: string | null;
+  /** The turn's `TurnRecord.messageSequence`. */
+  messageSequence: number;
 }
 
 /** A steer its turn never read, and the turn queued to read it: its `session.message.requeued` event. */
@@ -160,7 +162,11 @@ export interface TurnRecord {
   status: TurnStatus;
   onBehalfOf: string | null;
   messageId: string | null;
-  /** The sequence of the message that started it; queued turns run in this order. */
+  /**
+   * Queued turns run in this order. The sequence of the message that started
+   * it; for a `session.input.respond`, which names a message already stored,
+   * the last sequence when it was written.
+   */
   messageSequence: number;
   agent: Record<string, unknown>;
   usage: { cost: number; input_tokens: number; output_tokens: number };

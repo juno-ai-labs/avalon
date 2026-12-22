@@ -116,13 +116,15 @@ export async function handleEvents(
   const entries: AppendEntry[] = [];
   const newTurns = new Map<string, TurnRecord>();
   const answered = new Map<string, { output: unknown; isError: boolean }>();
-  const newTurn = (onBehalfOf: string | null, messageId: string | null) => {
+  // A message's own turn takes its sequence once the write has given it one
+  // (`grantedState`); a respond's comes after every message stored so far.
+  const newTurn = (onBehalfOf: string | null, messageId: string | null, messageSequence = 0) => {
     const turn: TurnRecord = {
       id: mintId("turn"),
       status: "queued",
       onBehalfOf,
       messageId,
-      messageSequence: 0,
+      messageSequence,
       agent: loaded.session.agent,
       usage: { cost: 0, input_tokens: 0, output_tokens: 0 },
       cancelRequested: false,
@@ -229,7 +231,7 @@ export async function handleEvents(
           break;
         }
         // Stored with no event: the store keeps its client id, so a retry starts no second turn.
-        entries.push({ clientId, events: [], turn: newTurn(author, targetId) });
+        entries.push({ clientId, events: [], turn: newTurn(author, targetId, Infinity) });
         break;
       }
       case "session.input.cancel": {
@@ -342,15 +344,20 @@ function grantedState(
   const turnStarts = [...loaded.turnStarts];
   const requeued = [...loaded.requeued];
   // The turns waiting behind the granted one: those loaded, and those this write queued and did not cancel.
-  const queued = new Map([...loaded.queued, ...newTurns.values()].map((turn) => [turn.id, turn.messageId]));
+  const queued = new Map<string, Pick<TurnRecord, "id" | "messageId" | "messageSequence">>([...loaded.queued, ...newTurns.values()].map((turn) => [turn.id, turn]));
+  const turns = new Map(queued);
   for (const event of result.events) {
     if (event.type === "session.item.done" && event.item) {
-      items.push({ ...(event.item as Item), sequence: event.sequence, turn_id: event.turn_id });
+      const item = event.item as Item;
+      items.push({ ...item, sequence: event.sequence, turn_id: event.turn_id });
+      for (const turn of newTurns.values()) if (turn.messageId === item.id && turn.messageSequence === 0) turn.messageSequence = event.sequence;
     } else if (event.type === "session.turn.created") {
-      turnStarts.push({ turnId: String(event.turn_id), sequence: event.sequence, messageId: typeof event.message_id === "string" ? event.message_id : null });
+      turnStarts.push({ turnId: String(event.turn_id), sequence: event.sequence, messageId: typeof event.message_id === "string" ? event.message_id : null, messageSequence: turns.get(String(event.turn_id))?.messageSequence ?? 0 });
     } else if (event.type === "session.message.requeued") {
-      requeued.push({ messageId: String(event.message_id), turnId: String(event.turn_id) });
-      queued.set(String(event.turn_id), String(event.message_id));
+      const id = String(event.turn_id);
+      requeued.push({ messageId: String(event.message_id), turnId: id });
+      // The repair of a dead turn queues one of its own. Its steers are known by turn id, so its place in the queue is not needed.
+      if (!queued.has(id)) queued.set(id, { id, messageId: String(event.message_id), messageSequence: 0 });
     } else if (event.type === "session.turn.cancelled") {
       queued.delete(String(event.turn_id));
     }
@@ -373,7 +380,7 @@ function grantedState(
     items,
     turnStarts,
     requeued,
-    queued: [...queued].map(([id, messageId]) => ({ turnId: id, messageId })),
+    queued: [...queued.values()].map((turn) => ({ turnId: turn.id, messageId: turn.messageId, messageSequence: turn.messageSequence })),
     turn: { ...known, status: "in_progress" },
     pendingCalls: pendingCalls.filter((call) => call.turnId === turnId),
     receipts: loaded.holder?.id === turnId ? loaded.receipts : [],

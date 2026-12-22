@@ -46,7 +46,7 @@ export interface TurnState {
   turnStarts: TurnStart[];
   requeued: RequeuedSteer[];
   /** The turns still waiting behind this one: what they will answer is left out of its input. */
-  queued: Pick<TurnStart, "turnId" | "messageId">[];
+  queued: Omit<TurnStart, "sequence">[];
   turn: TurnRecord;
   pendingCalls: PendingCallRecord[];
   receipts: ReceiptRecord[];
@@ -125,7 +125,7 @@ export function stateFromLoaded(loaded: LoadedSession, turn: TurnRecord): TurnSt
     items: loaded.items,
     turnStarts: loaded.turnStarts,
     requeued: loaded.requeued,
-    queued: loaded.queued.map((queued) => ({ turnId: queued.id, messageId: queued.messageId })),
+    queued: loaded.queued.map((queued) => ({ turnId: queued.id, messageId: queued.messageId, messageSequence: queued.messageSequence })),
     turn,
     pendingCalls: loaded.pendingCalls,
     receipts: loaded.receipts,
@@ -383,6 +383,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       items: readingOrder(state.items, state).map(({ sequence: _sequence, ...item }) => item),
       participants: roster,
       acting,
+      answering: state.turn.messageId,
       instructions: agent.instructions,
       agentName: agent.addressing?.agent_name,
       multiParty: true,

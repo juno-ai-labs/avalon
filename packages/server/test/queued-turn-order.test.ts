@@ -198,6 +198,12 @@ it("resumes a turn that waited on a tool without the question that queued meanwh
   expect(messagesOf(upstream, 2)).toEqual([["user", "Atlas, the code?"], ["assistant", "heron-42."], ["user", "Atlas, 6 times 7?"]]);
 });
 
+it("reads a message between people that a respond in the same request starts a turn on", async () => {
+  const { upstream, post, result } = await whileMayaWaits();
+  await post([result, { type: "session.input.message", id: "lunch", author: "p_theo", content: "Maya, lunch at noon?", reply: "never" }, { type: "session.input.respond" }]);
+  expect(messagesOf(upstream, 1).map(([, words]) => words)).toContain("Maya, lunch at noon?");
+});
+
 it("reads a question whose queued turn the same request cancels, since no turn will answer it", async () => {
   const { upstream, post, theosTurn, result } = await whileMayaWaits();
   await post([{ type: "session.input.cancel", turn_id: theosTurn }, result]);
@@ -224,27 +230,80 @@ it("leaves a message said to the people where it was read when a later respond s
   await mayas;
   const read = [["user", "Maya, lunch at noon?"], ["user", "Atlas, a line about the sea."], ["assistant", "The sea is wide."], ["user", "Atlas, 6 times 7?"]];
   expect(messagesOf(upstream, 1)).toEqual(read);
-  expect(messagesOf(upstream, 2)).toEqual([...read, ["assistant", "42."]]);
+  // The respond's own turn reads the message it answers last, and later turns read it where it was.
+  expect(messagesOf(upstream, 2)).toEqual([...read.slice(1), ["assistant", "42."], ["user", "Maya, lunch at noon?"]]);
+  // Nor is it marked as said to the room there, or the model declines to answer it.
+  const theo = (marker: string) => `<rally_author>{"participant_id":"p_theo","name":"Theo"${marker}}</rally_author>\n\nMaya, lunch at noon?`;
+  expect(textOf((upstream.responses[1]!.input as InputItem[])[0])).toBe(theo(',"to":"room"'));
+  expect(textOf((upstream.responses[2]!.input as InputItem[]).at(-1))).toBe(theo(""));
+  upstream.queue({ text: "Done." });
+  await post([{ type: "session.input.message", author: "p_maya", content: "Atlas, thanks.", reply: "always" }]);
+  expect(messagesOf(upstream, 3)).toEqual([...read, ["assistant", "42."], ["assistant", "Noon works."], ["user", "Atlas, thanks."]]);
+});
+
+it("keeps a question whose turn was cancelled where other turns read it when a later respond answers it", async () => {
+  const upstream = await new FakeUpstream().start();
+  const rally = await startRally({ upstream });
+  running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
+  const created = await rally.json<{ id: string }>("/v1/sessions", {
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_ana", name: "Ana" }, { id: "p_theo", name: "Theo" }] },
+  });
+  const post = async (events: Record<string, unknown>[]) =>
+    (await rally.json<{ data: (Event & { item?: Record<string, unknown> })[] }>(`/v1/sessions/${created.body.id}/events`, { body: { events } })).body.data;
+  const ask = (author: string, content: string) => post([{ type: "session.input.message", author, content, reply: "always" }]);
+  const sea = latch();
+  const sum = latch();
+  upstream.queue({ text: "The sea is wide.", hold: sea.promise }, { text: "42.", hold: sum.promise }, { text: "Oslo." }, { text: "At seven." }, { text: "Bye." });
+  const mayas = ask("p_maya", "Atlas, a line about the sea.");
+  await until(() => upstream.responses.length === 1, "Maya's model call has started");
+  const anas = await ask("p_ana", "Atlas, when is dinner?");
+  await post([{ type: "session.input.cancel", turn_id: anas.find((event) => event.type === "session.turn.queued")!.turn_id }]);
+  sea.open();
+  await mayas;
+  const theos = ask("p_theo", "Atlas, 6 times 7?");
+  await until(() => upstream.responses.length === 2, "Theo's model call has started");
+  await ask("p_maya", "Atlas, the capital of Norway?");
+  await post([{ type: "session.input.respond", message_id: anas.find((event) => event.item)!.item!.id }]);
+  sum.open();
+  await theos;
+  await ask("p_theo", "Atlas, bye.");
+  const sung = [["user", "Atlas, a line about the sea."], ["assistant", "The sea is wide."]];
+  const dinner = ["user", "Atlas, when is dinner?"];
+  const rest = [["user", "Atlas, 6 times 7?"], ["assistant", "42."], ["user", "Atlas, the capital of Norway?"]];
+  expect(messagesOf(upstream, 2)).toEqual([...sung, dinner, ...rest]);
+  expect(messagesOf(upstream, 3)).toEqual([...sung, ...rest, ["assistant", "Oslo."], dinner]);
+  expect(messagesOf(upstream, 4)).toEqual([...sung, dinner, ...rest, ["assistant", "Oslo."], ["assistant", "At seven."], ["user", "Atlas, bye."]]);
 });
 
 const said = (id: string, sequence: number, more: Record<string, unknown> = {}) => ({ type: "message", role: "user", id, sequence, turn_id: null, ...more });
 const replied = (id: string, sequence: number, turn: string | null, more: Record<string, unknown> = {}) => ({ type: "message", role: "assistant", id, sequence, turn_id: turn, ...more });
-const started = (turnId: string, messageId: string, sequence: number): TurnStart => ({ turnId, messageId, sequence });
+const started = (turnId: string, messageId: string, messageSequence: number, sequence: number): TurnStart => ({ turnId, messageId, messageSequence, sequence });
 
 it("keeps steers requeued as one turn together, out of the turn ahead and after its answer", () => {
   // Maya's s1 and s2 joined her turn too late, while Theo's q waited; the requeued turn records only s2.
   const items = [said("m1", 1), said("q", 3), said("s1", 4, { delivery: "steer" }), said("s2", 5, { delivery: "steer" }), replied("a1", 6, "t1")];
   const requeued = [{ messageId: "s1", turnId: "t3" }, { messageId: "s2", turnId: "t3" }];
   const ids = (list: { id: string }[]) => list.map((item) => item.id);
-  const theos = [started("t1", "m1", 2), started("t2", "q", 9)];
-  expect(ids(readingOrder(items, { turnStarts: theos, requeued, queued: [{ turnId: "t3", messageId: "s2" }] }))).toEqual(["m1", "a1", "q"]);
-  expect(ids(readingOrder([...items, replied("aq", 10, "t2")], { turnStarts: [...theos, started("t3", "s2", 11)], requeued, queued: [] }))).toEqual(["m1", "a1", "q", "aq", "s1", "s2"]);
+  const theos = [started("t1", "m1", 1, 2), started("t2", "q", 3, 9)];
+  expect(ids(readingOrder(items, { turnStarts: theos, requeued, queued: [{ turnId: "t3", messageId: "s2", messageSequence: 4 }], turn: { id: "t2", messageId: "q" } }))).toEqual(["m1", "a1", "q"]);
+  expect(ids(readingOrder([...items, replied("aq", 10, "t2")], { turnStarts: [...theos, started("t3", "s2", 4, 11)], requeued, queued: [], turn: { id: "t3", messageId: "s2" } }))).toEqual(["m1", "a1", "q", "aq", "s1", "s2"]);
 });
 
 it("keeps an imported question before its imported answer when a respond names it", () => {
   const items = [said("i0", 1, { imported: true }), replied("ia", 2, null, { imported: true }), said("m1", 3), replied("a1", 5, "t1")];
   const ids = (list: { id: string }[]) => list.map((item) => item.id);
-  const respond = { turnId: "t2", messageId: "i0" };
-  expect(ids(readingOrder(items, { turnStarts: [started("t1", "m1", 4)], requeued: [], queued: [respond] }))).toEqual(["i0", "ia", "m1", "a1"]);
-  expect(ids(readingOrder(items, { turnStarts: [started("t1", "m1", 4), { ...respond, sequence: 6 }], requeued: [], queued: [] }))).toEqual(["i0", "ia", "m1", "a1"]);
+  const maya = started("t1", "m1", 3, 4);
+  const respond = started("t2", "i0", 5, 6);
+  const later = { id: "t3", messageId: null };
+  expect(ids(readingOrder(items, { turnStarts: [maya], requeued: [], queued: [respond], turn: later }))).toEqual(["i0", "ia", "m1", "a1"]);
+  expect(ids(readingOrder(items, { turnStarts: [maya, respond], requeued: [], queued: [], turn: later }))).toEqual(["i0", "ia", "m1", "a1"]);
+});
+
+it("leaves unfinished tool work last for a respond that picks up an interrupted turn, and keeps a steer after the question", () => {
+  const ids = (list: { id: string }[]) => list.map((item) => item.id);
+  const call = { type: "function_call", id: "c", call_id: "c", turn_id: "t1" };
+  const output = { type: "function_call_output", id: "o", call_id: "c", turn_id: "t1" };
+  const respond = { turnStarts: [started("t1", "m1", 1, 2), started("t2", "m1", 4, 5)], requeued: [], queued: [], turn: { id: "t2", messageId: "m1" } };
+  expect(ids(readingOrder([said("m1", 1), { ...call, sequence: 3 }, { ...output, sequence: 4 }], respond))).toEqual(["m1", "c", "o"]);
+  expect(ids(readingOrder([said("m1", 1), replied("a1", 3, "t1"), said("s", 6, { delivery: "steer" }), replied("a2", 7, "t2")], respond))).toEqual(["a1", "m1", "s", "a2"]);
 });

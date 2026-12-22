@@ -70,30 +70,32 @@ export function trailingMessages(items: readonly Item[]): { item: Item; index: n
  */
 export function readingOrder<T extends Item & { sequence: number }>(
   items: readonly T[],
-  turns: { turnStarts: readonly TurnStart[]; requeued: readonly RequeuedSteer[]; queued: readonly Pick<TurnStart, "turnId" | "messageId">[] },
+  turns: {
+    turnStarts: readonly TurnStart[];
+    requeued: readonly RequeuedSteer[];
+    queued: readonly Omit<TurnStart, "sequence">[];
+    /** The turn that will read the items. */
+    turn: { id: string; messageId: string | null };
+  },
 ): T[] {
   // Ascending, as `items` are after the compaction summary, which is no turn's item.
   const turnItems = items.filter((item) => typeof item.turn_id === "string" && item.type !== "compaction").map((item) => item.sequence);
   const starts = turns.turnStarts.map((start) => start.sequence);
   const startOf = new Map(turns.turnStarts.map((start) => [start.turnId, start.sequence]));
+  const late = new Map(turns.requeued.map((steer) => [steer.messageId, steer.turnId]));
+  // The turn each message started. A `session.input.respond` names a message
+  // stored before it, which earlier turns may have read: not that message's own.
+  // Reversed, so the first turn to start on a message is the one kept.
+  const ownTurn = new Map([...turns.queued, ...[...turns.turnStarts].reverse()].map((turn) => [`${turn.messageSequence} ${turn.messageId}`, turn.turnId]));
+  const ownTurnOf = (item: T) => late.get(String(item.id)) ?? ownTurn.get(`${item.sequence} ${String(item.id)}`);
   const waiting = new Set(turns.queued.map((turn) => turn.turnId));
-  /** The turn each message is for: a requeued steer's, else the first one started for it. */
-  const ownTurn = new Map(turns.requeued.map((steer) => [steer.messageId, steer.turnId]));
-  const late = new Set(ownTurn.keys());
-  for (const { messageId, turnId } of [...turns.turnStarts, ...turns.queued]) {
-    if (messageId !== null && !ownTurn.has(messageId)) ownTurn.set(messageId, turnId);
-  }
-  // `session.input.respond` can start a turn on a message earlier turns have
-  // read: one said to the people, or one imported with the session.
-  const toPeople = new Set(items.filter(isForPeople).map((item) => item.message_id));
   const after = new Map<number, T[]>();
   /** Items not where they were stored: moved, or left out. */
   const moved = new Set<T>();
   for (const item of items) {
     if (typeof item.turn_id === "string" || !isUserMessage(item)) continue;
     if (item.delivery === "steer" && !late.has(String(item.id))) continue;
-    const id = String(item.id);
-    const turnId = toPeople.has(id) || item.imported === true ? undefined : ownTurn.get(id);
+    const turnId = ownTurnOf(item);
     if (turnId !== undefined && waiting.has(turnId)) {
       moved.add(item);
       continue;
@@ -104,14 +106,21 @@ export function readingOrder<T extends Item & { sequence: number }>(
     moved.add(item);
     after.set(target, [...(after.get(target) ?? []), item]);
   }
-  if (moved.size === 0) return [...items];
   const out: T[] = [];
   for (const item of items) {
     if (moved.has(item)) continue;
     out.push(item);
     if (typeof item.turn_id === "string" && item.type !== "compaction") out.push(...(after.get(item.sequence) ?? []));
   }
-  return out;
+  // The turn a respond started reads the message it answers last, or its input
+  // could end with an earlier answer. Unfinished tool work stays last instead.
+  const start = startOf.get(turns.turn.id);
+  const asked = out.findIndex((item) => item.id === turns.turn.messageId && ownTurnOf(item) !== turns.turn.id);
+  if (start === undefined || turns.turn.messageId === null || asked === -1) return out;
+  const own = out.findIndex((item) => item.sequence > start && item.type !== "compaction");
+  const before = own === -1 ? out : out.slice(0, own);
+  if (before.findLast((item) => !String(item.type).startsWith("rally:"))?.role === undefined) return out;
+  return [...before.filter((_, index) => index !== asked), out[asked]!, ...out.slice(before.length)];
 }
 
 /** The index of the first value in ascending `sorted` above `value`: its length when there is none. */
@@ -136,6 +145,8 @@ export interface RenderInput {
   agentName?: string | undefined;
   /** Whether this conversation has a roster at all. Without one Rally adds nothing. */
   multiParty: boolean;
+  /** The id of the message a session's turn answers. */
+  answering?: string | null;
   /** MCP and Code Mode items translate to function calls with these names. */
   mcpFunctionName?: (label: string, tool: string) => string;
 }
@@ -175,6 +186,8 @@ const ROOM_INSTRUCTIONS = `When a <rally_instructions> block appears inside a pe
 export function renderForModel(input: RenderInput): RenderedInput {
   const names = new Map(input.participants.map((participant) => [participant.id, participant.name]));
   const roomSaid = messagesSaidToRoom(input.items);
+  // The turn a `session.input.respond` started is asked to answer its message, whoever it was said to.
+  roomSaid.delete(input.items.findIndex((item) => input.answering != null && item.id === input.answering));
   const actingMessageIndex = input.acting === null ? -1 : newestMessageBy(input.items, input.acting);
   const acting = input.participants.find((participant) => participant.id === input.acting);
 

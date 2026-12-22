@@ -183,16 +183,18 @@ a message no turn has read yet goes after every turn's item. A message whose
 own turn is still queued is left out of the turns ahead of it: a turn that read
 it answered it, and its own turn then answered it again. So a steer sent while
 a turn waits on a tool result, which queues as its own turn, is not read by the
-turn that is waiting. Steers requeued as one turn stay together. A message said
-to the people or imported with the session stays where it was read, even when
-`session.input.respond` later starts a turn on it. In log order a queued turn's
-input ended with the earlier answer, which Gemini refuses as "assistant
-prefill" (400) and which other models read as the message already answered, and
-every later turn read that answer as a reply to the message after it. A steer
-stays where it was stored, since the turn it joined read it, unless that turn
-never did and it was requeued (`requeued` from `load`), when it moves like any
-other message. A steer the turn read can still sit before items the model wrote
-in the step it arrived during: nothing stored marks the step that read it.
+turn that is waiting. Steers requeued as one turn stay together. A
+`session.input.respond` starts a turn on a message already stored, so other
+turns read that message where it was; the respond's own turn reads it last and
+without the room marker, so that it answers it, unless unfinished tool work is
+last. In log order a queued turn's input ended with the earlier answer, which
+Gemini refuses as "assistant prefill" (400) and which other models read as the
+message already answered, and every later turn read that answer as a reply to
+the message after it. A steer stays where it was stored, since the turn it
+joined read it, unless that turn never did and it was requeued (`requeued` from
+`load`), when it moves like any other message. A steer the turn read can still
+sit before items the model wrote in the step it arrived during: nothing stored
+marks the step that read it.
 
 ### How a session compacts
 
@@ -648,7 +650,9 @@ developers' MCP servers are any host, and many cannot yet.
 go before the person's words instead of after them. A turn no longer reads a
 message that another queued turn will answer. A `rally:no_reply` marks the
 message it names as said to the room, not the messages stored beside it. A
-cancel ends a turn mid-answer and keeps the text already sent.
+cancel ends a turn mid-answer and keeps the text already sent. The turn a
+`session.input.respond` starts reads the message it answers last, where its
+input could end with an earlier answer.
 
 **Why:** A sweep of the hosted platform with scripted group chats found all
 of it. Models took a tag placed last as the heading of the next message, so
@@ -656,7 +660,9 @@ they named the wrong speaker (`google/gemini-2.5-flash-lite` was right in 4 of
 12 trials, and in 12 of 12 with the tag first) and copied the tag into
 replies. A queued turn also answered the questions waiting behind it. The room
 marker went by position, which a message sent during a turn does not keep. A
-cancel was read only once the model call ended, about 18 seconds later.
+cancel was read only once the model call ended, about 18 seconds later. A
+respond on a message between people was answered in 1 of 12 trials: the input
+ended with an earlier answer, which Gemini refuses.
 
 **Considered and rejected:** Keeping the tag last with clearer wording, which
 helped little. Removing a copied tag from replies, which hides the misreading.

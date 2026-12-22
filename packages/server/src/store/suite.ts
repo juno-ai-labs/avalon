@@ -712,7 +712,12 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         const turns = (loaded?.items ?? []).map((item) => item.turn_id ?? null);
         assert(JSON.stringify(turns) === JSON.stringify([null, turnId]), `load read turn ids ${JSON.stringify(turns)}`);
         const starts = loaded?.turnStarts ?? [];
-        assert(starts.length === 1 && starts[0]!.sequence === created.sequence && starts[0]!.turnId === turnId && starts[0]!.messageId === asked.turn!.messageId, `load read turn starts ${JSON.stringify(starts)}, not turn ${turnId} at ${created.sequence} for ${String(asked.turn!.messageId)}`);
+        assert(starts.length === 1 && starts[0]!.sequence === created.sequence && starts[0]!.turnId === turnId && starts[0]!.messageId === asked.turn!.messageId && starts[0]!.messageSequence === loaded!.items[0]!.sequence, `load read turn starts ${JSON.stringify(starts)}, not turn ${turnId} at ${created.sequence} for ${String(asked.turn!.messageId)}`);
+        // A respond names a message already stored, and is told from the message's own turn by its later sequence.
+        const again: AppendEntry = { events: [], turn: { ...asked.turn!, id: mintId("turn") } };
+        await store.append(accountId, sessionId, { entries: [again], schedule: false });
+        const waiting = (await store.load(accountId, sessionId))?.queued ?? [];
+        assert(waiting.length === 1 && waiting[0]!.messageSequence > loaded!.items[0]!.sequence, `a respond was queued at ${waiting[0]?.messageSequence}, not after its message at ${loaded!.items[0]!.sequence}`);
         assert(loaded?.requeued.length === 1 && loaded.requeued[0]!.messageId === asked.turn!.messageId && loaded.requeued[0]!.turnId === turnId, `load read requeued ${JSON.stringify(loaded?.requeued)}`);
       },
     },
