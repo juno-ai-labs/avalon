@@ -6,11 +6,9 @@ later and uses only the standard library (`net/http`, `json`, `uri`).
 
 ## Install
 
-The gem is not published yet. Use it from a checkout of this repository:
-
 ```ruby
 # Gemfile
-gem "rally-sdk", path: "path/to/avalon/sdks/ruby"
+gem "rally-sdk"
 ```
 
 ```ruby
@@ -308,3 +306,7 @@ rubocop          # the gem does not depend on it
 The end-to-end tests run against the local Postgres (`pnpm db:start`, started
 for you when `DATABASE_URL` is unset), so run `pnpm install` at the repository
 root first.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

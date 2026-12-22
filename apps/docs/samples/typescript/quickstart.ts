@@ -1,4 +1,4 @@
-import Rally from "@rally/sdk";
+import Rally from "@juno-ai-labs/rally";
 
 const rally = new Rally(); // reads RALLY_BASE_URL and RALLY_API_KEY
 

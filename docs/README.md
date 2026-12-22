@@ -38,7 +38,7 @@ Markdown file, run `pnpm docs:mirrors` and
 
 | Document | Owns |
 | --- | --- |
-| [`sdks.md`](sdks.md) | The five SDKs under `sdks/`: their shared surface, conventions and test server. |
+| [`sdks.md`](sdks.md) | The five SDKs under `sdks/`: their shared surface, conventions, test server and publishing. |
 | [`building-a-multi-person-chat.md`](building-a-multi-person-chat.md) | Walkthrough of the terminal and browser chat examples under `examples/`. |
 | [`moving-from-the-openai-sdk.md`](moving-from-the-openai-sdk.md) | Moving a one-person OpenAI SDK app to Rally and making it multi-person. |
 

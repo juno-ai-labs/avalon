@@ -1,9 +1,8 @@
 {
-  "name": "@rally/sdk",
+  "name": "@juno-ai-labs/rally",
   "version": "0.1.0",
-  "private": true,
   "description": "The TypeScript client for Rally, the multi-person inference and agent API.",
-  "license": "AGPL-3.0-only OR LicenseRef-Rally-Commercial",
+  "license": "MIT",
   "homepage": "https://github.com/juno-ai-labs/avalon/tree/main/sdks/typescript",
   "repository": {
     "type": "git",
@@ -19,13 +18,18 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "src"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=22.20"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "prepack": "pnpm build",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
     "test": "vitest run"
   },

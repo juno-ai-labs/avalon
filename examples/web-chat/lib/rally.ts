@@ -1,5 +1,5 @@
-import Rally, { RallyError } from "@rally/sdk";
-import type { ClientEvent, FunctionTool, SessionEvent, StoredEvent } from "@rally/sdk";
+import Rally, { RallyError } from "@juno-ai-labs/rally";
+import type { ClientEvent, FunctionTool, SessionEvent, StoredEvent } from "@juno-ai-labs/rally";
 import type { ChatMessage } from "./chat";
 import { AGENT_NAME } from "./chat";
 

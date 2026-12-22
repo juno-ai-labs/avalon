@@ -9,7 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@rally/sdk": "workspace:*"
+    "@juno-ai-labs/rally": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22",

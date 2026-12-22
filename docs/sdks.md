@@ -12,7 +12,7 @@ source of truth; an SDK adds no behavior the server does not have.
 
 | Path | What it is |
 | --- | --- |
-| `sdks/typescript` | `@rally/sdk`, a pnpm workspace package. Zero runtime dependencies; uses the platform `fetch`. |
+| `sdks/typescript` | `@juno-ai-labs/rally`, a pnpm workspace package. Zero runtime dependencies; uses the platform `fetch`. |
 | `sdks/python` | The `rally-sdk` distribution, imported as `rally`. Built with `uv`. |
 | `sdks/go` | Module `github.com/juno-ai-labs/avalon/sdks/go`, package `rally`. Standard library only. |
 | `sdks/rust` | Crate `rally-sdk`, library `rally`. |
@@ -24,14 +24,14 @@ server through pnpm, so they need the workspace installed and a Postgres):
 
 | SDK | Checks |
 | --- | --- |
-| TypeScript | `pnpm --filter @rally/sdk typecheck`, `pnpm --filter @rally/sdk test` (and the root `pnpm lint`) |
+| TypeScript | `pnpm --filter @juno-ai-labs/rally typecheck`, `pnpm --filter @juno-ai-labs/rally test` (and the root `pnpm lint`) |
 | Python | `uv sync --locked`, `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run pytest` |
 | Go | `gofmt -l .`, `go vet ./...`, `go test -race ./...` |
 | Rust | `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` |
 | Ruby | `bundle exec rubocop`, `bundle exec rake test` |
 
-Package names are the working names; the names they are published under are
-not decided.
+The SDKs are MIT licensed; the rest of the repository is not
+([`LICENSING.md`](../LICENSING.md)).
 
 ## How it works
 
@@ -110,6 +110,53 @@ failing on them, because Rally and OpenRouter add fields over time.
   and its events, and any error that stopped it, are only in that answer.
 - **Convenience is thin.** `output_text` on a response joins its message text,
   as OpenAI's SDKs do. Nothing else hides the wire shape.
+
+### Publishing
+
+| SDK | Published as | Version lives in |
+| --- | --- | --- |
+| TypeScript | [`@juno-ai-labs/rally`](https://www.npmjs.com/package/@juno-ai-labs/rally) on npm | `package.json` |
+| Python | [`rally-sdk`](https://pypi.org/project/rally-sdk/) on PyPI | `pyproject.toml` and `uv.lock` (`uv version <version>` sets both) |
+| Rust | [`rally-sdk`](https://crates.io/crates/rally-sdk) on crates.io | `Cargo.toml` and `Cargo.lock` |
+| Ruby | [`rally-sdk`](https://rubygems.org/gems/rally-sdk) on RubyGems | `lib/rally/version.rb` |
+| Go | `github.com/juno-ai-labs/avalon/sdks/go`, served by the Go proxy | the tag alone |
+
+**To release one SDK**, change its version, merge that to `main`, then tag the
+merged commit `sdks/<language>/v<version>` and push the tag:
+
+```bash
+git tag sdks/python/v0.2.0 origin/main && git push origin sdks/python/v0.2.0
+```
+
+`.github/workflows/publish-sdks.yml` runs every CI check on that commit,
+fails if the tag and the package's version differ, and publishes. The five are
+versioned apart. A Go tag is live as soon as it is pushed, before the checks
+finish, because Go reads the repository itself. No registry lets a version be
+replaced, so a bad release is fixed by the next version.
+
+**The workflow holds no registry token.** Each registry is set to trust this
+repository, the file name `publish-sdks.yml` and the GitHub environment
+`registries`. Required reviewers on that environment make a person approve
+each publish. The first release of each package needs this setup, once:
+
+- **PyPI.** Add a pending publisher at
+  <https://pypi.org/manage/account/publishing/> for project `rally-sdk`, then
+  push the tag. A pending publisher does not reserve the name.
+- **RubyGems.** Add a pending trusted publisher at
+  <https://rubygems.org/profile/oidc/pending_trusted_publishers> for gem
+  `rally-sdk`, set the repository variable `RUBYGEMS_OWNER_ID` to the account
+  id that page shows, then push the tag.
+- **npm.** A package must exist before npm can trust a workflow, so publish the
+  first version by hand and push no tag for it. An owner of the `juno-ai-labs`
+  npm organization runs `npm login`, then in `sdks/typescript`
+  `pnpm pack --out rally.tgz` and `npm publish rally.tgz`. Then add the trusted
+  publisher in the package's settings and allow `npm publish`. npm drops a
+  trusted publisher that has not published within two days, so add it just
+  before the second release.
+- **crates.io.** The first version is by hand here too, with no tag:
+  `cargo login`, then `cargo publish` in `sdks/rust`. Then add the trusted
+  publisher in the crate's settings.
+- **Go.** Nothing to set up.
 
 ## Invariants
 
@@ -193,6 +240,22 @@ typecheck` and `pnpm test` build it first; the two chat examples under
 import it like any app would and run against the same test server.
 
 ## Changelog
+
+### 2026-12-22 — Published packages, under MIT
+
+The SDKs could only be installed from a checkout. Each now goes to its
+language's own registry from a tag, `sdks/<language>/v<version>`: Go requires
+that form for a module in a subfolder, so the other four use it too. The jobs
+use each registry's trusted publishing, because a stored token that can publish
+to every user is the secret most worth not having. The cost is that the
+workflow's file name and environment name are part of the registries' settings.
+
+The SDKs moved from the AGPL and commercial licenses to MIT, because an SDK
+ships inside its user's app and most companies will not ship AGPL code. The
+server keeps its licenses, so its code must not be copied into an SDK without
+meaning to release it. npm's name is `@juno-ai-labs/rally` because the `@rally`
+scope was already registered. Rejected for Go: a separate repository or a path
+on our own domain, which give a better name and one more thing to keep running.
 
 ### 2026-12-17 — Five hand-written SDKs over one test server
 

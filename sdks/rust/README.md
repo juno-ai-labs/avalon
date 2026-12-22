@@ -7,11 +7,9 @@ conversations with two or more people and one agent. It is async, built on
 
 ## Install
 
-The crate is not published yet. Depend on it from the repository:
-
 ```toml
 [dependencies]
-rally-sdk = { git = "https://github.com/juno-ai-labs/avalon" }
+rally-sdk = "0.1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -272,3 +270,7 @@ cargo test
 tests start `pnpm --filter @rally/server sdk-test-server` from the repository
 root once per run, which needs the repository's Node dependencies and a
 Postgres (see `docs/dev-environment.md`).
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

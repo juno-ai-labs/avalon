@@ -3,7 +3,7 @@ title: SDKs
 description: Libraries for TypeScript, Python, Go, Rust and Ruby. Each covers the whole API.
 mirrors: docs/sdks.md, sdks/typescript/README.md, sdks/python/README.md, sdks/go/README.md, sdks/rust/README.md, sdks/ruby/README.md
 ---
-Anything that speaks HTTP works with Rally, and so does an [OpenAI SDK](/docs/openai-sdk). The Rally SDKs add types for participants, addressing, sessions and events.
+Anything that speaks HTTP works with Rally, and so does an [OpenAI SDK](/docs/openai-sdk). The Rally SDKs add types for participants, addressing, sessions and events. They are MIT licensed, so a closed-source app can ship one.
 
 ## Install
 
@@ -17,7 +17,7 @@ Node 22 or newer. Build the package from a checkout, then install it in your app
 
 ```bash title="Terminal"
 git clone https://github.com/juno-ai-labs/avalon
-cd avalon && pnpm install --frozen-lockfile && pnpm --filter @rally/sdk build
+cd avalon && pnpm install --frozen-lockfile && pnpm --filter @juno-ai-labs/rally build
 cd ../your-app && npm install ../avalon/sdks/typescript
 ```
 

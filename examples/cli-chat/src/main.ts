@@ -16,8 +16,8 @@
  */
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import Rally from "@rally/sdk";
-import type { ClientEvent } from "@rally/sdk";
+import Rally from "@juno-ai-labs/rally";
+import type { ClientEvent } from "@juno-ai-labs/rally";
 import { nextMeetingFor } from "./calendar.ts";
 import { chatLines } from "./transcript.ts";
 import type { ChatLine } from "./transcript.ts";

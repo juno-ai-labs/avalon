@@ -1,5 +1,5 @@
 // docs:start create
-import Rally from "@rally/sdk";
+import Rally from "@juno-ai-labs/rally";
 
 const rally = new Rally();
 

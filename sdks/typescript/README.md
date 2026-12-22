@@ -1,4 +1,4 @@
-# @rally/sdk
+# @juno-ai-labs/rally
 
 The TypeScript client for Rally, an open source inference and agent API for
 conversations with two or more people and one agent. It has no runtime
@@ -8,18 +8,14 @@ tried on Deno.
 
 ## Install
 
-The package is not published yet. Build it from a checkout of this repository
-and install the folder:
-
 ```sh
-pnpm --filter @rally/sdk build
-npm install ./sdks/typescript   # inside this workspace: "@rally/sdk": "workspace:*"
+npm install @juno-ai-labs/rally
 ```
 
 ## Configure
 
 ```ts
-import Rally from "@rally/sdk";
+import Rally from "@juno-ai-labs/rally";
 
 const rally = new Rally({
   baseURL: "https://rally.example.com", // or RALLY_BASE_URL
@@ -94,7 +90,7 @@ tools are personal: when someone else asks for one, Rally refuses the call
 with a `rally:refused_call` item that names the owner.
 
 ```ts
-import type { InputItem, ParticipantParam } from "@rally/sdk";
+import type { InputItem, ParticipantParam } from "@juno-ai-labs/rally";
 
 const participants: ParticipantParam[] = [
   { id: "p_maya", name: "Maya", tools: [{ type: "function", name: "read_calendar" }] },
@@ -234,7 +230,7 @@ Every failure is a `RallyError` carrying Rally's `status`, `type`, `code`,
 `param` and `message`. `param` names the field Rally rejected.
 
 ```ts
-import Rally, { RallyError } from "@rally/sdk";
+import Rally, { RallyError } from "@juno-ai-labs/rally";
 
 try {
   await rally.responses.create({ model: "", input: "Hello" });
@@ -272,10 +268,14 @@ event type this version does not name; it arrives unchanged, so keep a
 ## Development
 
 ```sh
-pnpm --filter @rally/sdk typecheck
-pnpm --filter @rally/sdk test   # unit tests, then end-to-end tests against the real server
-pnpm --filter @rally/sdk build
+pnpm --filter @juno-ai-labs/rally typecheck
+pnpm --filter @juno-ai-labs/rally test   # unit tests, then end-to-end tests against the real server
+pnpm --filter @juno-ai-labs/rally build
 ```
 
 The end-to-end tests start `pnpm --filter @rally/server sdk-test-server`
 once per run, over the local Postgres (`pnpm db:start`) or `DATABASE_URL`.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

@@ -3,8 +3,8 @@ name = "rally-sdk"
 version = "0.1.0"
 description = "The Python client for Rally, the multi-person inference and agent API."
 readme = "README.md"
-license = "AGPL-3.0-only OR LicenseRef-Rally-Commercial"
-license-files = ["LICENSE", "LICENSES/*.txt"]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = ["httpx>=0.27,<1"]
 classifiers = [

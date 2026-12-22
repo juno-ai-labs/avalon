@@ -1,5 +1,5 @@
-import Rally from "@rally/sdk";
-import type { InputItem } from "@rally/sdk";
+import Rally from "@juno-ai-labs/rally";
+import type { InputItem } from "@juno-ai-labs/rally";
 
 const rally = new Rally();
 const model = "deepseek/deepseek-v4.1-flash-1214";

@@ -3,7 +3,7 @@
 Two small examples show the whole shape of a Rally app: a room where several
 people and one agent talk. [`examples/cli-chat`](../examples/cli-chat) runs in
 a terminal; [`examples/web-chat`](../examples/web-chat) is a Next.js app with
-shadcn/ui. Both use [`@rally/sdk`](../sdks/typescript); the calls are the same
+shadcn/ui. Both use [`@juno-ai-labs/rally`](../sdks/typescript); the calls are the same
 in every SDK ([`sdks.md`](sdks.md)). Moving an app that already uses an
 OpenAI SDK is a shorter path: [`moving-from-the-openai-sdk.md`](moving-from-the-openai-sdk.md).
 
@@ -30,7 +30,7 @@ message) and skips the call and its latency.
 ## Five calls
 
 ```ts
-import Rally from "@rally/sdk";
+import Rally from "@juno-ai-labs/rally";
 const rally = new Rally(); // RALLY_BASE_URL, RALLY_API_KEY
 
 // 1. A room.

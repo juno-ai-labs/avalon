@@ -90,5 +90,5 @@ the change that built this version is the
 ## License
 
 Rally is dual licensed under the GNU AGPL v3 and a commercial license from
-Juno AI Labs Inc. See [LICENSING.md](LICENSING.md) for the terms, what they do
+Juno AI Labs Inc. The client SDKs under `sdks/` are MIT. See [LICENSING.md](LICENSING.md) for the terms, what they do
 not cover, and the Contributor License Agreement.

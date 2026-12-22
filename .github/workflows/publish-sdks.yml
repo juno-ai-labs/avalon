@@ -1,0 +1,141 @@
+name: Publish SDKs
+
+# Publishes one SDK when its tag is pushed: sdks/<language>/v<version>, for
+# example sdks/python/v0.2.0. docs/sdks.md#publishing has the release steps.
+#
+# No registry token is stored here. Each registry trusts this repository, this
+# file's name and the `registries` environment, and gives the job a
+# short-lived token, so renaming either one breaks every publish.
+#
+# Repository variable:
+#   RUBYGEMS_OWNER_ID  the RubyGems account that will own the gem. RubyGems
+#                      needs it only for the first release of a new gem.
+
+on:
+  push:
+    tags:
+      - "sdks/*/v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  typescript:
+    if: startsWith(github.ref_name, 'sdks/typescript/')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: registries
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdks/typescript
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.13.1
+          run_install: false
+      # npm's trusted publishing needs npm 11.5.1 or newer, which Node 24 has.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+      - run: pnpm install --frozen-lockfile
+      - name: Check the tag matches the package version
+        run: test "$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME##*/v}"
+      # pnpm packs, because it replaces `catalog:` with real versions; npm
+      # publishes, because it exchanges the job's identity for a token.
+      - run: pnpm pack --out "$RUNNER_TEMP/rally.tgz"
+      - run: npm publish "$RUNNER_TEMP/rally.tgz"
+
+  python:
+    if: startsWith(github.ref_name, 'sdks/python/')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: registries
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdks/python
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v6
+      - name: Check the tag matches the package version
+        run: test "$(uv version --short)" = "${GITHUB_REF_NAME##*/v}"
+      - run: uv build
+      - run: uv publish --trusted-publishing always
+
+  rust:
+    if: startsWith(github.ref_name, 'sdks/rust/')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: registries
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdks/rust
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Check the tag matches the crate version
+        run: test "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "${GITHUB_REF_NAME##*/v}"
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  ruby:
+    if: startsWith(github.ref_name, 'sdks/ruby/')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: registries
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: sdks/ruby
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+      - name: Check the tag matches the gem version
+        run: test "$(ruby -r ./lib/rally/version -e 'puts Rally::VERSION')" = "${GITHUB_REF_NAME##*/v}"
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
+        with:
+          owner: ${{ vars.RUBYGEMS_OWNER_ID }}
+      - run: gem build rally-sdk.gemspec --output rally-sdk.gem
+      - run: gem push rally-sdk.gem
+
+  # A Go module has no upload: the pushed tag is the release. This asks the
+  # public proxy for it, which puts the version on pkg.go.dev.
+  go:
+    if: startsWith(github.ref_name, 'sdks/go/')
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: GOPROXY=https://proxy.golang.org go list -m "github.com/juno-ai-labs/avalon/sdks/go@v${GITHUB_REF_NAME##*/v}"

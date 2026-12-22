@@ -101,4 +101,4 @@ people are on different devices and need each other's messages as they
 arrive, or you would rather Rally keep the conversation, use a session:
 Rally holds the log, the participants and the turn, and every client reads the
 same events. [`building-a-multi-person-chat.md`](building-a-multi-person-chat.md)
-walks through two apps built that way on [`@rally/sdk`](sdks.md).
+walks through two apps built that way on [`@juno-ai-labs/rally`](sdks.md).
