@@ -285,11 +285,8 @@ h1 {
 }
 
 .who {
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
+  padding: 0.5rem 1rem;
+  border-radius: 999px;
   font-weight: 700;
   color: #0d0e10;
   border: 3px solid var(--page);
@@ -300,6 +297,10 @@ h1 {
 .p3 { --x: 64%; --y: 90%; background: #ffd66b; }
 
 .tool {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
   padding: 0.3rem 0.65rem;
   border-radius: 999px;
   background: var(--raised);
@@ -308,6 +309,11 @@ h1 {
   color: var(--muted);
   font-family: ui-monospace, Menlo, monospace;
   box-shadow: 0 4px 14px -6px rgb(0 0 0 / 0.18);
+}
+
+.tool svg {
+  width: 13px;
+  height: 13px;
 }
 
 .t1 { --x: 22%; --y: 58%; }
