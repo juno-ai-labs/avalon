@@ -718,6 +718,11 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         await store.append(accountId, sessionId, { entries: [again], schedule: false });
         const waiting = (await store.load(accountId, sessionId))?.queued ?? [];
         assert(waiting.length === 1 && waiting[0]!.messageSequence > loaded!.items[0]!.sequence, `a respond was queued at ${waiting[0]?.messageSequence}, not after its message at ${loaded!.items[0]!.sequence}`);
+        // Once it starts, the same position tells it: with the first turn over, the write below hands it the session.
+        await store.releaseTurn(accountId, sessionId, started.granted!, done);
+        await store.append(accountId, sessionId, { entries: [], schedule: true });
+        const respond = (await store.load(accountId, sessionId))?.turnStarts.find((start) => start.turnId === again.turn!.id);
+        assert(respond?.messageSequence === waiting[0]!.messageSequence, `the respond started at ${respond?.messageSequence}, not ${waiting[0]!.messageSequence}`);
         assert(loaded?.requeued.length === 1 && loaded.requeued[0]!.messageId === asked.turn!.messageId && loaded.requeued[0]!.turnId === turnId, `load read requeued ${JSON.stringify(loaded?.requeued)}`);
       },
     },

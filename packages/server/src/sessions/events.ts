@@ -210,9 +210,9 @@ export async function handleEvents(
         break;
       }
       case "session.input.respond": {
-        const target = event.message_id === undefined
-          ? transcript.findLast((item) => isUserMessage(item))
-          : transcript.find((item) => item.id === event.message_id);
+        // The newest message before it: one sent after it in this request gets its own turn.
+        const later = messages.find((message) => events.indexOf(message.event) > index);
+        const target = transcript.slice(0, later?.index).findLast((item) => isUserMessage(item) && (event.message_id === undefined || item.id === event.message_id));
         if (event.message_id !== undefined && !target) {
           throw invalidField(`events[${index}].message_id`, "is not a message in this session.", "unknown_message");
         }

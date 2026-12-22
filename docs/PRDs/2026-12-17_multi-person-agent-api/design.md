@@ -217,8 +217,8 @@ From the OpenAI SDK the Rally fields go in `extra_body`.
 5. If none is for the agent, return `rally:no_reply`.
 6. The acting participant is the author of the newest trailing message that
    is for the agent.
-7. Build the model input: the roster, each human message after its author
-   tag, a room marker on messages a `rally:no_reply` was for, the
+7. Build the model input: the roster, each human message with its author
+   trailer, a room marker on messages followed by `rally:no_reply`, the
    acting participant's `instructions` inside their message, and the union of
    all tools.
 8. Run the loop. A call to a personal tool whose owner is not the acting
@@ -380,11 +380,11 @@ Every stored event has `id`, `sequence`, `type` and `created_at`.
 | Type | Carries |
 | --- | --- |
 | `session.item.done` | A Responses item and `turn_id`, which is null for a human message and for `rally:no_reply`. Stored. |
-| `session.item.added` | The same, when an agent item starts. Sent only on the request that runs the turn; not stored, because the item's `done` event carries all of it. An `mcp_call` is added as its call is sent, after authorization and `beforeToolCall`, with `status: "in_progress"` and `output` and `error` null; its `done` follows when it is answered. |
+| `session.item.added` | The same, when an agent item starts. Sent only on the request that runs the turn; not stored, because the item's `done` event carries all of it. A cancel can leave an item with no `done`: a message with no text yet, or reasoning. An `mcp_call` is added as its call is sent, after authorization and `beforeToolCall`, with `status: "in_progress"` and `output` and `error` null; its `done` follows when it is answered. |
 | `session.turn.queued` | `turn_id`, `on_behalf_of`, `message_id`, `behind` (the turn it waits for: the turn holding the session, else the queued turn ahead of it; null when there is neither, as when the queue is held) |
 | `session.turn.created` | `turn_id`, `on_behalf_of`, `message_id`, `addressing`. Emitted when the turn starts running. |
 | `session.turn.output_text.delta` | `turn_id`, `item_id`, `delta`. Sent only on the request that runs the turn; not stored. |
-| `session.turn.completed`, `.failed`, `.cancelled`, `.interrupted` | `turn_id`, `usage`, a reason code for a failure, and for an interruption the `call_id`s whose outcome is unknown |
+| `session.turn.completed`, `.failed`, `.cancelled`, `.interrupted` | `turn_id`, `usage`, a reason code for a failure, and for an interruption the `call_id`s whose outcome is unknown. A cancelled turn's `usage` leaves out a model call the cancel cut short, unless the session has a budget; the session's usage has it |
 | `session.idle`, `session.in_progress`, `session.requires_action`, `session.budget_reached`, `session.failed` | The session's status; `requires_action` lists the waiting `call_id`s, each with `expires_at` |
 | `session.tool_result.rejected` | `call_id`, `reason` (`overtime` or `not_waiting`) |
 | `session.participant.joined`, `.updated`, `.left` | The participant, without secrets |

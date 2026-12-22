@@ -432,6 +432,26 @@ moves it.
 
 ## Decision log
 
+### 2026-12-22 — A cancel stops the answer mid-text, and the author tag goes first
+
+**Decided:** `session.input.cancel` ends the turn while the model writes, once
+the turn reads it (within `turnLeaseRenewMs`), not at the turn's next step. The
+text already sent is kept as an `incomplete` message. The model call still runs
+to its end and is charged. In a session with a budget the next turn waits for
+that charge. The response can stay open after `session.idle` until the charge
+is known, except when the session waits on the developer. The author reaches
+the model in a tag before a person's words, not in a trailer after them.
+
+**Why:** A cancelled turn went on writing for about 18 seconds, which a person
+reads as a cancel that failed. The budget has to hold however often a person
+cancels. Models read a trailer as the heading of the next message and credited
+people with each other's words.
+
+**Changes:** "Stopping" (a cancel took effect at the next step, not mid-token),
+"Following a session" (the request ended when the session was idle), and the
+word "trailer" in the security goals and in `design.md`. Shipped in
+[#1768](https://github.com/juno-ai-labs/avalon/pull/1768).
+
 ### 2026-12-22 — The hosted console has no passwords
 
 **Decided:** People sign up and in to the hosted console with a mailed link,
@@ -778,7 +798,7 @@ for a customer who needs one. A self-hoster chooses their own.
   carries the account id; the store's test suite checks that none works
   without it.
 - **A participant cannot forge an author.** The author reaches the model in a
-  server-written tag. Text a person types that looks like one is escaped
+  server-written trailer. Text a person types that looks like one is escaped
   before the model sees it (`withoutForgedAttribution` today).
 - **A participant cannot borrow another's tool by asking.** The check is on
   the acting participant, set by the server from the message's author. It is

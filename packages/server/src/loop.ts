@@ -1,4 +1,5 @@
 import type { Item } from "@rally/contracts";
+import { escapeContent } from "./attribution";
 import type { Upstream, UpstreamEvent, UpstreamUsage } from "./upstream";
 import { addUsage, emptyUsage, readModelCall } from "./upstream";
 
@@ -41,7 +42,8 @@ export interface LoopHooks {
   onCallAdded?(item: Item): void;
   /**
    * After each model call the upstream reported a final response for, whether
-   * it completed, was incomplete or failed: the one place a call is metered.
+   * it completed, was incomplete or failed. It meters every call but one a
+   * cancel cut short, which comes back as `LoopResult.unread`.
    * `stop` ends the loop (a budget or zero credit). `final` is set when the
    * call answered (completed or incomplete) without calling a tool, so no
    * step follows it: its verdict could change only how the answer reads.
@@ -59,6 +61,8 @@ export interface LoopInput {
   body: Record<string, unknown>;
   input: Record<string, unknown>[];
   hooks: LoopHooks;
+  /** Whether the conversation has a roster: the agent's own text then goes back to the model with Rally's tags escaped, as `renderForModel` sends it. */
+  multiParty: boolean;
   signal: AbortSignal;
   /**
    * Aborts when the turn is cancelled. The model call in flight ends the loop
@@ -141,7 +145,7 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
     if (call.error) throw call.error;
     const final = call.response!;
     const finalOutput = Array.isArray(final.output) ? (final.output as Record<string, unknown>[]) : [];
-    upstreamInput.push(...finalOutput);
+    upstreamInput.push(...finalOutput.map((item) => (input.multiParty && item.role === "assistant" ? { ...item, content: escapeContent(item.content) } : item)));
 
     if (verdict === "stop") {
       return {

@@ -773,12 +773,8 @@ export function postgresStore(connection: string | Db, options: PostgresStoreOpt
              (SELECT coalesce(json_agg(json_build_object('participant_id', k.participant_id, 'server_label', k.server_label, 'server_url', k.server_url, 'tool_list', k.tool_list)), '[]')
                 FROM rally_credentials k WHERE k.session_id = s.id) AS credentials,
              (SELECT ${EVENT_JSON} FROM cmp e) AS compaction,
-             (SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') FROM rally_events e
-                WHERE e.session_id = s.id AND e.type IN ('session.item.done', 'session.turn.created', 'session.message.requeued')
-                  AND e.sequence >= coalesce((SELECT coalesce((cmp.payload->>'from_sequence')::bigint, cmp.sequence) FROM cmp), 0)) AS items,
-             (SELECT coalesce(json_object_agg(t.id, t.message_sequence), '{}') FROM rally_events e JOIN rally_turns t ON t.session_id = e.session_id AND t.id = e.turn_id
-                WHERE e.session_id = s.id AND e.type = 'session.turn.created'
-                  AND e.sequence >= coalesce((SELECT coalesce((cmp.payload->>'from_sequence')::bigint, cmp.sequence) FROM cmp), 0)) AS started,
+             w.items,
+             w.started,
              (SELECT row_to_json(t) FROM rally_turns t WHERE t.session_id = s.id AND t.id = s.holder_turn_id) AS holder,
              (SELECT coalesce(json_agg(t ORDER BY t.message_sequence, t.created_at), '[]') FROM rally_turns t WHERE t.session_id = s.id AND t.status = 'queued') AS queued,
              (SELECT coalesce(json_agg(pc ORDER BY pc.emitted_at, pc.id), '[]') FROM rally_pending_calls pc
@@ -786,7 +782,13 @@ export function postgresStore(connection: string | Db, options: PostgresStoreOpt
              (SELECT coalesce(json_agg(r ORDER BY r.created_at, r.key), '[]') FROM rally_tool_receipts r WHERE r.session_id = s.id AND r.turn_id = s.holder_turn_id) AS receipts,
              (SELECT coalesce(json_agg(k.client_id), '[]') FROM rally_client_events k WHERE k.session_id = s.id AND k.client_id = ANY($4::text[])) AS stored,
              ${NOW} AS now
-           FROM (SELECT 1) AS one LEFT JOIN s ON true`,
+           FROM (SELECT 1) AS one LEFT JOIN s ON true
+           LEFT JOIN LATERAL (
+             SELECT coalesce(json_agg(${EVENT_JSON} ORDER BY e.sequence), '[]') AS items,
+                    coalesce(json_object_agg(t.id, t.message_sequence) FILTER (WHERE t.id IS NOT NULL), '{}') AS started
+               FROM rally_events e LEFT JOIN rally_turns t ON e.type = 'session.turn.created' AND t.session_id = e.session_id AND t.id = e.turn_id
+              WHERE e.session_id = s.id AND e.type IN ('session.item.done', 'session.turn.created', 'session.message.requeued')
+                AND e.sequence >= coalesce((SELECT coalesce((cmp.payload->>'from_sequence')::bigint, cmp.sequence) FROM cmp), 0)) w ON true`,
           [clock(), accountId, sessionId, clientIds],
         ),
       );

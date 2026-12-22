@@ -3,6 +3,8 @@ import type { IncomingMessage, Server } from "node:http";
 
 /** One scripted model step: text, function calls, or both. */
 export interface Step {
+  /** A finished reasoning item before the text. */
+  reasoning?: string;
   text?: string;
   calls?: { name: string; arguments?: Record<string, unknown> }[];
   /** Milliseconds to wait before the response completes. Not a way to order two events: use `hold`. */
@@ -168,6 +170,12 @@ export class FakeUpstream {
     }
     yield send("response.created", { response: { id, model: body.model, status: "in_progress", output: [] } });
     let index = 0;
+    if (step.reasoning !== undefined) {
+      const item = { type: "reasoning", id: `rs_${this.counter}`, summary: [{ type: "summary_text", text: step.reasoning }] };
+      output.push(item);
+      yield send("response.output_item.done", { output_index: index, item });
+      index += 1;
+    }
     if (step.text !== undefined) {
       const itemId = `msg_${this.counter}`;
       yield send("response.output_item.added", { output_index: index, item: { type: "message", id: itemId, role: "assistant", status: "in_progress", content: [] } });

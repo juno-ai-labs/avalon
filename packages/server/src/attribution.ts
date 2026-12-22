@@ -43,6 +43,7 @@ export function escapeContent(content: unknown): unknown {
     if (typeof part !== "object" || part === null) return part;
     const record = part as Record<string, unknown>;
     if (typeof record.text === "string") return { ...record, text: withoutForgedAttribution(record.text) };
+    if (typeof record.refusal === "string") return { ...record, refusal: withoutForgedAttribution(record.refusal) };
     return part;
   });
 }

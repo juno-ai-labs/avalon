@@ -6,6 +6,7 @@ import { mintId } from "../ids";
 import type { CallResult, LoopCall, LoopResult } from "../loop";
 import { runLoop } from "../loop";
 import { costToMicro, microToDollars } from "../money";
+import type { UpstreamUsage } from "../upstream";
 import { emptyUsage } from "../upstream";
 import { withoutForgedAttribution } from "../attribution";
 import { readingOrder, renderForModel } from "../room";
@@ -320,28 +321,49 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     await store.append(accountId, sessionId, { entries: [], addCost: { costMicro, participant: acting } }).catch(() => undefined);
   };
 
+  type CallUsage = UpstreamUsage & { model: string };
+  /** What the usage port is told of a call. */
+  const usageEvent = (call: CallUsage) => ({
+    kind: "inference" as const,
+    model: call.model,
+    cost: call.cost,
+    costMissing: call.cost_missing,
+    inputTokens: call.input_tokens,
+    outputTokens: call.output_tokens,
+    participant: acting,
+    sessionId,
+    turnId: turn.id,
+  });
+  /** Adds a call to the turn's usage, and to the cost the next write takes. */
+  const addCall = (call: CallUsage) => {
+    const costMicro = costToMicro(call.cost);
+    usageMicro += costMicro;
+    usage.cost = microToDollars(usageMicro);
+    usage.input_tokens += call.input_tokens;
+    usage.output_tokens += call.output_tokens;
+    unflushedMicro += costMicro;
+  };
+  /** What a call a cancel cut short used, once the upstream has finished it; null, and logged, when it never said. */
+  const usedBy = async (unread: NonNullable<LoopResult["unread"]>): Promise<CallUsage | null> => {
+    const used = await unread.catch((error: unknown) => {
+      logIfUnexpected(error);
+      return null;
+    });
+    if (used === null) console.error(JSON.stringify({ event: "rally_usage_missing", model: agent.model, session_id: sessionId, turn_id: turn.id }));
+    return used;
+  };
   /**
-   * Meters a model call a cancel cut short, once the upstream has finished
-   * it: the turn is released by then, so its cost is added without a lease.
-   * The response stays open for it, since work left after a response has only
-   * 30 seconds on Workers.
+   * Meters a cut call after the turn's release, so its cost is added without
+   * a lease. The response stays open for it, since work left after a response
+   * has only 30 seconds on Workers.
    */
   const meterUnread = (unread: NonNullable<LoopResult["unread"]>) => {
-    const work = unread.then(async (used) => {
+    const work = usedBy(unread).then(async (used) => {
       if (used === null) return;
-      recordUsageLater(context, {
-        kind: "inference",
-        model: used.model,
-        cost: used.cost,
-        costMissing: used.cost_missing,
-        inputTokens: used.input_tokens,
-        outputTokens: used.output_tokens,
-        participant: acting,
-        sessionId,
-        turnId: turn.id,
-      });
+      recordUsageLater(context, usageEvent(used));
       const costMicro = costToMicro(used.cost);
-      if (costMicro > 0) await store.append(accountId, sessionId, { entries: [], addCost: { costMicro, participant: acting } });
+      // A budget set since the cancel can be reached here.
+      if (costMicro > 0) await sink.stored((await store.append(accountId, sessionId, { entries: [], addCost: { costMicro, participant: acting } })).events);
     }).catch((error: unknown) => logIfUnexpected(error));
     sink.keepOpen(work);
     context.waitUntil(work);
@@ -714,6 +736,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       upstream: context.upstream,
       body,
       input: from,
+      multiParty: true,
       signal,
       cancel: cancelling.signal,
       hooks: {
@@ -755,23 +778,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         onCallAdded: prewarm,
         afterModelCall: async (step, { final }) => {
           lastCall = { input_tokens: step.input_tokens, output_tokens: step.output_tokens };
-          const stepMicro = costToMicro(step.cost);
-          usageMicro += stepMicro;
-          usage.cost = microToDollars(usageMicro);
-          usage.input_tokens += step.input_tokens;
-          usage.output_tokens += step.output_tokens;
-          unflushedMicro += stepMicro;
-          const event = {
-            kind: "inference" as const,
-            model: step.model,
-            cost: step.cost,
-            costMissing: step.cost_missing,
-            inputTokens: step.input_tokens,
-            outputTokens: step.output_tokens,
-            participant: acting,
-            sessionId,
-            turnId: turn.id,
-          };
+          addCall(step);
+          const event = usageEvent(step);
           // The answer's own debit runs after the release (founder decision,
           // 2026-12-17): its verdict could only relabel a finished answer. The
           // session's usage and budget above and below stay exact.
@@ -828,6 +836,20 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       state.items.push(...steer.splice(0));
       result = await loopFrom(renderInput().input);
     }
+    // Under a budget the turn keeps the session until its cut call is counted:
+    // released before, the next turn would start on a budget already spent,
+    // and cancelling again and again would pass it without limit. The text
+    // has stopped all the same, and the timer keeps the lease.
+    let { unread } = result;
+    if (unread && limitMicro !== null) {
+      const used = await usedBy(unread);
+      unread = undefined;
+      if (used !== null) {
+        addCall(used);
+        debits.push(usageEvent(used));
+      }
+      if (lost) throw new LostLease();
+    }
     // Only a turn that answered compacts: not one that failed, was cancelled,
     // waits on the developer, or stopped at the budget or out of credit. It
     // runs after the release, under `waitUntil`, so neither the turn's end
@@ -838,8 +860,8 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     clearInterval(timer);
     const turnUsage = { ...usage, participant: acting };
     const addCost = unflushedMicro > 0 ? { costMicro: unflushedMicro, participant: acting } : undefined;
+    if (unread) meterUnread(unread);
     if (result.unread) {
-      meterUnread(result.unread);
       // What the caller saw is what the turn said. The cut call's reasoning
       // goes: an upstream refuses reasoning whose message never followed.
       held.splice(0, held.length, ...held.filter((item) => item.type === "message"));

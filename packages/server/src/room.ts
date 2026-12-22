@@ -85,9 +85,10 @@ export function readingOrder<T extends Item & { sequence: number }>(
   const late = new Map(turns.requeued.map((steer) => [steer.messageId, steer.turnId]));
   // The turn each message started. A `session.input.respond` names a message
   // stored before it, which earlier turns may have read: not that message's own.
-  // Reversed, so the first turn to start on a message is the one kept.
+  // Reversed, so the first turn to start on a message is the one kept. A steer
+  // that joined a turn started none, though a respond can share its sequence.
   const ownTurn = new Map([...turns.queued, ...[...turns.turnStarts].reverse()].map((turn) => [`${turn.messageSequence} ${turn.messageId}`, turn.turnId]));
-  const ownTurnOf = (item: T) => late.get(String(item.id)) ?? ownTurn.get(`${item.sequence} ${String(item.id)}`);
+  const ownTurnOf = (item: T) => late.get(String(item.id)) ?? (item.delivery === "steer" ? undefined : ownTurn.get(`${item.sequence} ${String(item.id)}`));
   const waiting = new Set(turns.queued.map((turn) => turn.turnId));
   const after = new Map<number, T[]>();
   /** Items not where they were stored: moved, or left out. */
@@ -96,7 +97,8 @@ export function readingOrder<T extends Item & { sequence: number }>(
     if (typeof item.turn_id === "string" || !isUserMessage(item)) continue;
     if (item.delivery === "steer" && !late.has(String(item.id))) continue;
     const turnId = ownTurnOf(item);
-    if (turnId !== undefined && waiting.has(turnId)) {
+    // Never the message this turn answers, though its own turn may still wait.
+    if (turnId !== undefined && waiting.has(turnId) && item.id !== turns.turn.messageId) {
       moved.add(item);
       continue;
     }
@@ -113,14 +115,40 @@ export function readingOrder<T extends Item & { sequence: number }>(
     if (typeof item.turn_id === "string" && item.type !== "compaction") out.push(...(after.get(item.sequence) ?? []));
   }
   // The turn a respond started reads the message it answers last, or its input
-  // could end with an earlier answer. Unfinished tool work stays last instead.
+  // could end with an earlier answer. Unfinished tool work for that same
+  // message stays last instead; work for another message, perhaps another
+  // person's, does not.
   const start = startOf.get(turns.turn.id);
-  const asked = out.findIndex((item) => item.id === turns.turn.messageId && ownTurnOf(item) !== turns.turn.id);
-  if (start === undefined || turns.turn.messageId === null || asked === -1) return out;
+  const asked = out.findLastIndex((item) => isUserMessage(item) && item.id === turns.turn.messageId);
+  if (start === undefined || turns.turn.messageId === null || asked === -1 || ownTurnOf(out[asked]!) === turns.turn.id) return out;
+  const message = out[asked]!;
   const own = out.findIndex((item) => item.sequence > start && item.type !== "compaction");
   const before = own === -1 ? out : out.slice(0, own);
-  if (before.findLast((item) => !String(item.type).startsWith("rally:"))?.role === undefined) return out;
-  return [...before.filter((_, index) => index !== asked), out[asked]!, ...out.slice(before.length)];
+  const last = before.findLast(isRead);
+  if (last && isToolWork(last)) {
+    // An imported item has no turn: its work is for the last message before it.
+    const isFor = typeof last.turn_id !== "string"
+      ? before.findLast(isUserMessage) === message
+      : turns.turnStarts.some((turn) => turn.turnId === last.turn_id && turn.messageId === message.id)
+        || (message.delivery === "steer" && turns.turnStarts[firstAbove(starts, message.sequence) - 1]?.turnId === last.turn_id);
+    if (isFor) return out;
+  }
+  const rest = before.filter((_, index) => index !== asked);
+  // Gemini refuses an input that starts with a function call, so a message
+  // that alone comes before one stays there and is repeated at the end.
+  const next = rest.find(isRead);
+  const opens = before.find(isRead) === message && next !== undefined && isToolWork(next);
+  return [...(opens ? before : rest), message, ...out.slice(before.length)];
+}
+
+/** Whether the model reads anything for this item (`renderForModel`). */
+function isRead(item: Item): boolean {
+  return item.type !== "rally:no_reply" && item.parent_id === undefined && !(item.type === "rally:code_call" && item.status === "in_progress");
+}
+
+/** A call, its output, or the reasoning before one: neither a message nor a summary. */
+function isToolWork(item: Item): boolean {
+  return item.role === undefined && item.type !== "compaction";
 }
 
 /** The index of the first value in ascending `sorted` above `value`: its length when there is none. */
@@ -187,7 +215,9 @@ export function renderForModel(input: RenderInput): RenderedInput {
   const names = new Map(input.participants.map((participant) => [participant.id, participant.name]));
   const roomSaid = messagesSaidToRoom(input.items);
   // The turn a `session.input.respond` started is asked to answer its message, whoever it was said to.
-  roomSaid.delete(input.items.findIndex((item) => input.answering != null && item.id === input.answering));
+  // Whether the instructions explain the marker depends on the history alone, so they stay the same for that turn.
+  const explainsRoom = roomSaid.size > 0;
+  roomSaid.delete(input.items.findLastIndex((item) => input.answering != null && isUserMessage(item) && item.id === input.answering));
   const actingMessageIndex = input.acting === null ? -1 : newestMessageBy(input.items, input.acting);
   const acting = input.participants.find((participant) => participant.id === input.acting);
 
@@ -283,7 +313,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
   if (input.instructions) sections.push(input.instructions);
   if (input.multiParty) {
     sections.push(ROOM_PREAMBLE);
-    if (roomSaid.size > 0) sections.push(ROOM_MESSAGES);
+    if (explainsRoom) sections.push(ROOM_MESSAGES);
     const bringsTools = input.participants.some((participant) => (participant.tools?.length ?? 0) > 0);
     if (bringsTools || input.items.some((item) => item.type === "rally:refused_call")) sections.push(ROOM_TOOLS);
     if (input.participants.some((participant) => participant.instructions)) sections.push(ROOM_INSTRUCTIONS);

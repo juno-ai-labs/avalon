@@ -263,7 +263,9 @@ The eighteen guarantees, each a check in `suite.ts`:
 18. `load` returns each item with its event's `turn_id`, null for a person's
     message, and, from the same window, the turn id, message id and sequence of
     each `session.turn.created` event with its turn's `messageSequence`
-    (`turnStarts`), which for a respond is later than its message's, and the
+    (`turnStarts`), which for a respond is later than its message's, or
+    equal when that message was the last event stored, as a steer that joined
+    a turn can be, and the
     message and turn ids of each `session.message.requeued` event (`requeued`).
     A turn reads by them where the agent first read each message
     (`readingOrder` in `rally-server.md`).
@@ -354,7 +356,8 @@ queue position (`messageSequence`), where it held only the start, and
 and place each message where its own turn read it.
 
 **Considered and rejected:** A second read for the queue, which every turn
-would pay for: `load` joins the turns to the events it already reads. A field
+would pay for: `load` joins the turns to the events it already reads, in one
+scan. A field
 on the public `session.turn.created` event that marks a respond, when a turn's
 queue position already tells it from the message's own turn.
 

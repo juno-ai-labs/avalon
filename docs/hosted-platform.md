@@ -77,7 +77,9 @@ credit for a call that has not finished. So requests that run at the same
 time can each pass the check while the balance is still positive and each
 spend past zero. The design accepts this overspend: each request in flight
 when the balance crosses zero finishes the model call it has under way, plus
-the addressing decision before it when it made one. The next model call it
+the addressing decision before it when it made one. A cancel adds to this: in a
+session with no budget the cut call finishes behind the next turn's, so one
+request can have several calls under way, one for each cancel. The next model call it
 would make is refused, and every request after that gets 402. Closing the
 gap would need credit reserved before each call: a write before every model
 call, to save at most one call per concurrent request.
