@@ -242,7 +242,10 @@ async function load() {
   try {
     loaded = await api("/account");
   } catch (error) {
-    if (error.status !== 401) throw error;
+    if (error.status !== 401) {
+      if (read < lastShown) return;
+      throw error;
+    }
   }
   // Another tab changed who is signed in meanwhile, so this answer is not theirs.
   if (localStorage.getItem(TOKEN) !== token) return load();
@@ -260,7 +263,8 @@ async function refresh() {
   if (!account || $("settings").hidden) return;
   try {
     await load();
-  } catch {
+  } catch (error) {
+    console.error(error);
     $("out-of-date").hidden = false;
   }
 }
@@ -322,7 +326,11 @@ function openAuth(step, { code = "", error = "" } = {}) {
   if (step === "shown") $("auth-shown").focus();
 }
 
-const destination = () => localStorage.getItem(NEXT) ?? "#/settings/credits";
+/** To where the person was headed. Fires no hashchange, since the account was read a moment ago. */
+function goOn() {
+  history.pushState(null, "", localStorage.getItem(NEXT) ?? "#/settings/credits");
+  route();
+}
 
 /** Keeps a finished sign-in and goes on to where the person was headed. */
 async function signedIn({ token, created }) {
@@ -337,7 +345,7 @@ async function signedIn({ token, created }) {
     throw new Error("You are signed in, but the console did not load. Reload the page.");
   }
   $("auth-dialog").close();
-  location.hash = destination();
+  goOn();
 }
 
 // Another tab of this browser signed in or out. Show the same account here,
@@ -356,7 +364,7 @@ window.addEventListener("storage", async (event) => {
   }
   if (!waiting || !account) return;
   $("auth-dialog").close();
-  location.hash = destination();
+  goOn();
 });
 
 for (const button of document.querySelectorAll("[data-open]")) {
