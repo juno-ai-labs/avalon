@@ -243,11 +243,13 @@ h1 {
   font-size: 0.85rem;
 }
 
-/* The agent, the people and their tools, each on its own ring: --r is the ring, --a the angle clockwise from the right. */
+/* The agent, the people and their tools, each on its own ring. --r is the
+   ring's radius and --a the angle, clockwise from the right. */
 .orbit {
   position: relative;
   aspect-ratio: 1;
-  width: min(100%, 500px);
+  /* Tool labels reach past the outer ring, so the column keeps room for them. */
+  width: min(92%, 500px);
   justify-self: center;
 }
 
@@ -258,6 +260,7 @@ h1 {
   inset: var(--inset);
 }
 
+/* A ring's radius, the --r of its labels, is 50% minus its inset. */
 .r1 { --inset: 30%; }
 .r2 { --inset: 15%; border-style: dashed; }
 .r3 { --inset: 0; }
@@ -1019,6 +1022,11 @@ footer {
   .who {
     padding: 0.3rem 0.7rem;
     font-size: 0.85rem;
+  }
+
+  .agent-pill {
+    padding: 0.2rem 0.55rem;
+    font-size: 0.75rem;
   }
 
   .tool {
