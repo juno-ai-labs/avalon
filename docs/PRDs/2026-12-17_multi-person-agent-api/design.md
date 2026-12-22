@@ -179,7 +179,7 @@ amount debited from credits on the hosted platform.
 ### Request
 
 ```json
-{"model": "openai/gpt-4o-mini",
+{"model": "deepseek/deepseek-v4.1-flash-1214",
  "instructions": "You help this team plan releases.",
  "participants": [
    {"id": "p_maya", "name": "Maya",
@@ -228,7 +228,7 @@ From the OpenAI SDK the Rally fields go in `extra_body`.
 ### Response
 
 ```json
-{"id": "resp_01", "object": "response", "status": "completed", "model": "openai/gpt-4o-mini",
+{"id": "resp_01", "object": "response", "status": "completed", "model": "deepseek/deepseek-v4.1-flash-1214",
  "output": [
    {"type": "function_call", "id": "fc_01", "call_id": "call_1", "name": "run_sql",
     "arguments": "{\"query\":\"select region, sum(revenue) ...\"}",
@@ -272,7 +272,7 @@ model.
 ### Request
 
 ```json
-{"model": "openai/gpt-4o-mini",
+{"model": "deepseek/deepseek-v4.1-flash-1214",
  "instructions": "You help this team plan releases.",
  "participants": [{"id": "p_maya", "name": "Maya"}, {"id": "p_theo", "name": "Theo"}],
  "input": [ ...the transcript so far... ]}
@@ -337,7 +337,7 @@ model.
 
 ```json
 {"id": "sess_01", "object": "session", "status": "idle",
- "agent": {"model": "openai/gpt-4o-mini",
+ "agent": {"model": "deepseek/deepseek-v4.1-flash-1214",
            "instructions": "You help this team plan releases.",
            "tools": [{"type": "mcp", "server_label": "docs", "server_url": "https://mcp.example.com/mcp"},
                      {"type": "rally:code"}],

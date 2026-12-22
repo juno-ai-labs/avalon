@@ -14,7 +14,7 @@ export function rally(): Rally {
   return client;
 }
 
-export const MODEL = process.env.RALLY_MODEL ?? "openai/gpt-4o-mini";
+export const MODEL = process.env.RALLY_MODEL ?? "deepseek/deepseek-v4.1-flash-1214";
 
 /** The agent's one function tool. Rally hands each call back to this app to run. */
 export const TOOLS: FunctionTool[] = [

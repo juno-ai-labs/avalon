@@ -29,7 +29,7 @@ const { values } = parseArgs({
   options: {
     name: { type: "string" },
     session: { type: "string" },
-    model: { type: "string", default: process.env.RALLY_MODEL ?? "openai/gpt-4o-mini" },
+    model: { type: "string", default: process.env.RALLY_MODEL ?? "deepseek/deepseek-v4.1-flash-1214" },
   },
 });
 if (!values.name) {

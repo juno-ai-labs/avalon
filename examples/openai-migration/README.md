@@ -27,7 +27,7 @@ environment points there:
 
 ```bash
 export OPENAI_BASE_URL=http://127.0.0.1:<port>/v1 OPENAI_API_KEY=<key>
-MODEL=openai/gpt-4o-mini node src/before.ts
+MODEL=deepseek/deepseek-v4.1-flash-1214 node src/before.ts
 ```
 
 And the multi-person version, with the room's members as arguments:
