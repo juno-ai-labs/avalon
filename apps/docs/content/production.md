@@ -42,4 +42,5 @@ A turn runs inside the request that started it, and can take a while when the ag
 ## In your app
 
 - Give each session a [budget](/docs/credits-and-costs#give-a-session-a-budget).
-- Show nothing for `rally:no_reply`, and something helpful for `session.turn.failed`.
+- Show nothing for `rally:no_reply`, unless its [`reason`](/docs/addressing#why-the-agent-did-not-answer) is `budget_reached` or `insufficient_credits`. Say so for those two, or the agent looks broken.
+- Show something helpful for `session.turn.failed`.

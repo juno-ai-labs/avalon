@@ -50,7 +50,7 @@ curl http://localhost:8787/v1/responses \
 ```
 
 To run it yourself, with Docker (on Railway, Render or any host), on Node, or
-on Cloudflare Workers, follow [`apps/self-host`](apps/self-host/README.md).
+on Cloudflare Workers, follow the [self-hosting guide](https://rallywith.ai/docs/self-hosting).
 
 ## Repository
 

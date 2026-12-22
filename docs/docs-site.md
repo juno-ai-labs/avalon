@@ -39,9 +39,11 @@ same change**, whether the change is in code (an error code, a variable, a
 limit, a price) or in Markdown. An internal detail or a changelog entry does
 not. To find the pages, search `apps/docs/content` for the name you changed.
 
-**Outside guides live only here.** The Markdown in the rest of the repository
-links to a page instead of repeating it. A README says how to run its own
-folder. A page leaves out file paths, decisions and internals.
+**Outside guides live only here.** `docs/` and the other READMEs link to a page
+instead of repeating it. Three kinds of file are read away from the site and
+keep their own copy: the root README's quick start, each SDK's README, and the
+agent skill in `apps/console/public/agent-skills`. Change those together with
+the page. A page leaves out file paths, decisions and internals.
 
 ### Writing a page
 
@@ -99,8 +101,8 @@ rest of `docs/`). It keeps no copy of older versions.
 ## Failure modes and limits
 
 - **A page is wrong but well formed.** No check compares a page's words with
-  the server. A person or an agent has to. The JSON responses shown are also written
-  by hand.
+  the code; a person or an agent has to. The JSON responses shown are also
+  written by hand.
 - **Prose code is not run.** Only `samples/` runs. Fences in a page, such as
   the self-hosting commands and the `createRallyServer` options, do not.
 - **A failed build stops the platform's deploy**, because the site is
@@ -124,7 +126,8 @@ to check. Most pages named `rally-server.md`, so the script printed most of
 the site, and it said nothing when code changed. The rule is now one sentence
 about what an outside developer sees. The two guides in `docs/` and the
 deploy steps in the self-host README repeated pages here, so the pages are
-the only copy. A future change should link to a page, not restate it.
+the only copy. This overturns the `mirrors` rule in the entry below. A future
+change should link to a page, not restate it.
 
 ### 2026-12-22 — A documentation site built from Markdown
 

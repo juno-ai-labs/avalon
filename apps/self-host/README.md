@@ -21,10 +21,11 @@ covers new versions, logs and TLS. The same pages are in this repository, in
 
 | File | What it does |
 | --- | --- |
-| `src/node.ts` | The server on Node: applies migrations, serves, and lets running turns finish on SIGTERM. The root `Dockerfile` runs its bundle. |
-| `src/worker.ts` | The server on Workers. It does not apply migrations. |
+| `src/node.ts` | The server on Node: serves, and lets running turns finish on SIGTERM. |
+| `src/migrate.ts` | Applies the database migrations. `pnpm start` and the root `Dockerfile` run it before the server; nothing else does. |
+| `src/worker.ts` | The server on Workers. Apply the migrations from your machine before you deploy. |
 | `wrangler.jsonc` | The Worker's settings: placement, Hyperdrive and the Code Mode binding. |
 
-Copy the folder, and change what you need in the configuration object in
+Fork the repository, and change what you need in the configuration object in
 `src/node.ts` or `src/worker.ts`.
 [Customize](https://rallywith.ai/docs/self-hosting/customize) has every option.
