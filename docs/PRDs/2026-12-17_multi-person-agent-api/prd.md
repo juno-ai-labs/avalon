@@ -107,7 +107,8 @@ first evidence will be whether developers send requests.
     is called, a turn makes one read and one small write to the store, and
     starts no per-session process. Addressing is decided before the write,
     so the message and its turn are stored together.
-12. Every package is under one dual licence: AGPL-3.0 or commercial.
+12. The server and platform are under one dual licence: AGPL-3.0 or
+    commercial. The client SDKs are MIT.
 
 ## Non-goals
 
@@ -697,6 +698,9 @@ counts toward the session's budget like the addressing decision.
     into a closed product does, so a developer who wants Rally's types
     generates them from the OpenAPI document or buys the commercial
     licence. Rejected: MIT for the wire schemas.
+    **Narrowed on 2026-12-22:** the client SDKs are MIT, because a published
+    SDK ships inside its user's app. The server, platform and wire schemas
+    keep the dual licence.
 
 20. **The loop lives in the server package.** The founder ruled on
     2026-12-17 that the ideas matter more than any earlier code, so the turn

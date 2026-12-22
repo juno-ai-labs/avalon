@@ -1,4 +1,4 @@
-import Rally from "@rally/sdk";
+import Rally from "@juno-ai-labs/rally";
 
 const rally = new Rally();
 const session = await rally.sessions.create({ agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_theo", name: "Theo" }] });

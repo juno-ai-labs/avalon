@@ -222,3 +222,7 @@ The end-to-end tests start the real server with
 `pnpm --filter @rally/server sdk-test-server` from the repository root, so
 they need the repository's Node setup and Postgres (see
 `docs/dev-environment.md`). Without `pnpm` on `PATH` they are skipped.
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

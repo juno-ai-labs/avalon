@@ -1,7 +1,7 @@
 # Terminal chat
 
 A chat for several people and one agent, one terminal per person, on one
-Rally session. About 190 lines over [`@rally/sdk`](../../sdks/typescript).
+Rally session. About 190 lines over [`@juno-ai-labs/rally`](../../sdks/typescript).
 The guide is [Build a multi-person chat](https://rallywith.ai/docs/build-a-chat).
 
 ## Run it
@@ -10,7 +10,7 @@ From the repository root, install and build the SDK once:
 
 ```bash
 pnpm install
-pnpm --filter @rally/sdk build
+pnpm --filter @juno-ai-labs/rally build
 ```
 
 Point it at a Rally server: your own (`apps/self-host`), the hosted platform,

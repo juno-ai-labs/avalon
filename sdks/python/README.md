@@ -8,11 +8,10 @@ implementation; the only runtime dependency is `httpx`.
 
 ## Install
 
-Python 3.10 or later. The package is not published yet; install it from a
-checkout of this repository:
+Python 3.10 or later:
 
 ```sh
-uv add ./sdks/python        # or: pip install ./sdks/python
+uv add rallywithai        # or: pip install rallywithai
 ```
 
 ## Configure
@@ -281,3 +280,7 @@ uv run mypy
 uv run pytest tests/unit
 uv run pytest tests/e2e   # starts the SDK test server; needs pnpm and Postgres, see docs/dev-environment.md
 ```
+
+## License
+
+MIT. See [`LICENSE`](LICENSE).

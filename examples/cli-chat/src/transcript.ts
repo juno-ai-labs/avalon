@@ -1,4 +1,4 @@
-import type { StoredEvent } from "@rally/sdk";
+import type { StoredEvent } from "@juno-ai-labs/rally";
 
 /** One line of the chat as a person reads it. */
 export interface ChatLine {

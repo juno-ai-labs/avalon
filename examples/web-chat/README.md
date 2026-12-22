@@ -2,7 +2,7 @@
 
 A chat room for several people and one agent, in Next.js with
 [shadcn/ui](https://ui.shadcn.com) components, over
-[`@rally/sdk`](../../sdks/typescript). The guide is
+[`@juno-ai-labs/rally`](../../sdks/typescript). The guide is
 [Build a multi-person chat](https://rallywith.ai/docs/build-a-chat).
 
 ## Run it
@@ -13,7 +13,7 @@ model and needs no model key):
 
 ```bash
 pnpm install
-pnpm --filter @rally/sdk build
+pnpm --filter @juno-ai-labs/rally build
 pnpm --filter @rally/server sdk-test-server   # prints {"url": ..., "apiKey": ...}
 ```
 

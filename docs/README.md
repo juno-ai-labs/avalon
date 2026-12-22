@@ -36,7 +36,7 @@ documentation site; [`docs-site.md`](docs-site.md) has when and how to change it
 
 | Document | Owns |
 | --- | --- |
-| [`sdks.md`](sdks.md) | The five SDKs under `sdks/`: their shared surface, conventions and test server. |
+| [`sdks.md`](sdks.md) | The five SDKs under `sdks/`: their shared surface, conventions, test server and publishing. |
 
 The guides for building on Rally are pages of the
 [documentation site](https://rallywith.ai/docs/), in `apps/docs/content`.

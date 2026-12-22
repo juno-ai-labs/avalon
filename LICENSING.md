@@ -2,7 +2,11 @@
 
 Copyright (c) 2026 Juno AI Labs Inc.
 
-Rally is dual licensed. You may use the code in this repository under either:
+The client SDKs under [`sdks/`](sdks/) are under the MIT license, so any app,
+open or closed, can ship one. Each SDK's folder holds its own `LICENSE`.
+
+Everything else in this repository is dual licensed. You may use it under
+either:
 
 1. **The GNU Affero General Public License, version 3 only** (`AGPL-3.0-only`).
    The full text is in [`LICENSE`](LICENSE). In short: you may use, change and
@@ -13,12 +17,12 @@ Rally is dual licensed. You may use the code in this repository under either:
    example to keep changes private or ship it inside a closed product. Write to
    help@rallywith.ai with "Commercial license" in the subject.
 
-The SPDX expression for first-party code is
+The SPDX expression for first-party code outside `sdks/` is
 `AGPL-3.0-only OR LicenseRef-Rally-Commercial`.
 
 ## What this does not cover
 
-- **Trademarks.** Neither license grants any right to the names Rally, Juno AI
+- **Trademarks.** None of these licenses grants any right to the names Rally, Juno AI
   Labs or Juno Labs, the Rally mark, or other brand assets, including those in
   [`assets/brand/`](assets/brand/). A fork or hosted copy must use its own name
   and mark.
@@ -29,9 +33,12 @@ The SPDX expression for first-party code is
 
 ## Keeping the tree consistent
 
-- Every first-party `package.json` sets
+- Every first-party `package.json` outside `sdks/` sets
   `"license": "AGPL-3.0-only OR LicenseRef-Rally-Commercial"`. A new package
   copies that line and adds no `LICENSE` file of its own.
+- Every SDK's manifest says `MIT` and its folder holds the MIT `LICENSE`, which
+  ships in the published package. Do not copy code from the server or contracts
+  packages into an SDK unless Juno means to release that code under MIT.
 - Code, fonts or other assets copied in from elsewhere need a license that is
   compatible with the AGPL and that does not stop Juno from offering the
   commercial license, so GPL or AGPL code Juno does not own cannot come in. Keep

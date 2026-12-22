@@ -1,4 +1,4 @@
-import Rally, { RallyError } from "@rally/sdk";
+import Rally, { RallyError } from "@juno-ai-labs/rally";
 
 const rally = new Rally();
 

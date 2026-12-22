@@ -11,7 +11,7 @@
     "test": "vitest run && node scripts/run-samples.mjs curl typescript"
   },
   "dependencies": {
-    "@rally/sdk": "workspace:*"
+    "@juno-ai-labs/rally": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "latest",

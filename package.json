@@ -23,9 +23,9 @@
     "docs:site": "pnpm --filter @rally/docs generate",
     "docs:check": "node scripts/check-document-headings.mjs",
     "openapi": "pnpm --filter @rally/contracts openapi",
-    "test": "pnpm --filter @rally/sdk build && pnpm -r --no-sort --no-bail --if-present test",
+    "test": "pnpm --filter @juno-ai-labs/rally build && pnpm -r --no-sort --no-bail --if-present test",
     "test:scripts": "node --test scripts/*.test.mjs",
-    "typecheck": "pnpm --filter @rally/sdk build && pnpm -r --no-sort --if-present typecheck",
+    "typecheck": "pnpm --filter @juno-ai-labs/rally build && pnpm -r --no-sort --if-present typecheck",
     "lint": "eslint . --max-warnings=0 --cache",
     "lint:fresh": "rm -f .eslintcache && pnpm lint",
     "build": "pnpm -r --if-present build"
