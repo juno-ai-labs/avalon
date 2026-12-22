@@ -1,3 +1,7 @@
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
-__version__ = version("rallywithai")
+try:
+    __version__ = version("rallywithai")
+except PackageNotFoundError:
+    # A bundled or vendored copy may not carry the package's metadata.
+    __version__ = "unknown"
