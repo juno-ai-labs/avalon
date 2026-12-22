@@ -161,7 +161,7 @@ function showNav() {
 }
 
 function describeUsage(row) {
-  return row.detail.kind === "decision" ? "Addressing" : "Conversation";
+  return { decision: "Addressing", compaction: "Compaction" }[row.detail.kind] ?? "Conversation";
 }
 
 function render() {
@@ -207,8 +207,17 @@ function render() {
       revoke.textContent = "Revoke";
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${key.name}? Requests with it will be refused.`)) return;
-        await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
+        let failed = null;
+        try {
+          await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
+        } catch (error) {
+          failed = error;
+        }
         await refresh();
+        // A lost answer may still have revoked it, so the list decides.
+        if (failed && !account?.keys.find(({ id }) => id === key.id)?.revoked_at) {
+          alert(`Rally did not confirm that ${key.name} is revoked, so it may still work. ${failed.message}`);
+        }
       });
       action.append(revoke);
     }
@@ -230,7 +239,7 @@ function render() {
       cell(describeUsage(row)),
       cell(count.format(row.detail.input_tokens ?? 0), "number"),
       cell(count.format(row.detail.output_tokens ?? 0), "number"),
-      cell(precise.format(Math.abs(row.amount_usd)), "number"),
+      cell(row.detail.cost_missing && row.amount_usd === 0 ? "Not reported" : precise.format(Math.abs(row.amount_usd)), "number"),
     );
     usageRows.append(tr);
   }
@@ -447,6 +456,7 @@ for (const [id, path] of [["sign-out", "/logout"], ["sign-out-everywhere", "/log
 // --- Keys ------------------------------------------------------------------
 
 $("create-key").addEventListener("click", () => {
+  $("new-key-error").textContent = "";
   $("new-key").hidden = false;
   $("new-key-shown").hidden = true;
   $("key-dialog").showModal();
@@ -455,7 +465,22 @@ $("create-key").addEventListener("click", () => {
 $("new-key").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = new FormData(event.target).get("name");
-  const created = await api("/keys", { body: { name } });
+  $("new-key-error").textContent = "";
+  // A second click would make a second key.
+  event.submitter.disabled = true;
+  let created;
+  try {
+    created = await api("/keys", { body: { name } });
+  } catch (error) {
+    // With no answer the key may exist, and nobody can see its value now.
+    $("new-key-error").textContent = error.status
+      ? error.message
+      : `Rally did not confirm the key was made. If it is in your list, revoke it and make another. ${error.message}`;
+    if (error.status !== 401) await refresh();
+    return;
+  } finally {
+    event.submitter.disabled = false;
+  }
   $("new-key-value").textContent = created.key;
   $("new-key").hidden = true;
   $("new-key-shown").hidden = false;

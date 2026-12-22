@@ -229,7 +229,8 @@ signed out opens the sign-in dialog. Its layout is a nod to OpenRouter's
 landing and settings pages, in Rally's own words, mark and colours. Credits
 shows the balance, preset amounts with the fee worked out before you pay, and
 purchases; keys creates a key in a dialog that shows it once; activity lists
-recent model calls from the ledger with tokens and cost. Every open of a
+recent model calls from the ledger with tokens and cost, or "Not reported" for
+a call with `cost_missing` that debited nothing. Every open of a
 settings page, and every return to its browser tab, reads the account again;
 the last numbers stay up until the new ones arrive, and a notice appears if
 that read fails. Checkout returns to
