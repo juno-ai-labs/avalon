@@ -15,9 +15,11 @@ Every step is plain HTTP. Errors are `{"error": {"type", "code", "param", "messa
 # Sign up or sign in; the steps are the same. Rally mails the owner a link.
 curl -s https://rallywith.ai/console/api/sign-in \
   -H "Content-Type: application/json" -d '{"email": "owner@example.com"}'
-# => {"request": "rq_...", "expires_at": ...}
+# => {"request": "rq_...", "expires_at": ...}   (milliseconds since 1970)
+# To ask again for the same email, send the same "request" too.
 
-# Ask the owner to open the link and give you the six-digit code it shows.
+# Ask the owner to open the link, press "Show my code" and give you the code.
+# code_wrong: try again, five times at most. sign_in_ended: start over.
 curl -s https://rallywith.ai/console/api/sign-in/code \
   -H "Content-Type: application/json" \
   -d '{"request": "rq_...", "code": "123456"}'

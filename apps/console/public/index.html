@@ -272,6 +272,7 @@
             <div>
               <p class="label">Balance</p>
               <p class="balance" id="balance"></p>
+              <p class="hint" id="credits-email"></p>
             </div>
           </div>
           <p class="notice" id="no-credit" hidden>
@@ -375,7 +376,7 @@
       </div>
     </footer>
 
-    <dialog id="auth-dialog">
+    <dialog id="auth-dialog" aria-labelledby="auth-title">
       <form id="auth" method="dialog">
         <div class="dialog-head">
           <span class="tile"><img src="/mark.png" alt="" /></span>
@@ -383,10 +384,10 @@
         </div>
         <p class="hint" id="auth-note" role="status"></p>
         <label id="auth-email">Email <input name="email" type="email" autocomplete="email" required /></label>
-        <p class="shown-code" id="auth-shown" hidden></p>
+        <p class="shown-code" id="auth-shown" tabindex="-1" hidden></p>
         <label id="auth-code" hidden>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*(\d\s*){6}" title="Six digits" required disabled /></label>
         <p class="hint" id="auth-terms">
-          New to Rally? The link makes your account, and opening it means you agree to the
+          New to Rally? Finishing makes your account and means you agree to the
           <a href="/terms.html" target="_blank">terms</a> and <a href="/privacy.html" target="_blank">privacy policy</a>.
         </p>
         <p class="error" id="auth-error" role="alert"></p>

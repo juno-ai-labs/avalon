@@ -85,10 +85,13 @@ async function openLink() {
   try {
     const opened = await api("/sign-in/open", { body: { token: decodeURIComponent(link[1]), request: pending()?.request } });
     if (opened.token) await signedIn(opened);
-    else openAuth("show", { code: opened.code });
+    else {
+      openedLink = decodeURIComponent(link[1]);
+      openAuth("show");
+    }
   } catch (error) {
-    if (account) location.hash = "#/settings/credits";
-    else openAuth("ask", { error: error.message });
+    // Someone signed in may think this link was for the account they see.
+    openAuth("ask", { error: account ? `${error.message} This browser is signed in as ${account.email}.` : error.message });
   }
   return true;
 }
@@ -145,6 +148,7 @@ function render() {
   $("balance").textContent = cents.format(account.balance_usd);
   $("no-credit").hidden = account.balance_usd > 0;
   $("email").textContent = account.email;
+  $("credits-email").textContent = account.email;
 
   const off = !account.purchase.available;
   $("purchase-off").hidden = account.purchase.available;
@@ -212,13 +216,17 @@ function render() {
 }
 
 async function load() {
+  const token = localStorage.getItem(TOKEN);
+  let loaded = null;
   try {
-    account = await api("/account");
+    loaded = await api("/account");
   } catch (error) {
     if (error.status !== 401) throw error;
-    localStorage.removeItem(TOKEN);
-    account = null;
   }
+  // Another tab changed who is signed in meanwhile, so this answer is not theirs.
+  if (localStorage.getItem(TOKEN) !== token) return load();
+  if (!loaded) localStorage.removeItem(TOKEN);
+  account = loaded;
   render();
   route();
 }
@@ -228,10 +236,13 @@ async function load() {
 const AUTH_STEPS = {
   ask: { title: "Sign in or sign up", submit: "Mail me a link" },
   sent: { title: "Check your inbox", submit: "Sign in" },
-  show: { title: "Your sign-in code" },
+  show: { title: "Finish in the other browser", submit: "Show my code" },
+  shown: { title: "Your sign-in code" },
 };
 
 let authStep = "ask";
+// The mailed link this browser opened without having asked for it.
+let openedLink = "";
 
 const pending = () => JSON.parse(localStorage.getItem(PENDING) ?? "null");
 
@@ -245,32 +256,36 @@ function switchLink(label, step) {
 }
 
 function openAuth(step, { code = "", error = "" } = {}) {
+  if (step === "sent" && !pending()) return openAuth("ask", { error: "This sign-in has ended. Ask for a new link." });
   authStep = step;
   const form = $("auth");
   const sentTo = pending()?.email;
   $("auth-title").textContent = AUTH_STEPS[step].title;
   $("auth-submit").textContent = AUTH_STEPS[step].submit ?? "";
-  $("auth-submit").hidden = step === "show";
+  $("auth-submit").hidden = step === "shown";
   $("auth-error").textContent = error;
   $("auth-email").hidden = step !== "ask";
   form.elements.email.disabled = step !== "ask";
-  $("auth-terms").hidden = step !== "ask";
+  $("auth-terms").hidden = step !== "ask" && step !== "show";
   $("auth-code").hidden = step !== "sent";
   form.elements.code.disabled = step !== "sent";
   form.elements.code.value = "";
-  $("auth-shown").hidden = step !== "show";
+  $("auth-shown").hidden = step !== "shown";
   $("auth-shown").textContent = `${code.slice(0, 3)} ${code.slice(3)}`;
   $("auth-note").textContent = {
     ask: "",
     sent: `Rally mailed a link to ${sentTo}. Open it in this browser and you are signed in. If it opens somewhere else, type the code it shows here.`,
-    show: "Type this code in the browser where you asked to sign in, or give it to the agent you asked to sign up for you. If you did not ask, close this page and give no one the code.",
+    show: "You asked to sign in from another browser, or through an agent. Show the code to finish there. It gives full use of the Rally account for this email, its keys and credit included. If you did not ask, close this page.",
+    shown: "Type this code in the browser where you asked to sign in, or give it to the agent you asked to sign in for you. Give it to no one else.",
   }[step];
   if (step === "sent") $("auth-switch").replaceChildren(switchLink("Send another link", "ask"));
-  else if (step === "show") $("auth-switch").replaceChildren(switchLink("Sign in on this browser instead", "ask"));
+  else if (step === "show" || step === "shown") $("auth-switch").replaceChildren(switchLink("Sign in on this browser instead", "ask"));
   else $("auth-switch").replaceChildren(...(sentTo ? [switchLink("Enter a code", "sent")] : []));
   if (!$("auth-dialog").open) $("auth-dialog").showModal();
   if (step === "ask") form.elements.email.focus();
   if (step === "sent") form.elements.code.focus();
+  if (step === "show") $("auth-submit").focus();
+  if (step === "shown") $("auth-shown").focus();
 }
 
 const destination = () => localStorage.getItem(NEXT) ?? "#/settings/credits";
@@ -296,7 +311,15 @@ async function signedIn({ token, created }) {
 window.addEventListener("storage", async (event) => {
   if (event.key !== TOKEN) return;
   const waiting = $("auth-dialog").open;
-  await load();
+  try {
+    await load();
+  } catch {
+    account = null;
+    render();
+    route();
+    openAuth("ask", { error: "Another tab changed who is signed in, and the console did not load. Reload the page." });
+    return;
+  }
   if (!waiting || !account) return;
   $("auth-dialog").close();
   location.hash = destination();
@@ -323,19 +346,29 @@ $("auth").addEventListener("submit", async (event) => {
   $("auth-error").textContent = "";
   $("auth-submit").disabled = true;
   try {
+    if (authStep === "sent" && !pending()) {
+      // Another tab ended this sign-in, or it worked and the console did not load.
+      if (localStorage.getItem(TOKEN)) location.reload();
+      else openAuth("sent");
+      return;
+    }
     if (authStep === "ask") {
       const email = form.get("email");
       const asked = await api("/sign-in", { body: { email, request: pending()?.request } });
       localStorage.setItem(PENDING, JSON.stringify({ request: asked.request, email }));
-      openAuth("sent");
+      if ($("auth-dialog").open) openAuth("sent");
+    } else if (authStep === "show") {
+      openAuth("shown", await api("/sign-in/show-code", { body: { token: openedLink } }));
     } else {
-      await signedIn(await api("/sign-in/code", { body: { request: pending()?.request, code: form.get("code").replace(/\s/g, "") } }));
+      await signedIn(await api("/sign-in/code", { body: { request: pending()?.request, code: form.get("code") } }));
       event.target.reset();
     }
   } catch (error) {
     // A sign-in out of guesses, or too old, needs a new link.
     if (error.code === "sign_in_ended") {
       localStorage.removeItem(PENDING);
+      openAuth("ask", { error: error.message });
+    } else if (error.code === "link_invalid") {
       openAuth("ask", { error: error.message });
     } else {
       $("auth-error").textContent = error.message;
@@ -347,17 +380,20 @@ $("auth").addEventListener("submit", async (event) => {
 
 for (const [id, path] of [["sign-out", "/logout"], ["sign-out-everywhere", "/logout/everywhere"]]) {
   $(id).addEventListener("click", async () => {
+    let ended = true;
     try {
       await api(path, { method: "POST" });
     } catch (error) {
       // Leaving this browser works regardless. Ending the others has to be true.
-      if (path !== "/logout" && error.status !== 401) return alert(error.message);
+      ended = path === "/logout";
+      if (!ended && error.status !== 401) return alert(error.message);
     }
     localStorage.removeItem(TOKEN);
     localStorage.removeItem(NEXT);
     account = null;
     render();
     location.hash = "#/";
+    if (!ended) openAuth("ask", { error: "This browser's sign-in had already ended, so no other was. Sign in again to end the others." });
   });
 }
 
@@ -432,9 +468,14 @@ $("landing-request").textContent = request(location.origin);
 $("first-request").textContent = request(location.origin);
 
 if (location.search) history.replaceState(null, "", `/${location.hash}`);
-if (localStorage.getItem(TOKEN)) await load();
-else {
+let loadFailed = false;
+try {
+  if (localStorage.getItem(TOKEN)) await load();
+} catch {
+  loadFailed = true;
+}
+if (!account) {
   render();
   route();
 }
-await openLink();
+if (!(await openLink()) && loadFailed) openAuth("ask", { error: "The console did not load. Reload the page." });

@@ -53,7 +53,7 @@ export const SIGN_IN_EMAIL_WINDOW_MS = 60 * 60 * 1000;
 /**
  * At most this many codes tried on one sign-in, the right one included.
  * Founder decision (2026-12-22). Without it someone who asks for a sign-in to
- * another person's email, and whose link that person opens, can try all
- * 1,000,000 codes. After the last wrong one the sign-in has ended.
+ * another person's email, and whose link that person has show its code, can
+ * try all 1,000,000 codes. After the last wrong one the sign-in has ended.
  */
 export const CODE_GUESSES = 5;

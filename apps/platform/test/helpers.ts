@@ -273,3 +273,44 @@ export async function openDatabase(): Promise<pg.Client> {
   await client.connect();
   return client;
 }
+
+/** Waits until `condition` holds, for at most five seconds. */
+export async function waitFor(condition: () => Promise<boolean>, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting until ${what}.`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/**
+ * Runs `hold` in a transaction of its own, then `send`, and lets go once
+ * `waiting` statements whose text holds `like` wait on a lock. Each of those
+ * took its snapshot before any of them wrote.
+ */
+export async function behindLock<T>(
+  hold: { sql: string; params: unknown[]; end?: "COMMIT" | "ROLLBACK" },
+  like: string,
+  waiting: number,
+  send: () => Promise<T>[],
+): Promise<T[]> {
+  const [locker, watcher] = [await openDatabase(), await openDatabase()];
+  try {
+    await locker.query("BEGIN");
+    await locker.query(hold.sql, hold.params);
+    const sent = send();
+    await waitFor(async () => {
+      const result = await watcher.query<{ waiting: number }>(
+        `SELECT count(*)::int AS waiting FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND position($1 in query) > 0`,
+        [like],
+      );
+      return result.rows[0]!.waiting >= waiting;
+    }, `${waiting} statements with "${like}" wait on a lock`);
+    await locker.query(hold.end ?? "COMMIT");
+    return await Promise.all(sent);
+  } finally {
+    await locker.end();
+    await watcher.end();
+  }
+}

@@ -127,35 +127,48 @@ by hand. A redelivered event that already applied logs nothing.
 **Signing in.** There are no passwords, and signing up and signing in are one
 flow. `POST /console/api/sign-in` takes an email and answers a random request
 secret, which the browser keeps in `localStorage` and sends when it asks again,
-so the link in any of its mails works there; the email gets a link. What
-opening the link does depends on where it is opened:
+so the link in any of its mails to that address works there; the email gets a
+link. What opening the link does depends on where it is opened:
 
 - **In the browser that asked**, `POST /console/api/sign-in/open` gets the
   link with that browser's request secret and answers a console token.
-- **Anywhere else**, the same call signs nobody in and answers a six-digit
-  code. The person types it into the browser that asked, which sends it with
-  its request secret to `POST /console/api/sign-in/code` and gets the token.
+- **Anywhere else**, the same call answers `{"elsewhere": true}` and writes
+  nothing. The page offers **Show my code**, which calls
+  `POST /console/api/sign-in/show-code` for a six-digit code. The person types
+  it into the browser that asked, which sends it with its request secret to
+  `POST /console/api/sign-in/code` and gets the token.
+
+`/open` and `/code` answer `{"token", "created"}`. A dead link is 400
+`link_invalid`, a wrong code `code_wrong`, and a sign-in with no guesses or
+time left `sign_in_ended`. A lost answer to a finished sign-in cannot be
+repeated; the person asks for a new link.
 
 So a console token goes only to whoever holds the request secret, and only once
-someone who reads the mailbox has opened the link. The code does not exist as
-far as `/code` is concerned until then. It is worked out from the link
-(`codeFor`), so opening the link twice, or a mail scanner opening it first,
-shows the same code and uses nothing up. One secret covers every link a
-browser asked for, because people ask twice and then open the first mail. An agent signs up the same way: its person opens the link and
-passes on the code.
+someone who reads the mailbox has opened the link. `/code` accepts no code
+until a person has asked to see it: a mail scanner loads the page, and that
+alone must not start the code working. The code is worked out from the link
+(`codeFor`), so asking to see it twice shows the same one. A secret covers every
+link a browser asked for to one email, because people ask twice and then open
+the first mail. Asked for a different email, `/sign-in` answers a new secret,
+so a secret someone planted in a shared browser cannot sign it in to their
+account. An agent signs up the same way: its person opens the link and passes
+on the code.
 
 Finishing a sign-in is one statement (`finishSignIn`). A `rally_sign_ins` row
 lasts until the first request after its hour is up deletes it. **Sign out**
 ends one console sign-in; **Sign out everywhere**
-(`POST /console/api/logout/everywhere`) ends all of the account's.
+(`POST /console/api/logout/everywhere`) ends all of the account's, and any
+under way for its email.
 
 Accounts made before 2026-12-22 had passwords and could have an unconfirmed
 email. A console token of an unconfirmed account no longer works. When the
 owner of its email first signs in, the account's API keys are revoked and its
 old sign-ins deleted: someone may have signed up with an address they did not
 own and made them. Confirmed accounts keep both. Any account's `password_hash`
-is cleared at its first sign-in by link, so a password sign-in still running on
-the Worker before this change cannot write a token afterwards.
+is cleared at its first sign-in by link, so a password sign-in on the Worker
+before this change writes no token if its write starts after that. One already
+under way at that moment still lands, as does a key being made; the changelog's
+2026-12-22 entry has the cleanup.
 
 **Email.** The link carries its token in the URL fragment
 (`#/sign-in?token=`), so it never reaches a server log, and starts with the
@@ -185,7 +198,10 @@ Each is a row in `rally_signup_windows` holding a SHA-256 and the times of
 recent requests, taken with an upsert whose condition Postgres re-reads under
 the row's lock, so requests at once cannot all pass (`windowSlot`), and deleted
 by the first request after nothing in it counts. An IPv6 address is counted by
-its /64. A refused sign-up does not count as mail. With no address (Node behind no Cloudflare proxy) both are skipped.
+its /64, so someone with a wider block has that many more. A refused sign-up
+does not count as mail. With no address (Node behind no Cloudflare proxy) both
+are skipped. Console bodies must be sent as `application/json`, or another
+site's page could have its visitors ask for mail.
 
 **Setting it up.** In Stripe: turn on Stripe Tax (an origin address and the
 registrations where Juno collects), and point a webhook endpoint at
@@ -222,7 +238,7 @@ recent model calls from the ledger with tokens and cost. Checkout returns to
 `localStorage` and stored only as a hash. The page shows three states the PRD
 names: no key yet, no credit (requests will return 402), and Stripe not
 configured (purchases off with the reason; keys and usage still work). The
-sign-in dialog has three steps: ask for a link, wait for it with a field for
+sign-in dialog has four steps: ask for a link, wait for it with a field for
 the code, and, where a link opens in another browser, show the code. Opening a
 link clears its token from the address bar, and a tab left waiting follows
 when another tab of its browser signs in. A new account lands on credits. The
@@ -278,8 +294,9 @@ one knows what to tell its person.
 - **A webhook credits only a paid, US-dollar session, signed within the
   tolerance, for an account that exists.** Guard: `stripe-webhook.test.ts`.
 - **A console token goes only to the browser that asked, once per link, within
-  the hour, and only after the link was opened.** Guard: `sign-in.test.ts`.
-- **An owner can end every console sign-in of their account.** Guard:
+  the hour, and only after someone asked the link for its code.** Guard: `sign-in.test.ts`.
+- **An owner can end every console sign-in of their account, those under way
+  included.** Guard:
   `sign-in.test.ts`.
 - **A mailed link starts with `CONSOLE_URL`.** Guard: `linkToken` in
   `test/helpers.ts`, which every sign-in in the tests goes through.
@@ -395,10 +412,11 @@ stored hashed. A sign-in needs both the mailbox and the browser that asked, and
 nobody can be signed in to someone else's account by being sent a link. Someone
 who asks for a sign-in to another person's email holds the browser's half, so
 three things would let them in: getting the link itself, getting its owner to
-open it and read out the code, or guessing the code once the link has been
-opened. A mail scanner that runs the page's script opens it, so that last one
-needs no mistake by the owner; it is 5 guesses in 1,000,000 for each link. The
-page and the email both say to give no one a code you did not ask for. A code
+read out the code, or guessing the code once its owner has pressed **Show my
+code**, 5 guesses in 1,000,000 for each link they do that for. The number of
+links is not bounded across client addresses, which is why loading the page
+must not start a code working. The page and the email both say to give no one
+a code you did not ask for. A code
 is stored as it is, since it works only beside the request secret. The webhook trusts only a body whose
 HMAC matches the endpoint secret. The console sends its token as a bearer
 header rather than a cookie, so a cross-site form cannot act as the user.
@@ -423,7 +441,7 @@ A client address is kept only as a hash.
 
 **What changed:** The console signs people up and in with a mailed link and no
 password. Opened in the browser that asked, the link signs in. Opened in any
-other, it shows a six-digit code to type into the one that asked. An account is
+other, it offers a six-digit code to type into the one that asked. An account is
 made when its first link is finished. This reverses the 12-character password,
 the confirm and reset emails and the 20 minute gap between them, all founder
 decisions recorded in the 2026-12-17 entry. In their place are 5 sign-in emails
@@ -439,17 +457,27 @@ person who asks on a laptop and reads mail on a phone is signed in on the wrong
 one, and the link alone would be enough to get in. Keeping the 20 minute gap:
 mail is now the only way in, so one lost email would be a 20 minute wait. A cap
 on the mailbox alone: anyone who knows an address could use it up and lock its
-owner out.
+owner out. Showing the code as soon as the page loads: a mail scanner that runs
+the page would start a code working for every link a stranger asks for.
 
 **Consequences:** `/open` must never answer a token without the request secret
-of the browser that asked, and `/code` must never accept a code before the link
-was opened; either would let half a sign-in through. Both counts stay in the
+of the browser that asked, and `/code` must never accept a code before a person
+asked to see it; either would let half a sign-in through. Both counts stay in the
 statement that checks them. A mail outage stops new sign-ins. An account left
 with an unconfirmed email is signed out until its owner opens a link. "Sign out
 everywhere" exists because a password reset used to end every sign-in and
 nothing else did. Migration 0002 only adds, because the Worker before it still
-serves while it runs; once this has deployed, a migration should drop
-`password_hash`, `verify_mailed_at`, `reset_mailed_at` and `rally_email_links`.
+serves while it runs.
+
+Dropping what is left takes two more deploys. The first ships a Worker that no
+longer writes `password_hash`, with a migration that drops `verify_mailed_at`,
+`reset_mailed_at` and `rally_email_links`. The second drops `password_hash`;
+done sooner, it fails every sign-in until the new Worker serves. The first
+migration should also clean up after the Worker before this one, whose writes
+could land while an owner was first signing in: for accounts confirmed around
+this deploy, delete console tokens and revoke keys created within a minute of
+`email_verified_at`, except the token created exactly then, which is the
+owner's.
 
 Shipped in [#1758](https://github.com/juno-ai-labs/avalon/pull/1758).
 

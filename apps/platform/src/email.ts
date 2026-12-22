@@ -55,6 +55,6 @@ export function signInMessage(email: EmailConfig, to: string, link: string): Ema
   return {
     to,
     subject: "Sign in to Rally",
-    text: `Open this link to sign in to Rally:\n\n${email.consoleUrl}/#/sign-in?token=${encodeURIComponent(link)}\n\nIt works for ${EMAIL_LINK_MS / 60_000} minutes and signs you in once. Opened in a different browser from the one you asked from, it shows a code to type there, or to give the agent you asked to sign up for you.\n\nIf you did not ask for this, ignore this message, and give no one a code.\n`,
+    text: `Open this link to sign in to Rally:\n\n${email.consoleUrl}/#/sign-in?token=${encodeURIComponent(link)}\n\nIt works for ${EMAIL_LINK_MS / 60_000} minutes and signs you in once. Opened in a different browser from the one you asked from, it can show a code to type there, or to give the agent you asked to sign in for you. The code gives full use of the Rally account for this email, its keys and credit included. If you have no account yet, finishing makes one, and you agree to the terms (${email.consoleUrl}/terms.html) and privacy policy (${email.consoleUrl}/privacy.html).\n\nIf you did not ask for this, ignore this message, and give no one a code.\n`,
   };
 }

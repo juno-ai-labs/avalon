@@ -65,7 +65,7 @@ describe("the hosted platform on Workers", () => {
     expect([opened.result.status, opened.statements]).toEqual([200, ["WITH"]]);
     const token = opened.result.body.token;
     const again = await platform.ask(email);
-    const { code } = (await platform.call("/console/api/sign-in/open", { body: { token: again.link } })).body;
+    const { code } = (await platform.call("/console/api/sign-in/show-code", { body: { token: again.link } })).body;
     const entered = await onWire(() => platform.call("/console/api/sign-in/code", { body: { request: again.request, code } }));
     expect([entered.result.status, entered.statements]).toEqual([200, ["WITH"]]);
     const accountId = await platform.accountIdOf(token);

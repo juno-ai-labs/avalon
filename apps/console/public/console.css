@@ -853,6 +853,11 @@ dialog h2 {
   letter-spacing: 0.08em;
 }
 
+/* Focused so a screen reader reads it; it is not a field. */
+.shown-code:focus {
+  outline: none;
+}
+
 .close {
   position: absolute;
   top: -0.75rem;

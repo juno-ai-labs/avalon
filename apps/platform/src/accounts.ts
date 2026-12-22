@@ -71,7 +71,9 @@ export class Accounts {
   /**
    * Starts a sign-in for an email, whether or not it has an account: a link
    * for the mailbox, tied to a secret held by the browser that asked, which
-   * may pass the one it already has. With a client address, an email with no
+   * may pass the one it already has. A secret belongs to one email: passed for
+   * another, it is answered with a new one, so a secret someone planted in a
+   * browser cannot sign it in to their account. With a client address, an email with no
    * account first takes one of the address's sign-ups, and then the mail is
    * counted; a full window writes no sign-in. The same statement deletes
    * sign-ins and windows too old to matter, skipping a window another request
@@ -80,19 +82,21 @@ export class Accounts {
   async startSignIn(
     email: string,
     address: string | null,
-    request: string = randomToken("rq_"),
+    held?: string,
   ): Promise<{ request: string; link: string; expiresAt: number } | "too_many_sign_in_emails" | "too_many_signups"> {
     const link = randomToken("rl_");
+    const issued = randomToken("rq_");
     const now = this.now();
     const from = address === null ? null : network(address);
-    const [requestHash, linkHash, addressHash, mailHash] = await Promise.all([
-      sha256Hex(request),
+    const [heldHash, issuedHash, linkHash, addressHash, mailHash] = await Promise.all([
+      held === undefined ? null : sha256Hex(held),
+      sha256Hex(issued),
       sha256Hex(link),
       from === null ? null : sha256Hex(from),
       from === null ? null : sha256Hex(`${from} ${email}`),
     ]);
     const [row] = await this.db.run((query) =>
-      query<{ mail: boolean; signup: boolean }>(
+      query<{ mail: boolean; signup: boolean; kept: boolean }>(
         `WITH expired AS (DELETE FROM rally_sign_ins WHERE created_at <= $4::bigint - $5::bigint),
          stale AS (
            DELETE FROM rally_signup_windows WHERE address_hash IN (
@@ -105,25 +109,26 @@ export class Accounts {
          signup AS (SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM fresh) OR EXISTS (SELECT 1 FROM signup_slot)),
          mail_slot AS (${windowSlot("$6", "$4", "$7", "$8", "$6::text IS NOT NULL AND EXISTS (SELECT 1 FROM signup)")}),
          mail AS (SELECT 1 FROM signup WHERE $6::text IS NULL OR EXISTS (SELECT 1 FROM mail_slot)),
+         kept AS (SELECT 1 WHERE $1::text IS NOT NULL AND NOT EXISTS (SELECT 1 FROM rally_sign_ins WHERE request_hash = $1 AND email <> $3)),
          started AS (
            INSERT INTO rally_sign_ins (request_hash, link_hash, email, created_at)
-           SELECT $1, $2, $3, $4 FROM mail)
-         SELECT EXISTS (SELECT 1 FROM mail) AS mail, EXISTS (SELECT 1 FROM signup) AS signup`,
-        [requestHash, linkHash, email, now, EMAIL_LINK_MS, mailHash, SIGN_IN_EMAIL_WINDOW_MS, SIGN_IN_EMAILS_PER_REQUESTER, addressHash, SIGNUP_WINDOW_MS, SIGNUPS_PER_ADDRESS],
+           SELECT CASE WHEN EXISTS (SELECT 1 FROM kept) THEN $1 ELSE $12 END, $2, $3, $4 FROM mail)
+         SELECT EXISTS (SELECT 1 FROM mail) AS mail, EXISTS (SELECT 1 FROM signup) AS signup, EXISTS (SELECT 1 FROM kept) AS kept`,
+        [heldHash, linkHash, email, now, EMAIL_LINK_MS, mailHash, SIGN_IN_EMAIL_WINDOW_MS, SIGN_IN_EMAILS_PER_REQUESTER, addressHash, SIGNUP_WINDOW_MS, SIGNUPS_PER_ADDRESS, issuedHash],
       ),
     );
     if (!row!.signup) return "too_many_signups";
     if (!row!.mail) return "too_many_sign_in_emails";
-    return { request, link, expiresAt: now + EMAIL_LINK_MS };
+    return { request: row!.kept ? held! : issued, link, expiresAt: now + EMAIL_LINK_MS };
   }
 
   /**
    * Opens a mailed link. With the secret of the browser that asked, this
-   * finishes the sign-in. Without it, it answers the code to type into that
-   * browser, the same code each time, and signs nobody in. Null when the link
-   * is unknown, used or too old, or its sign-in is out of guesses.
+   * finishes the sign-in. Without it, it writes nothing and answers that the
+   * link still works, to finish `elsewhere` with `showCode`. Null when the
+   * link is unknown, used or too old, or its sign-in is out of guesses.
    */
-  async openLink(link: string, request: string | undefined): Promise<SignedIn | { code: string } | null> {
+  async openLink(link: string, request: string | undefined): Promise<SignedIn | { elsewhere: true } | null> {
     const linkHash = await sha256Hex(link);
     if (request !== undefined) {
       const { signedIn } = await this.finishSignIn(
@@ -134,15 +139,32 @@ export class Accounts {
       );
       if (signedIn) return signedIn;
     }
-    const code = await codeFor(link);
-    const shown = await this.db.run((query) =>
+    const live = await this.db.run((query) =>
       query(
-        `UPDATE rally_sign_ins SET code = $2
-         WHERE link_hash = $1 AND used_at IS NULL AND code_guesses < $5::int AND created_at > $3::bigint - $4::bigint RETURNING email`,
-        [linkHash, code, this.now(), EMAIL_LINK_MS, CODE_GUESSES],
+        `SELECT 1 FROM rally_sign_ins WHERE link_hash = $1 AND used_at IS NULL AND code_guesses < $4::int AND created_at > $2::bigint - $3::bigint`,
+        [linkHash, this.now(), EMAIL_LINK_MS, CODE_GUESSES],
       ),
     );
-    return shown.length > 0 ? { code } : null;
+    return live.length > 0 ? { elsewhere: true } : null;
+  }
+
+  /**
+   * The code to type into the browser that asked, the same one each time. It
+   * works from now on and not before, so call this when a person asks to see
+   * it and never because a page loaded: a mail scanner loads pages, and a
+   * stranger can ask for as many links as they have client addresses, each
+   * with `CODE_GUESSES` tries at a code that works. Null as for `openLink`.
+   */
+  async showCode(link: string): Promise<string | null> {
+    const code = await codeFor(link);
+    const shown = await this.db.run(async (query) =>
+      query(
+        `UPDATE rally_sign_ins SET code = $2
+         WHERE link_hash = $1 AND used_at IS NULL AND code_guesses < $5::int AND created_at > $3::bigint - $4::bigint RETURNING 1`,
+        [await sha256Hex(link), code, this.now(), EMAIL_LINK_MS, CODE_GUESSES],
+      ),
+    );
+    return shown.length > 0 ? code : null;
   }
 
   /**
@@ -167,9 +189,12 @@ export class Accounts {
    * the email has none, and confirms the email, which the link reached. An
    * account whose email was unconfirmed until now also loses its keys and
    * sign-ins: whoever made them, back when a password was enough, may not own
-   * the address. It clears the password too, so a password sign-in still
-   * running on the Worker before this one, which writes its token only while
-   * the hash is the one it checked, gets none. `tried` numbers its own
+   * the address. It clears the password too, so a password sign-in on the
+   * Worker before this one, which writes its token only while the hash is the
+   * one it checked, gets none if that write starts after this commits. One
+   * already under way is not stopped. The sort reads all of `tried` first, so
+   * sign-ins are always locked before the account and two of these cannot
+   * wait on each other. `tried` numbers its own
    * parameters from $5, and `open` says whether any can take another guess.
    */
   private async finishSignIn(tried: string, params: unknown[]): Promise<{ signedIn: SignedIn | null; open: boolean }> {
@@ -178,7 +203,7 @@ export class Accounts {
     const [row] = await this.db.run((query) =>
       query<{ id: string | null; created: boolean; open: boolean }>(
         `WITH tried AS (${tried}),
-         used AS (SELECT email FROM tried WHERE matched LIMIT 1),
+         used AS (SELECT email FROM tried WHERE matched ORDER BY email LIMIT 1),
          unconfirmed AS (SELECT id FROM rally_accounts WHERE email = (SELECT email FROM used) AND email_verified_at IS NULL),
          account AS (
            INSERT INTO rally_accounts (id, email, created_at, email_verified_at) SELECT $2, email, $3, $3 FROM used
@@ -202,9 +227,18 @@ export class Accounts {
     await this.db.run((query) => query(`DELETE FROM rally_console_tokens WHERE token_hash = $1`, [tokenHash]));
   }
 
-  /** Ends every console sign-in of an account, for an owner who thinks someone else has one. */
+  /**
+   * Ends every console sign-in of an account, and every one under way for its
+   * email, for an owner who thinks someone else has one or was given a code.
+   */
   async signOutEverywhere(accountId: string): Promise<void> {
-    await this.db.run((query) => query(`DELETE FROM rally_console_tokens WHERE account_id = $1`, [accountId]));
+    await this.db.run((query) =>
+      query(
+        `WITH under_way AS (DELETE FROM rally_sign_ins WHERE email = (SELECT email FROM rally_accounts WHERE id = $1))
+         DELETE FROM rally_console_tokens WHERE account_id = $1`,
+        [accountId],
+      ),
+    );
   }
 
   /**

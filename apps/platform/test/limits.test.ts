@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HOLD_ABANDONED_MS, REQUESTS_IN_FLIGHT, SIGNUPS_PER_ADDRESS, SIGNUP_WINDOW_MS, SIGN_IN_EMAILS_PER_REQUESTER, SIGN_IN_EMAIL_WINDOW_MS } from "../src/limits";
+import { sha256Hex } from "../src/secrets";
 import type { TestPlatform } from "./helpers";
-import { openDatabase, startPlatform } from "./helpers";
+import { behindLock, openDatabase, startPlatform, waitFor } from "./helpers";
 
 let platform: TestPlatform;
 let db: pg.Client;
@@ -30,34 +31,9 @@ async function heldBy(accountId: string): Promise<number> {
   return result.rows[0]!.held;
 }
 
-/** Holds `accountId`'s balance row locked while `send` runs, until `waiting` statements wait on it, then lets go. */
-async function behindLock<T>(accountId: string, waiting: number, send: () => Promise<T>[]): Promise<T[]> {
-  const locker = await openDatabase();
-  try {
-    await locker.query("BEGIN");
-    await locker.query(`SELECT 1 FROM rally_balances WHERE account_id = $1 FOR UPDATE`, [accountId]);
-    const sent = send();
-    await waitFor(async () => {
-      const result = await db.query<{ waiting: number }>(
-        `SELECT count(*)::int AS waiting FROM pg_stat_activity
-         WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%rally_balances%'`,
-      );
-      return result.rows[0]!.waiting >= waiting;
-    }, `${waiting} statements wait on the balance row`);
-    await locker.query("COMMIT");
-    return await Promise.all(sent);
-  } finally {
-    await locker.end();
-  }
-}
-
-async function waitFor(condition: () => Promise<boolean>, what: string): Promise<void> {
-  const deadline = Date.now() + 5_000;
-  while (!(await condition())) {
-    if (Date.now() > deadline) throw new Error(`Timed out waiting until ${what}.`);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-}
+/** Sends while `accountId`'s balance row is locked, until `waiting` statements wait on it. */
+const behindBalance = <T>(accountId: string, waiting: number, send: () => Promise<T>[]) =>
+  behindLock({ sql: `SELECT 1 FROM rally_balances WHERE account_id = $1 FOR UPDATE`, params: [accountId] }, "rally_balances", waiting, send);
 
 describe("the platform's limits", () => {
   it("takes at most 5 sign-ups from one address an hour, sent at once included", async () => {
@@ -84,6 +60,11 @@ describe("the platform's limits", () => {
     for (const address of sameNetwork) expect((await askFrom(address)).status).toBe(201);
     expect((await askFrom(`2001:db8:${a}:${b}::6`)).code).toBe("too_many_signups");
     expect((await askFrom(`2001:db9:${a}:${b}::1`)).status).toBe(201);
+
+    const known = `v6-${randomUUID()}@example.test`;
+    await platform.signIn(known);
+    for (const address of sameNetwork) expect((await askFrom(address, known)).status).toBe(201);
+    expect((await askFrom(`2001:db8:${a}:${b}::6`, known)).code).toBe("too_many_sign_in_emails");
   });
 
   it("deletes a window once nothing in it counts", async () => {
@@ -96,6 +77,24 @@ describe("the platform's limits", () => {
       await askFrom(`new-${randomUUID()}`);
       expect(await count()).toBe(0);
     } finally {
+      clock = start;
+    }
+  });
+
+  it("deletes no window another request holds, and does not wait for it", async () => {
+    const held = `held-${randomUUID()}`;
+    const start = clock;
+    const locker = await openDatabase();
+    try {
+      await askFrom(held);
+      clock = start + SIGNUP_WINDOW_MS;
+      await locker.query("BEGIN");
+      const row = await locker.query(`SELECT 1 FROM rally_signup_windows WHERE address_hash = $1 FOR UPDATE`, [await sha256Hex(held)]);
+      expect(row.rowCount).toBe(1);
+      const answer = await Promise.race([askFrom(`free-${randomUUID()}`), new Promise((resolve) => setTimeout(() => resolve("waited"), 3_000))]);
+      expect(answer).toEqual({ status: 201, code: undefined });
+    } finally {
+      await locker.end();
       clock = start;
     }
   });
@@ -117,6 +116,7 @@ describe("the platform's limits", () => {
       clock = start;
     }
     for (let index = 1; index < SIGNUPS_PER_ADDRESS; index += 1) await askFrom(address);
+    expect((await askFrom(address)).code).toBe("too_many_signups");
     expect((await askFrom(address, email)).status).toBe(201);
   });
 
@@ -125,8 +125,15 @@ describe("the platform's limits", () => {
     await platform.signIn(email);
     const before = platform.email.sent.filter((message) => message.to === email).length;
     const [stranger, owner] = [`stranger-${randomUUID()}`, `owner-${randomUUID()}`];
-    const results = await Promise.all(Array.from({ length: SIGN_IN_EMAILS_PER_REQUESTER + 3 }, () => askFrom(stranger, email)));
-    expect(results.filter((result) => result.status === 201)).toHaveLength(SIGN_IN_EMAILS_PER_REQUESTER);
+    expect((await askFrom(stranger, email)).status).toBe(201);
+    const more = SIGN_IN_EMAILS_PER_REQUESTER + 2;
+    const results = await behindLock(
+      { sql: `SELECT 1 FROM rally_signup_windows WHERE address_hash = $1 FOR UPDATE`, params: [await sha256Hex(`${stranger} ${email}`)] },
+      "WITH expired AS",
+      more,
+      () => Array.from({ length: more }, () => askFrom(stranger, email)),
+    );
+    expect(results.filter((result) => result.status === 201)).toHaveLength(SIGN_IN_EMAILS_PER_REQUESTER - 1);
     expect(results.filter((result) => result.status !== 201)).toEqual(Array(3).fill({ status: 429, code: "too_many_sign_in_emails" }));
     expect(platform.email.sent.filter((message) => message.to === email).length - before).toBe(SIGN_IN_EMAILS_PER_REQUESTER);
 
@@ -179,7 +186,7 @@ describe("the platform's limits", () => {
     const taken = Object.fromEntries(Array.from({ length: REQUESTS_IN_FLIGHT - 2 }, (_, index) => [`hold_${index}`, clock]));
     await db.query(`UPDATE rally_balances SET holds = $2::jsonb WHERE account_id = $1`, [accountId, JSON.stringify(taken)]);
     try {
-      const responses = await behindLock(accountId, 5, () => Array.from({ length: 5 }, () => platform.respond(ray.key)));
+      const responses = await behindBalance(accountId, 5, () => Array.from({ length: 5 }, () => platform.respond(ray.key)));
       expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 429, 429, 429]);
     } finally {
       await db.query(`UPDATE rally_balances SET holds = '{}'::jsonb WHERE account_id = $1`, [accountId]);

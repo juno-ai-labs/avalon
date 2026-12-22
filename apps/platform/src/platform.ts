@@ -41,11 +41,13 @@ export interface PlatformConfig {
 const RECENT_LEDGER_ROWS = 50;
 
 // `request` is the secret `/sign-in` answers. A browser passes the one it has
-// when it asks again, so the link in either mail works there.
+// when it asks again, so the link in either mail to one address works there.
 const requestSecret = z.string().regex(/^rq_[\w-]{43}$/u);
 const signInBody = z.object({ email: z.string().email(), request: requestSecret.optional() });
 const openBody = z.object({ token: z.string().min(1), request: requestSecret.optional() });
-const codeBody = z.object({ request: requestSecret, code: z.string().regex(/^\d{6}$/u) });
+const showCodeBody = z.object({ token: z.string().min(1) });
+// The page shows the code as "123 456", so spaces are dropped.
+const codeBody = z.object({ request: requestSecret, code: z.string().transform((code) => code.replace(/\s/gu, "")).pipe(z.string().regex(/^\d{6}$/u)) });
 const keyBody = z.object({ name: z.string().min(1) });
 const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
 
@@ -189,7 +191,7 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
         throw new RallyError(429, "too_many_sign_in_emails", "Rally mailed this address several sign-in links in the last hour. Open the newest one, or try again later.");
       }
       if (started === "too_many_signups") {
-        throw new RallyError(429, "too_many_signups", "Too many accounts were started from this network recently. Try again later.");
+        throw new RallyError(429, "too_many_signups", "Too many sign-ups were asked for from this network in the last hour. Open the newest link Rally mailed, or try again later.");
       }
       sendLater(email, signInMessage(email, to, started.link), later);
       return json({ request: started.request, expires_at: started.expiresAt }, 201);
@@ -197,8 +199,13 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     if (route === "/sign-in/open" && request.method === "POST") {
       const body = await parse(request, openBody);
       const opened = await accounts.openLink(body.token, body.request);
-      if (!opened) throw new RallyError(400, "link_invalid", "This link was used already, is too old, or is not one Rally sent. Ask for a new one.");
+      if (!opened) throw linkInvalid();
       return json(opened);
+    }
+    if (route === "/sign-in/show-code" && request.method === "POST") {
+      const code = await accounts.showCode((await parse(request, showCodeBody)).token);
+      if (!code) throw linkInvalid();
+      return json({ code });
     }
     if (route === "/sign-in/code" && request.method === "POST") {
       const body = await parse(request, codeBody);
@@ -357,7 +364,18 @@ function usageDetail(event: UsageEvent): Record<string, unknown> {
   };
 }
 
+const linkInvalid = () =>
+  new RallyError(400, "link_invalid", "This link was used already, is too old, had too many wrong codes, or is not one Rally sent. Ask for a new one.");
+
+/**
+ * The request's JSON body. It must say it is JSON: a page on another site can
+ * post any other type without the browser asking Rally first, and so have its
+ * visitors ask for sign-in mail.
+ */
 async function parse<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
+  if (!/^application\/json\b/iu.test(request.headers.get("content-type") ?? "")) {
+    throw new RallyError(400, "content_type_not_json", "Send the body with Content-Type: application/json.");
+  }
   let body: unknown;
   try {
     body = await request.json();
