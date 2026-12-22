@@ -1,7 +1,7 @@
 // The Rally landing page and console: plain browser JavaScript over the
 // platform's /console/api routes. The sign-in token lives in localStorage and
-// goes out as a bearer. Routes are hashes: "#/" is the landing page and
-// "#/settings/<tab>" the settings area.
+// goes out as a bearer. "/" is the landing page and "/settings/<tab>" the
+// settings area, both served as index.html.
 
 const TOKEN = "rally_console_token";
 const THEME = "rally_theme";
@@ -90,7 +90,7 @@ applyTheme(localStorage.getItem(THEME) ?? "system");
 async function openLink() {
   const link = location.hash.match(/^#\/sign-in\?token=([^&]+)/);
   if (!link) return false;
-  history.replaceState(null, "", "#/");
+  history.replaceState(null, "", "/");
   try {
     const opened = await api("/sign-in/open", { body: { token: decodeURIComponent(link[1]), request: pending()?.request } });
     if (opened.token) await signedIn(opened);
@@ -105,13 +105,18 @@ async function openLink() {
   return true;
 }
 
+const here = () => location.pathname + location.hash;
+
 function route() {
-  const match = location.hash.match(/^#\/settings\/(\w+)/);
-  const tab = match && TABS.includes(match[1]) ? match[1] : null;
+  // Settings pages were at "#/settings/<tab>" until 2026-12, and those links still open.
+  const old = location.hash.match(/^#(\/(settings\/\w+)?)$/);
+  if (old) history.replaceState(null, "", old[1]);
+  const match = location.pathname.match(/^\/settings(?:\/(\w+))?/);
+  const tab = match ? (TABS.includes(match[1]) ? match[1] : "credits") : null;
   if (match && !account) {
-    localStorage.setItem(NEXT, location.hash);
+    localStorage.setItem(NEXT, `/settings/${tab}`);
     openAuth("ask");
-    history.replaceState(null, "", "#/");
+    history.replaceState(null, "", "/");
   }
   const inSettings = tab !== null && account !== null;
   $("landing").hidden = inSettings;
@@ -123,31 +128,42 @@ function route() {
   for (const panel of document.querySelectorAll("[data-panel]")) {
     panel.hidden = panel.dataset.panel !== tab;
   }
-  if (routed === location.hash) return;
-  routed = location.hash;
-  if (!inSettings && location.hash.startsWith("#") && !location.hash.startsWith("#/")) {
+  if (routed === here()) return;
+  routed = here();
+  if (!inSettings && location.hash) {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } else {
     window.scrollTo(0, 0);
   }
 }
 
-window.addEventListener("hashchange", async () => {
+/** Opens a page of the console without loading the document again. */
+function go(path) {
+  if (path !== here()) history.pushState(null, "", path);
+  route();
+  return refresh();
+}
+
+// Back, forward, and a new fragment, which a mailed link pasted into this tab is.
+window.addEventListener("popstate", async () => {
   if (await openLink()) return;
   route();
   await refresh();
 });
 
-// Coming back to this browser tab, or clicking a link to the settings page
-// already open, changes no hash.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest("a[href]");
+  if (!link || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (link.origin !== location.origin || !/^\/(settings\/\w+)?$/.test(link.pathname)) return;
+  // A section of the page already open is the browser's to scroll to.
+  if (link.hash && link.pathname === location.pathname) return;
+  event.preventDefault();
+  go(link.pathname + link.hash);
+});
+
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") refresh();
 });
-for (const link of document.querySelectorAll('a[href^="#/settings/"]')) {
-  link.addEventListener("click", () => {
-    if (link.hash === location.hash) refresh();
-  });
-}
 
 // --- Account ---------------------------------------------------------------
 
@@ -331,9 +347,9 @@ function openAuth(step, { code = "", error = "" } = {}) {
   if (step === "shown") $("auth-shown").focus();
 }
 
-/** To where the person was headed. Fires no hashchange, since the account was read a moment ago. */
+/** To where the person was headed. Reads no account, since it was read a moment ago. */
 function goOn() {
-  history.pushState(null, "", localStorage.getItem(NEXT) ?? "#/settings/credits");
+  history.pushState(null, "", localStorage.getItem(NEXT) ?? "/settings/credits");
   route();
 }
 
@@ -341,7 +357,7 @@ function goOn() {
 async function signedIn({ token, created }) {
   // A new account's next step is buying credits. Written before the token,
   // whose change tells this browser's other tabs to follow to the same place.
-  if (created) localStorage.setItem(NEXT, "#/settings/credits");
+  if (created) localStorage.setItem(NEXT, "/settings/credits");
   localStorage.setItem(TOKEN, token);
   localStorage.removeItem(PENDING);
   try {
@@ -375,10 +391,10 @@ window.addEventListener("storage", async (event) => {
 for (const button of document.querySelectorAll("[data-open]")) {
   button.addEventListener("click", () => {
     if (account) {
-      location.hash = "#/settings/keys";
+      go("/settings/keys");
       return;
     }
-    localStorage.setItem(NEXT, "#/settings/keys");
+    localStorage.setItem(NEXT, "/settings/keys");
     openAuth("ask");
   });
 }
@@ -439,7 +455,7 @@ for (const [id, path] of [["sign-out", "/logout"], ["sign-out-everywhere", "/log
     localStorage.removeItem(NEXT);
     account = null;
     render();
-    location.hash = "#/";
+    go("/");
     if (!ended) openAuth("ask", { error: "This browser's sign-in had already ended, so no other was. Sign in again to end the others." });
   });
 }
@@ -514,7 +530,7 @@ $("buy").addEventListener("submit", async (event) => {
 $("landing-request").textContent = request(location.origin);
 $("first-request").textContent = request(location.origin);
 
-if (location.search) history.replaceState(null, "", `/${location.hash}`);
+if (location.search) history.replaceState(null, "", here());
 let loadFailed = false;
 try {
   if (localStorage.getItem(TOKEN)) await load();
