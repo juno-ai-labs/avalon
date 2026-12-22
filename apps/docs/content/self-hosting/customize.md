@@ -67,7 +67,9 @@ usage: {
 },
 ```
 
-`record` runs once for each model call, addressing decisions and summaries included. `event.id` is unique, and `cost` is in US dollars. When `costMissing` is `true`, OpenRouter reported no cost.
+`record` runs once for each model call, addressing decisions and summaries included. `event.id` is unique, and `cost` is in US dollars. When `costMissing` is `true`, OpenRouter did not report the full cost, so `cost` is too low, usually 0. The call was not free.
+
+An error in `record` can fail the turn. If you only track costs, catch it yourself.
 
 ## Check tool calls
 
@@ -92,6 +94,6 @@ Write an object with the `SessionStore` type and run `storeGuarantees` from `@ra
 This is optional. The server has no prices, balances or payments, so those are yours to build. Charge once for each `event.id`. Two functions let you stop a customer who has run out:
 
 - Return `{ refuse: "insufficient_credits" }` from `usage.record`, and the turn stops before its next model call.
-- Return `{ refuse: { status: 402, code: "insufficient_credits" } }` from `authenticate`, and the next request is refused.
+- Return `{ refuse: { status: 402, code: "insufficient_credits", message: "..." } }` from `authenticate`, and the next request is refused.
 
 You need both. The call that finishes an answer is recorded after the answer is sent, so refusing it there stops nothing.
