@@ -662,6 +662,8 @@ guarantee 18), so a store adapter written against the earlier list of
 sequences must change. A turn does not see a question asked after it until
 that question's own turn.
 
+Shipped in [#1768](https://github.com/juno-ai-labs/avalon/pull/1768).
+
 ### 2026-12-17 — The server is a fetch handler with ports
 
 Rally is an API ([PRD](PRDs/2026-12-17_multi-person-agent-api/prd.md)). The
