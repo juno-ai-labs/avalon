@@ -18,6 +18,15 @@ const textOf = (item: InputItem | undefined): string =>
       ? item.content.map((part: { text?: unknown }) => (typeof part.text === "string" ? part.text : "")).join("")
       : "";
 
+/** What the person or the agent said, without the tag Rally puts before a person's words. */
+const wordsOf = (item: InputItem) => textOf(item).replace(/^<rally_author>.*<\/rally_author>\n\n/u, "");
+
+/** The conversation the fake upstream received in its nth call. */
+const messagesOf = (upstream: FakeUpstream, call: number) =>
+  (upstream.responses[call]!.input as InputItem[])
+    .filter((item) => (item.type ?? "message") === "message")
+    .map((item) => [item.role, wordsOf(item)]);
+
 it("reads a message sent during an earlier turn after that turn's answer, in its own turn and every later one", async () => {
   const upstream = await new FakeUpstream().start();
   const rally = await startRally({ upstream });
@@ -43,11 +52,7 @@ it("reads a message sent during an earlier turn after that turn's answer, in its
   const carried = (await mayas).body.data;
   expect(carried.filter((event) => event.type === "session.turn.completed")).toHaveLength(2);
 
-  const messagesOf = (call: number) =>
-    (upstream.responses[call]!.input as InputItem[])
-      .filter((item) => (item.type ?? "message") === "message")
-      .map((item) => [item.role, textOf(item).split("\n")[0]]);
-  expect(messagesOf(1)).toEqual([
+  expect(messagesOf(upstream, 1)).toEqual([
     ["user", "Atlas, a line about the sea."],
     ["assistant", "The sea is wide."],
     ["user", "Atlas, and one about the moon."],
@@ -55,11 +60,89 @@ it("reads a message sent during an earlier turn after that turn's answer, in its
 
   // A later turn loads the history from the store and reads it in the same order.
   await post([{ type: "session.input.message", author: "p_maya", content: "Atlas, which came first?", reply: "always" }]);
-  expect(messagesOf(2)).toEqual([
+  expect(messagesOf(upstream, 2)).toEqual([
     ["user", "Atlas, a line about the sea."],
     ["assistant", "The sea is wide."],
     ["user", "Atlas, and one about the moon."],
     ["assistant", "The moon is bright."],
     ["user", "Atlas, which came first?"],
+  ]);
+});
+
+/** A room whose first turn, Maya's, is held at the model while `during` posts; then the held answer is let go and every queued turn runs. */
+async function whileMayaIsAnswered(answers: string[], during: (post: (events: Record<string, unknown>[]) => Promise<unknown>) => Promise<void>) {
+  const upstream = await new FakeUpstream().start();
+  const rally = await startRally({ upstream });
+  running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
+  const created = await rally.json<{ id: string }>("/v1/sessions", {
+    body: {
+      agent: { model: "deepseek/deepseek-v4.1-flash-1214", addressing: { agent_name: "Atlas" } },
+      participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }, { id: "p_ana", name: "Ana" }],
+    },
+  });
+  const post = async (events: Record<string, unknown>[]) => {
+    const response = await rally.json<{ data: Event[] }>(`/v1/sessions/${created.body.id}/events`, { body: { events } });
+    expect(response.status).toBe(200);
+    return response.body.data;
+  };
+  const answering = latch();
+  upstream.queue({ text: "The sea is wide.", hold: answering.promise }, ...answers.map((text) => ({ text })));
+  const mayas = post([{ type: "session.input.message", author: "p_maya", content: "Atlas, a line about the sea.", reply: "always" }]);
+  await until(() => upstream.responses.length === 1, "Maya's model call has started");
+  await during(post);
+  answering.open();
+  await mayas;
+  return { upstream, post };
+}
+
+it("gives a queued turn no message that waits behind it for a turn of its own", async () => {
+  const { upstream, post } = await whileMayaIsAnswered(["42.", "Lima.", "Yes."], async (post) => {
+    await post([{ type: "session.input.message", author: "p_theo", content: "Atlas, 6 times 7?", reply: "always" }]);
+    await post([{ type: "session.input.message", author: "p_ana", content: "Atlas, the capital of Peru?", reply: "always" }]);
+  });
+  const theos = [
+    ["user", "Atlas, a line about the sea."],
+    ["assistant", "The sea is wide."],
+    ["user", "Atlas, 6 times 7?"],
+  ];
+  const anas = [...theos, ["assistant", "42."], ["user", "Atlas, the capital of Peru?"]];
+  expect(messagesOf(upstream, 1)).toEqual(theos);
+  expect(messagesOf(upstream, 2)).toEqual(anas);
+
+  // Every later turn reads each question before its own answer.
+  await post([{ type: "session.input.message", author: "p_maya", content: "Atlas, all done?", reply: "always" }]);
+  expect(messagesOf(upstream, 3)).toEqual([...anas, ["assistant", "Lima."], ["user", "Atlas, all done?"]]);
+});
+
+it("runs two questions from one request as two turns that each read their own", async () => {
+  const upstream = await new FakeUpstream().start();
+  const rally = await startRally({ upstream });
+  running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
+  const created = await rally.json<{ id: string }>("/v1/sessions", {
+    body: { agent: { model: "deepseek/deepseek-v4.1-flash-1214" }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
+  });
+  upstream.queue({ text: "42." }, { text: "Lima." });
+  await rally.json(`/v1/sessions/${created.body.id}/events`, {
+    body: {
+      events: [
+        { type: "session.input.message", author: "p_maya", content: "Atlas, 6 times 7?", reply: "always" },
+        { type: "session.input.message", author: "p_theo", content: "Atlas, the capital of Peru?", reply: "always" },
+      ],
+    },
+  });
+  expect(messagesOf(upstream, 0)).toEqual([["user", "Atlas, 6 times 7?"]]);
+  expect(messagesOf(upstream, 1)).toEqual([["user", "Atlas, 6 times 7?"], ["assistant", "42."], ["user", "Atlas, the capital of Peru?"]]);
+});
+
+it("marks what people said to each other during a turn as said to the room, and not the question being answered", async () => {
+  const { upstream } = await whileMayaIsAnswered(["42."], async (post) => {
+    await post([{ type: "session.input.message", author: "p_ana", content: "Theo, lunch at noon?", reply: "never" }]);
+    await post([{ type: "session.input.message", author: "p_theo", content: "Atlas, 6 times 7?", reply: "always" }]);
+  });
+  const toRoom = (upstream.responses[1]!.input as InputItem[]).filter((item) => item.role === "user").map((item) => [wordsOf(item), textOf(item).includes('"to":"room"')]);
+  expect(toRoom).toEqual([
+    ["Atlas, a line about the sea.", false],
+    ["Theo, lunch at noon?", true],
+    ["Atlas, 6 times 7?", false],
   ]);
 });

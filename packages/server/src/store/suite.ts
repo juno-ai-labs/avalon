@@ -711,7 +711,8 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         const loaded = await store.load(accountId, sessionId);
         const turns = (loaded?.items ?? []).map((item) => item.turn_id ?? null);
         assert(JSON.stringify(turns) === JSON.stringify([null, turnId]), `load read turn ids ${JSON.stringify(turns)}`);
-        assert(JSON.stringify(loaded?.turnStarts) === JSON.stringify([created.sequence]), `load read turn starts ${JSON.stringify(loaded?.turnStarts)}, not [${created.sequence}]`);
+        const starts = loaded?.turnStarts ?? [];
+        assert(starts.length === 1 && starts[0]!.sequence === created.sequence && starts[0]!.messageId === created.message_id, `load read turn starts ${JSON.stringify(starts)}, not one at ${created.sequence} for ${String(created.message_id)}`);
         assert(JSON.stringify(loaded?.requeued) === JSON.stringify([requeued.message_id]), `load read requeued ${JSON.stringify(loaded?.requeued)}`);
       },
     },

@@ -341,13 +341,16 @@ function grantedState(
   const items = [...loaded.items];
   const turnStarts = [...loaded.turnStarts];
   const requeued = [...loaded.requeued];
+  // This write's own turns count too: one that was not granted waits behind the one that was.
+  const queuedMessages = [...loaded.queued, ...newTurns.values()].flatMap((turn) => (turn.id === turnId || turn.messageId === null ? [] : [turn.messageId]));
   for (const event of result.events) {
     if (event.type === "session.item.done" && event.item) {
       items.push({ ...(event.item as Item), sequence: event.sequence, turn_id: event.turn_id });
     } else if (event.type === "session.turn.created") {
-      turnStarts.push(event.sequence);
+      turnStarts.push({ sequence: event.sequence, messageId: typeof event.message_id === "string" ? event.message_id : null });
     } else if (event.type === "session.message.requeued") {
       requeued.push(String(event.message_id));
+      if (event.turn_id !== turnId) queuedMessages.push(String(event.message_id));
     }
   }
   const overtimeOutputs = new Map(repair.overtimeCalls?.map((call) => [call.callId, call.output]));
@@ -367,6 +370,7 @@ function grantedState(
     items,
     turnStarts,
     requeued,
+    queuedMessages,
     turn: { ...known, status: "in_progress" },
     pendingCalls: pendingCalls.filter((call) => call.turnId === turnId),
     receipts: loaded.holder?.id === turnId ? loaded.receipts : [],

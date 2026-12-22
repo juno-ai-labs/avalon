@@ -141,6 +141,13 @@ export interface StoredEvent {
   [field: string]: unknown;
 }
 
+/** Where a turn started: its `session.turn.created` event. */
+export interface TurnStart {
+  sequence: number;
+  /** The message that started the turn, or null when none did. */
+  messageId: string | null;
+}
+
 export interface TurnRecord {
   id: string;
   status: TurnStatus;
@@ -236,11 +243,11 @@ export interface LoadedSession {
    */
   items: (Item & { sequence: number })[];
   /**
-   * The sequence of each `session.turn.created` event in the same window as
-   * `items`, ascending: a turn reads the session when it starts, so a message
+   * Each `session.turn.created` event in the same window as `items`, in
+   * sequence order: a turn reads the session when it starts, so a message
    * stored while an earlier turn ran is read after that turn's answer.
    */
-  turnStarts: number[];
+  turnStarts: TurnStart[];
   /**
    * The message id of each `session.message.requeued` event in the same
    * window: a steer its turn never read, which the requeued turn reads when

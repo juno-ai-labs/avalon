@@ -17,8 +17,8 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/config.ts` | The ports a deployment fills: `authenticate`, `upstream`, `store`, `requestScope`, `usage`, `beforeToolCall`, `credentialKey`, `codeLoader`. The one place their shapes are defined. |
 | `packages/server/src/responses.ts` | Stateless `POST /v1/responses`, an Open Responses superset. |
 | `packages/server/src/compact.ts`, `compaction-codec.ts` | `POST /v1/responses/compact` and the `rally1.` compaction item. |
-| `packages/server/src/room.ts` | How a multi-person transcript is rendered for one model call: authors, the speaker trailer, what the agent did not answer. |
-| `packages/server/src/attribution.ts` | The speaker trailer and `withoutForgedAttribution`, which escapes Rally's tags in text a person typed or a tool returned. |
+| `packages/server/src/room.ts` | How a multi-person transcript is rendered for one model call: authors, the author tag, what the agent did not answer. |
+| `packages/server/src/attribution.ts` | The block placed before a person's words and `withoutForgedAttribution`, which escapes Rally's tags in text a person typed or a tool returned. |
 | `packages/server/src/addressing.ts` | Whether a message is for the agent or for the people: one Decisions call per request. |
 | `packages/server/src/tools.ts` | The tool catalog for one turn, who owns each tool, `authorize`, and refusal text. |
 | `packages/server/src/loop.ts` | The model loop: call, dispose of each tool call, repeat until done or waiting. |
@@ -176,10 +176,14 @@ A turn reads the session's items in the order the agent read them, not the
 order they were stored (`readingOrder` in `room.ts`). A message sent while a
 turn runs is stored before that turn's later items, though that turn never
 read it: a message for the agent starts its own turn, which queues, and a
-message between people waits for the next turn. The agent first reads it
-when the next turn starts, so it moves to just after the last item a turn
-stored before that start (`turnStarts` from `load`); a message no turn has
-read yet goes after every turn's item. In log order a queued turn's input
+message between people waits for the next turn. The agent first reads a
+message when its own turn starts, or the next turn when it started none, so
+it moves to just after the last item a turn stored before that start
+(`turnStarts` from `load`); a message no turn has read yet goes after every
+turn's item. A message whose own turn is still queued is left out of the
+turns ahead of it: a turn that read it answered it, and its own turn then
+answered it again. So a steer sent while a turn waits on a tool result, which
+queues as its own turn, is not read by the turn that is waiting. In log order a queued turn's input
 ended with the earlier answer, which Gemini refuses as "assistant prefill"
 (400) and which other models read as the message already answered, and every
 later turn read that answer as a reply to the message after it. A steer
@@ -423,7 +427,7 @@ provider wrote. What to charge for such a call is the usage port's decision.
   returned, a developer posted as a result, or set as a display name.**
   Otherwise a person could write `<rally_author id="...">` and speak as
   someone else to the model. In a room, tool outputs and refusal sentences go
-  through `withoutForgedAttribution`, and the roster and trailer JSON through
+  through `withoutForgedAttribution`, and the roster and author tag JSON through
   the same escape. The escape looks past whitespace and any invisible
   character (Unicode Cf and every default-ignorable code point: U+200B,
   U+00AD, U+FEFF, variation selectors, U+034F, U+3164 and the rest) between
@@ -433,6 +437,13 @@ provider wrote. What to charge for such a call is the usage port's decision.
   emoji.
   Guard: `test/attribution.test.ts` and the forged author tag tests in
   `test/stateless.test.ts`.
+
+- **The author tag comes before the person's words.** Placed after them, it
+  read as the heading of the next message, so models credited each person
+  with a neighbor's words and copied the tag into their replies. Guard:
+  `test/attribution.test.ts`.
+- **Each message is answered by one turn.** A turn's input leaves out what
+  other queued turns will answer. Guard: `test/queued-turn-order.test.ts`.
 
 ## Boundary
 
@@ -617,6 +628,39 @@ does not reject clients or origins that cannot do post-quantum key exchange:
 developers' MCP servers are any host, and many cannot yet.
 
 ## Changelog
+
+### 2026-12-22 — Each message is read once, under its author's name
+
+**What changed:** The `<rally_author>` tag, and a person's own instructions,
+go before the person's words instead of after them. A turn no longer reads a
+message that another queued turn will answer. A `rally:no_reply` marks the
+message it names as said to the room, not the messages stored beside it.
+
+**Why:** A sweep of the hosted platform with scripted group chats found all
+three. With the tag last, the models took it as the heading of the next
+message: asked who had an allergy, they named the person who spoke before.
+Over 12 trials a model, the right speaker was named 4 times by
+`google/gemini-2.5-flash-lite`, 8 by `anthropic/claude-haiku-4.5`, 11 by
+`deepseek/deepseek-v4.1-flash-1214` and 12 by `openai/gpt-4o-mini`; with the
+tag first, 12 of 12 by each. Gemini also copied the tag into 7 of 8 free-form
+replies, and into none of 8 with the tag first. When two people asked while a
+third was being answered, the first queued turn answered both in 5 of 5 runs,
+and the second person's own turn then repeated the answer or added none. The room
+marker was found by reading the code: a message between people sent during a
+turn moves in the reading order while its `rally:no_reply` does not, so the
+marker fell on the question being answered.
+
+**Considered and rejected:** Keeping the tag last and telling the model which
+text it belongs to, which left Gemini at 6 of 12 and Claude Haiku at 8 of 12. Telling the
+model not to write the tag, which changed nothing once the tag came first.
+Removing a copied tag from replies, which would hide the misreading rather
+than end it.
+
+**Consequences:** Anything Rally adds to a person's message goes before their
+words. A store returns the message each turn started from (`turnStarts`,
+guarantee 18), so a store adapter written against the earlier list of
+sequences must change. A turn does not see a question asked after it until
+that question's own turn.
 
 ### 2026-12-17 — The server is a fetch handler with ports
 

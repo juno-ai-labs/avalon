@@ -22,6 +22,7 @@ import type {
   SessionStore,
   StoredEvent,
   TurnRecord,
+  TurnStart,
 } from "../store/types";
 import type { McpEntry, ToolCatalog } from "../tools";
 import { CODE_TOOL_NAME, authorize, buildCatalog, ownerNames, personalToolNote, refusalMessage, refusalOutput, upstreamFunctionTools } from "../tools";
@@ -40,9 +41,10 @@ export interface TurnState {
   participants: LoadedSession["participants"];
   credentials: LoadedSession["credentials"];
   items: (Item & { sequence: number })[];
-  /** Where turns started and which steers were requeued, for `readingOrder`. */
-  turnStarts: number[];
+  /** Where turns started, which steers were requeued, and the messages other queued turns will answer, for `readingOrder`. */
+  turnStarts: TurnStart[];
   requeued: string[];
+  queuedMessages: string[];
   turn: TurnRecord;
   pendingCalls: PendingCallRecord[];
   receipts: ReceiptRecord[];
@@ -121,6 +123,7 @@ export function stateFromLoaded(loaded: LoadedSession, turn: TurnRecord): TurnSt
     items: loaded.items,
     turnStarts: loaded.turnStarts,
     requeued: loaded.requeued,
+    queuedMessages: loaded.queued.flatMap((queued) => (queued.messageId === null ? [] : [queued.messageId])),
     turn,
     pendingCalls: loaded.pendingCalls,
     receipts: loaded.receipts,
@@ -341,7 +344,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (codeAvailable) upstreamTools.push(codeToolDefinition(upstreamTools));
 
     const renderInput = () => renderForModel({
-      items: readingOrder(state.items, state.turnStarts, state.requeued).map(({ sequence: _sequence, ...item }) => item),
+      items: readingOrder(state.items, state.turnStarts, state.requeued, state.queuedMessages).map(({ sequence: _sequence, ...item }) => item),
       participants: roster,
       acting,
       instructions: agent.instructions,

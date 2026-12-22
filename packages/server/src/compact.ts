@@ -6,7 +6,7 @@ import type { RequestContext } from "./context";
 import { readJson, recordUsageLater } from "./context";
 import { RallyError, UpstreamError, fromZodError, invalidField, jsonResponse } from "./errors";
 import { mintId } from "./ids";
-import { checkAuthors, isOutputItem, isUserMessage, normalizeInput } from "./room";
+import { checkAuthors, isOutputItem, isUserMessage, messagesSaidToRoom, normalizeInput } from "./room";
 import { responseUsage } from "./responses";
 import type { Upstream, UpstreamUsage } from "./upstream";
 import { readModelCall } from "./upstream";
@@ -47,15 +47,7 @@ export function splitForCompaction(items: readonly Item[]): { head: Item[]; tail
 /** The transcript as text for the summary writer: one line per item, with authors. */
 export function transcriptText(items: readonly Item[], names: ReadonlyMap<string, string>): string {
   const lines: string[] = [];
-  const said = new Set<number>();
-  let run: number[] = [];
-  items.forEach((item, index) => {
-    if (isUserMessage(item)) run.push(index);
-    else {
-      if (item.type === "rally:no_reply") for (const message of run) said.add(message);
-      run = [];
-    }
-  });
+  const said = messagesSaidToRoom(items);
   items.forEach((item, index) => {
     if (item.type === "compaction") {
       lines.push(`[Earlier summary]\n${decodeCompaction(item, `input[${index}]`).summary}`);

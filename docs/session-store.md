@@ -261,7 +261,7 @@ The eighteen guarantees, each a check in `suite.ts`:
 17. A compaction appended with `ifLatestCompaction` is written only if the
     session's latest compaction is still the one named, its cost included.
 18. `load` returns each item with its event's `turn_id`, null for a person's
-    message, and, from the same window, the sequence of each
+    message, and, from the same window, the sequence and message id of each
     `session.turn.created` event (`turnStarts`) and the message id of each
     `session.message.requeued` event (`requeued`). A turn reads by them where
     the agent first read each message (`readingOrder` in `rally-server.md`).

@@ -68,7 +68,7 @@ describe("a steer that joined a turn whose request is gone", () => {
       "session.turn.completed",
     ]);
     const input = upstream.responses[1]!.input as Record<string, unknown>[];
-    expect(input.some((item) => item.role === "user" && String(item.content).startsWith("Make it two."))).toBe(true);
+    expect(input.some((item) => item.role === "user" && String(item.content).endsWith("Make it two."))).toBe(true);
 
     stalled.open();
     await first;

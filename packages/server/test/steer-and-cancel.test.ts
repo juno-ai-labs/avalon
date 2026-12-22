@@ -41,13 +41,13 @@ describe("a steer or a cancel during a turn's last step", () => {
 
     const carried = await first;
     expect(upstream.responses).toHaveLength(2);
-    const steer = (upstream.responses[1]!.input as Record<string, unknown>[]).find((item) => String(item.content).startsWith("Make it two."));
+    const steer = (upstream.responses[1]!.input as Record<string, unknown>[]).find((item) => String(item.content).endsWith("Make it two."));
     expect(steer).toEqual({
       type: "message",
       role: "user",
       id: expect.any(String),
       status: "completed",
-      content: 'Make it two.\n\n<rally_author>{"participant_id":"p_maya","name":"Maya"}</rally_author>',
+      content: '<rally_author>{"participant_id":"p_maya","name":"Maya"}</rally_author>\n\nMake it two.',
     });
     const replies = carried.filter((event) => event.item?.role === "assistant").map((event) => (event.item!.content as { text: string }[])[0]!.text);
     expect(replies).toEqual(["Here is one.", "Here are two."]);
