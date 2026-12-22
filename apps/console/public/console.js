@@ -202,7 +202,7 @@ function render() {
     const tr = document.createElement("tr");
     tr.append(
       cell(moment(row.created_at)),
-      cell(row.detail.model ?? "", "mono"),
+      cell(row.detail.model ?? "", "mono model"),
       cell(describeUsage(row)),
       cell(count.format(row.detail.input_tokens ?? 0), "number"),
       cell(count.format(row.detail.output_tokens ?? 0), "number"),

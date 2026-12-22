@@ -628,6 +628,7 @@ html[data-view="settings"] #landing {
 .settings main {
   max-width: 760px;
   overflow-x: auto;
+  container: settings / inline-size;
 }
 
 .settings h1 {
@@ -827,6 +828,69 @@ tfoot td {
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* A model id has no set length, so it wraps rather than widen the table. */
+td.model {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Too narrow for six columns: each call becomes a block of three lines. */
+@container settings (max-width: 640px) {
+  #activity:not([hidden]),
+  #activity tbody,
+  #activity tfoot {
+    display: block;
+  }
+
+  #activity thead {
+    display: none;
+  }
+
+  #activity tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.25rem 1rem;
+    padding: 0.75rem 0.9rem;
+  }
+
+  #activity tbody tr:not(:last-child) {
+    border-bottom: 1px solid var(--line);
+  }
+
+  #activity tfoot tr {
+    border-top: 1px solid var(--line);
+    background: var(--sunk);
+  }
+
+  #activity td {
+    padding: 0;
+    border: none;
+  }
+
+  #activity td.model,
+  #activity tbody td:nth-child(6) {
+    grid-row: 1;
+  }
+
+  #activity tbody td:nth-child(3) {
+    text-align: right;
+  }
+
+  #activity tbody td:nth-child(4) {
+    text-align: left;
+  }
+
+  #activity tbody td:nth-child(4)::before {
+    content: "Input ";
+    color: var(--muted);
+  }
+
+  #activity tbody td:nth-child(5)::before {
+    content: "Output ";
+    color: var(--muted);
+  }
 }
 
 .status.ok { color: var(--ok); }
