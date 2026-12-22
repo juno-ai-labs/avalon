@@ -838,7 +838,8 @@ td.wrap {
 }
 
 /* Too narrow for columns: each settings row becomes a block, two cells to a
-   line. The header goes, so a cell that needs its label carries it. */
+   line. The header is hidden, so a cell that needs its label carries it. Cells
+   are placed by their order in render() in console.js. */
 @container settings (max-width: 640px) {
   table,
   tbody,
@@ -846,8 +847,13 @@ td.wrap {
     display: block;
   }
 
+  /* Out of sight, but still read out by a screen reader. */
   thead {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   tr {
