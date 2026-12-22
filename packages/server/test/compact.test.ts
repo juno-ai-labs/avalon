@@ -48,3 +48,27 @@ it("compacts a room transcript and keeps Theo's unanswered message as the actor 
   });
   expect(foreign.body.error.code).toBe("unreadable_compaction");
 });
+
+it("tells the summary writer which message was for the people by the id its rally:no_reply names", async () => {
+  upstream.queue({ text: "Summary." });
+  await rally.json("/v1/responses/compact", {
+    body: {
+      model: "openai/gpt-6.1-terra",
+      participants,
+      input: [
+        { role: "user", id: "m1", author: "p_maya", content: "Atlas, a line about the sea." },
+        { role: "user", id: "m2", author: "p_theo", content: "Maya, lunch at noon?" },
+        { type: "rally:no_reply", id: "nr_1", message_id: "m2", reason: "people" },
+        // Names a message an earlier compaction removed: it says nothing about the ones here.
+        { role: "user", id: "m3", author: "p_maya", content: "Atlas, are you there?" },
+        { type: "rally:no_reply", id: "nr_2", message_id: "m0", reason: "people" },
+        { type: "message", role: "assistant", content: [{ type: "output_text", text: "The sea is wide." }] },
+        { role: "user", id: "m4", author: "p_theo", content: "Atlas, thanks." },
+      ],
+    },
+  });
+  const sent = JSON.stringify(upstream.responses[0]!.input);
+  expect(sent).toContain("Maya (p_maya): Atlas, a line about the sea.");
+  expect(sent).toContain("Theo (p_theo) [to the people, not the agent]: Maya, lunch at noon?");
+  expect(sent).toContain("Maya (p_maya): Atlas, are you there?");
+});

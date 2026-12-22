@@ -712,8 +712,8 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         const turns = (loaded?.items ?? []).map((item) => item.turn_id ?? null);
         assert(JSON.stringify(turns) === JSON.stringify([null, turnId]), `load read turn ids ${JSON.stringify(turns)}`);
         const starts = loaded?.turnStarts ?? [];
-        assert(starts.length === 1 && starts[0]!.sequence === created.sequence && starts[0]!.messageId === created.message_id, `load read turn starts ${JSON.stringify(starts)}, not one at ${created.sequence} for ${String(created.message_id)}`);
-        assert(JSON.stringify(loaded?.requeued) === JSON.stringify([requeued.message_id]), `load read requeued ${JSON.stringify(loaded?.requeued)}`);
+        assert(starts.length === 1 && starts[0]!.sequence === created.sequence && starts[0]!.turnId === turnId && starts[0]!.messageId === asked.turn!.messageId, `load read turn starts ${JSON.stringify(starts)}, not turn ${turnId} at ${created.sequence} for ${String(asked.turn!.messageId)}`);
+        assert(loaded?.requeued.length === 1 && loaded.requeued[0]!.messageId === asked.turn!.messageId && loaded.requeued[0]!.turnId === turnId, `load read requeued ${JSON.stringify(loaded?.requeued)}`);
       },
     },
   ];

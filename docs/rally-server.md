@@ -174,24 +174,25 @@ the last result takes it back and resumes.
 
 A turn reads the session's items in the order the agent read them, not the
 order they were stored (`readingOrder` in `room.ts`). A message sent while a
-turn runs is stored before that turn's later items, though that turn never
-read it: a message for the agent starts its own turn, which queues, and a
-message between people waits for the next turn. The agent first reads a
-message when its own turn starts, or the next turn when it started none, so
-it moves to just after the last item a turn stored before that start
-(`turnStarts` from `load`); a message no turn has read yet goes after every
-turn's item. A message whose own turn is still queued is left out of the
-turns ahead of it: a turn that read it answered it, and its own turn then
-answered it again. So a steer sent while a turn waits on a tool result, which
-queues as its own turn, is not read by the turn that is waiting. In log order a queued turn's input
-ended with the earlier answer, which Gemini refuses as "assistant prefill"
-(400) and which other models read as the message already answered, and every
-later turn read that answer as a reply to the message after it. A steer
+turn runs is stored before that turn's later items, though that turn never read
+it: a message for the agent starts its own turn, which queues, and a message
+between people waits for the next turn. The agent first reads a message when
+its own turn starts, or the next turn when it started none, so it moves to just
+after the last item a turn stored before that start (`turnStarts` from `load`);
+a message no turn has read yet goes after every turn's item. A message whose
+own turn is still queued is left out of the turns ahead of it: a turn that read
+it answered it, and its own turn then answered it again. So a steer sent while
+a turn waits on a tool result, which queues as its own turn, is not read by the
+turn that is waiting. Steers requeued as one turn stay together. A message said
+to the people or imported with the session stays where it was read, even when
+`session.input.respond` later starts a turn on it. In log order a queued turn's
+input ended with the earlier answer, which Gemini refuses as "assistant
+prefill" (400) and which other models read as the message already answered, and
+every later turn read that answer as a reply to the message after it. A steer
 stays where it was stored, since the turn it joined read it, unless that turn
-never did and it was requeued (`requeued` from `load`), when it moves like
-any other message. A steer the turn read can still sit before items the
-model wrote in the step it arrived during: nothing stored marks the step
-that read it.
+never did and it was requeued (`requeued` from `load`), when it moves like any
+other message. A steer the turn read can still sit before items the model wrote
+in the step it arrived during: nothing stored marks the step that read it.
 
 ### How a session compacts
 
@@ -426,7 +427,8 @@ provider wrote. What to charge for such a call is the usage port's decision.
 - **Rally's own tags are escaped in anything a person typed, a tool
   returned, a developer posted as a result, or set as a display name.**
   Otherwise a person could write `<rally_author id="...">` and speak as
-  someone else to the model. In a room, tool outputs and refusal sentences go
+  someone else to the model. In a room, the agent's own replies, which can hold
+  a tag the model copied, tool outputs and refusal sentences go
   through `withoutForgedAttribution`, and the roster and author tag JSON through
   the same escape. The escape looks past whitespace and any invisible
   character (Unicode Cf and every default-ignorable code point: U+200B,
@@ -648,34 +650,23 @@ message that another queued turn will answer. A `rally:no_reply` marks the
 message it names as said to the room, not the messages stored beside it. A
 cancel ends a turn mid-answer and keeps the text already sent.
 
-**Why:** A sweep of the hosted platform with scripted group chats found that
-models took a tag placed after a message as the heading of the next one, and
-so credited each person with a neighbor's words: `google/gemini-2.5-flash-lite`
-named the right speaker in 4 of 12 trials, and in 12 of 12 with the tag first.
-It also copied the tag into its replies. When two people asked while a third
-was being answered, the first queued turn answered both, and the second
-person's own turn then repeated the answer or added none. The room marker was
-found by position, but a message between people sent during a turn moves in the
-reading order while its `rally:no_reply` does not, so the marker fell on the
-question being answered.
+**Why:** A sweep of the hosted platform with scripted group chats found all
+of it. Models took a tag placed last as the heading of the next message, so
+they named the wrong speaker (`google/gemini-2.5-flash-lite` was right in 4 of
+12 trials, and in 12 of 12 with the tag first) and copied the tag into
+replies. A queued turn also answered the questions waiting behind it. The room
+marker went by position, which a message sent during a turn does not keep. A
+cancel was read only once the model call ended, about 18 seconds later.
 
-A cancel now ends a turn while the model is still writing. Before, it was
-read only once the call ended, so a cancelled essay kept streaming for about
-18 seconds.
-
-**Considered and rejected:** Keeping the tag last and telling the model which
-text it belongs to, which left Gemini at 6 of 12. Telling the
-model not to write the tag, which changed nothing once the tag came first.
-Removing a copied tag from replies, which would hide the misreading rather
-than end it. Aborting the model call on a cancel, which leaves a call the
-upstream charged for unmetered. Closing the response at the cancel, which on
-Workers would cut the metering off after 30 seconds.
+**Considered and rejected:** Keeping the tag last with clearer wording, which
+helped little. Removing a copied tag from replies, which hides the misreading.
+Aborting the model call on a cancel, or closing the response at once, which
+leave a charged call unmetered.
 
 **Consequences:** Anything Rally adds to a person's message goes before their
-words. A store returns the message each turn started from (`turnStarts`,
-guarantee 18), so a store adapter written against the earlier list of
-sequences must change. A turn does not see a question asked after it until
-that question's own turn.
+words. `load` returns turn and message ids in `turnStarts` and `requeued`
+([session-store.md](session-store.md#changelog)). A turn does not see a
+question asked after it until that question's own turn.
 
 Shipped in [#1768](https://github.com/juno-ai-labs/avalon/pull/1768).
 

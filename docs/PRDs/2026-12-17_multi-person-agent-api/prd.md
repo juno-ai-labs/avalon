@@ -778,7 +778,7 @@ for a customer who needs one. A self-hoster chooses their own.
   carries the account id; the store's test suite checks that none works
   without it.
 - **A participant cannot forge an author.** The author reaches the model in a
-  server-written trailer. Text a person types that looks like one is escaped
+  server-written tag. Text a person types that looks like one is escaped
   before the model sees it (`withoutForgedAttribution` today).
 - **A participant cannot borrow another's tool by asking.** The check is on
   the acting participant, set by the server from the message's author. It is

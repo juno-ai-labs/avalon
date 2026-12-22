@@ -2,7 +2,7 @@ import type { Item } from "@rally/contracts";
 import { escapeContent, prependBlock, withoutForgedAttribution } from "./attribution";
 import { decodeCompaction } from "./compaction-codec";
 import { invalidField } from "./errors";
-import type { TurnStart } from "./store/types";
+import type { RequeuedSteer, TurnStart } from "./store/types";
 import { refusalMessage, refusalOutput } from "./tools";
 
 /** The item types that end a run of human messages: anything the agent's side produced. */
@@ -63,33 +63,29 @@ export function trailingMessages(items: readonly Item[]): { item: Item; index: n
 }
 
 /**
- * A session's items in the order the agent read them. Items are stored in the
- * order they were written, so a message sent while a turn was running sits
- * before that turn's later output, though that turn never read it: a message
- * for the agent starts its own turn, which queues, and a message between
- * people waits for the next turn. Left there, a queued turn's model input
- * would end with the earlier turn's answer rather than the message it
- * answers, which some models refuse ("assistant prefill") and every model
- * misreads, and every later turn would read that answer as replying to the
- * wrong message. So each person's message moves to just after the last item a
- * turn stored before the turn that first read it started (`turnStarts`): its
- * own turn when it started one, else the next. A message no turn has read yet
- * moves after every turn's item. A message whose own turn is still queued
- * (`queued`) is left out: a turn that read it would answer it, and its own
- * turn would then answer it again. A steer joined the turn it was sent to and stays where it is,
- * unless that turn never read it and it was requeued (`requeued`).
+ * A session's items in the order the agent read them, which is not the order
+ * they were stored: a message moves to where the turn that first read it
+ * started, and one whose own turn is still queued is left out. Why, and what
+ * stays in place, is in docs/rally-server.md, "A request on a session".
  */
-export function readingOrder<T extends Item & { sequence: number }>(items: readonly T[], turnStarts: readonly TurnStart[], requeued: readonly string[], queued: readonly string[]): T[] {
+export function readingOrder<T extends Item & { sequence: number }>(
+  items: readonly T[],
+  turns: { turnStarts: readonly TurnStart[]; requeued: readonly RequeuedSteer[]; queued: readonly Pick<TurnStart, "turnId" | "messageId">[] },
+): T[] {
   // Ascending, as `items` are after the compaction summary, which is no turn's item.
   const turnItems = items.filter((item) => typeof item.turn_id === "string" && item.type !== "compaction").map((item) => item.sequence);
-  const starts = turnStarts.map((start) => start.sequence);
-  const ownStart = new Map<string, number>();
-  for (const { messageId, sequence } of turnStarts) if (messageId !== null && !ownStart.has(messageId)) ownStart.set(messageId, sequence);
-  // A turn asked for later (`session.input.respond`) can name a message said
-  // to the people, which the turns since have read: it is not that turn's own.
+  const starts = turns.turnStarts.map((start) => start.sequence);
+  const startOf = new Map(turns.turnStarts.map((start) => [start.turnId, start.sequence]));
+  const waiting = new Set(turns.queued.map((turn) => turn.turnId));
+  /** The turn each message is for: a requeued steer's, else the first one started for it. */
+  const ownTurn = new Map(turns.requeued.map((steer) => [steer.messageId, steer.turnId]));
+  const late = new Set(ownTurn.keys());
+  for (const { messageId, turnId } of [...turns.turnStarts, ...turns.queued]) {
+    if (messageId !== null && !ownTurn.has(messageId)) ownTurn.set(messageId, turnId);
+  }
+  // `session.input.respond` can start a turn on a message earlier turns have
+  // read: one said to the people, or one imported with the session.
   const toPeople = new Set(items.filter(isForPeople).map((item) => item.message_id));
-  const waiting = new Set(queued);
-  const late = new Set(requeued);
   const after = new Map<number, T[]>();
   /** Items not where they were stored: moved, or left out. */
   const moved = new Set<T>();
@@ -97,12 +93,12 @@ export function readingOrder<T extends Item & { sequence: number }>(items: reado
     if (typeof item.turn_id === "string" || !isUserMessage(item)) continue;
     if (item.delivery === "steer" && !late.has(String(item.id))) continue;
     const id = String(item.id);
-    const own = toPeople.has(id) ? undefined : ownStart.get(id);
-    if (own === undefined && waiting.has(id) && !toPeople.has(id)) {
+    const turnId = toPeople.has(id) || item.imported === true ? undefined : ownTurn.get(id);
+    if (turnId !== undefined && waiting.has(turnId)) {
       moved.add(item);
       continue;
     }
-    const readAt = own ?? starts[firstAbove(starts, item.sequence)] ?? Infinity;
+    const readAt = (turnId === undefined ? undefined : startOf.get(turnId)) ?? starts[firstAbove(starts, item.sequence)] ?? Infinity;
     const target = turnItems[firstAbove(turnItems, readAt - 1) - 1];
     if (target === undefined || target < item.sequence) continue;
     moved.add(item);
@@ -243,7 +239,10 @@ export function renderForModel(input: RenderInput): RenderedInput {
         break;
     }
     if (!isUserMessage(item)) {
-      rendered.push(stripRally(item));
+      const said = stripRally(item);
+      // A model can copy Rally's tags into its reply; read back, they would pass as the server's.
+      if (input.multiParty && item.role === "assistant") said.content = escapeContent(item.content);
+      rendered.push(said);
       return;
     }
     if (!input.multiParty) {
@@ -251,8 +250,7 @@ export function renderForModel(input: RenderInput): RenderedInput {
       return;
     }
     let content = escapeContent(item.content);
-    // Before the words, not after: with the tag last, models read it as the
-    // heading of the next message and credited each person with their neighbor's words.
+    // Rally's blocks go before the words, never after (docs/rally-server.md, "Invariants").
     if (index === actingMessageIndex && acting?.instructions) {
       content = prependBlock(
         content,
@@ -305,7 +303,8 @@ export function messagesSaidToRoom(items: readonly Item[]): Set<number> {
     }
     if (isForPeople(item)) {
       const named = byId.get(item.message_id);
-      for (const message of named === undefined ? run : [named]) said.add(message);
+      if (item.message_id === undefined) for (const message of run) said.add(message);
+      else if (named !== undefined) said.add(named);
     }
     run = [];
   });

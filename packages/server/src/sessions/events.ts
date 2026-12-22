@@ -341,21 +341,21 @@ function grantedState(
   const items = [...loaded.items];
   const turnStarts = [...loaded.turnStarts];
   const requeued = [...loaded.requeued];
-  // This write's own turns count too: one that was not granted waits behind the one that was.
-  const queuedMessages = [...loaded.queued, ...newTurns.values()].flatMap((turn) => (turn.id === turnId || turn.messageId === null ? [] : [turn.messageId]));
-  /** Each requeued turn's message: the last steer it was queued for, as its `TurnRecord` has it. */
-  const requeuedTurns = new Map<string, string>();
+  // The turns waiting behind the granted one: those loaded, and those this write queued and did not cancel.
+  const queued = new Map([...loaded.queued, ...newTurns.values()].map((turn) => [turn.id, turn.messageId]));
   for (const event of result.events) {
     if (event.type === "session.item.done" && event.item) {
       items.push({ ...(event.item as Item), sequence: event.sequence, turn_id: event.turn_id });
     } else if (event.type === "session.turn.created") {
-      turnStarts.push({ sequence: event.sequence, messageId: typeof event.message_id === "string" ? event.message_id : null });
+      turnStarts.push({ turnId: String(event.turn_id), sequence: event.sequence, messageId: typeof event.message_id === "string" ? event.message_id : null });
     } else if (event.type === "session.message.requeued") {
-      requeued.push(String(event.message_id));
-      requeuedTurns.set(String(event.turn_id), String(event.message_id));
+      requeued.push({ messageId: String(event.message_id), turnId: String(event.turn_id) });
+      queued.set(String(event.turn_id), String(event.message_id));
+    } else if (event.type === "session.turn.cancelled") {
+      queued.delete(String(event.turn_id));
     }
   }
-  for (const [id, messageId] of requeuedTurns) if (id !== turnId) queuedMessages.push(messageId);
+  queued.delete(turnId);
   const overtimeOutputs = new Map(repair.overtimeCalls?.map((call) => [call.callId, call.output]));
   const pendingCalls = loaded.pendingCalls.map((call) => {
     if (call.status !== "waiting") return call;
@@ -373,7 +373,7 @@ function grantedState(
     items,
     turnStarts,
     requeued,
-    queuedMessages,
+    queued: [...queued].map(([id, messageId]) => ({ turnId: id, messageId })),
     turn: { ...known, status: "in_progress" },
     pendingCalls: pendingCalls.filter((call) => call.turnId === turnId),
     receipts: loaded.holder?.id === turnId ? loaded.receipts : [],

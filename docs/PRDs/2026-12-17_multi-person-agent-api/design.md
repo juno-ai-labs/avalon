@@ -217,8 +217,8 @@ From the OpenAI SDK the Rally fields go in `extra_body`.
 5. If none is for the agent, return `rally:no_reply`.
 6. The acting participant is the author of the newest trailing message that
    is for the agent.
-7. Build the model input: the roster, each human message with its author
-   trailer, a room marker on messages followed by `rally:no_reply`, the
+7. Build the model input: the roster, each human message after its author
+   tag, a room marker on messages a `rally:no_reply` was for, the
    acting participant's `instructions` inside their message, and the union of
    all tools.
 8. Run the loop. A call to a personal tool whose owner is not the acting

@@ -19,6 +19,7 @@ import type {
   ReceiptRecord,
   ReceiptSettlement,
   RenewResult,
+  RequeuedSteer,
   SessionStore,
   StoredEvent,
   TurnRecord,
@@ -43,9 +44,9 @@ export interface TurnState {
   items: (Item & { sequence: number })[];
   /** Where turns started and which steers were requeued, for `readingOrder`. */
   turnStarts: TurnStart[];
-  requeued: string[];
-  /** The messages other queued turns were started for: left out of this turn's input. */
-  queuedMessages: string[];
+  requeued: RequeuedSteer[];
+  /** The turns still waiting behind this one: what they will answer is left out of its input. */
+  queued: Pick<TurnStart, "turnId" | "messageId">[];
   turn: TurnRecord;
   pendingCalls: PendingCallRecord[];
   receipts: ReceiptRecord[];
@@ -124,7 +125,7 @@ export function stateFromLoaded(loaded: LoadedSession, turn: TurnRecord): TurnSt
     items: loaded.items,
     turnStarts: loaded.turnStarts,
     requeued: loaded.requeued,
-    queuedMessages: loaded.queued.flatMap((queued) => (queued.messageId === null ? [] : [queued.messageId])),
+    queued: loaded.queued.map((queued) => ({ turnId: queued.id, messageId: queued.messageId })),
     turn,
     pendingCalls: loaded.pendingCalls,
     receipts: loaded.receipts,
@@ -379,7 +380,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     if (codeAvailable) upstreamTools.push(codeToolDefinition(upstreamTools));
 
     const renderInput = () => renderForModel({
-      items: readingOrder(state.items, state.turnStarts, state.requeued, state.queuedMessages).map(({ sequence: _sequence, ...item }) => item),
+      items: readingOrder(state.items, state).map(({ sequence: _sequence, ...item }) => item),
       participants: roster,
       acting,
       instructions: agent.instructions,

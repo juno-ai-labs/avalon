@@ -143,9 +143,16 @@ export interface StoredEvent {
 
 /** Where a turn started: its `session.turn.created` event. */
 export interface TurnStart {
+  turnId: string;
   sequence: number;
   /** The message that started the turn, or null when none did. */
   messageId: string | null;
+}
+
+/** A steer its turn never read, and the turn queued to read it: its `session.message.requeued` event. */
+export interface RequeuedSteer {
+  messageId: string;
+  turnId: string;
 }
 
 export interface TurnRecord {
@@ -249,11 +256,11 @@ export interface LoadedSession {
    */
   turnStarts: TurnStart[];
   /**
-   * The message id of each `session.message.requeued` event in the same
+   * Each `session.message.requeued` event in the same
    * window: a steer its turn never read, which the requeued turn reads when
    * it starts. Every other steer was read by the turn it joined.
    */
-  requeued: string[];
+  requeued: RequeuedSteer[];
   /** The turn that holds the session, if any. */
   holder: TurnRecord | null;
   /** Queued turns in message order. */

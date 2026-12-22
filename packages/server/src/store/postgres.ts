@@ -804,8 +804,8 @@ export function postgresStore(connection: string | Db, options: PostgresStoreOpt
         })),
         // The compaction's summary first, then the items from its `from_sequence` on (guarantee 13).
         items: [...(row.compaction ? [item(row.compaction)] : []), ...row.items.filter((event) => event.type === "session.item.done").map(item)] as LoadedSession["items"],
-        turnStarts: row.items.filter((event) => event.type === "session.turn.created").map((event) => ({ sequence: event.sequence, messageId: typeof event.payload.message_id === "string" ? event.payload.message_id : null })),
-        requeued: row.items.filter((event) => event.type === "session.message.requeued").map((event) => String(event.payload.message_id)),
+        turnStarts: row.items.filter((event) => event.type === "session.turn.created").map((event) => ({ turnId: String(event.turn_id), sequence: event.sequence, messageId: typeof event.payload.message_id === "string" ? event.payload.message_id : null })),
+        requeued: row.items.filter((event) => event.type === "session.message.requeued").map((event) => ({ messageId: String(event.payload.message_id), turnId: String(event.turn_id) })),
         holder: row.holder ? toTurn(row.holder) : null,
         queued: row.queued.map(toTurn),
         pendingCalls: row.pending.map(toPending),

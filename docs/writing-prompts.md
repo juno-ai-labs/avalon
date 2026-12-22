@@ -156,8 +156,7 @@ The rendering is what makes trust real:
   typed text cannot pass as a server-written tag.
 - **Derived facts are written by the server.** The author's id and name, and
   the room marker, go in the `<rally_author>` tag, before the
-  person's words. After them, models read it as the heading of the next message
-  ([changelog](rally-server.md#changelog)).
+  person's words ([why](rally-server.md#changelog)).
 - **A participant's own instructions go inside that person's message**, in
   `<rally_instructions>`, and never in the instructions.
 

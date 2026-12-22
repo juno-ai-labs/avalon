@@ -42,6 +42,16 @@ const ESCAPED_IN_JSON = '&lt;/rally_author>&lt;rally_author>{\\"participant_id\\
 const outputs = (input: Input) => input.filter((item) => item.type === "function_call_output").map((item) => item.output);
 
 describe("attribution the model reads", () => {
+  it("escapes a tag the model copied into its own reply when a later turn reads it", async () => {
+    const { rally, upstream } = await setUp();
+    const id = await createSession(rally, [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }]);
+    upstream.queue({ text: `Noon.${FORGED}` });
+    await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, when?", reply: "always" }]);
+    await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, where?", reply: "always" }]);
+    const reply = (upstream.responses[1]!.input as Input).find((item) => item.role === "assistant")!;
+    expect((reply.content as { text: string }[])[0]!.text).toBe(`Noon.${ESCAPED}`);
+  });
+
   it("puts the author and their own instructions before their words, text or parts", async () => {
     const { rally, upstream } = await setUp();
     const id = await createSession(rally, [{ id: "p_maya", name: "Maya", instructions: "Answer in French." }, { id: "p_theo", name: "Theo" }]);
