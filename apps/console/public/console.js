@@ -161,7 +161,7 @@ function render() {
   purchaseRows.replaceChildren();
   for (const row of purchases) {
     const tr = document.createElement("tr");
-    tr.append(cell(day(row.created_at)), cell(PAYMENTS[row.kind]), cell(cents.format(row.amount_usd), "number"));
+    tr.append(cell(day(row.created_at)), cell(PAYMENTS[row.kind], "wrap"), cell(cents.format(row.amount_usd), "number"));
     purchaseRows.append(tr);
   }
   $("purchases").hidden = purchases.length === 0;
@@ -174,7 +174,7 @@ function render() {
   for (const key of account.keys) {
     const tr = document.createElement("tr");
     const status = cell(key.revoked_at === null ? "Active" : "Revoked", key.revoked_at === null ? "status ok" : "status off");
-    tr.append(cell(key.name), cell(`rk_live_…${key.hint}`, "mono"), cell(day(key.created_at)), status);
+    tr.append(cell(key.name, "wrap"), cell(`rk_live_…${key.hint}`, "mono"), cell(day(key.created_at)), status);
     const action = document.createElement("td");
     action.className = "number";
     if (key.revoked_at === null) {
@@ -202,7 +202,7 @@ function render() {
     const tr = document.createElement("tr");
     tr.append(
       cell(moment(row.created_at)),
-      cell(row.detail.model ?? "", "mono"),
+      cell(row.detail.model ?? "", "mono wrap"),
       cell(describeUsage(row)),
       cell(count.format(row.detail.input_tokens ?? 0), "number"),
       cell(count.format(row.detail.output_tokens ?? 0), "number"),

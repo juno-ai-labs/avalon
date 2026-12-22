@@ -627,6 +627,7 @@ html[data-view="settings"] #landing {
 .settings main {
   max-width: 760px;
   overflow-x: auto;
+  container: settings / inline-size;
 }
 
 .settings h1 {
@@ -826,6 +827,104 @@ tfoot td {
 .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* Text with no set length (a model id, a key's name) wraps rather than widen
+   its table. */
+td.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Too narrow for columns: each settings row becomes a block, two cells to a
+   line. The header is hidden, so a cell that needs its label carries it. Cells
+   are placed by their order in render() in console.js. */
+@container settings (max-width: 640px) {
+  table,
+  tbody,
+  tfoot {
+    display: block;
+  }
+
+  /* Out of sight, but still read out by a screen reader. */
+  thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.25rem 1rem;
+    padding: 0.75rem 0.9rem;
+  }
+
+  tbody tr:not(:last-child) {
+    border-bottom: 1px solid var(--line);
+  }
+
+  tfoot tr {
+    border-top: 1px solid var(--line);
+    background: var(--sunk);
+  }
+
+  td,
+  tfoot td {
+    padding: 0;
+    border: none;
+  }
+
+  /* What it is and what it cost lead; the rest follows in order. */
+  #activity tbody td:nth-child(2),
+  #activity tbody td:nth-child(6),
+  #purchases td:nth-child(2),
+  #purchases td:nth-child(3),
+  #keys td:nth-child(1),
+  #keys td:nth-child(5) {
+    grid-row: 1;
+  }
+
+  #activity td:nth-child(3) {
+    text-align: right;
+  }
+
+  #activity td:nth-child(4) {
+    text-align: left;
+  }
+
+  #keys td:nth-child(2) {
+    grid-area: 2 / 1;
+  }
+
+  #keys td:nth-child(3) {
+    grid-area: 3 / 1;
+  }
+
+  #keys td:nth-child(4) {
+    grid-area: 2 / 2;
+    text-align: right;
+  }
+
+  #activity td:nth-child(4)::before,
+  #activity td:nth-child(5)::before,
+  #keys td:nth-child(3)::before {
+    color: var(--muted);
+  }
+
+  #activity td:nth-child(4)::before {
+    content: "Input ";
+  }
+
+  #activity td:nth-child(5)::before {
+    content: "Output ";
+  }
+
+  #keys td:nth-child(3)::before {
+    content: "Created ";
+  }
 }
 
 .status.ok { color: var(--ok); }
