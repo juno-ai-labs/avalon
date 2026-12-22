@@ -19,6 +19,11 @@ const PENDING = "rally_sign_in";
 const NEXT = "rally_sign_in_next";
 
 let account = null;
+// Counts the reads of the account, so an older answer never replaces a newer one.
+let lastRead = 0;
+let lastShown = 0;
+// The route on screen. Showing it again with fresh numbers leaves the scroll alone.
+let routed = null;
 
 async function api(path, { method, body } = {}) {
   const token = localStorage.getItem(TOKEN);
@@ -27,7 +32,11 @@ async function api(path, { method, body } = {}) {
     headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch((error) => {
+    // A success cut off partway is a failure, not an empty answer.
+    if (response.ok) throw error;
+    return {};
+  });
   if (!response.ok) {
     const error = new Error(data.error?.message ?? `The console answered ${response.status}.`);
     error.status = response.status;
@@ -114,6 +123,8 @@ function route() {
   for (const panel of document.querySelectorAll("[data-panel]")) {
     panel.hidden = panel.dataset.panel !== tab;
   }
+  if (routed === location.hash) return;
+  routed = location.hash;
   if (!inSettings && location.hash.startsWith("#") && !location.hash.startsWith("#/")) {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } else {
@@ -122,8 +133,21 @@ function route() {
 }
 
 window.addEventListener("hashchange", async () => {
-  if (!(await openLink())) route();
+  if (await openLink()) return;
+  route();
+  await refresh();
 });
+
+// Coming back to this browser tab, or clicking a link to the settings page
+// already open, changes no hash.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") refresh();
+});
+for (const link of document.querySelectorAll('a[href^="#/settings/"]')) {
+  link.addEventListener("click", () => {
+    if (link.hash === location.hash) refresh();
+  });
+}
 
 // --- Account ---------------------------------------------------------------
 
@@ -184,7 +208,7 @@ function render() {
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${key.name}? Requests with it will be refused.`)) return;
         await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
-        await load();
+        await refresh();
       });
       action.append(revoke);
     }
@@ -217,18 +241,37 @@ function render() {
 
 async function load() {
   const token = localStorage.getItem(TOKEN);
+  const read = ++lastRead;
   let loaded = null;
   try {
     loaded = await api("/account");
   } catch (error) {
-    if (error.status !== 401) throw error;
+    if (error.status !== 401) {
+      if (read < lastShown) return;
+      throw error;
+    }
   }
   // Another tab changed who is signed in meanwhile, so this answer is not theirs.
   if (localStorage.getItem(TOKEN) !== token) return load();
+  if (read < lastShown) return;
+  lastShown = read;
   if (!loaded) localStorage.removeItem(TOKEN);
   account = loaded;
+  // A newer read may have failed already, and its notice still holds.
+  if (read === lastRead) $("out-of-date").hidden = true;
   render();
   route();
+}
+
+/** Reads the account again for the settings page on screen, and says so there if that fails. */
+async function refresh() {
+  if (!account || $("settings").hidden) return;
+  try {
+    await load();
+  } catch (error) {
+    console.error(error);
+    $("out-of-date").hidden = false;
+  }
 }
 
 // --- Sign in ---------------------------------------------------------------
@@ -288,7 +331,11 @@ function openAuth(step, { code = "", error = "" } = {}) {
   if (step === "shown") $("auth-shown").focus();
 }
 
-const destination = () => localStorage.getItem(NEXT) ?? "#/settings/credits";
+/** To where the person was headed. Fires no hashchange, since the account was read a moment ago. */
+function goOn() {
+  history.pushState(null, "", localStorage.getItem(NEXT) ?? "#/settings/credits");
+  route();
+}
 
 /** Keeps a finished sign-in and goes on to where the person was headed. */
 async function signedIn({ token, created }) {
@@ -303,7 +350,7 @@ async function signedIn({ token, created }) {
     throw new Error("You are signed in, but the console did not load. Reload the page.");
   }
   $("auth-dialog").close();
-  location.hash = destination();
+  goOn();
 }
 
 // Another tab of this browser signed in or out. Show the same account here,
@@ -322,7 +369,7 @@ window.addEventListener("storage", async (event) => {
   }
   if (!waiting || !account) return;
   $("auth-dialog").close();
-  location.hash = destination();
+  goOn();
 });
 
 for (const button of document.querySelectorAll("[data-open]")) {
@@ -413,7 +460,7 @@ $("new-key").addEventListener("submit", async (event) => {
   $("new-key").hidden = true;
   $("new-key-shown").hidden = false;
   event.target.reset();
-  await load();
+  await refresh();
 });
 
 $("copy-key").addEventListener("click", async () => {
