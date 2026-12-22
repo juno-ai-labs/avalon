@@ -55,6 +55,6 @@ A message that is not for the agent gets a `rally:no_reply` result instead of an
 
 ## Next
 
-- Keep the conversation on Rally instead of sending it each time: `/v1/sessions` (see https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/building-a-multi-person-chat.md).
-- Coming from the OpenAI SDK: https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/moving-from-the-openai-sdk.md.
-- Self-host instead: https://github.com/juno-ai-labs/avalon.
+- Keep the conversation on Rally instead of sending it each time: `/v1/sessions` (see https://rallywith.ai/docs/sessions.md).
+- Coming from the OpenAI SDK: https://rallywith.ai/docs/openai-sdk.md.
+- Self-host instead: https://rallywith.ai/docs/self-hosting.md.

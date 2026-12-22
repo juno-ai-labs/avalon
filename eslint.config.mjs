@@ -7,6 +7,7 @@ export default tseslint.config(
     ignores: [
       "**/.claude/worktrees/**",
       "**/dist/**",
+      "apps/console/public/docs/**",
       "**/.wrangler/**",
       "**/coverage/**",
       "**/node_modules/**",
@@ -29,7 +30,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ["apps/console/**/*.js"],
+    files: ["apps/console/**/*.js", "apps/docs/assets/**/*.js"],
     languageOptions: { globals: { ...globals.browser } },
   },
 );

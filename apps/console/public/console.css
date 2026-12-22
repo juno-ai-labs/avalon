@@ -1145,12 +1145,8 @@ footer {
     grid-template-columns: 1fr;
   }
 
-  .links {
+  .links a:not(.always) {
     display: none;
-  }
-
-  .actions {
-    margin-left: auto;
   }
 
   .settings {
@@ -1170,5 +1166,12 @@ footer {
   footer {
     flex-wrap: wrap;
     gap: 2rem;
+  }
+}
+
+/* Below this the header's buttons need the whole row; the footer links to Docs. */
+@media (max-width: 400px) {
+  .nav .links {
+    display: none;
   }
 }

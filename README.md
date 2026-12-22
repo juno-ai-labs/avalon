@@ -60,6 +60,7 @@ packages/contracts   The wire schemas
 apps/self-host       The template a self-hoster deploys: Workers or Node
 apps/platform        The hosted platform: accounts, API keys, credits, Stripe
 apps/console         The hosted platform's web console
+apps/docs            The public documentation site, served at rallywith.ai/docs
 sdks                 Client libraries: TypeScript, Python, Go, Rust, Ruby
 examples             Terminal, browser and OpenAI-migration example apps
 docs                 Architecture, decisions and how we work
@@ -76,6 +77,9 @@ pnpm docs:check
 ```
 
 ## Documentation
+
+To build on Rally, read the [documentation site](https://rallywith.ai/docs/).
+To work on Rally, start with the index:
 
 [The documentation index](docs/README.md) lists every document and the area
 each one owns. The product contract is the

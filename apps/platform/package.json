@@ -6,9 +6,9 @@
   "license": "AGPL-3.0-only OR LicenseRef-Rally-Commercial",
   "type": "module",
   "scripts": {
-    "dev": "tsx --env-file-if-exists=../../.env.local src/node.ts",
-    "deploy": "wrangler deploy",
-    "build": "wrangler deploy --dry-run --outdir dist",
+    "dev": "pnpm --filter @rally/docs generate && tsx --env-file-if-exists=../../.env.local src/node.ts",
+    "deploy": "pnpm --filter @rally/docs generate && wrangler deploy",
+    "build": "pnpm --filter @rally/docs generate && wrangler deploy --dry-run --outdir dist",
     "migrate": "tsx --env-file-if-exists=../../.env.local scripts/migrate.ts",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run"

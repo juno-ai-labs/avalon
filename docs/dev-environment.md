@@ -130,6 +130,9 @@ console is at its root. It reads `DATABASE_URL`, `OPENROUTER_API_KEY`, and
 Workers binding, so on Node the sign-in mail is printed to the server's output:
 ask for a link in the console, then open it from there.
 
+It also builds the documentation site and serves it at `/docs/`. After editing
+a page, run `pnpm docs:site` and reload: the server reads the files from disk.
+
 ## What cannot be verified locally
 
 - **A real model turn without a key.** With `OPENROUTER_API_KEY` blank, a turn
@@ -153,6 +156,8 @@ ask for a link in the console, then open it from there.
 | Platform on Node | `pnpm dev:platform` |
 | Lint / typecheck / build | `pnpm lint`, `pnpm typecheck`, `pnpm build` |
 | Tests | `pnpm test`, `pnpm test:scripts` |
+| Build the documentation site | `pnpm docs:site` |
+| Site pages that carry the Markdown you changed | `pnpm docs:mirrors` |
 | Docs heading check | `pnpm docs:check` |
 | Lint, ignoring the cache | `pnpm lint:fresh` |
 

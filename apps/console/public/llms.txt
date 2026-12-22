@@ -30,12 +30,16 @@ Every error is `{"error": {"type", "code", "param", "message"}}`; `code` is stab
 
 ## Docs
 
-- [Moving from the OpenAI SDK](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/moving-from-the-openai-sdk.md): turn a one-person OpenAI app into a multi-person one.
-- [Building a multi-person chat](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/building-a-multi-person-chat.md): sessions, participants, events and turns, with two examples.
-- [SDKs](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/sdks.md): TypeScript, Python, Go, Rust and Ruby clients.
-- [Code Mode](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/code-mode.md): the agent writes one program that calls many tools at once.
+Every page under https://rallywith.ai/docs/ is also Markdown at the same address with `.md` added. The home page is https://rallywith.ai/docs/index.md.
+
+- [Quickstart](https://rallywith.ai/docs/quickstart.md): a key, a first message, and a message the agent stays quiet for.
+- [API reference](https://rallywith.ai/docs/api.md): the base URL, authentication and every endpoint.
+- [Moving from the OpenAI SDK](https://rallywith.ai/docs/openai-sdk.md): turn a one-person OpenAI app into a multi-person one.
+- [Building a multi-person chat](https://rallywith.ai/docs/build-a-chat.md): sessions, participants, events and turns, with two examples.
+- [SDKs](https://rallywith.ai/docs/sdks.md): TypeScript, Python, Go, Rust and Ruby clients.
+- [Code Mode](https://rallywith.ai/docs/code-mode.md): the agent writes one program that calls many tools at once.
 - [The Rally server](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/docs/rally-server.md): how the server works, its ports and its trust model.
-- [Self-hosting](https://raw.githubusercontent.com/juno-ai-labs/avalon/main/apps/self-host/README.md): run Rally on Workers, Node or Docker over your own Postgres.
+- [Self-hosting](https://rallywith.ai/docs/self-hosting.md): run Rally on Workers, Node or Docker over your own Postgres.
 
 ## Optional
 

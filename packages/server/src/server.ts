@@ -14,7 +14,7 @@ export interface RallyServer {
 }
 
 /** Where Rally's documentation lives, for every deployment: the server is the same code. */
-const DOCS_URL = "https://github.com/juno-ai-labs/avalon/tree/main/docs";
+const DOCS_URL = "https://rallywith.ai/docs/";
 
 /**
  * The deployment's API catalog (RFC 9727): its one API, with the OpenAPI

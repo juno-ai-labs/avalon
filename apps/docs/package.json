@@ -1,0 +1,25 @@
+{
+  "name": "@rally/docs",
+  "version": "2.0.0",
+  "private": true,
+  "description": "The public documentation site, built into static files the hosted platform serves at /docs.",
+  "license": "AGPL-3.0-only OR LicenseRef-Rally-Commercial",
+  "type": "module",
+  "scripts": {
+    "generate": "tsx src/main.ts",
+    "mirrors": "tsx src/mirrors.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run && node scripts/run-samples.mjs curl typescript"
+  },
+  "dependencies": {
+    "@rally/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "latest",
+    "marked": "^18.0.0",
+    "shiki": "^4.0.0",
+    "tsx": "latest",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
