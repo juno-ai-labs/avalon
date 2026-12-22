@@ -627,6 +627,7 @@ html[data-view="settings"] #landing {
 .settings main {
   max-width: 760px;
   overflow-x: auto;
+  overflow-wrap: anywhere;
   container: settings / inline-size;
 }
 
@@ -833,13 +834,12 @@ tfoot td {
    its table. */
 td.wrap {
   white-space: normal;
-  overflow-wrap: anywhere;
 }
 
 /* Too narrow for columns: each settings row becomes a block, two cells to a
    line. The header is hidden, so a cell that needs its label carries it. Cells
    are placed by their order in render() in console.js. */
-@container settings (max-width: 640px) {
+@container settings (max-width: 700px) {
   table,
   tbody,
   tfoot {
@@ -895,22 +895,12 @@ td.wrap {
     text-align: left;
   }
 
-  #keys td:nth-child(2) {
-    grid-area: 2 / 1;
-  }
-
-  #keys td:nth-child(3) {
-    grid-area: 3 / 1;
-  }
-
   #keys td:nth-child(4) {
     grid-area: 2 / 2;
     text-align: right;
   }
 
-  #activity td:nth-child(4)::before,
-  #activity td:nth-child(5)::before,
-  #keys td:nth-child(3)::before {
+  td::before {
     color: var(--muted);
   }
 
