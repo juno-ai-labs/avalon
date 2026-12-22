@@ -242,23 +242,32 @@ typecheck` and `pnpm test` build it first; the two chat examples under
 
 ### 2026-12-22 — Published packages, under MIT
 
-The SDKs could only be installed from a checkout. Each now goes to its
-language's own registry from a tag, `sdks/<language>/v<version>`: Go requires
-that form for a module in a subfolder, so the other four use it too. The jobs
-use each registry's trusted publishing, because a stored token that can publish
-to every user is the secret most worth not having. The cost is that the
-workflow's file name and environment name are part of the registries' settings.
+**What changed:** Each SDK is published to its language's own registry by
+pushing a tag, `sdks/<language>/v<version>`. The packages are
+`@juno-ai-labs/rally` on npm and `rallywithai` on PyPI, crates.io and RubyGems;
+the import in the last three is still `rally`. The SDKs moved from the AGPL and
+commercial licenses to MIT.
 
-The SDKs moved from the AGPL and commercial licenses to MIT, because an SDK
-ships inside its user's app and most companies will not ship AGPL code. The
-server keeps its licenses, so its code must not be copied into an SDK without
-meaning to release it. npm's name is `@juno-ai-labs/rally` because the `@rally`
-scope was already registered. Python, Rust and Ruby share `rallywithai`: PyPI
-refuses `rally-sdk` as a lookalike of an unrelated project, `raily-sdk`, and
-one name on all three is easier to find. The import stays `rally`.
+**Why:** The SDKs could only be installed from a checkout or a git URL. An SDK
+also ships inside its user's app, and most companies will not ship AGPL code.
+The jobs use each registry's trusted publishing, because a stored token that
+can publish to every user is the secret most worth not having.
 
-Rejected for Go: a separate repository, or a path on our own domain. Either
-gives a better name and one more thing to keep running.
+**Considered and rejected:** `@rally/sdk` on npm, because the `@rally` scope was
+already registered. `rally-sdk` elsewhere, because PyPI refuses it as a
+lookalike of an unrelated project, `raily-sdk`, and one name on all three is
+easier to find. For Go, a separate repository or a path on our own domain:
+either gives a better name and one more thing to keep running. A rule limiting
+who may push release tags: anyone who can push to the repository may release.
+
+**Consequences:** The workflow's file name and the `registries` environment are
+part of the registries' settings, so renaming either breaks publishing. The tag
+form is fixed, because Go requires it for a module in a subfolder. The server
+keeps its licenses, so its code must not be copied into an SDK unless Juno
+means to release it under MIT. A published version keeps its license and cannot
+be replaced.
+
+Shipped in [#1774](https://github.com/juno-ai-labs/avalon/pull/1774).
 
 ### 2026-12-17 — Five hand-written SDKs over one test server
 
