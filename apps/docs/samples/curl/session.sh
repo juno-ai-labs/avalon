@@ -1,5 +1,5 @@
 . "$(dirname "$0")/_setup.sh"
-SESSION_ID=$(new_session '{"agent":{"model":"m"},"participants":[{"id":"p_maya","name":"Maya"},{"id":"p_theo","name":"Theo"}]}')
+{
 # docs:start create
 curl "$RALLY_BASE_URL/v1/sessions" \
   -H "Authorization: Bearer $RALLY_API_KEY" \
@@ -16,6 +16,8 @@ curl "$RALLY_BASE_URL/v1/sessions" \
     ]
   }'
 # docs:end
+} | tee session.json
+SESSION_ID=$(session_id < session.json)
 
 # docs:start message
 curl "$RALLY_BASE_URL/v1/sessions/$SESSION_ID/events" \

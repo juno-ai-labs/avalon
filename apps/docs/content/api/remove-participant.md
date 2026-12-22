@@ -6,7 +6,7 @@ mirrors: docs/rally-server.md
 operation: removeParticipant
 sample: session-lifecycle#remove-participant
 ---
-Their messages stay in the log. A turn that acts for them is cancelled, and the next turn in the queue runs in this request.
+Their messages stay in the log. A turn that acts for them is cancelled. If it was waiting for a function result, the next turn in the queue runs in this request. If it was running, it stops at its next step, in the request that runs it.
 
 ## Returns
 

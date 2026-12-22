@@ -9,6 +9,8 @@ A session holds the agent, the people, and everything that happened between them
 
 @sample session#create
 
+The answer's `id` names the session from here on. The `curl` samples read it from `SESSION_ID`.
+
 Add and remove people at any time with [Add or replace a participant](/docs/api/put-participant) and [Remove a participant](/docs/api/remove-participant).
 
 ## Post a message
@@ -49,7 +51,7 @@ A session runs one turn at a time.
 | A message for the agent | It queues, and runs when the turn ends. The request that holds the session streams it. |
 | A message with `delivery: "steer"` from the person the turn acts for | It joins the running turn at its next step. |
 
-`session.turn.queued` tells the poster that their turn will run in someone else's request. Read its events from the log.
+`session.turn.queued` tells the poster that their turn will run in someone else's request. Read its events from the log. If that request is lost, the queued turn waits until someone posts again: see [If the connection drops](/docs/streaming#if-the-connection-drops).
 
 To stop a turn, post `session.input.cancel`.
 
@@ -59,7 +61,7 @@ Because a queued turn can run inside another person's request, a function call y
 
 ## Post safely more than once
 
-Give each event an `id` of your own. Rally stores an id once, so you can repeat a request that failed on the way.
+Give each event an `id` of your own. Rally stores an id once, so you can repeat a request that failed on the way. The answer to a repeat leaves out events already stored and can be empty, so read the log to see what happened.
 
 ## Start from an existing conversation
 

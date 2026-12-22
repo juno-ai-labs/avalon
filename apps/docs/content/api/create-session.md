@@ -13,9 +13,9 @@ The session. Tools are listed by name and server, and never with their tokens.
 
 | Field | Meaning |
 | --- | --- |
-| `status` | `idle`, `in_progress`, `requires_action` while a function result is awaited, `budget_reached` or `failed`. |
+| `status` | `idle`, `in_progress`, `requires_action` while a function result is awaited, or `budget_reached`. |
 | `budget` | `limit` and `used` in US dollars, or `null`. |
-| `usage` | `cost` in all, and `by_participant`. |
+| `usage` | `cost` in all, and each person's turns in `by_participant`. Addressing decisions are only in `cost`. |
 | `last_sequence` | The newest event's sequence. |
 
 ```json title="Response"

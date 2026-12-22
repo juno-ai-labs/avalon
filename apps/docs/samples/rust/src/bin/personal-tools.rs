@@ -1,5 +1,7 @@
 // docs:start
-use rally::types::{Agent, CreateSessionRequest, InputMessage, Item, McpTool, Participant, SessionEventData};
+use rally::types::{
+    Addressing, Agent, CreateSessionRequest, InputMessage, Item, McpTool, Participant, SessionEventData,
+};
 // docs:end
 
 #[tokio::main]
@@ -9,7 +11,11 @@ async fn main() -> Result<(), rally::Error> {
 
     let token = std::env::var("MAYA_CALENDAR_TOKEN").expect("MAYA_CALENDAR_TOKEN");
     let calendar = McpTool::new("calendar", "https://mcp.example.com/calendar").with_authorization(token);
-    let request = CreateSessionRequest::new(Agent::new("deepseek/deepseek-v4.1-flash-1214"))
+    let agent = Agent {
+        addressing: Some(Addressing { agent_name: Some("Atlas".into()), ..Default::default() }),
+        ..Agent::new("deepseek/deepseek-v4.1-flash-1214")
+    };
+    let request = CreateSessionRequest::new(agent)
         .with_participants([
             Participant::new("p_maya", "Maya").with_tools([calendar.into()]),
             Participant::new("p_theo", "Theo"),

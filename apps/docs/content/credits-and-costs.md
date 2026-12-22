@@ -5,7 +5,7 @@ mirrors: docs/hosted-platform.md, docs/rally-server.md
 ---
 ## What you pay
 
-You buy credits first, and model calls spend them at the price OpenRouter charges, with nothing added. Buying credits has an 8% fee: $100 buys $92 of credit. Sessions, storage and Code Mode cost nothing more.
+You buy credits first, and model calls spend them at the price OpenRouter charges, with nothing added. Buying credits has an 8% fee: $100 buys $92 of credit. Sales tax, where it applies, is added at checkout, and [purchases are final](/refunds.html). Sessions, storage and Code Mode cost nothing more.
 
 [Self-hosting](/docs/self-hosting) is free. You pay OpenRouter directly.
 
@@ -24,7 +24,7 @@ Every response carries it in US dollars.
 }
 ```
 
-`addressing_cost` is the decision that a message was for the agent. `participant` is the person the answer acted for, so you can split costs by person. A session also adds them up in `usage.by_participant`.
+`addressing_cost` is the decision that a message was for the agent. `participant` is the person the answer acted for, so you can split costs by person. A session adds up each person's turns in `usage.by_participant`. Addressing decisions belong to no one there, nor do turns no person started, so they are only in `usage.cost`.
 
 ## Give a session a budget
 

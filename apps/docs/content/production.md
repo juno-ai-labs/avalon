@@ -12,7 +12,7 @@ mirrors: docs/rally-server.md, docs/hosted-platform.md, docs/sdks.md
 
 ## Keys
 
-Use one key for each environment, so you can revoke one alone. The console shows a key once, and Rally stores only its hash. To rotate, make a new key, deploy it, then revoke the old one.
+Use one key for each environment, so you can revoke one alone. Every key in an account reaches the same sessions and spends the same credit, so use a separate account to keep staging apart. The console shows a key once, and Rally stores only its hash. To rotate, make a new key, deploy it, then revoke the old one.
 
 ## Retries
 
@@ -38,7 +38,7 @@ Your own server has the last three. The first is the hosted API's.
 
 ## Long requests
 
-A turn runs inside the request that started it, and can take a while when the agent uses tools. Stream it, or set a client timeout longer than your slowest turn. If a caller leaves, the model call in flight finishes and is paid for, and no new one starts.
+A turn runs inside the request that started it, and can take a while when the agent uses tools. Stream it, or set a client timeout longer than your slowest turn. If a caller leaves, no new model call starts. The one in flight has 30 seconds to finish on the hosted API, and is paid for.
 
 ## Checklist
 

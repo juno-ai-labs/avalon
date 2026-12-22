@@ -30,7 +30,7 @@ and `deploy` scripts generate it first, and a change under `apps/docs` starts
 a platform deploy.
 
 Pages load `/console.css` and then `docs.css`, so colours, buttons and the
-theme choice are the console's. Every page is complete without JavaScript;
+theme choice are the console's. Every page reads without JavaScript, with the `curl` samples showing;
 `docs.js` adds search, copy buttons, the language choice and the menu.
 
 ### Replicating a Markdown change

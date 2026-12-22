@@ -27,11 +27,10 @@ async fn main() -> Result<(), rally::Error> {
     let posted = client.sessions().events(&session.id).create(&message.into()).await?;
 
     for event in &posted.data {
-        if let SessionEventData::ItemDone(done) = &event.data
-            && let Item::Message(message) = &done.item
-            && message.role == Role::Assistant
-        {
-            println!("{}", message.text());
+        let SessionEventData::ItemDone(done) = &event.data else { continue };
+        match &done.item {
+            Item::Message(message) if message.role == Role::Assistant => println!("{}", message.text()),
+            _ => {}
         }
     }
     // docs:end

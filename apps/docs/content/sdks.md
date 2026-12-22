@@ -83,7 +83,7 @@ A client makes one attempt and waits as long as it takes, unless you say otherwi
 
 - A retry follows a failed connection, a timeout, or a 408, 429 or 5xx answer.
 - It waits as long as `Retry-After` says. With no such header it waits a random time up to your retry delay, or retries at once if you set none.
-- A timeout covers each attempt: until the whole body of a JSON answer, or until the headers of a stream.
+- A timeout covers each attempt: until the whole body of a JSON answer, or until the headers of a stream. A model call may still finish on the server after your client gives up, and you pay for it.
 - Creating a session is never retried, because the server cannot tell a repeat from a new request.
 - With retries on, session events carry ids of their own, so a retry cannot post a message twice. The retry's answer leaves out events it had already stored: read them with [List events](/docs/api/list-events).
 

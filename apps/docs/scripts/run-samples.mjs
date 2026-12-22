@@ -14,7 +14,7 @@
  * and the example MCP address for the test server's echo server.
  */
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -49,14 +49,14 @@ const EXPECTED = {
   "session-streaming": { sdk: ["Echo: Atlas, summarize the plan.", "cost: "], curl: ["event: session.turn.output_text.delta", "event: session.turn.completed"] },
   "session-lifecycle": {
     sdk: ["idle 0", "budget: 5", "joined: Ines", "removed: true", "session.participant.joined", "deleted: true"],
-    curl: ['"limit":5', "session.participant.joined", '"object":"session.participant.deleted"', '"object":"session.deleted"'],
+    curl: ['"object":"session"', '"object":"list"', '"limit":5', "session.participant.joined", '"object":"session.participant.deleted"', '"object":"session.deleted"'],
   },
-  errors: { sdk: ["400 invalid_field model"], curl: ["400 Bad Request", '"param":"model"'] },
+  errors: { sdk: ["400 invalid_field model"], curl: ["400 Bad Request", '"param":"model"'], curlExit: 22 },
   retries: { sdk: ["Echo: Say hello."], curl: ["Echo: Say hello."] },
 };
 
 const LANGUAGES = {
-  curl: { run: (name) => ["bash", [join(SAMPLES, "curl", `${name}.sh`)]] },
+  curl: { run: (name) => ["bash", ["-e", "-o", "pipefail", join(SAMPLES, "curl", `${name}.sh`)]] },
   typescript: { run: (name) => ["node", [join(SAMPLES, "typescript", `${name}.ts`)]] },
   python: { run: (name) => ["uv", ["run", "--locked", "--project", join(ROOT, "sdks/python"), "python", join(SAMPLES, "python", `${name}.py`)]] },
   ruby: { run: (name) => ["ruby", ["-I", join(ROOT, "sdks/ruby/lib"), join(SAMPLES, "ruby", `${name}.rb`)]] },
@@ -110,10 +110,16 @@ for (const language of languages) {
   if (!LANGUAGES[language]) throw new Error(`Unknown language ${language}. Known: ${Object.keys(LANGUAGES).join(", ")}.`);
 }
 
+const listed = Object.keys(EXPECTED).sort().join();
+const present = (await readdir(join(SAMPLES, "curl"))).filter((file) => !file.startsWith("_")).map((file) => file.replace(/\.sh$/u, "")).sort().join();
+if (listed !== present) throw new Error(`EXPECTED and samples/curl differ.\nEXPECTED: ${listed}\nsamples:  ${present}`);
+
 const out = await mkdtemp(join(tmpdir(), "rally-samples-"));
+// curl exits 0 on a 4xx or 5xx unless told otherwise, and a sample a reader copies should not have to say so.
+await writeFile(join(out, ".curlrc"), "fail-with-body\n");
 const server = await startServer();
 const proxy = await startProxy(server);
-const env = { RALLY_BASE_URL: proxy.url, RALLY_API_KEY: server.apiKey, MAYA_CALENDAR_TOKEN: "maya-token" };
+const env = { RALLY_BASE_URL: proxy.url, RALLY_API_KEY: server.apiKey, MAYA_CALENDAR_TOKEN: "maya-token", CURL_HOME: out };
 let failures = 0;
 try {
   await Promise.all(languages.map(async (language) => {
@@ -131,7 +137,8 @@ try {
       const [command, args] = run(name, out);
       const { code, output } = await execute(command, args, { cwd: out, env });
       const missing = expected[language === "curl" ? "curl" : "sdk"].filter((text) => !output.toLowerCase().includes(text.toLowerCase()));
-      if (code === 0 && missing.length === 0) {
+      const wanted = (language === "curl" && expected.curlExit) || 0;
+      if (code === wanted && missing.length === 0) {
         console.log(`ok   ${language}/${name}`);
         continue;
       }

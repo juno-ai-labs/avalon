@@ -30,7 +30,7 @@ Every error is `{"error": {"type", "code", "param", "message"}}`; `code` is stab
 
 ## Docs
 
-Every page under https://rallywith.ai/docs/ is also Markdown at the same address with `.md` added.
+Every page under https://rallywith.ai/docs/ is also Markdown at the same address with `.md` added. The home page is https://rallywith.ai/docs/index.md.
 
 - [Quickstart](https://rallywith.ai/docs/quickstart.md): a key, a first message, and a message the agent stays quiet for.
 - [API reference](https://rallywith.ai/docs/api.md): the base URL, authentication and every endpoint.

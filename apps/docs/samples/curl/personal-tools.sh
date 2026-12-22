@@ -1,7 +1,7 @@
 . "$(dirname "$0")/_setup.sh"
-SESSION_ID=$(new_session '{"agent":{"model":"m"},"participants":[{"id":"p_maya","name":"Maya","tools":[{"type":"mcp","server_label":"calendar","server_url":"https://mcp.example.com/calendar","authorization":"token"}]},{"id":"p_theo","name":"Theo"}]}')
+{
 # docs:start
-# 1. Maya brings her calendar and her token.
+# 1. Maya brings her calendar and her token. SESSION_ID below is the id in the answer.
 curl "$RALLY_BASE_URL/v1/sessions" \
   -H "Authorization: Bearer $RALLY_API_KEY" \
   -H "Content-Type: application/json" \
@@ -17,7 +17,10 @@ curl "$RALLY_BASE_URL/v1/sessions" \
       {"id": "p_theo", "name": "Theo"}
     ]
   }'
-
+# docs:end
+} | tee session.json
+SESSION_ID=$(session_id < session.json)
+# docs:start
 # 2. Maya asks: Rally runs the tool with her token.
 curl "$RALLY_BASE_URL/v1/sessions/$SESSION_ID/events" \
   -H "Authorization: Bearer $RALLY_API_KEY" \

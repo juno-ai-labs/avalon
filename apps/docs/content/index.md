@@ -41,4 +41,4 @@ Both know people, authors and addressing. See [Core concepts](/docs/concepts).
 
 ## For coding agents
 
-Every page here is also plain Markdown: add `.md` to its address. The [OpenAPI document](/openapi.json) describes every endpoint, and [llms.txt](/llms.txt) is a short summary of the whole API.
+Every page here is also plain Markdown: add `.md` to its address (this one is [index.md](/docs/index.md)). The [OpenAPI document](/openapi.json) describes every endpoint, and [llms.txt](/llms.txt) is a short summary of the whole API.

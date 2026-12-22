@@ -129,4 +129,9 @@ describe("a sample's region", () => {
     expect(sampleRegion(source, "", "x")).toBe("a()\n  b()\n\nc()");
     expect(sampleRegion(source, "other", "x")).toBe("d()");
   });
+
+  it("names a sample whose region is never closed", () => {
+    expect(() => sampleRegion("# docs:start\na()\n# docs:end\n# docs:start\nb()", "", "samples/go/x.go")).toThrow("samples/go/x.go has a docs:start with no docs:end.");
+    expect(() => sampleRegion("# docs:start\na()\n# docs:start\nb()\n# docs:end", "", "samples/go/x.go")).toThrow("samples/go/x.go starts a region before it ends the last one.");
+  });
 });

@@ -24,6 +24,7 @@ export function sampleRegion(source: string, region: string, where: string): str
       continue;
     }
     if (mark[1] === "start") {
+      if (open) throw new Error(`${where} starts a region before it ends the last one.`);
       open = [];
       taking = mark[2] === region;
     } else {
@@ -32,6 +33,7 @@ export function sampleRegion(source: string, region: string, where: string): str
       taking = false;
     }
   }
+  if (open) throw new Error(`${where} has a docs:start with no docs:end.`);
   if (parts.length === 0) throw new Error(`${where} has no region "${region}".`);
   return parts.join("\n\n");
 }

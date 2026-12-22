@@ -18,6 +18,7 @@ Set `stream: true`. Rally sends the same events as OpenAI's Responses API and no
 | `response.function_call_arguments.done` | A function call's full arguments. |
 | `response.output_item.done` | A finished [item](/docs/api/items). |
 | `response.completed` | The whole response, with `usage`. |
+| `response.incomplete` | The same, when the answer was cut short. `incomplete_details.reason` says why. It comes in place of `response.completed`. |
 | `response.failed` | The error, the items sent so far, and what they cost. |
 
 ## Stream a session
@@ -41,4 +42,6 @@ The person who sent a message sees an item twice: once in the stream and once in
 ## If the connection drops
 
 - **A response** is lost with its connection. Send the request again.
-- **A session** keeps what it stored. The turn that was running stops after its current model call and is marked `session.turn.interrupted` at the next request. Read the log to see how far it got, then post `session.input.respond` to ask again.
+- **A session** keeps what it stored. The turn that was running stops, but it holds the session for up to 30 seconds more. The first event posted after that marks it `session.turn.interrupted`. Reading the log does not.
+
+To ask again, wait 30 seconds and post `session.input.respond`. If the answer holds `session.turn.queued`, the lost turn still had the session: post again later, because nothing runs between requests.

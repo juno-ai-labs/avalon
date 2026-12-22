@@ -51,6 +51,7 @@ authenticate: async (request) => {
   const customer = await findCustomerByKey(bearerToken(request));
   if (!customer) return null; // 401
   if (customer.suspended) return { refuse: { status: 403, code: "account_suspended" } };
+  if (customer.balance <= 0) return { refuse: { status: 402, code: "insufficient_credits" } };
   return { accountId: customer.id, keyId: customer.keyId };
 },
 ```
@@ -70,15 +71,19 @@ usage: {
 
 `event.id` is unique, so use it to charge each call once. `cost` is in US dollars. When `costMissing` is `true`, OpenRouter reported no cost, and what to charge is up to you. A refusal stops the turn before its next model call.
 
+The call that finishes an answer is recorded after the answer is sent, so refusing it stops nothing. That is why `authenticate` above checks the balance too: it refuses the next request.
+
 ## Check tool calls
 
 ```typescript title="beforeToolCall"
 beforeToolCall: async (call) => {
-  if (call.name === "delete_project") {
+  if (call.name === "tracker__delete_project") {
     return { refuse: { code: "not_allowed", message: "Projects are deleted in the admin page." } };
   }
 },
 ```
+
+An MCP tool's name is `<server_label>__<tool>`, and its `call.kind` is `mcp`. A function tool has the name you gave it. The log's `mcp_call` items show the tool's own name, without the label.
 
 `call.onBehalfOf` is the person it acts for. Return `{ arguments }` to change the arguments, or nothing to let the call run. The model reads your message and tells the room. Calls from one model step are checked at the same time, so do not depend on their order.
 

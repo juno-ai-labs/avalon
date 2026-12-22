@@ -28,7 +28,7 @@ pnpm --filter @rally/self-host start
 
 ## Try it on your laptop
 
-The repository can run its own Postgres, so you need only an OpenRouter key.
+The repository can run its own Postgres. You need Postgres 16 or newer installed, and an OpenRouter key.
 
 ```bash title="Terminal"
 pnpm db:start

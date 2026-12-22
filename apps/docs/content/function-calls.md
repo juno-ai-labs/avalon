@@ -45,7 +45,7 @@ The turn stops at `session.requires_action` and waits. Post each result, and the
 
 @sample session-functions
 
-- Post a result within **60 seconds** of the call. After that Rally tells the model that no result came, and refuses a late one with `session.tool_result.rejected`.
+- Post a result within **60 seconds** of the call. Rally refuses a late one with `session.tool_result.rejected`. It notices the time has passed at the next event you post, and tells the model then. Until someone posts, the turn keeps waiting.
 - When the function failed, set `is_error: true` and say why in `output`. The model can then explain or try another way.
 - A result can lead to more calls. Loop until none are left.
 - While a turn waits, people can still talk. New messages for the agent queue behind it.

@@ -16,7 +16,7 @@ mirrors: docs/rally-server.md
 }
 ```
 
-Branch on `code`. `param` is the path of the field at fault, such as `input[2].author`, or `null`. `message` is for people, and never repeats the value you sent.
+Branch on `code`. `param` is the path of the field at fault, such as `model`, or `null`. An index in the path is written `participants.1.id` or `input[2].author`, by the check that failed. `message` is for people, and never repeats the value you sent.
 
 ## The request is wrong
 
@@ -42,7 +42,7 @@ Fix the request before you send it again.
 | 404 | `not_found` | No such route. |
 | 404 | `session_not_found` | No such session in this account. |
 | 404 | `participant_not_found` | No such participant in the session. |
-| 405 | `method_not_allowed` | The route exists, but not with this method. |
+| 405 | `method_not_allowed` | The session route exists, but not with this method. |
 
 ## Try again later
 
@@ -61,6 +61,7 @@ These appear only on a [server you run](/docs/self-hosting).
 | --- | --- | --- |
 | 404 | `sessions_not_configured` | The server has no store. |
 | 500 | `database_not_configured` | Neither `DATABASE_URL` nor Hyperdrive is set. |
+| 500 | `credential_key_missing` | A session was given an MCP token, and `RALLY_CREDENTIAL_KEY` is not set. |
 | 500 | `credential_key_invalid` | `RALLY_CREDENTIAL_KEY` is not 32 bytes in base64. |
 | 500 | `credential_unreadable` | A stored token was encrypted with another key. |
 

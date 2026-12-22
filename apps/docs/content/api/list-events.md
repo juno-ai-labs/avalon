@@ -31,7 +31,7 @@ Events in order. Pieces of text sent during a stream are not in the log: the fin
       "created_at": 1797465819
     }
   ],
-  "last_sequence": 6,
+  "last_sequence": 1,
   "has_more": true
 }
 ```

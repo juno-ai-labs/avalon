@@ -7,6 +7,10 @@ MCP servers give an agent tools over HTTP: calendars, issue trackers, databases.
 
 Put a server on a **participant** and its token is used only for that person. Put it on the **agent** and everyone shares it.
 
+::: warning
+The token is private. The result is not. What a tool returns joins the conversation: anyone who can read the session sees it, and the agent can use it when it answers someone else.
+:::
+
 @sample personal-tools
 
 When Maya asks, Rally calls the tool with her token. When Theo asks for the same tool, Rally refuses the call and the agent names Maya as the person who can make it.
@@ -36,20 +40,23 @@ Set `allowed_tools` to a list of names, and the agent sees only those.
 
 - Rally encrypts `authorization` and `headers` before it stores them, and ties each to its session, person and server.
 - No answer or event ever shows them.
+- Put a token only in `authorization` or `headers`. Rally stores `server_url` as it is and shows it.
 - To replace a token, [put the participant again](/docs/api/put-participant) with the new one. The next call uses it.
 
 Rally does not run sign-in flows. Your app gets the token, for example with OAuth, and gives it to Rally.
 
 ## When a call fails
 
-| `code` | What it means |
+A call that Rally refuses is a `rally:refused_call` item with a `code`. A call that fails is an `mcp_call` item with the code in `error`.
+
+| Code | What it means |
 | --- | --- |
 | `tool_belongs_to_another_participant` | Only the people it names may use the tool. |
 | `tool_needs_a_participant` | The tool is personal, and no person started this turn. |
 | `credential_rejected` | The server refused the token. A `session.credential.rejected` event tells you whose. |
 | `mcp_server_unreachable` | The call never reached the server. |
 | `mcp_call_outcome_unknown` | The call was sent and no answer came. It may have run, so Rally does not repeat it. |
-| `tool_refused_by_policy` | `allowed_tools`, or your own server's policy, does not allow it. |
+| `tool_refused_by_policy` | `allowed_tools` does not allow it. A refusal by your own server's `beforeToolCall` has the code you gave it. |
 
 The model reads these too, and tells the room what went wrong.
 

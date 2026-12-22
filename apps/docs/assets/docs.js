@@ -109,7 +109,15 @@ function openSearch() {
   if (dialog.open) return;
   dialog.showModal();
   input.select();
-  index ??= fetch("/docs/search.json").then((response) => response.json());
+  index ??= fetch("/docs/search.json")
+    .then((response) => {
+      if (!response.ok) throw new Error(`search.json answered ${response.status}`);
+      return response.json();
+    })
+    .catch((error) => {
+      index = undefined; // the next open tries again
+      throw error;
+    });
   search();
 }
 

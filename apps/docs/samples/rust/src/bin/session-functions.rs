@@ -1,6 +1,6 @@
 // docs:start
 use rally::types::{
-    Agent, ClientEvent, CreateSessionRequest, FunctionTool, InputMessage, Item, Participant,
+    Addressing, Agent, ClientEvent, CreateSessionRequest, FunctionTool, InputMessage, Item, Participant,
     PostEventsRequest, Role, SessionEventData, ToolResult,
 };
 // docs:end
@@ -10,9 +10,11 @@ async fn main() -> Result<(), rally::Error> {
     // docs:start
     let client = rally::Client::new()?;
 
-    let agent =
-        Agent::new("deepseek/deepseek-v4.1-flash-1214")
-            .with_tools([FunctionTool::new("create_ticket").with_description("Files a ticket.").into()]);
+    let agent = Agent {
+        addressing: Some(Addressing { agent_name: Some("Atlas".into()), ..Default::default() }),
+        ..Agent::new("deepseek/deepseek-v4.1-flash-1214")
+            .with_tools([FunctionTool::new("create_ticket").with_description("Files a ticket.").into()])
+    };
     let request = CreateSessionRequest::new(agent)
         .with_participants([Participant::new("p_maya", "Maya"), Participant::new("p_theo", "Theo")]);
     let session = client.sessions().create(&request).await?;

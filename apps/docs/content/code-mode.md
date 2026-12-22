@@ -24,15 +24,15 @@ Add `rally:code` to the **agent's** tools in a session.
 The model might then write this:
 
 ```typescript title="A program the model wrote"
-const issues = await Promise.all(["web", "api", "ios"].map((team) => tools.list_issues({ team })));
+const issues = await Promise.all(["web", "api", "ios"].map((team) => tools.tracker__list_issues({ team })));
 return issues.flat().filter((issue) => issue.priority === "urgent").length;
 ```
 
-It appears in the log as a `rally:code_call` item. The calls it made follow, each with a `parent_id`.
+It appears in the log as a `rally:code_call` item. The MCP calls it made come before it in the log, each with a `parent_id`.
 
 ## What a program can do
 
-- Call the turn's tools through `tools.<name>(args)`. Each call follows the same rules as any other: it acts for the same person, and another person's tool is refused.
+- Call the turn's tools through `tools.<name>(args)`. An MCP tool's name is `<server_label>__<tool>`. Each call follows the same rules as any other: it acts for the same person, and another person's tool is refused.
 - Nothing else. It runs in an isolate of its own with no network.
 
 ## Function tools in a program
