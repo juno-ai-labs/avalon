@@ -5,7 +5,9 @@ mirrors: docs/rally-server.md
 operation: createResponse
 sample: quickstart
 ---
-Takes everything OpenAI's Responses API takes, plus `participants`, `addressing`, and an `author` on each message. Returns a response, or server-sent events when `stream` is `true`.
+Takes OpenAI's Responses request, plus `participants`, `addressing`, and an `author` on each message. Returns a response, or server-sent events when `stream` is `true`.
+
+These parts of OpenAI's API are refused: `store: true`, `previous_response_id`, `context_management`, and every tool type but `function`. For MCP tools, use a [session](/docs/sessions).
 
 ## Returns
 

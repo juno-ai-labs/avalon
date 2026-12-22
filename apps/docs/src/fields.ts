@@ -46,7 +46,7 @@ export const FIELDS: Record<string, string> = {
   "agent.tools": "Tools the agent shares with everyone: [functions, MCP servers and Code Mode](/docs/api/tools).",
   items: "[Items](/docs/api/items) that seed the transcript, for a conversation that started somewhere else.",
   "items.type": "The item's kind. Left out, it is a `message`.",
-  budget: "The most this session may spend, in US dollars. Left out, there is no limit.",
+  budget: "What this session may spend, in US dollars. Checked after each model call, so the last one can go a little past it. Left out, there is no limit.",
   "UpdateSession.budget": "A new limit, or `null` to remove it. Raising it can start a turn that was waiting.",
   "budget.limit": "US dollars. Zero or more.",
   metadata: "Your own data about the session. Returned as given.",

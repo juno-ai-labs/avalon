@@ -7,7 +7,7 @@ Each request with [Responses](/docs/api/create-response) carries the whole conve
 
 @sample compact
 
-The output is one `compaction` item, followed by the messages that still wait for an answer, unchanged.
+The output is one `compaction` item, followed by the messages and function calls that still wait for an answer.
 
 ```json title="Response"
 {
@@ -15,7 +15,7 @@ The output is one `compaction` item, followed by the messages that still wait fo
   "object": "response.compaction",
   "output": [
     { "type": "compaction", "id": "cmp_01", "encrypted_content": "rally1.eyJ..." },
-    { "role": "user", "author": "p_theo", "content": "Atlas, what is left to do?" }
+    { "type": "message", "role": "user", "author": "p_theo", "content": "Atlas, what is left to do?" }
   ],
   "usage": { "input_tokens": 412, "output_tokens": 96, "total_tokens": 508, "cost": 0.00009 }
 }

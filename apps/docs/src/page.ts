@@ -100,8 +100,8 @@ ${aside === null ? `<aside class="toc" aria-label="On this page">${toc.length > 
 </div>
 ${FOOTER}
 <dialog class="search" id="search" aria-label="Search">
-<div class="search-box">${SEARCH}<input type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false"><button type="button" data-close>Esc</button></div>
-<div class="results" role="listbox" aria-label="Results"></div>
+<div class="search-box">${SEARCH}<input type="search" role="combobox" aria-expanded="true" aria-controls="search-results" aria-autocomplete="list" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off" spellcheck="false"><button type="button" data-close>Esc</button></div>
+<div class="results" id="search-results" role="listbox" aria-label="Results"></div>
 </dialog>
 </body>
 </html>

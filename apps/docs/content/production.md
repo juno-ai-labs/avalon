@@ -38,7 +38,7 @@ Your own server has the last three. The first is the hosted API's.
 
 ## Long requests
 
-A turn runs inside the request that started it, and can take a while when the agent uses tools. Stream it, or set a client timeout longer than your slowest turn. If a caller leaves, no new model call starts. The one in flight has 30 seconds to finish on the hosted API, and is paid for.
+A turn runs inside the request that started it, and can take a while when the agent uses tools. Stream it, or set a long client timeout: the request also runs the turns that queue behind yours. If a caller leaves, no new model call starts. The one in flight has 30 seconds to finish on the hosted API, and is paid for.
 
 ## Checklist
 

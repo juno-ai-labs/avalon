@@ -29,7 +29,7 @@ All keys in `RALLY_API_KEYS` belong to one account, so each can read every sessi
 | --- | --- | --- |
 | `PORT` | `8787` | The port on Node and Docker. Railway and Render set it for you. |
 | `RALLY_COMPACT_AT` | Unset | When to summarize a long session, as a share of the model's context window: above 0 and at most 1, such as `0.8`. |
-| `RALLY_ALLOW_PRIVATE_MCP` | `false` | Set to `true` when your MCP servers are on private addresses beside Rally. |
+| `RALLY_ALLOW_PRIVATE_MCP` | `false` | Set to `true` to allow every MCP server on a private address. Read [Private MCP servers](#private-mcp-servers) first. |
 | `OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | Another address for OpenRouter's API. |
 
 ::: note
@@ -42,7 +42,7 @@ When `RALLY_COMPACT_AT` is set, Rally checks the size after each answer. Past yo
 
 By default the server refuses MCP servers on private addresses. On Node it also refuses a public name that points to a private address. This stops anyone who can add a tool from reaching your internal network through Rally.
 
-Turn the check off only when you trust everyone who can add an MCP server.
+Turning the check off opens every private address, your database and cloud metadata included, to every MCP server anyone adds. Do it only when you choose all of them yourself, never when your users can bring their own. On a deployed Worker it has no effect, because Workers cannot reach private addresses.
 
 ## Rotate a key
 

@@ -151,8 +151,8 @@ async function search() {
   results.replaceChildren(...found.map((entry, position) => {
     const link = document.createElement("a");
     link.href = entry.url;
+    link.id = `result-${position}`;
     link.setAttribute("role", "option");
-    link.setAttribute("aria-selected", String(position === 0));
     const title = document.createElement("strong");
     title.append(...marked(entry.heading || entry.page, terms));
     const place = document.createElement("small");
@@ -162,11 +162,20 @@ async function search() {
     link.append(place, title, text);
     return link;
   }));
+  select(0);
   if (found.length === 0) {
     const none = document.createElement("p");
     none.textContent = `Nothing found for "${input.value}".`;
     results.append(none);
   }
+}
+
+/** Focus stays in the input, so it names the chosen result for a screen reader. */
+function select(chosen) {
+  const options = $$("a", results);
+  options.forEach((option, position) => option.setAttribute("aria-selected", String(position === chosen)));
+  if (options[chosen]) input.setAttribute("aria-activedescendant", options[chosen].id);
+  else input.removeAttribute("aria-activedescendant");
 }
 
 function excerpt(text, terms) {
@@ -191,13 +200,15 @@ dialog.addEventListener("click", (event) => {
   if (event.target === dialog || event.target.closest("[data-close], .results a")) dialog.close();
 });
 dialog.addEventListener("keydown", (event) => {
+  // While an input method composes, these keys choose its candidates. 229 is how older Safari says so.
+  if (event.isComposing || event.keyCode === 229) return;
   const options = $$("a", results);
   const at = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     if (options.length === 0) return;
     const next = (at + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-    options.forEach((option, position) => option.setAttribute("aria-selected", String(position === next)));
+    select(next);
     options[next].scrollIntoView({ block: "nearest" });
   } else if (event.key === "Enter" && event.target === input && options[at]) {
     event.preventDefault();

@@ -15,7 +15,7 @@ Then deploy the way you did the first time.
 - **Docker and Node** apply new migrations when they start.
 - **Workers** need the [migrate command](/docs/self-hosting/cloudflare#create-the-tables) before `pnpm run deploy`.
 
-The previous version still runs on the new tables, so the old server can finish its work while the new one starts. A change to the options you pass, or to the store's interface, comes with a new major version.
+Let the old server finish its turns and stop before the new one starts. There are no tagged releases yet, so read what changed before you pull, above all if you pass your own options or store.
 
 ## Watch it
 

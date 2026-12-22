@@ -44,6 +44,8 @@ Rust 1.85 or newer.
 ```toml title="Cargo.toml"
 [dependencies]
 rally-sdk = { git = "https://github.com/juno-ai-labs/avalon" }
+futures-util = "0.3"   # to read streams
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
 ### Ruby

@@ -11,7 +11,7 @@ If an event starts a turn, the turn runs inside this request. Send `Accept: text
 
 Every event this request stored, in order, in `data`. A message for the people returns its own event and a `rally:no_reply`. See [Session events](/docs/api/session-events).
 
-```json title="Response"
+```json title="Response, first two events"
 {
   "object": "list",
   "data": [

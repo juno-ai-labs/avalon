@@ -63,5 +63,5 @@ The model reads these too, and tells the room what went wrong.
 ## Limits
 
 - One request to an MCP server may take 30 seconds.
-- On the hosted API, servers must be on public addresses. Your own server can [allow private ones](/docs/self-hosting/configuration#optional).
+- On the hosted API, servers must be on public addresses. Your own server can [allow private ones](/docs/self-hosting/configuration#private-mcp-servers), but not safely when people bring their own servers.
 - Rally never asks a person to approve a call. `require_approval` may be left out or `never`. To check calls yourself, use [`beforeToolCall`](/docs/self-hosting/customize#check-tool-calls) on your own server.

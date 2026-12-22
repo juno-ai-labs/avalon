@@ -5,7 +5,7 @@ mirrors: docs/hosted-platform.md, docs/rally-server.md
 ---
 ## What you pay
 
-You buy credits first, and model calls spend them at the price OpenRouter charges, with nothing added. Buying credits has an 8% fee: $100 buys $92 of credit. Sales tax, where it applies, is added at checkout, and [purchases are final](/refunds.html). Sessions, storage and Code Mode cost nothing more.
+You buy credits first, and model calls spend them at the price OpenRouter charges, with nothing added. Buying credits has an 8% fee: $100 buys $92 of credit. Sales tax, where it applies, is added at checkout, and [purchases are final](/refunds.html). There is no subscription.
 
 [Self-hosting](/docs/self-hosting) is free. You pay OpenRouter directly.
 
@@ -30,11 +30,11 @@ Every response carries it in US dollars.
 
 @sample session-lifecycle#update
 
-Rally checks the budget after each model call, so the last call can go a little past it. At the limit the turn stops, and new messages for the agent get a `rally:no_reply` with the reason `budget_reached`. People can still talk to each other. Raise the limit, or set `budget` to `null`, to go on.
+Rally checks the budget after each model call, so the last call can go a little past it. At the limit the turn ends with `session.turn.failed` and the code `budget_reached`, unless it had already answered. New messages for the agent get a `rally:no_reply` with the reason `budget_reached`. People can still talk to each other. Raise the limit, or set `budget` to `null`, to go on.
 
 ## When credits run out
 
-A request with no credit is refused with `402 insufficient_credits`. A turn that uses up the last of it stops before its next model call. After you buy more, the next event on the session starts any turn that waited.
+A request with no credit is refused with `402 insufficient_credits`. A turn that uses up the last of it stops before its next model call: a session sends `session.turn.failed` with the code `insufficient_credits`, and a response comes back `incomplete` with that reason. After you buy more, the next event on the session starts any turn that waited.
 
 ## Spend less
 

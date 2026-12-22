@@ -12,10 +12,13 @@ export OPENAI_BASE_URL="https://rallywith.ai/v1"
 export OPENAI_API_KEY="rk_live_..."
 ```
 
-Two things differ:
+These things differ:
 
 - **Model names** are OpenRouter's, with the provider first: `gpt-4o-mini` becomes `openai/gpt-4o-mini`. Every other OpenRouter model works too.
-- **Nothing is stored.** `store: true` and `previous_response_id` are refused with `stateless_only`. Send the conversation in `input`, or use a [session](/docs/sessions).
+- **Nothing is stored.** `store: true` and `previous_response_id` are refused with `stateless_only`. Send the conversation in `input`, or use a [session](/docs/sessions). There is no way to fetch or delete a response later.
+- **Tools** are `function` tools only. OpenAI's built-in tools and `mcp` are refused with `unsupported_tool_type`. [Sessions](/docs/personal-tools) take MCP servers.
+- **Compaction** is a [request of its own](/docs/compaction). `context_management` is refused with `unsupported_field`.
+- **Other endpoints**, such as Chat Completions, do not exist here.
 
 ## 2. Name the people
 

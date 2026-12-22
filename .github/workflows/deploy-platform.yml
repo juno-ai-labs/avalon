@@ -90,11 +90,15 @@ jobs:
           DATABASE_URL: ${{ secrets.PLATFORM_DATABASE_URL }}
         run: pnpm --filter @rally/platform run migrate
 
+      # Its own step, so the site's packages never run with Cloudflare's token.
+      - name: Generate the documentation site
+        run: pnpm docs:site
+
       - name: Deploy the Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: pnpm --filter @rally/platform run deploy
+        run: pnpm --filter @rally/platform exec wrangler deploy
 
       - name: Check the live platform answers
         run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors https://rallywith.ai/health
