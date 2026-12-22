@@ -57,7 +57,7 @@ authenticate: async (request) => {
 
 ## Track costs
 
-Rally does not bill you or your users. You pay OpenRouter directly. By default the server logs the cost of each model call. Pass `usage` to send the costs somewhere else.
+A self-hosted server does not bill you or your users. You pay OpenRouter directly. By default the server logs the cost of each model call. Pass `usage` to send the costs somewhere else.
 
 ```typescript title="usage"
 usage: {
@@ -89,7 +89,7 @@ Write an object with the `SessionStore` type and run `storeGuarantees` from `@ra
 
 ## If you charge your own customers
 
-This is optional. Rally has no prices, balances or payments, so those are yours to build. Two functions let you stop a customer who has run out:
+This is optional. The server has no prices, balances or payments, so those are yours to build. Charge once for each `event.id`. Two functions let you stop a customer who has run out:
 
 - Return `{ refuse: "insufficient_credits" }` from `usage.record`, and the turn stops before its next model call.
 - Return `{ refuse: { status: 402, code: "insufficient_credits" } }` from `authenticate`, and the next request is refused.
