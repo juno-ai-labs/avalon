@@ -7,8 +7,9 @@ import { openDatabase } from "./helpers";
 // Migration 0003 decides which sign-ins and keys to end. The test database had
 // no rows when it ran, so this runs it again over rows as the deploy left them.
 
-/** Within the ten minutes from the deploy that removed passwords. */
-const CONFIRMED = Date.UTC(2026, 11, 22, 20, 34, 25);
+/** The ten minutes from the deploy that removed passwords. */
+const FROM = Date.UTC(2026, 11, 22, 20, 34, 21);
+const TO = Date.UTC(2026, 11, 22, 20, 44, 31);
 
 let db: pg.Client;
 beforeAll(async () => {
@@ -18,37 +19,37 @@ afterAll(async () => {
   await db.end();
 });
 
-/** An account with a sign-in and a key made at each of `times`. */
-async function account(createdAt: number, confirmedAt: number, times: number[]): Promise<string> {
+/** An account with a sign-in and a key made as its email was confirmed, and another of each an hour later. */
+async function account(createdAt: number, confirmedAt: number): Promise<string> {
   const id = `acct_${randomUUID()}`;
   await db.query(`INSERT INTO rally_accounts (id, email, created_at, email_verified_at) VALUES ($1, $2, $3, $4)`, [id, `${id}@example.test`, createdAt, confirmedAt]);
-  for (const at of times) {
+  for (const at of [confirmedAt, confirmedAt + 3_600_000]) {
     await db.query(`INSERT INTO rally_console_tokens (token_hash, account_id, created_at) VALUES ($1, $2, $3)`, [randomUUID(), id, at]);
     await db.query(`INSERT INTO rally_api_keys (id, account_id, name, hint, key_hash, created_at) VALUES ($1, $2, 'k', 'abcd', $3, $4)`, [randomUUID(), id, randomUUID(), at]);
   }
   return id;
 }
 
-/** When the account's live sign-ins and keys were made, from its confirmation. */
-async function live(id: string, confirmedAt: number): Promise<{ signIns: number[]; keys: number[] }> {
-  const times = async (sql: string) => (await db.query<{ at: string }>(sql, [id])).rows.map((row) => Number(row.at) - confirmedAt);
-  return {
-    signIns: await times(`SELECT created_at AS at FROM rally_console_tokens WHERE account_id = $1 ORDER BY 1`),
-    keys: await times(`SELECT created_at AS at FROM rally_api_keys WHERE account_id = $1 AND revoked_at IS NULL ORDER BY 1`),
-  };
+async function live(id: string): Promise<{ signIns: number; keys: number }> {
+  const result = await db.query<{ signIns: number; keys: number }>(
+    `SELECT (SELECT count(*)::int FROM rally_console_tokens WHERE account_id = $1) AS "signIns",
+            (SELECT count(*)::int FROM rally_api_keys WHERE account_id = $1 AND revoked_at IS NULL) AS keys`,
+    [id],
+  );
+  return result.rows[0]!;
 }
 
-it("ends what the Worker with passwords wrote as an owner first signed in, and nothing else", async () => {
-  const around = (confirmedAt: number) => [-10_001, -10_000, 0, 10_000, 10_001].map((offset) => confirmedAt + offset);
-  const later = Date.UTC(2026, 11, 22, 21, 0, 0);
-  const squatted = await account(CONFIRMED - 86_400_000, CONFIRMED, around(CONFIRMED));
-  const signedUpByLink = await account(CONFIRMED, CONFIRMED, around(CONFIRMED));
-  const confirmedLater = await account(CONFIRMED - 86_400_000, later, around(later));
+it("ends every sign-in and key of an older account confirmed during the deploy, and no other account's", async () => {
+  const older = FROM - 86_400_000;
+  const ended = [await account(older, FROM), await account(older, TO)];
+  const kept = [
+    await account(older, FROM - 1), // confirmed before the deploy
+    await account(older, TO + 1), // and after it
+    await account(FROM, FROM), // made by link, so never anyone else's
+  ];
 
   await db.query(await readFile(new URL("../migrations/0003_after_passwords.sql", import.meta.url), "utf8"));
 
-  expect(await live(squatted, CONFIRMED)).toEqual({ signIns: [-10_001, 0, 10_001], keys: [-10_001, 10_001] });
-  const all = [-10_001, -10_000, 0, 10_000, 10_001];
-  expect(await live(signedUpByLink, CONFIRMED)).toEqual({ signIns: all, keys: all });
-  expect(await live(confirmedLater, later)).toEqual({ signIns: all, keys: all });
+  for (const id of ended) expect(await live(id)).toEqual({ signIns: 0, keys: 0 });
+  for (const id of kept) expect(await live(id)).toEqual({ signIns: 2, keys: 2 });
 });

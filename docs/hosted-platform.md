@@ -435,18 +435,21 @@ A client address is kept only as a hash.
 ### 2026-12-22 — What passwords left behind is cleared
 
 **What changed:** The Worker no longer writes `password_hash`. Migration 0003
-drops `verify_mailed_at`, `reset_mailed_at` and `rally_email_links`, and ends
-the sign-ins and keys that the Worker with passwords could have written while
-an email's owner was first signing in during the deploy.
+drops `verify_mailed_at`, `reset_mailed_at` and `rally_email_links`. It also
+ends every sign-in and key of an account that existed before its email was
+confirmed and was confirmed in the ten minutes from the deploy that removed
+passwords. Its owner signs in again.
 
 **Why:** Nothing read those columns and that table any more. A sign-in or key
-that landed in that moment would have outlived the step that ends them, and
-left whoever signed up with someone else's email inside the owner's account.
+being written by the Worker with passwords, just as an email's owner first
+signed in, would have outlived the step that ends them, and left whoever signed
+up with that email inside the owner's account.
 
 **Considered and rejected:** The rule the entry below gives, everything made
-within a minute of a confirmation around the deploy: it also matches a new
-person who signs up by link and makes a key at once. Migration 0003 takes only
-accounts that existed before their email was confirmed, and ten seconds.
+within a minute of a confirmation around the deploy, except the sign-in made
+exactly then. It matches a new person who signs up by link and makes a key at
+once, misses keys a leftover sign-in made later, and cannot tell the owner's
+sign-in from another made in the same millisecond.
 Dropping `password_hash` now: the Worker serving while the migration runs still
 writes it, so every sign-in would fail until the new one is live.
 
