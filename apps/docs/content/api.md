@@ -19,7 +19,7 @@ Send your key as a bearer token on every request.
 Authorization: Bearer rk_live_...
 ```
 
-Get a hosted key in the [console](/#/settings/keys). On your own server, keys are the ones you set in [`RALLY_API_KEYS`](/docs/self-hosting/configuration). A missing or wrong key answers `401 invalid_api_key`.
+Get a hosted key in the [console](/settings/keys). On your own server, keys are the ones you set in [`RALLY_API_KEYS`](/docs/self-hosting/configuration). A missing or wrong key answers `401 invalid_api_key`.
 
 ::: warning
 A key can speak as any participant and read every session in the account. Keep it on your backend.

@@ -4,7 +4,7 @@ description: Get a key, send a message from one of two people, and watch the age
 ---
 ## 1. Get a key
 
-[Sign in with your email](/#/settings/keys) and make an API key. There is no password: Rally mails you a link, and your first sign-in creates the account. Buy a few dollars of [credits](/docs/credits-and-costs) to pay for model calls. If you would rather run the server, follow [Self-hosting](/docs/self-hosting) and use a key you made.
+[Sign in with your email](/settings/keys) and make an API key. There is no password: Rally mails you a link, and your first sign-in creates the account. Buy a few dollars of [credits](/docs/credits-and-costs) to pay for model calls. If you would rather run the server, follow [Self-hosting](/docs/self-hosting) and use a key you made.
 
 ```bash title="Your shell"
 export RALLY_BASE_URL="https://rallywith.ai"

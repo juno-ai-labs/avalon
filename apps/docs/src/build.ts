@@ -32,7 +32,7 @@ export interface SearchEntry {
 }
 
 /** Links the server answers itself, so no file backs them. */
-const SERVED = new Set(["/", "/openapi.json"]);
+const SERVED = new Set(["/", "/openapi.json", "/settings/keys", "/settings/credits"]);
 const RESPONSE = /^```(\S+) title="(Response[^"]*)"\n([\s\S]*?)\n```$/gmu;
 
 /**

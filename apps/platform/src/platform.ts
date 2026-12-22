@@ -104,7 +104,7 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
       if (!found) return null;
       if (found.balanceMicro <= 0) {
         // Said so an agent holding only the key can tell its person what to do.
-        const credits = `${new URL(request.url).origin}/#/settings/credits`;
+        const credits = `${new URL(request.url).origin}/settings/credits`;
         return { refuse: { status: 402, code: "insufficient_credits", message: `This account has no credit. Its owner buys credits at ${credits}.` } };
       }
       if (!found.held) {
@@ -150,6 +150,8 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
           const assets = (asset: Request) => config.assets!(asset, env);
           if ((request.method === "GET" || request.method === "HEAD") && (path === "" || path === "/index.html")) return await homepage(request, assets);
           if (request.method === "GET" && path === "/.well-known/agent-skills/index.json") return await skillsIndex(request, assets);
+          // The console is one page, and its script shows the settings page the path names.
+          if (path === "/settings" || path.startsWith("/settings/")) return await assets(new Request(new URL("/", request.url), request));
           return await config.assets(request, env);
         }
         throw new RallyError(404, "not_found", `${request.method} ${path || "/"} is not a Rally route.`);
@@ -263,8 +265,8 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
           accountId: account.accountId,
           email: account.email,
           cents: body.amount_cents,
-          successUrl: `${url.origin}/?purchase=done#/settings/credits`,
-          cancelUrl: `${url.origin}/?purchase=cancelled#/settings/credits`,
+          successUrl: `${url.origin}/settings/credits?purchase=done`,
+          cancelUrl: `${url.origin}/settings/credits?purchase=cancelled`,
         });
         return json({ url: checkoutUrl });
       } catch (error) {

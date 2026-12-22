@@ -79,7 +79,7 @@ export function pageHtml(input: PageHtml): string {
 <button class="icon-button menu" type="button" data-menu aria-label="Menu" aria-expanded="false" aria-controls="sidebar">${MENU}</button>
 <div class="docs-brand"><a class="brand" href="/"><span class="tile"><img src="/mark.png" alt=""></span>rally</a><a class="docs-word" href="/docs/">docs</a></div>
 <button class="search-open" type="button" data-search aria-label="Search the docs">${SEARCH}<span>Search the docs</span><kbd data-key>Ctrl K</kbd></button>
-<nav class="docs-links" aria-label="Site"><a href="${GITHUB}">GitHub</a><a class="button primary" href="/#/settings/keys">Get API key</a></nav>
+<nav class="docs-links" aria-label="Site"><a href="${GITHUB}">GitHub</a><a class="button primary" href="/settings/keys">Get API key</a></nav>
 </div>
 <nav class="docs-tabs" aria-label="Documentation">${TABS.map((entry) => `<a href="${pageUrl(entry.sections[0]!.pages[0]!)}"${entry === tab ? ' aria-current="true"' : ""}>${entry.title}</a>`).join("")}</nav>
 </header>
@@ -123,7 +123,7 @@ export function responseHtml(title: string, code: string): string {
 const FOOTER = `<footer>
 <div class="foot-brand"><a class="brand" href="/"><span class="tile"><img src="/mark.png" alt=""></span>rally</a><p>© 2026 Juno AI Labs Inc</p>
 <div class="theme" role="radiogroup" aria-label="Theme"><button type="button" role="radio" data-theme="light" title="Light" aria-label="Light">${SUN}</button><button type="button" role="radio" data-theme="dark" title="Dark" aria-label="Dark">${MOON}</button><button type="button" role="radio" data-theme="system" title="System" aria-label="System">${SCREEN}</button></div></div>
-<div class="foot-col"><p>Product</p><a href="/#pricing">Pricing</a><a href="/#/settings/keys">API keys</a><a href="/#/settings/credits">Credits</a></div>
+<div class="foot-col"><p>Product</p><a href="/#pricing">Pricing</a><a href="/settings/keys">API keys</a><a href="/settings/credits">Credits</a></div>
 <div class="foot-col"><p>Developers</p><a href="/docs/">Docs</a><a href="/docs/api">API reference</a><a href="/docs/self-hosting">Self-hosting</a><a href="/openapi.json">OpenAPI</a><a href="/llms.txt">llms.txt</a><a href="${GITHUB}">Source</a></div>
 <div class="foot-col"><p>Legal</p><a href="/terms.html">Terms</a><a href="/privacy.html">Privacy</a><a href="/refunds.html">Refunds</a></div>
 </footer>`;

@@ -38,6 +38,15 @@ describe("what the site tells agents", () => {
     expect((await get("/no-such-page")).status).toBe(404);
   });
 
+  it("serves the console's page at each settings address", async () => {
+    const home = await (await get("/")).text();
+    for (const path of ["/settings/activity", "/settings/credits?purchase=done", "/settings"]) {
+      const page = await get(path, "text/html");
+      expect([page.status, page.headers.get("content-type"), (await page.text()) === home]).toEqual([200, "text/html", true]);
+    }
+    expect((await get("/settingsx")).status).toBe(404);
+  });
+
   it("lists its Agent Skills with the digest of each file as served", async () => {
     const index = (await (await get("/.well-known/agent-skills/index.json")).json()) as {
       skills: { name: string; type: string; url: string; digest: string; description: string }[];
