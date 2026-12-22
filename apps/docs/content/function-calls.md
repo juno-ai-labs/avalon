@@ -8,11 +8,11 @@ A function tool is code in your app that the agent can ask for. You describe it,
 
 @sample function-calls
 
-Append `response.output` to your transcript as it is. When you send a call back, keep its `on_behalf_of`: Rally reads it to know whose turn the result continues, and refuses a request without it. The calls you continue in one request must all act for the same person.
+Append `response.output` to your transcript as it is. When you send a call back, keep its `on_behalf_of`. When the request has `participants`, Rally reads it to know whose turn the result continues, and refuses a request without it. The calls you continue in one request must all act for the same person.
 
 ## Run it as the right person
 
-Each call carries `on_behalf_of`, the participant it acts for. Run the call with that person's data and rights, not with those of whoever typed last.
+In a session, or a request with `participants`, each call carries `on_behalf_of`: the participant it acts for. Run the call with that person's data and rights, not with those of whoever typed last.
 
 Rally sets it to the author of the message the agent is answering, never from anything the model wrote. It is `null` only when no person started the turn, such as a prompt from your own backend.
 
