@@ -3,7 +3,7 @@
 require_relative "lib/rally/version"
 
 Gem::Specification.new do |spec|
-  spec.name = "rally-sdk"
+  spec.name = "rallywithai"
   spec.version = Rally::VERSION
   spec.summary = "The Ruby client for Rally, the multi-person inference and agent API."
   spec.description = "Rally::Client for Rally's stateless responses and stateful sessions, " \
@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.licenses = ["MIT"]
   spec.homepage = "https://github.com/juno-ai-labs/avalon/tree/main/sdks/ruby"
   spec.required_ruby_version = ">= 3.3"
-  spec.files = Dir["lib/**/*.rb"] + ["LICENSE", "README.md", "rally-sdk.gemspec"]
+  spec.files = Dir["lib/**/*.rb"] + ["LICENSE", "README.md", "rallywithai.gemspec"]
   spec.require_paths = ["lib"]
   spec.metadata["source_code_uri"] = "https://github.com/juno-ai-labs/avalon/tree/main/sdks/ruby"
   spec.metadata["rubygems_mfa_required"] = "true"

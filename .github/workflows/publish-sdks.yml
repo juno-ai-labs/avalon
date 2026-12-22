@@ -123,8 +123,8 @@ jobs:
       - uses: rubygems/configure-rubygems-credentials@v2.2.0
         with:
           owner: ${{ vars.RUBYGEMS_OWNER_ID }}
-      - run: gem build rally-sdk.gemspec --output rally-sdk.gem
-      - run: gem push rally-sdk.gem
+      - run: gem build rallywithai.gemspec --output rallywithai.gem
+      - run: gem push rallywithai.gem
 
   # A Go module has no upload: the pushed tag is the release. This asks the
   # public proxy for it, which puts the version on pkg.go.dev.

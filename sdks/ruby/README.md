@@ -1,4 +1,4 @@
-# rally-sdk
+# rallywithai
 
 The Ruby client for Rally, an open source inference and agent API for
 conversations with two or more people and one agent. It needs Ruby 3.3 or
@@ -8,7 +8,7 @@ later and uses only the standard library (`net/http`, `json`, `uri`).
 
 ```ruby
 # Gemfile
-gem "rally-sdk"
+gem "rallywithai"
 ```
 
 ```ruby

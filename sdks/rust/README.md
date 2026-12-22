@@ -1,15 +1,15 @@
-# rally-sdk
+# rallywithai
 
 The Rust client for Rally, an open source inference and agent API for
 conversations with two or more people and one agent. It is async, built on
 `reqwest` with rustls, and streams with `futures::Stream`. The crate is
-`rally-sdk`; the library is `rally`.
+`rallywithai`; the library is `rally`.
 
 ## Install
 
 ```toml
 [dependencies]
-rally-sdk = "0.1"
+rallywithai = "0.1"
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```

@@ -11,7 +11,7 @@ implementation; the only runtime dependency is `httpx`.
 Python 3.10 or later:
 
 ```sh
-uv add rally-sdk        # or: pip install rally-sdk
+uv add rallywithai        # or: pip install rallywithai
 ```
 
 ## Configure

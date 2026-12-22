@@ -26,7 +26,7 @@ cd ../your-app && npm install ../avalon/sdks/typescript
 Python 3.10 or newer.
 
 ```bash title="Terminal"
-uv pip install "rally-sdk @ git+https://github.com/juno-ai-labs/avalon#subdirectory=sdks/python"
+uv pip install "rallywithai @ git+https://github.com/juno-ai-labs/avalon#subdirectory=sdks/python"
 ```
 
 ### Go
@@ -43,7 +43,7 @@ Rust 1.85 or newer.
 
 ```toml title="Cargo.toml"
 [dependencies]
-rally-sdk = { git = "https://github.com/juno-ai-labs/avalon" }
+rallywithai = { git = "https://github.com/juno-ai-labs/avalon" }
 futures-util = "0.3"   # to read streams
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -53,7 +53,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 Ruby 3.3 or newer.
 
 ```ruby title="Gemfile"
-gem "rally-sdk", git: "https://github.com/juno-ai-labs/avalon", glob: "sdks/ruby/*.gemspec"
+gem "rallywithai", git: "https://github.com/juno-ai-labs/avalon", glob: "sdks/ruby/*.gemspec"
 ```
 
 ## Configure

@@ -13,10 +13,10 @@ source of truth; an SDK adds no behavior the server does not have.
 | Path | What it is |
 | --- | --- |
 | `sdks/typescript` | `@juno-ai-labs/rally`, a pnpm workspace package. Zero runtime dependencies; uses the platform `fetch`. |
-| `sdks/python` | The `rally-sdk` distribution, imported as `rally`. Built with `uv`. |
+| `sdks/python` | The `rallywithai` distribution, imported as `rally`. Built with `uv`. |
 | `sdks/go` | Module `github.com/juno-ai-labs/avalon/sdks/go`, package `rally`. Standard library only. |
-| `sdks/rust` | Crate `rally-sdk`, library `rally`. |
-| `sdks/ruby` | Gem `rally-sdk`, required as `rally`, module `Rally`. Standard library only. |
+| `sdks/rust` | Crate `rallywithai`, library `rally`. |
+| `sdks/ruby` | Gem `rallywithai`, required as `rally`, module `Rally`. Standard library only. |
 | `packages/server/scripts/sdk-test-server.ts` | The server every SDK's end-to-end tests run against. |
 
 Each SDK's checks, as CI runs them (the end-to-end tests start the test
@@ -116,9 +116,9 @@ failing on them, because Rally and OpenRouter add fields over time.
 | SDK | Published as | Version lives in |
 | --- | --- | --- |
 | TypeScript | [`@juno-ai-labs/rally`](https://www.npmjs.com/package/@juno-ai-labs/rally) on npm | `package.json` |
-| Python | [`rally-sdk`](https://pypi.org/project/rally-sdk/) on PyPI | `pyproject.toml` and `uv.lock` (`uv version <version>` sets both) |
-| Rust | [`rally-sdk`](https://crates.io/crates/rally-sdk) on crates.io | `Cargo.toml` and `Cargo.lock` |
-| Ruby | [`rally-sdk`](https://rubygems.org/gems/rally-sdk) on RubyGems | `lib/rally/version.rb` |
+| Python | [`rallywithai`](https://pypi.org/project/rallywithai/) on PyPI | `pyproject.toml` and `uv.lock` (`uv version <version>` sets both) |
+| Rust | [`rallywithai`](https://crates.io/crates/rallywithai) on crates.io | `Cargo.toml` and `Cargo.lock` |
+| Ruby | [`rallywithai`](https://rubygems.org/gems/rallywithai) on RubyGems | `lib/rally/version.rb` |
 | Go | `github.com/juno-ai-labs/avalon/sdks/go`, served by the Go proxy | the tag alone |
 
 **To release one SDK**, change its version, merge that to `main`, then tag the
@@ -140,11 +140,11 @@ repository, the file name `publish-sdks.yml` and the GitHub environment
 each publish. The first release of each package needs this setup, once:
 
 - **PyPI.** Add a pending publisher at
-  <https://pypi.org/manage/account/publishing/> for project `rally-sdk`, then
+  <https://pypi.org/manage/account/publishing/> for project `rallywithai`, then
   push the tag. A pending publisher does not reserve the name.
 - **RubyGems.** Add a pending trusted publisher at
   <https://rubygems.org/profile/oidc/pending_trusted_publishers> for gem
-  `rally-sdk`, set the repository variable `RUBYGEMS_OWNER_ID` to the account
+  `rallywithai`, set the repository variable `RUBYGEMS_OWNER_ID` to the account
   id that page shows, then push the tag.
 - **npm.** A package must exist before npm can trust a workflow, so publish the
   first version by hand and push no tag for it. An owner of the `juno-ai-labs`
@@ -254,7 +254,9 @@ The SDKs moved from the AGPL and commercial licenses to MIT, because an SDK
 ships inside its user's app and most companies will not ship AGPL code. The
 server keeps its licenses, so its code must not be copied into an SDK without
 meaning to release it. npm's name is `@juno-ai-labs/rally` because the `@rally`
-scope was already registered. Rejected for Go: a separate repository or a path
+scope was already registered. Python, Rust and Ruby share `rallywithai`: PyPI
+refuses `rally-sdk` as a lookalike of an unrelated project, `raily-sdk`, and one
+name on all three is easier to find. The import stays `rally`. Rejected for Go: a separate repository or a path
 on our own domain, which give a better name and one more thing to keep running.
 
 ### 2026-12-17 — Five hand-written SDKs over one test server
