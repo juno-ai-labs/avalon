@@ -456,11 +456,12 @@ because static files could not answer a path with no file behind it.
 
 **Considered and rejected:** Workers assets' single-page mode, which answers
 every unknown address with the page and a 200, so a mistyped one would no
-longer be a 404. Moving the mailed link's token out of the fragment too: a
-path or a query reaches server logs.
+longer be a 404.
 
 **Consequences:** Old `#/settings/<tab>` links are in sent 402 answers and
 bookmarks, so `route()` still opens them.
+
+Shipped in [#1771](https://github.com/juno-ai-labs/avalon/pull/1771).
 
 ### 2026-12-22 — The console always lists every payment
 

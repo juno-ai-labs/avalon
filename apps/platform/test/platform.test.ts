@@ -72,6 +72,8 @@ describe("the hosted platform", () => {
     expect(sent.get("line_items[0][price_data][unit_amount]")).toBe("2500");
     expect(sent.get("line_items[0][price_data][currency]")).toBe("usd");
     expect(sent.get("customer_email")).toBe("theo@example.test");
+    expect(sent.get("success_url")).toBe(`${base}/settings/credits?purchase=done`);
+    expect(sent.get("cancel_url")).toBe(`${base}/settings/credits?purchase=cancelled`);
   });
 
   it("refuses a webhook whose signature does not match", async () => {

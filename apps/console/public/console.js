@@ -109,7 +109,7 @@ const here = () => location.pathname + location.hash;
 
 function route() {
   // Settings pages were at "#/settings/<tab>" until 2026-12, and those links still open.
-  const old = location.hash.match(/^#(\/(settings\/\w+)?)$/);
+  const old = location.hash.match(/^#(\/settings\/\w+|\/$)/);
   if (old) history.replaceState(null, "", old[1]);
   const match = location.pathname.match(/^\/settings(?:\/([^/]+))?/);
   const tab = match ? (TABS.includes(match[1]) ? match[1] : "credits") : null;
@@ -140,6 +140,7 @@ function route() {
 /** Opens a page of the console without loading the document again. */
 function go(path) {
   if (path !== here()) history.pushState(null, "", path);
+  else if (path === "/") window.scrollTo(0, 0);
   route();
   return refresh();
 }
