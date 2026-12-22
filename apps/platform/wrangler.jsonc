@@ -25,8 +25,8 @@
     }
   ],
   "worker_loaders": [{ "binding": "LOADER" }],
-  // Cloudflare Email Service, for confirm-email and reset-password links, sent
-  // from rallywith.ai (onboarded for Email Sending) and locked to that sender.
+  // Cloudflare Email Service, for sign-in links, sent from
+  // rallywith.ai (onboarded for Email Sending) and locked to that sender.
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@rallywith.ai"] }],
   "vars": { "EMAIL_FROM": "noreply@rallywith.ai", "CONSOLE_URL": "https://rallywith.ai" },
   // The console is static files; API routes reach the Worker first, and so

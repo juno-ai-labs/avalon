@@ -93,7 +93,7 @@
         "name": "Can an AI agent sign up for Rally?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Yes. An agent can sign up, create an API key and start a credit purchase over HTTP; the steps are in /llms.txt. The account's owner confirms the email and pays on a Stripe page."
+          "text": "Yes. An agent can sign up, create an API key and start a credit purchase over HTTP; the steps are in /llms.txt. The account's owner opens a mailed link, passes on the code it shows, and pays on a Stripe page."
         }
       }
     ]
@@ -110,8 +110,8 @@
         <a href="https://github.com/juno-ai-labs/avalon">GitHub</a>
       </nav>
       <div class="actions" id="nav-out">
-        <button class="ghost" data-open="login">Sign in</button>
-        <button class="primary" data-open="signup">Get API key</button>
+        <button class="ghost" data-open>Sign in</button>
+        <button class="primary" data-open>Get API key</button>
       </div>
       <div class="actions" id="nav-in" hidden>
         <a class="button ghost" href="#/settings/credits" id="nav-balance"></a>
@@ -128,7 +128,7 @@
             tools and keys. Rally knows who is talking, and when the agent should answer.
           </p>
           <div class="cta">
-            <button class="primary large" data-open="signup">Get API key</button>
+            <button class="primary large" data-open>Get API key</button>
             <a class="button ghost large" href="https://github.com/juno-ai-labs/avalon">Self-host it</a>
           </div>
           <dl class="facts">
@@ -226,7 +226,7 @@
               <li>Model calls at OpenRouter's price</li>
               <li>Code Mode included</li>
             </ul>
-            <button class="primary" data-open="signup">Get API key</button>
+            <button class="primary" data-open>Get API key</button>
           </article>
         </div>
       </section>
@@ -255,7 +255,7 @@
           </details>
           <details>
             <summary>Can an AI agent sign up for Rally?</summary>
-            <p>Yes. An agent can sign up, create an API key and start a credit purchase over HTTP; the steps are in /llms.txt. The account&#x27;s owner confirms the email and pays on a Stripe page.</p>
+            <p>Yes. An agent can sign up, create an API key and start a credit purchase over HTTP; the steps are in /llms.txt. The account&#x27;s owner opens a mailed link, passes on the code it shows, and pays on a Stripe page.</p>
           </details>
       </section>
     </main>
@@ -270,13 +270,13 @@
       </aside>
 
       <main>
-        <p class="notice ok" id="flash" role="status" hidden></p>
         <section data-panel="credits" hidden>
           <h1>Credits</h1>
           <div class="panel balance-panel">
             <div>
               <p class="label">Balance</p>
               <p class="balance" id="balance"></p>
+              <p class="hint" id="credits-email"></p>
             </div>
           </div>
           <p class="notice" id="no-credit" hidden>
@@ -287,10 +287,6 @@
             <h2>Buy credits</h2>
             <p class="notice" id="purchase-off" hidden>
               Purchases are off because payments are not set up on this deployment. Keys and usage still work.
-            </p>
-            <p class="notice" id="unverified" hidden>
-              Confirm your email to buy credits. Rally mailed a link to <b id="unverified-email"></b>.
-              <button class="link" type="button" id="resend-verify">Send a new link</button>
             </p>
             <form id="buy">
               <div class="chips" role="group" aria-label="Amount">
@@ -345,9 +341,10 @@
           <h1>Account</h1>
           <div class="panel">
             <p class="label">Email</p>
-            <p><span id="email"></span> <span class="status" id="email-status"></span></p>
+            <p id="email"></p>
           </div>
           <button class="ghost" id="sign-out">Sign out</button>
+          <button class="ghost" id="sign-out-everywhere">Sign out everywhere</button>
         </section>
       </main>
     </div>
@@ -383,23 +380,22 @@
       </div>
     </footer>
 
-    <dialog id="auth-dialog">
+    <dialog id="auth-dialog" aria-labelledby="auth-title">
       <form id="auth" method="dialog">
         <div class="dialog-head">
           <span class="tile"><img src="/mark.png" alt="" /></span>
-          <h2 id="auth-title">Sign in</h2>
+          <h2 id="auth-title">Sign in or sign up</h2>
         </div>
         <p class="hint" id="auth-note" role="status"></p>
         <label id="auth-email">Email <input name="email" type="email" autocomplete="email" required /></label>
-        <label id="auth-password">Password <input name="password" type="password" autocomplete="current-password" required /></label>
-        <p class="hint" id="auth-rule" hidden>At least 12 characters.</p>
-        <p class="hint" id="auth-terms" hidden>
-          By creating an account you agree to the <a href="/terms.html" target="_blank">terms</a> and
-          <a href="/privacy.html" target="_blank">privacy policy</a>.
+        <p class="shown-code" id="auth-shown" tabindex="-1" hidden></p>
+        <label id="auth-code" hidden>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="\s*(\d\s*){6}" title="Six digits" required disabled /></label>
+        <p class="hint" id="auth-terms">
+          New to Rally? Finishing makes your account and means you agree to the
+          <a href="/terms.html" target="_blank">terms</a> and <a href="/privacy.html" target="_blank">privacy policy</a>.
         </p>
         <p class="error" id="auth-error" role="alert"></p>
-        <button class="primary wide" type="submit" id="auth-submit">Sign in</button>
-        <p class="switch" id="auth-forgot"></p>
+        <button class="primary wide" type="submit" id="auth-submit">Mail me a link</button>
         <p class="switch" id="auth-switch"></p>
         <button class="close" type="button" data-close aria-label="Close">×</button>
       </form>

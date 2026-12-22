@@ -46,9 +46,6 @@ export class FakeStripe {
   }
 }
 
-/** A password every test account uses; the console requires 12 characters. */
-export const PASSWORD = "correct horse battery";
-
 /** A stand-in for Cloudflare Email Service, which cannot run here. It keeps what it was asked to send. */
 export class FakeEmail implements EmailConfig {
   readonly consoleUrl = "https://console.rally.test";
@@ -68,9 +65,9 @@ export class FakeEmail implements EmailConfig {
   }
 }
 
-/** The link token in a mailed message, as the console reads it from the address bar. */
+/** The link token in a mailed message, as the console reads it from the address bar. The link must start with the configured console address, never the request's. */
 export function linkToken(message: EmailMessage): string {
-  const match = /#\/[a-z-]+\?token=([^\s]+)/u.exec(message.text);
+  const match = /^https:\/\/console\.rally\.test\/#\/sign-in\?token=(\S+)$/mu.exec(message.text);
   if (!match) throw new Error("The message has no link.");
   return decodeURIComponent(match[1]!);
 }
@@ -86,7 +83,9 @@ export interface Body {
   ledger: { kind: string; amount_usd: number; reference: string; detail: Record<string, unknown> }[];
   keys: { id: string; revoked_at: number | null }[];
   purchase: unknown;
-  email_verified: boolean;
+  request: string;
+  code: string;
+  created: boolean;
   url: string;
   ok: boolean;
   received: boolean;
@@ -107,16 +106,18 @@ export interface TestPlatform {
   email: FakeEmail;
   /** When false, the platform runs as a deployment with no Stripe configured. */
   stripeOn: boolean;
-  /** A console or webhook request with an optional console token. */
-  call(path: string, init?: { method?: string; token?: string; body?: unknown }): Promise<{ status: number; body: Body }>;
+  /** A console or webhook request with an optional console token, from the client address Cloudflare would report. */
+  call(path: string, init?: { method?: string; token?: string; body?: unknown; address?: string }): Promise<{ status: number; body: Body }>;
   /** An API request with a platform API key. */
   api<T = Body>(key: string, path: string, init?: { method?: string; body?: unknown }): Promise<{ status: number; body: T }>;
   /** Posts a webhook signed with the endpoint secret, at `timestamp` (seconds) when given. */
   deliver(event: unknown, timestamp?: number): Promise<{ status: number; body: Body }>;
-  /** A new account with a confirmed email and one API key, under an email no other test uses. */
+  /** A new account with one API key, under an email no other test uses. */
   signUp(name: string): Promise<Account>;
-  /** Confirms an account's email through the link mailed to it at sign-up. */
-  verify(email: string, after?: number): Promise<void>;
+  /** Asks for a sign-in to `email`, from a browser already holding `request` when given, returning the browser's request secret and the mailed link's token. */
+  ask(email: string, request?: string): Promise<{ request: string; link: string }>;
+  /** Signs in by asking and opening the link in the same browser. Returns the console token. */
+  signIn(email: string): Promise<string>;
   accountIdOf(token: string): Promise<string>;
   /** Credits an account through a paid Checkout webhook, as a purchase does. */
   credit(token: string, cents: number): Promise<void>;
@@ -169,7 +170,7 @@ export async function startPlatform(overrides: Partial<PlatformConfig> = {}): Pr
     await settled();
     const response = await fetch(`${base}${path}`, {
       method: init.method ?? (init.body === undefined ? "GET" : "POST"),
-      headers: { "content-type": "application/json", ...(init.token ? { authorization: `Bearer ${init.token}` } : {}) },
+      headers: { "content-type": "application/json", ...(init.token ? { authorization: `Bearer ${init.token}` } : {}), ...(init.address ? { "cf-connecting-ip": init.address } : {}) },
       ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
     });
     return { status: response.status, body: (await response.json()) as Body };
@@ -201,16 +202,20 @@ export async function startPlatform(overrides: Partial<PlatformConfig> = {}): Pr
       });
       return { status: response.status, body: (await response.json()) as Body };
     },
-    async verify(address: string, after = 0) {
-      const verified = await call("/console/api/verify-email", { body: { token: linkToken(await email.next(address, after)) } });
-      expect(verified.status).toBe(200);
+    async ask(address: string, request?: string) {
+      const before = email.sent.length;
+      const asked = await call("/console/api/sign-in", { body: { email: address, request } });
+      expect(asked.status).toBe(201);
+      return { request: asked.body.request, link: linkToken(await email.next(address.toLowerCase(), before)) };
+    },
+    async signIn(address: string) {
+      const { request, link } = await platform.ask(address);
+      const opened = await call("/console/api/sign-in/open", { body: { token: link, request } });
+      expect(opened.status).toBe(200);
+      return opened.body.token;
     },
     async signUp(name: string) {
-      const address = `${name}-${randomUUID()}@example.test`;
-      const signed = await call("/console/api/signup", { body: { email: address, password: PASSWORD } });
-      expect(signed.status).toBe(201);
-      await platform.verify(address);
-      const token = signed.body.token;
+      const token = await platform.signIn(`${name}-${randomUUID()}@example.test`);
       const key = await call("/console/api/keys", { token, body: { name: "backend" } });
       return { token, key: key.body.key, keyId: key.body.id };
     },
@@ -267,4 +272,45 @@ export async function openDatabase(): Promise<pg.Client> {
   const client = new pg.Client({ connectionString: inject("databaseUrl") });
   await client.connect();
   return client;
+}
+
+/** Waits until `condition` holds, for at most five seconds. */
+export async function waitFor(condition: () => Promise<boolean>, what: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!(await condition())) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting until ${what}.`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/**
+ * Runs `hold` in a transaction of its own, then `send`, and lets go once
+ * `waiting` statements whose text holds `like` wait on a lock. Each of those
+ * took its snapshot before any of them wrote.
+ */
+export async function behindLock<T>(
+  hold: { sql: string; params: unknown[]; end?: "COMMIT" | "ROLLBACK" },
+  like: string,
+  waiting: number,
+  send: () => Promise<T>[],
+): Promise<T[]> {
+  const [locker, watcher] = [await openDatabase(), await openDatabase()];
+  try {
+    await locker.query("BEGIN");
+    await locker.query(hold.sql, hold.params);
+    const sent = send();
+    await waitFor(async () => {
+      const result = await watcher.query<{ waiting: number }>(
+        `SELECT count(*)::int AS waiting FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock' AND position($1 in query) > 0`,
+        [like],
+      );
+      return result.rows[0]!.waiting >= waiting;
+    }, `${waiting} statements with "${like}" wait on a lock`);
+    await locker.query(hold.end ?? "COMMIT");
+    return await Promise.all(sent);
+  } finally {
+    await locker.end();
+    await watcher.end();
+  }
 }

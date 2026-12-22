@@ -195,10 +195,11 @@ fetches, the Stripe webhook, the console, and Code Mode isolation.
   `isPrivateAddress` reads the hostname only. Flag a new fetch of a supplied URL
   that skips it, follows redirects without checking the target, or trusts a
   name that can resolve to a private address.
-- **Keys and passwords.** API keys and console tokens are stored only as
-  SHA-256 hashes, shown once, and refused once revoked. Passwords use the
-  PBKDF2 format in `apps/platform/src/secrets.ts`. Secrets are compared in
-  constant time.
+- **Keys and sign-ins.** API keys and console tokens are stored only as
+  SHA-256 hashes, shown once, and refused once revoked. The hosted
+  console has no passwords: a mailed link signs in only beside the secret of the
+  browser that asked (`docs/hosted-platform.md`). Webhook signatures are
+  compared in constant time.
 - **The Stripe webhook** verifies `Stripe-Signature` over the exact raw body,
   within the timestamp tolerance, before it parses or writes anything, and acts
   only on the event types it expects.

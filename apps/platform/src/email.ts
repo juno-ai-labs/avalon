@@ -1,4 +1,5 @@
 import { codeShaped } from "@rally/contracts/zod-diagnostics";
+import { EMAIL_LINK_MS } from "./limits";
 
 export interface EmailMessage {
   to: string;
@@ -7,10 +8,10 @@ export interface EmailMessage {
 }
 
 /**
- * How the platform mails a person: confirm-email and reset-password links.
+ * How the platform mails a person: the link that signs them in.
  * `consoleUrl` is the console's own address, which every link starts with.
  * It is configured, never read from a request, so a forged Host header
- * cannot point a reset link at another site.
+ * cannot point a sign-in link at another site.
  */
 export interface EmailConfig {
   consoleUrl: string;
@@ -37,8 +38,7 @@ export function cloudflareEmail(binding: SendEmailBinding, from: string, console
 
 /**
  * Sends a message after the response, so how long a send takes does not
- * reach the caller, and a reset request answers alike for an address with
- * no account. A failure is logged by its code only: the provider's message
+ * reach the caller. A failure is logged by its code only: the provider's message
  * can quote the address.
  */
 export function sendLater(email: EmailConfig, message: EmailMessage, later: (work: Promise<unknown>) => void): void {
@@ -51,18 +51,10 @@ export function sendLater(email: EmailConfig, message: EmailMessage, later: (wor
   );
 }
 
-export function verifyMessage(email: EmailConfig, to: string, link: string): EmailMessage {
+export function signInMessage(email: EmailConfig, to: string, link: string): EmailMessage {
   return {
     to,
-    subject: "Confirm your Rally email",
-    text: `Open this link to confirm your email for Rally:\n\n${email.consoleUrl}/#/verify-email?token=${encodeURIComponent(link)}\n\nYou need a confirmed email to buy credits. If you did not make a Rally account, ignore this message.\n`,
-  };
-}
-
-export function resetMessage(email: EmailConfig, to: string, link: string): EmailMessage {
-  return {
-    to,
-    subject: "Reset your Rally password",
-    text: `Open this link to choose a new password for Rally:\n\n${email.consoleUrl}/#/reset-password?token=${encodeURIComponent(link)}\n\nIt works once, and it signs you out everywhere else. If you did not ask for this, ignore this message: your password stays as it is.\n`,
+    subject: "Sign in to Rally",
+    text: `Open this link to sign in to Rally:\n\n${email.consoleUrl}/#/sign-in?token=${encodeURIComponent(link)}\n\nIt works for ${EMAIL_LINK_MS / 60_000} minutes and signs you in once. Opened in a different browser from the one you asked from, it can show a code to type there, or to give the agent you asked to sign in for you. The code gives full use of the Rally account for this email, its keys and credit included. If you have no account yet, finishing makes one, and you agree to the terms (${email.consoleUrl}/terms.html) and privacy policy (${email.consoleUrl}/privacy.html).\n\nIf you did not ask for this, ignore this message, and give no one a code.\n`,
   };
 }
