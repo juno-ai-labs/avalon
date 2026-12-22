@@ -189,8 +189,7 @@ server started by hand runs until it is signalled.
 
 The TypeScript SDK's package exports its built `dist`, so the root `pnpm
 typecheck` and `pnpm test` build it first; the two chat examples under
-`examples/` ([`building-a-multi-person-chat.md`](building-a-multi-person-chat.md))
-import it like any app would and run against the same test server.
+`examples/` import it like any app would and run against the same test server.
 
 ## Changelog
 

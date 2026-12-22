@@ -1,7 +1,6 @@
 ---
 title: Errors
 description: Every error has a code to branch on, and names the field it rejects.
-mirrors: docs/rally-server.md
 ---
 @sample errors
 

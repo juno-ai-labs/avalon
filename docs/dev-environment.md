@@ -157,7 +157,6 @@ a page, run `pnpm docs:site` and reload: the server reads the files from disk.
 | Lint / typecheck / build | `pnpm lint`, `pnpm typecheck`, `pnpm build` |
 | Tests | `pnpm test`, `pnpm test:scripts` |
 | Build the documentation site | `pnpm docs:site` |
-| Site pages that carry the Markdown you changed | `pnpm docs:mirrors` |
 | Docs heading check | `pnpm docs:check` |
 | Lint, ignoring the cache | `pnpm lint:fresh` |
 

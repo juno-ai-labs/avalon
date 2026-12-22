@@ -9,8 +9,8 @@ package:
   Every change is marked `CHANGED`. The same tool now runs as the person
   each call acts for, named in its `on_behalf_of`.
 
-The walkthrough is in
-[`docs/moving-from-the-openai-sdk.md`](../../docs/moving-from-the-openai-sdk.md).
+The guide is
+[Move from the OpenAI SDK](https://rallywith.ai/docs/openai-sdk).
 
 ## Run it
 

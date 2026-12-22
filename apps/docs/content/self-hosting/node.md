@@ -1,7 +1,6 @@
 ---
 title: Node
 description: Run the server on a machine of your own, without Docker.
-mirrors: apps/self-host/README.md
 ---
 You need Node 22.20 or newer and pnpm. The repository names the pnpm version, and `corepack enable` picks it up.
 

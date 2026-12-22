@@ -9,7 +9,6 @@ const pages = await writeSite({
   samples: at("samples"),
   assets: at("assets"),
   website,
-  repository: at("../.."),
   openapi: JSON.parse(await readFile(at("../../packages/contracts/openapi.json"), "utf8")),
 }, `${website}/docs`);
 console.log(`Wrote ${pages} files to apps/console/public/docs`);

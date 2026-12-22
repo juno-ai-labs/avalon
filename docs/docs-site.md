@@ -18,7 +18,6 @@ is what everyone else reads.
 | `apps/docs/src/reference.ts`, `fields.ts` | The API reference: fields and types from `packages/contracts/openapi.json`, their descriptions from `fields.ts`. |
 | `apps/docs/src/page.ts` | The HTML around a page: header, sidebar, contents, footer. |
 | `apps/docs/assets/` | `docs.css` and `docs.js`, sent as they are. |
-| `apps/docs/src/mirrors.ts` | `pnpm docs:mirrors`. |
 | `apps/docs/scripts/run-samples.mjs` | Runs the samples against the SDK test server. |
 
 ## How it works
@@ -33,27 +32,22 @@ Pages load `/console.css` and then `docs.css`, so colours, buttons and the
 theme choice are the console's. Every page reads without JavaScript, with the `curl` samples showing;
 `docs.js` adds search, copy buttons, the language choice and the menu.
 
-### Replicating a Markdown change
+### When to update it
 
-**A change to a Markdown file in this repository must be carried over to the
-site in the same change.** Each page names the files it carries in its
-`mirrors` front matter, and that is the only list. After editing a `.md` file:
+**A change to what an outside developer does or sees updates the site in the
+same change**, whether the change is in code (an error code, a variable, a
+limit, a price) or in Markdown. An internal detail or a changelog entry does
+not. To find the pages, search `apps/docs/content` for the name you changed.
 
-1. Run `pnpm docs:mirrors`. It takes the Markdown changed since `main`, or the
-   files you name, and prints the pages that carry each.
-2. Update each page where the change affects what an outside developer does or
-   sees. A changelog entry or an internal detail does not.
-3. If no page carries a file that now says something an outside developer
-   needs, add it to a page, and the file to that page's `mirrors`.
-
-The page is written for its reader, not copied: leave out file paths,
-decisions and internals.
+**Outside guides live only here.** The Markdown in the rest of the repository
+links to a page instead of repeating it. A README says how to run its own
+folder. A page leaves out file paths, decisions and internals.
 
 ### Writing a page
 
 Add `content/<path>.md` and list it in `src/site.ts`. The front matter is
-`title`, `description`, and optionally `label` (a shorter sidebar name),
-`mirrors`, and for an endpoint `operation` and `sample`. The body is Markdown
+`title`, `description`, and optionally `label` (a shorter sidebar name), and
+for an endpoint `operation` and `sample`. The body is Markdown
 with these additions:
 
 | Write | To get |
@@ -87,8 +81,8 @@ Each page is also written as `<page>.md`, with its samples in every language.
 
 - **Every link, sample and field on the site exists.** `buildSite` throws on a
   broken link or anchor, a sample missing in one language, a page outside the
-  navigation, an API operation with no page, a field with no description, a
-  description with no field, and a `mirrors` path that is not a file. Guard:
+  navigation, an API operation with no page, a field with no description, and
+  a description with no field. Guard:
   `apps/docs/test/build.test.ts`.
 - **Every sample shown has run.** Guard: `run-samples.mjs`, in CI for all six
   languages.
@@ -105,8 +99,7 @@ rest of `docs/`). It keeps no copy of older versions.
 ## Failure modes and limits
 
 - **A page is wrong but well formed.** No check compares a page's words with
-  the document it mirrors. `pnpm docs:mirrors` says where to look, and a
-  person or an agent has to read it. The JSON responses shown are also written
+  the server. A person or an agent has to. The JSON responses shown are also written
   by hand.
 - **Prose code is not run.** Only `samples/` runs. Fences in a page, such as
   the self-hosting commands and the `createRallyServer` options, do not.
@@ -123,6 +116,15 @@ Go, Python, Rust and Ruby samples need their toolchains, so each SDK's CI lane
 runs its own.
 
 ## Changelog
+
+### 2026-12-22 — One copy of each guide, and a rule with no script
+
+Each page named the Markdown files it copied, and a script printed the pages
+to check. Most pages named `rally-server.md`, so the script printed most of
+the site, and it said nothing when code changed. The rule is now one sentence
+about what an outside developer sees. The two guides in `docs/` and the
+deploy steps in the self-host README repeated pages here, so the pages are
+the only copy. A future change should link to a page, not restate it.
 
 ### 2026-12-22 — A documentation site built from Markdown
 

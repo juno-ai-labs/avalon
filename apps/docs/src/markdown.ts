@@ -21,8 +21,6 @@ export interface Page {
   /** The sidebar's label, when the title is too long for it. */
   label: string;
   description: string;
-  /** The repository's Markdown files this page carries over for the public. */
-  mirrors: string[];
   /** The OpenAPI operation this page documents. */
   operation: string | null;
   /** The sample shown beside an operation. */
@@ -43,7 +41,7 @@ export interface Rendered {
   sections: { heading: Heading | null; text: string }[];
 }
 
-const FIELDS = new Set(["title", "label", "description", "mirrors", "operation", "sample"]);
+const FIELDS = new Set(["title", "label", "description", "operation", "sample"]);
 
 export function parsePage(slug: string, source: string): Page {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/u.exec(source);
@@ -60,7 +58,6 @@ export function parsePage(slug: string, source: string): Page {
     title: meta.title,
     label: meta.label ?? meta.title,
     description: meta.description,
-    mirrors: meta.mirrors?.split(",").map((path) => path.trim()) ?? [],
     operation: meta.operation ?? null,
     sample: meta.sample ?? null,
     body: match[2]!.trim(),

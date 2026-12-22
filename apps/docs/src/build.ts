@@ -18,8 +18,6 @@ export interface BuildOptions {
   assets: string;
   /** The website's files the pages may link to, beside the site's own. */
   website: string;
-  /** The repository, that `mirrors` paths are relative to. */
-  repository: string;
   openapi: OpenApi;
   tabs?: typeof TABS;
   descriptions?: Descriptions;
@@ -50,11 +48,6 @@ export async function buildSite(options: BuildOptions): Promise<Map<string, stri
 
   for (const file of await readdir(content, { recursive: true })) {
     if (file.endsWith(".md") && !pages.has(file.slice(0, -3))) problems.push(`content/${file} is not in the navigation (src/site.ts).`);
-  }
-  for (const page of pages.values()) {
-    for (const path of page.mirrors) {
-      if (!(await exists(join(options.repository, path)))) problems.push(`content/${page.slug}.md mirrors ${path}, which does not exist.`);
-    }
   }
   const documented = new Set([...pages.values()].map(({ operation }) => operation));
   for (const id of operationIds(openapi)) if (!documented.has(id)) problems.push(`The operation ${id} has no page.`);

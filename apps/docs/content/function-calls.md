@@ -1,7 +1,6 @@
 ---
 title: Function calls
 description: Let the agent act in your app. Rally hands you each call with the person it acts for, and you run it as them.
-mirrors: docs/building-a-multi-person-chat.md, docs/moving-from-the-openai-sdk.md, docs/rally-server.md
 ---
 A function tool is code in your app that the agent can ask for. You describe it, the model decides to call it, and you run it and send back the result.
 
@@ -9,7 +8,7 @@ A function tool is code in your app that the agent can ask for. You describe it,
 
 @sample function-calls
 
-Append `response.output` to your transcript as it is. When you send a call back, keep its `on_behalf_of`: Rally reads it to know whose turn the result continues, and refuses a request without it.
+Append `response.output` to your transcript as it is. When you send a call back, keep its `on_behalf_of`: Rally reads it to know whose turn the result continues, and refuses a request without it. The calls you continue in one request must all act for the same person.
 
 ## Run it as the right person
 

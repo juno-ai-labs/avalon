@@ -1,7 +1,6 @@
 ---
 title: Build a multi-person chat
 description: From an empty room to several people and an agent that acts for each of them.
-mirrors: docs/building-a-multi-person-chat.md, examples/web-chat/README.md, examples/cli-chat/README.md
 ---
 Two complete apps show the result: [a terminal chat](https://github.com/juno-ai-labs/avalon/tree/main/examples/cli-chat) and [a Next.js chat](https://github.com/juno-ai-labs/avalon/tree/main/examples/web-chat). This guide builds the same thing step by step. The Next.js example trusts the person's id that the browser sends, so replace that with your own sign-in before real people use it.
 
@@ -59,7 +58,4 @@ When Maya connects her calendar in your app, put her MCP server and token on her
 
 ## Before you ship
 
-- Prove who is speaking with your own sign-in.
-- Give event posts an `id`, so a retry never posts twice.
-- Set a [budget](/docs/credits-and-costs#give-a-session-a-budget) on each session.
-- Read [Going to production](/docs/production).
+Read [Going to production](/docs/production): identity, retries, limits and budgets.

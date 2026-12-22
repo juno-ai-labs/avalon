@@ -1,7 +1,6 @@
 ---
 title: Core concepts
 description: Five ideas explain the whole API: participants, authors, addressing, the acting person, and who keeps the conversation.
-mirrors: docs/rally-server.md, docs/building-a-multi-person-chat.md
 ---
 <figure>
 <div class="talk">

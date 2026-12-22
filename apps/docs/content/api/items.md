@@ -1,7 +1,6 @@
 ---
 title: Items
 description: What a transcript is made of. OpenAI's Responses items, plus a few of Rally's.
-mirrors: docs/rally-server.md
 ---
 You send items in `input`, and get them in `output` or inside a session's `session.item.done` events. Every item from OpenAI's Responses API works.
 

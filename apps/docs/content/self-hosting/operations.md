@@ -2,7 +2,6 @@
 title: Upgrades and operations
 label: Upgrade and operate
 description: Take new versions, watch the server, and know what each log line means.
-mirrors: apps/self-host/README.md, docs/rally-server.md, docs/session-store.md
 ---
 ## Upgrade
 
@@ -49,4 +48,4 @@ Rally sets no TLS version of its own, so each runtime's defaults apply. Those de
 
 - **Node** offers it from 22.20.
 - **Workers** offer it to callers and to servers that support it. Hyperdrive's link to your database does not have it yet.
-- **Postgres** uses it only if your server allows it. On Postgres 18 with OpenSSL 3.5 or newer, set `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`.
+- **Postgres** uses it only if your server allows it. On Postgres 18 with OpenSSL 3.5 or newer, set `ssl_groups = 'X25519MLKEM768:X25519:prime256v1'`. Keep the last two so older clients still connect.

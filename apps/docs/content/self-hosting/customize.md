@@ -1,7 +1,6 @@
 ---
 title: Customize
 description: Check keys your way, track costs, set a tool policy, or bring your own database.
-mirrors: docs/rally-server.md, docs/session-store.md, apps/self-host/README.md
 ---
 The server is one function, `createRallyServer`, and you pass it functions. Edit `src/node.ts` or `src/worker.ts` in `apps/self-host`. Each function gets `env`, so one configuration works on Workers and on Node.
 

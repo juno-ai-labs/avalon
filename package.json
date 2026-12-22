@@ -21,7 +21,6 @@
     "db:stop": "node scripts/local-postgres.mjs stop",
     "db:migrate": "pnpm --filter @rally/server migrate",
     "docs:site": "pnpm --filter @rally/docs generate",
-    "docs:mirrors": "pnpm --silent --filter @rally/docs mirrors",
     "docs:check": "node scripts/check-document-headings.mjs",
     "openapi": "pnpm --filter @rally/contracts openapi",
     "test": "pnpm --filter @rally/sdk build && pnpm -r --no-sort --no-bail --if-present test",
