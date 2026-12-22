@@ -19,7 +19,8 @@ OPENAI_API_KEY=<your rally key>
 Two things differ from OpenAI:
 
 - **Model names are OpenRouter's**, with the provider first:
-  `deepseek/deepseek-v4.1-flash-1214`, `anthropic/claude-haiku-4.5`.
+  `gpt-4o-mini` is `openai/gpt-4o-mini`. Any other OpenRouter model works too,
+  such as `deepseek/deepseek-v4.1-flash-1214`.
 - **The endpoint stores nothing.** `store: true` and `previous_response_id`
   are refused by name. Send the conversation in `input`, as most apps
   already do, or move to a session (step 6).
