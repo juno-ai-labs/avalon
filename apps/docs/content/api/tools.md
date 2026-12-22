@@ -1,7 +1,6 @@
 ---
 title: Tools
 description: The three kinds of tool, and where each one is accepted.
-mirrors: docs/rally-server.md, docs/code-mode.md
 ---
 A tool on the agent is shared. A tool on a participant is used only for that person.
 

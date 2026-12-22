@@ -2,7 +2,6 @@
 title: Add or replace a participant
 label: Add or replace
 description: Let someone join, or change their name, instructions or tools.
-mirrors: docs/rally-server.md
 operation: putParticipant
 sample: session-lifecycle#put-participant
 ---

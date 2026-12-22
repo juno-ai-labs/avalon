@@ -1,7 +1,6 @@
 ---
 title: Credits and costs
 description: What a request costs on the hosted API, where to read it, and how to cap what a session spends.
-mirrors: docs/hosted-platform.md, docs/rally-server.md
 ---
 ## What you pay
 

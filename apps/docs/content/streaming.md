@@ -1,7 +1,6 @@
 ---
 title: Streaming
 description: Show the agent's words as the model writes them, from a response or from a session.
-mirrors: docs/rally-server.md, docs/building-a-multi-person-chat.md
 ---
 ## Stream a response
 

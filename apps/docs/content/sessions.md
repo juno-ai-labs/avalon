@@ -1,7 +1,6 @@
 ---
 title: Sessions
 description: Rally keeps the conversation as one ordered log. Your app keeps the session's id.
-mirrors: docs/rally-server.md, docs/building-a-multi-person-chat.md
 ---
 A session holds the agent, the people, and everything that happened between them.
 

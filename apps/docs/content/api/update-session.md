@@ -1,7 +1,6 @@
 ---
 title: Update a session
 description: Change the agent, the budget or the metadata. Fields you leave out stay as they are.
-mirrors: docs/rally-server.md
 operation: updateSession
 sample: session-lifecycle#update
 ---

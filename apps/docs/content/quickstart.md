@@ -1,7 +1,6 @@
 ---
 title: Quickstart
 description: Get a key, send a message from one of two people, and watch the agent stay quiet when a message is not for it.
-mirrors: README.md, docs/sdks.md
 ---
 ## 1. Get a key
 

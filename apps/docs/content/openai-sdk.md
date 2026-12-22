@@ -1,7 +1,6 @@
 ---
 title: Move from the OpenAI SDK
 description: Rally's Responses endpoint is OpenAI's with fields for people added. Keep your SDK, change the base URL, then add the group.
-mirrors: docs/moving-from-the-openai-sdk.md, examples/openai-migration/README.md
 ---
 ## 1. Point the SDK at Rally
 
@@ -51,7 +50,7 @@ With two or more people, the output can be one `rally:no_reply` item and `output
 
 ## 4. Run calls as the right person
 
-Each `function_call` now carries `on_behalf_of`. Run it as that person, and send the call back unchanged with its output. See [Function calls](/docs/function-calls).
+With `participants` in the request, each `function_call` carries `on_behalf_of`. Run it as that person, and send the call back unchanged with its output. See [Function calls](/docs/function-calls).
 
 ## 5. Move to sessions when it helps
 

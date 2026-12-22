@@ -1,7 +1,6 @@
 ---
 title: Configuration
 description: Every setting the server reads from its environment.
-mirrors: apps/self-host/README.md, docs/rally-server.md
 ---
 ## Required
 

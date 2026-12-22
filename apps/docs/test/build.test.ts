@@ -21,7 +21,6 @@ describe("the published site", () => {
       samples: at("samples"),
       assets: at("assets"),
       website: at("../console/public"),
-      repository: at("../.."),
       openapi: JSON.parse(await readFile(at("../../packages/contracts/openapi.json"), "utf8")) as OpenApi,
     });
   });
@@ -75,10 +74,9 @@ describe("a site with a mistake in it", () => {
   async function build(name: string, overrides: Record<string, string | null> = {}, fields: Record<string, string> = { color: "Its color." }, openapi = API) {
     const directory = join(root, name);
     const contents: Record<string, string | null> = {
-      "content/index.md": "---\ntitle: Home\ndescription: Start.\nmirrors: README.md\n---\nSee [things](/docs/api#body-parameters).\n\n@sample hello\n",
+      "content/index.md": "---\ntitle: Home\ndescription: Start.\n---\nSee [things](/docs/api#body-parameters).\n\n@sample hello\n",
       "content/api.md": "---\ntitle: Create a thing\ndescription: Make one.\noperation: createThing\n---\nText.\n",
       "content/self-hosting.md": "---\ntitle: Self-hosting\ndescription: Run it.\n---\nText.\n",
-      "README.md": "# Read me\n",
       // What every page's footer links to.
       "terms.html": "", "privacy.html": "", "refunds.html": "", "llms.txt": "",
       ...Object.fromEntries(LANGUAGES.map(({ file }) => [`samples/${file("hello")}`, "hello\n"])),
@@ -94,7 +92,6 @@ describe("a site with a mistake in it", () => {
       samples: join(directory, "samples"),
       assets: directory,
       website: directory,
-      repository: directory,
       openapi,
       tabs: [{ title: "Guides", sections: [{ title: "All", pages: ["index", "api", "self-hosting"] }] }],
       descriptions: new Descriptions(fields),
@@ -109,7 +106,6 @@ describe("a site with a mistake in it", () => {
     ["a link to a page that does not exist", { "content/api.md": "---\ntitle: T\ndescription: D\noperation: createThing\n---\n[x](/docs/gone)\n" }, "api.html links to /docs/gone, which does not exist."],
     ["a link to a heading that does not exist", { "content/api.md": "---\ntitle: T\ndescription: D\noperation: createThing\n---\n[x](/docs/#gone)\n" }, "api.html links to /docs/#gone, and that page has no such heading."],
     ["a page outside the navigation", { "content/lost.md": "---\ntitle: T\ndescription: D\n---\n" }, "content/lost.md is not in the navigation"],
-    ["a mirrored file that is gone", { "README.md": null }, "content/index.md mirrors README.md, which does not exist."],
     ["a sample missing in one language", { "samples/python/hello.py": null }, "python/hello.py"],
     ["a sample region that is not in the file", { "samples/ruby/hello.rb": "# docs:start other\nx\n# docs:end\n" }, 'samples/ruby/hello.rb has no region "".'],
     ["an operation with no page", { "content/api.md": "---\ntitle: T\ndescription: D\n---\n## Body parameters\n" }, "The operation createThing has no page."],

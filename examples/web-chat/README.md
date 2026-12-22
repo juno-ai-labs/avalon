@@ -2,8 +2,8 @@
 
 A chat room for several people and one agent, in Next.js with
 [shadcn/ui](https://ui.shadcn.com) components, over
-[`@rally/sdk`](../../sdks/typescript). The walkthrough is in
-[`docs/building-a-multi-person-chat.md`](../../docs/building-a-multi-person-chat.md).
+[`@rally/sdk`](../../sdks/typescript). The guide is
+[Build a multi-person chat](https://rallywith.ai/docs/build-a-chat).
 
 ## Run it
 

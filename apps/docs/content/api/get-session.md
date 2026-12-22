@@ -1,7 +1,6 @@
 ---
 title: Retrieve a session
 description: Read the agent, the people, the status and the cost so far.
-mirrors: docs/rally-server.md
 operation: getSession
 sample: session-lifecycle#retrieve
 ---

@@ -1,7 +1,6 @@
 ---
 title: Cloudflare Workers
 description: Deploy to Workers for Code Mode and no servers to look after.
-mirrors: apps/self-host/README.md, docs/code-mode.md
 ---
 You need a Cloudflare account that has Worker Loader, or you can [leave out Code Mode](#run-without-code-mode). Run these commands from the repository, after `pnpm install --frozen-lockfile`.
 
@@ -60,5 +59,5 @@ Next, [check that it works](/docs/self-hosting#check-that-it-works).
 
 ## Know these limits
 
-- **MCP servers on the same account.** A Worker cannot call another Worker on the same account's `workers.dev`. Give that MCP server a custom domain on another zone.
+- **MCP servers on the same account.** A Worker cannot call another Worker on the same account's `workers.dev`. The turn runs without its tools and logs `rally_mcp_list_failed`. Give that MCP server a custom domain on another zone.
 - **Callers that leave.** Workers keep a request alive for 30 seconds after its caller has gone. A model call that takes longer is cut off, and Rally does not record its cost.

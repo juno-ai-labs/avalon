@@ -2,7 +2,6 @@
 title: Remove a participant
 label: Remove
 description: Let someone leave, and delete their tools and tokens.
-mirrors: docs/rally-server.md
 operation: removeParticipant
 sample: session-lifecycle#remove-participant
 ---

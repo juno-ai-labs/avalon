@@ -6,9 +6,7 @@ and update it in the same change. This index is the one registry: a new
 document is added here in the change that creates it.
 
 These documents are for people who work on Rally. External developers read the
-documentation site, whose pages carry parts of them over: after changing a
-Markdown file, run `pnpm docs:mirrors` and
-[update the pages it prints](docs-site.md#replicating-a-markdown-change).
+documentation site; [`docs-site.md`](docs-site.md) has when and how to change it.
 
 ## How to use this index
 
@@ -32,15 +30,16 @@ Markdown file, run `pnpm docs:mirrors` and
 | [`session-store.md`](session-store.md) | The `SessionStore` interface, its eighteen guarantees and suite, the Postgres adapter and schema. |
 | [`code-mode.md`](code-mode.md) | `code_execute` on Worker Loader: call matching, function hand-off and replay. |
 | [`hosted-platform.md`](hosted-platform.md) | `apps/platform` and `apps/console`: accounts, keys, the credit ledger, Stripe. |
-| [`docs-site.md`](docs-site.md) | `apps/docs`, the public documentation at `rallywith.ai/docs`: its pages, samples, API reference and checks, and carrying a Markdown change over to it. |
+| [`docs-site.md`](docs-site.md) | `apps/docs`, the public documentation at `rallywith.ai/docs`: its pages, samples, API reference and checks, and when to update it. |
 
 ## Building on Rally
 
 | Document | Owns |
 | --- | --- |
 | [`sdks.md`](sdks.md) | The five SDKs under `sdks/`: their shared surface, conventions and test server. |
-| [`building-a-multi-person-chat.md`](building-a-multi-person-chat.md) | Walkthrough of the terminal and browser chat examples under `examples/`. |
-| [`moving-from-the-openai-sdk.md`](moving-from-the-openai-sdk.md) | Moving a one-person OpenAI SDK app to Rally and making it multi-person. |
+
+The guides for building on Rally are pages of the
+[documentation site](https://rallywith.ai/docs/), in `apps/docs/content`.
 
 ## Decisions and analysis
 

@@ -2,7 +2,6 @@
 title: API reference
 label: Introduction
 description: One HTTP API, JSON in and out, with streams as server-sent events.
-mirrors: docs/rally-server.md
 ---
 ## Base URL
 

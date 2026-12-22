@@ -250,11 +250,9 @@ are final, under Delaware law; the text needs legal review before launch.
 row of the ledger and the latest 50 model calls in one statement, each part
 scoped to the token's own account in the SQL.
 
-**The documentation site.** `/docs/` is static HTML that `apps/docs` writes
-into `apps/console/public/docs`, a folder git ignores. The platform's `dev`,
-`build` and `deploy` scripts generate it first, so a deploy always carries it.
-The console links to it from every header and footer, and the self-host plan
-links to its self-hosting section. [docs-site.md](docs-site.md) owns it.
+**The documentation site.** The platform serves `/docs/` from its own assets.
+The console links to it from every header and footer, and its two self-host
+buttons open the self-hosting section. [docs-site.md](docs-site.md) owns it.
 
 **For agents and AI search.** A person's agent can find Rally, sign up, buy
 credit and call it with no page rendered, so the site is written to be read
