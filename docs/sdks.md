@@ -254,9 +254,11 @@ ships inside its user's app and most companies will not ship AGPL code. The
 server keeps its licenses, so its code must not be copied into an SDK without
 meaning to release it. npm's name is `@juno-ai-labs/rally` because the `@rally`
 scope was already registered. Python, Rust and Ruby share `rallywithai`: PyPI
-refuses `rally-sdk` as a lookalike of an unrelated project, `raily-sdk`, and one
-name on all three is easier to find. The import stays `rally`. Rejected for Go: a separate repository or a path
-on our own domain, which give a better name and one more thing to keep running.
+refuses `rally-sdk` as a lookalike of an unrelated project, `raily-sdk`, and
+one name on all three is easier to find. The import stays `rally`.
+
+Rejected for Go: a separate repository, or a path on our own domain. Either
+gives a better name and one more thing to keep running.
 
 ### 2026-12-17 — Five hand-written SDKs over one test server
 
