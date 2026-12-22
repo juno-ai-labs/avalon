@@ -164,11 +164,7 @@ Accounts made before 2026-12-22 had passwords and could have an unconfirmed
 email. A console token of an unconfirmed account no longer works. When the
 owner of its email first signs in, the account's API keys are revoked and its
 old sign-ins deleted: someone may have signed up with an address they did not
-own and made them. Confirmed accounts keep both. Any account's `password_hash`
-is cleared at its first sign-in by link, so a password sign-in on the Worker
-before this change writes no token if its write starts after that. One already
-under way at that moment still lands, as does a key being made; the changelog's
-2026-12-22 entry has the cleanup.
+own and made them. Confirmed accounts keep both.
 
 **Email.** The link carries its token in the URL fragment
 (`#/sign-in?token=`), so it never reaches a server log, and starts with the
@@ -426,16 +422,38 @@ A client address is kept only as a hash.
 
 | Table | Holds |
 | --- | --- |
-| `rally_accounts` | Email and when it was confirmed. `password_hash` is only ever cleared; `verify_mailed_at` and `reset_mailed_at` are unused since 2026-12-22. |
+| `rally_accounts` | Email and when it was confirmed. `password_hash` is unused since 2026-12-22; the next deploy can drop it. |
 | `rally_console_tokens` | Hashes of console sign-in tokens, with when each began. |
 | `rally_sign_ins` | Sign-ins asked for: the email, hashes of the request secret and link, the code once shown, guesses, when used. |
-| `rally_email_links` | Unused since 2026-12-22. |
 | `rally_signup_windows` | The times of recent requests by a hash: of a client address for sign-ups, of a client address and email for sign-in mail. |
 | `rally_api_keys` | Key hash, name, last four characters, revoked time. |
 | `rally_credit_ledger` | Append-only `purchase`, `fee`, `usage`, `refund`, `dispute`, `dispute_won`, `grant` rows in micro-dollars, unique on `(kind, reference)`. |
 | `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
+
+### 2026-12-22 — What passwords left behind is cleared
+
+**What changed:** The Worker no longer writes `password_hash`. Migration 0003
+drops `verify_mailed_at`, `reset_mailed_at` and `rally_email_links`, and ends
+the sign-ins and keys that the Worker with passwords could have written while
+an email's owner was first signing in during the deploy.
+
+**Why:** Nothing read those columns and that table any more. A sign-in or key
+that landed in that moment would have outlived the step that ends them, and
+left whoever signed up with someone else's email inside the owner's account.
+
+**Considered and rejected:** The rule the entry below gives, everything made
+within a minute of a confirmation around the deploy: it also matches a new
+person who signs up by link and makes a key at once. Migration 0003 takes only
+accounts that existed before their email was confirmed, and ten seconds.
+Dropping `password_hash` now: the Worker serving while the migration runs still
+writes it, so every sign-in would fail until the new one is live.
+
+**Consequences:** Once this has deployed, the next migration drops
+`password_hash`, and no code needs to change for it.
+
+Shipped in #PR.
 
 ### 2026-12-22 — Mailed links replace passwords
 

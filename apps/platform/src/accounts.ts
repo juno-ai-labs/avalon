@@ -189,13 +189,10 @@ export class Accounts {
    * the email has none, and confirms the email, which the link reached. An
    * account whose email was unconfirmed until now also loses its keys and
    * sign-ins: whoever made them, back when a password was enough, may not own
-   * the address. It clears the password too, so a password sign-in on the
-   * Worker before this one, which writes its token only while the hash is the
-   * one it checked, gets none if that write starts after this commits. One
-   * already under way is not stopped. The sort reads all of `tried` first, so
-   * sign-ins are always locked before the account and two of these cannot
-   * wait on each other. `tried` numbers its own
-   * parameters from $5, and `open` says whether any can take another guess.
+   * the address. The sort reads all of `tried` first, so sign-ins are always
+   * locked before the account and two of these cannot wait on each other.
+   * `tried` numbers its own parameters from $5, and `open` says whether any
+   * can take another guess.
    */
   private async finishSignIn(tried: string, params: unknown[]): Promise<{ signedIn: SignedIn | null; open: boolean }> {
     const token = randomToken("rc_");
@@ -207,7 +204,7 @@ export class Accounts {
          unconfirmed AS (SELECT id FROM rally_accounts WHERE email = (SELECT email FROM used) AND email_verified_at IS NULL),
          account AS (
            INSERT INTO rally_accounts (id, email, created_at, email_verified_at) SELECT $2, email, $3, $3 FROM used
-           ON CONFLICT (email) DO UPDATE SET email_verified_at = coalesce(rally_accounts.email_verified_at, excluded.email_verified_at), password_hash = NULL
+           ON CONFLICT (email) DO UPDATE SET email_verified_at = coalesce(rally_accounts.email_verified_at, excluded.email_verified_at)
            RETURNING id),
          balance AS (INSERT INTO rally_balances (account_id) SELECT id FROM account WHERE id = $2),
          keys_revoked AS (
