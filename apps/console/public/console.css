@@ -243,7 +243,7 @@ h1 {
   font-size: 0.85rem;
 }
 
-/* People and their tools in orbit around the agent. */
+/* The agent, the people and their tools, each on its own ring: --r is the ring, --a the angle clockwise from the right. */
 .orbit {
   position: relative;
   aspect-ratio: 1;
@@ -280,11 +280,12 @@ h1 {
 .tool {
   position: absolute;
   translate: -50% -50%;
-  left: var(--x);
-  top: var(--y);
+  left: calc(50% + var(--r) * cos(var(--a)));
+  top: calc(50% + var(--r) * sin(var(--a)));
 }
 
 .who {
+  --r: 35%;
   padding: 0.5rem 1rem;
   border-radius: 999px;
   font-weight: 700;
@@ -292,11 +293,20 @@ h1 {
   border: 3px solid var(--page);
 }
 
-.p1 { --x: 21%; --y: 26%; background: var(--sky); }
-.p2 { --x: 84%; --y: 34%; background: #ffb4d9; }
-.p3 { --x: 85%; --y: 65%; background: #ffd66b; }
+.agent-pill {
+  --r: 20%;
+  --a: 90deg;
+  padding: 0.25rem 0.7rem;
+  font-size: 0.85rem;
+  background: var(--volt);
+}
+
+.p1 { --a: -120deg; background: var(--sky); }
+.p2 { --a: -10deg; background: #ffb4d9; }
+.p3 { --a: 140deg; background: #ffd66b; }
 
 .tool {
+  --r: 50%;
   display: flex;
   align-items: center;
   gap: 0.4rem;
@@ -316,10 +326,10 @@ h1 {
   height: 13px;
 }
 
-.t1 { --x: 33%; --y: 71%; }
-.t2 { --x: 67%; --y: 83%; }
-.t3 { --x: 54%; --y: 9%; }
-.t4 { --x: 30%; --y: 94%; }
+.t1 { --a: 130deg; }
+.t2 { --a: -50deg; }
+.t3 { --a: -92deg; }
+.t4 { --a: 81deg; }
 
 section h2 {
   font-size: clamp(1.6rem, 3vw, 2.2rem);
@@ -1002,7 +1012,18 @@ footer {
   }
 
   .orbit {
-    width: min(100%, 380px);
+    width: min(84%, 380px);
+    margin: 1rem 0;
+  }
+
+  .who {
+    padding: 0.3rem 0.7rem;
+    font-size: 0.85rem;
+  }
+
+  .tool {
+    padding-inline: 0.5rem;
+    font-size: 0.66rem;
   }
 
   .grid {
