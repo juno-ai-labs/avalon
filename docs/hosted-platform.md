@@ -449,8 +449,11 @@ failure. A second endpoint or a second field for payments: `ledger` keeps its
 shape, so a console tab opened before the deploy still works.
 
 **Consequences:** A new ledger kind counts as a payment here unless the query
-says otherwise. One written per call must be limited as `usage` is, or it
-makes the answer grow without end.
+says otherwise, and Credits shows it only once `PAYMENTS` in `console.js` names
+it. One written per call must be limited as `usage` is, or it makes the answer
+grow without end.
+
+Shipped in [#1766](https://github.com/juno-ai-labs/avalon/pull/1766).
 
 ### 2026-12-22 — What passwords left behind is cleared
 

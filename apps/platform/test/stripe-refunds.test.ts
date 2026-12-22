@@ -104,6 +104,8 @@ describe("Stripe Tax, refunds and disputes", () => {
     expect((await platform.deliver(dispute("charge.dispute.closed", id, paymentIntent, 10_800, "won"))).body).toEqual({ received: true, credited: true });
     expect((await platform.deliver(dispute("charge.dispute.closed", id, paymentIntent, 10_800, "won"))).body).toEqual({ received: true, credited: false });
     expect(await balanceOf(token)).toBe(92);
+    const { ledger } = (await platform.call("/console/api/account", { token })).body;
+    expect(ledger.map((row) => row.kind)).toEqual(["dispute_won", "dispute", "fee", "purchase"]);
   });
 
   it("logs a refund or dispute that matches no purchase, and nothing for one already applied", async () => {

@@ -48,13 +48,16 @@ describe("the platform's usage adapter", () => {
     expect((await platform.call("/console/api/account", { token: ada.token })).body.balance_usd).toBe(8.9);
   });
 
-  it("keeps a purchase in the console's ledger after more model calls than it lists", async () => {
+  it("lists the latest 50 model calls in the console's ledger, and the purchase before them", async () => {
     const ada = await platform.signUp("ada");
     await platform.credit(ada.token, 1_000);
-    for (let call = 0; call < 51; call += 1) expect((await platform.respond(ada.key, 0.01)).status).toBe(200);
+    expect((await platform.respond(ada.key, 0.02)).status).toBe(200);
+    // The debit lands after the answer; wait, so this call's row is the oldest.
+    await platform.settled();
+    for (let call = 0; call < 50; call += 1) expect((await platform.respond(ada.key, 0.01)).status).toBe(200);
 
     const { ledger } = (await platform.call("/console/api/account", { token: ada.token })).body;
-    expect(ledger.filter((row) => row.kind === "usage")).toHaveLength(50);
+    expect(ledger.slice(0, 50).map((row) => [row.kind, row.amount_usd])).toEqual(Array(50).fill(["usage", -0.01]));
     expect(ledger.slice(50).map((row) => [row.kind, row.amount_usd])).toEqual([
       ["fee", -0.8],
       ["purchase", 10],

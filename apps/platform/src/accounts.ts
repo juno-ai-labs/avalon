@@ -318,9 +318,9 @@ export class Accounts {
   /**
    * The console's overview for a sign-in token, in one statement: the account
    * the token belongs to, its balance, its keys, and every payment row of its
-   * ledger with its `recentUsage` latest model calls. Payments have no limit
-   * of their own, so no number of calls can push a purchase out. Null when `consoleAccount` would be. Every read is
-   * scoped to the token's own account in the SQL.
+   * ledger with its `recentUsage` latest model calls. Null when
+   * `consoleAccount` would be. Every read is scoped to the token's own
+   * account in the SQL.
    */
   async overview(
     token: string,
