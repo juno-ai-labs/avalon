@@ -31,15 +31,16 @@ jobs:
           - name: tests
             command: pnpm test && pnpm test:scripts
           # The SDKs outside the pnpm workspace. Each one's end-to-end tests
-          # start the SDK test server through pnpm, over this job's Postgres.
+          # start the SDK test server through pnpm, over this job's Postgres, and
+          # each lane runs the documentation site's samples in its language.
           - name: sdk-go
-            command: cd sdks/go && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./...
+            command: cd sdks/go && test -z "$(gofmt -l .)" && go vet ./... && go test -race ./... && node ../../apps/docs/scripts/run-samples.mjs go
           - name: sdk-python
-            command: cd sdks/python && uv sync --locked && uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
+            command: cd sdks/python && uv sync --locked && uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest && node ../../apps/docs/scripts/run-samples.mjs python
           - name: sdk-rust
-            command: cd sdks/rust && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+            command: cd sdks/rust && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked && node ../../apps/docs/scripts/run-samples.mjs rust
           - name: sdk-ruby
-            command: cd sdks/ruby && bundle exec rubocop && bundle exec rake test
+            command: cd sdks/ruby && bundle exec rubocop && bundle exec rake test && node ../../apps/docs/scripts/run-samples.mjs ruby
     # The tests run against a real Postgres. Each package's global setup
     # creates and migrates its own database on this server.
     services:

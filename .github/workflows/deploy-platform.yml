@@ -1,7 +1,7 @@
 name: Deploy platform
 
-# Deploys the hosted platform (apps/platform, with the console as its static
-# assets) to Cloudflare Workers when a merge to main changes what it is built
+# Deploys the hosted platform (apps/platform, with the console and the
+# documentation site as its static assets) to Cloudflare Workers when a merge to main changes what it is built
 # from. The same checks as a pull request run first, on the merged commit.
 # Then the migrations apply, then the Worker deploys, then /health must answer.
 #
@@ -23,6 +23,7 @@ on:
     paths:
       - "apps/platform/**"
       - "apps/console/**"
+      - "apps/docs/**"
       - "packages/server/**"
       - "packages/contracts/**"
       - "package.json"
@@ -97,6 +98,9 @@ jobs:
 
       - name: Check the live platform answers
         run: curl --fail --silent --show-error --retry 10 --retry-delay 3 --retry-all-errors https://rallywith.ai/health
+
+      - name: Check the documentation site is live
+        run: curl --fail --silent --show-error --output /dev/null --retry 10 --retry-delay 3 --retry-all-errors https://rallywith.ai/docs/quickstart
 
       # /health touches no database. A key that does not exist makes the
       # Worker look it up through its own database binding: 401 means the

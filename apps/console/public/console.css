@@ -1006,12 +1006,8 @@ footer {
     grid-template-columns: 1fr;
   }
 
-  .links {
+  .links a:not(.always) {
     display: none;
-  }
-
-  .actions {
-    margin-left: auto;
   }
 
   .settings {

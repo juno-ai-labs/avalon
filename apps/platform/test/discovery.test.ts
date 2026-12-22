@@ -32,6 +32,12 @@ describe("what the site tells agents", () => {
     expect(curl.headers.get("content-type")).toBe("text/html");
   });
 
+  it("serves a page at its address with no extension, and answers 404 for one that is not there", async () => {
+    const page = await get("/terms");
+    expect([page.status, page.headers.get("content-type"), (await page.text()).startsWith("<!doctype html>")]).toEqual([200, "text/html", true]);
+    expect((await get("/no-such-page")).status).toBe(404);
+  });
+
   it("lists its Agent Skills with the digest of each file as served", async () => {
     const index = (await (await get("/.well-known/agent-skills/index.json")).json()) as {
       skills: { name: string; type: string; url: string; digest: string; description: string }[];

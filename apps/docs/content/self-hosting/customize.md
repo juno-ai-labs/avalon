@@ -1,0 +1,87 @@
+---
+title: Customize
+description: Check keys your way, bill your customers, set a tool policy, or bring your own database.
+mirrors: docs/rally-server.md, docs/session-store.md, apps/self-host/README.md
+---
+The server is one function, `createRallyServer`, and you pass it functions. Edit `src/node.ts` or `src/worker.ts` in `apps/self-host`. Each function gets `env`, so one configuration works on Workers and on Node.
+
+```typescript title="The smallest server"
+import { createRallyServer, staticKeys } from "@rally/server";
+import { postgresStore, postgresUrl } from "@rally/server/postgres";
+
+const rally = createRallyServer({
+  authenticate: staticKeys((env) => env.RALLY_API_KEYS),
+  upstream: (env) => ({
+    baseUrl: "https://openrouter.ai/api/v1",
+    apiKey: String(env.OPENROUTER_API_KEY),
+  }),
+  store: (env) => postgresStore(postgresUrl(env)),
+  credentialKey: (env) => env.RALLY_CREDENTIAL_KEY as string | undefined,
+});
+```
+
+## Everything you can pass
+
+| Option | What it does | If you leave it out |
+| --- | --- | --- |
+| `authenticate` | Says who is calling. | Required |
+| `upstream` | OpenRouter's address and key. | Required |
+| `store` | Keeps sessions. | Only Responses work. |
+| `credentialKey` | Encrypts MCP tokens. | Sessions cannot hold tokens. |
+| `usage` | Receives the cost of each model call. | One log line per call. |
+| `beforeToolCall` | Checks, changes or refuses tool calls. | Every permitted call runs. |
+| `codeLoader` | The Worker Loader, for Code Mode. | No Code Mode. |
+| `compactAt` | When sessions are summarized. | Never. |
+| `allowPrivateMcpAddresses` | Lets MCP servers be on private addresses. | Refused. |
+| `fetchMcp` | How Rally reaches MCP servers. | The runtime's `fetch`. |
+| `requestScope` | Opens what one request shares, such as a database connection. | Nothing shared. |
+
+::: warning
+On Node, pass `fetchMcp: publicAddressFetch()` from `@rally/server/node`, as the template does. Without it, a public name that points to a private address gets through.
+:::
+
+## Check keys your way
+
+Return the account a key belongs to. Sessions belong to an account, and no other account can see them.
+
+```typescript title="authenticate"
+import { bearerToken } from "@rally/server";
+
+authenticate: async (request) => {
+  const customer = await findCustomerByKey(bearerToken(request));
+  if (!customer) return null; // 401
+  if (customer.suspended) return { refuse: { status: 403, code: "account_suspended" } };
+  return { accountId: customer.id, keyId: customer.keyId };
+},
+```
+
+## Bill for usage
+
+`record` runs once for each model call, addressing decisions and summaries included.
+
+```typescript title="usage"
+usage: {
+  record: async (event) => {
+    const balance = await charge(event.accountId, event.id, event.cost);
+    if (balance <= 0) return { refuse: "insufficient_credits" };
+  },
+},
+```
+
+`event.id` is unique, so use it to charge each call once. `cost` is in US dollars. When `costMissing` is `true`, OpenRouter reported no cost, and what to charge is up to you. A refusal stops the turn before its next model call.
+
+## Check tool calls
+
+```typescript title="beforeToolCall"
+beforeToolCall: async (call) => {
+  if (call.name === "delete_project") {
+    return { refuse: { code: "not_allowed", message: "Projects are deleted in the admin page." } };
+  }
+},
+```
+
+`call.onBehalfOf` is the person it acts for. Return `{ arguments }` to change the arguments, or nothing to let the call run. The model reads your message and tells the room. Calls from one model step are checked at the same time, so do not depend on their order.
+
+## Use another database
+
+Write an object with the `SessionStore` type and run `storeGuarantees` from `@rally/server/store-suite` against it. The suite checks the promises the server relies on, such as one turn at a time and no lost messages. [The store's document](https://github.com/juno-ai-labs/avalon/blob/main/docs/session-store.md) explains each one.

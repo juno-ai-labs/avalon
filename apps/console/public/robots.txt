@@ -5,3 +5,4 @@ Content-Signal: search=yes, ai-input=yes, ai-train=yes
 Allow: /
 
 Sitemap: https://rallywith.ai/sitemap.xml
+Sitemap: https://rallywith.ai/docs/sitemap.xml

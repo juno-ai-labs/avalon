@@ -5,6 +5,11 @@ folder. Read the document whose scope matches what you are about to touch,
 and update it in the same change. This index is the one registry: a new
 document is added here in the change that creates it.
 
+These documents are for people who work on Rally. External developers read the
+documentation site, whose pages carry parts of them over: after changing a
+Markdown file, run `pnpm docs:mirrors` and
+[update the pages it prints](docs-site.md#replicating-a-markdown-change).
+
 ## How to use this index
 
 - **Onboarding?** Read the [product contract](PRDs/2026-08-05_avalon-implementation-brief/prd.md),
@@ -27,6 +32,7 @@ document is added here in the change that creates it.
 | [`session-store.md`](session-store.md) | The `SessionStore` interface, its eighteen guarantees and suite, the Postgres adapter and schema. |
 | [`code-mode.md`](code-mode.md) | `code_execute` on Worker Loader: call matching, function hand-off and replay. |
 | [`hosted-platform.md`](hosted-platform.md) | `apps/platform` and `apps/console`: accounts, keys, the credit ledger, Stripe. |
+| [`docs-site.md`](docs-site.md) | `apps/docs`, the public documentation at `rallywith.ai/docs`: its pages, samples, API reference and checks, and carrying a Markdown change over to it. |
 
 ## Building on Rally
 

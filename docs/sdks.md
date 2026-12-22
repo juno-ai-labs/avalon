@@ -177,6 +177,11 @@ Every SDK's end-to-end suite proves the same behaviors:
 11. A wrong key raises the error type with status 401; an invalid field
     raises it with `param` naming the field.
 
+The documentation site shows one sample per task in every language, from
+`apps/docs/samples`. They are whole programs, and each SDK's CI lane runs its
+own with `node apps/docs/scripts/run-samples.mjs <language>`, so a changed SDK
+surface fails there until the sample is updated ([docs-site.md](docs-site.md)).
+
 The test server stops when its stdin closes if stdin is a pipe or a socket
 (what Node's `spawn` gives a child), so a suite that ends or dies takes its
 server and database with it. A terminal or `/dev/null` is neither, so a

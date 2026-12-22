@@ -219,6 +219,14 @@ live in dated folders under `docs/PRDs/` and are not registered, per
 [`docs/prds.md`](docs/prds.md). The root [`README.md`](README.md) links only to
 that index and lists no documents of its own; do not add a second list there.
 
+**A change to a Markdown file must be replicated to the documentation site in
+the same change.** External developers read `apps/docs/content`, served at
+`https://rallywith.ai/docs/`, not this repository's Markdown. After editing any
+`.md` file, run `pnpm docs:mirrors`: it prints the site pages that carry the
+files you changed. Update each page where the change affects what a developer
+outside the company does or sees. [`docs/docs-site.md`](docs/docs-site.md) has
+how the site is built.
+
 **Every architecture or large module you create or substantially change gets its
 own document in `docs/`, written to the shape in
 [`docs/module-documents.md`](docs/module-documents.md)** — read it before writing
