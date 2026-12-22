@@ -14,6 +14,7 @@ for Postgres.
 | `packages/server/src/store/postgres.ts` | `postgresStore`; `openPostgres`, the connection helper the hosted platform shares; `postgresRequestScope` and `postgresFor`, one connection per request on Workers. |
 | `packages/server/migrations/` | The schema. The authority for every table below. |
 | `packages/server/src/store/migrate.ts`, `scripts/migrate.ts` | `migratePostgres`: applies migrations under an advisory lock. |
+| `packages/server/src/store/connection-string.ts` | `nodePostgresUrl`: every connection a deployment opens passes its URL through it. |
 | `scripts/local-postgres.mjs` | A local Postgres for development and tests (`pnpm db:start`). |
 
 ## How it works
@@ -319,6 +320,8 @@ server, and `test/session-compaction.test.ts` covers what `load` reads after
 a compaction. `test/turn-path.test.ts` counts the store calls an MCP call
 makes through the server: its receipt started beside its credential read,
 and no `settleReceipt` once its item is appended.
+`test/system-root-cert.test.ts` proves the migrations and each way the store
+opens a connection insist on TLS for a `sslrootcert=system` URL.
 `test/session-scheduling.test.ts` covers the same rules through the server:
 retried respond and cancel, a request whose load another request outdated,
 hand-over on a participant leaving or a raised budget, and a held queue. The
@@ -341,6 +344,17 @@ package runs do not drop each other's database.
 | `rally_migrations` | Applied migrations, namespaced so the platform's share the table. |
 
 ## Changelog
+
+### 2026-12-22 — A URL with `sslrootcert=system` connects
+
+The first production deploy stopped at its migrations: the database's URL
+carried `sslrootcert=system`, libpq's name for the platform's trusted
+authorities, and node-postgres tried to open a file called `system`. Editing
+the deploy's secret was rejected as the only fix, because PlanetScale hands
+that URL to self-hosters too and the store's own connections failed the same
+way. `nodePostgresUrl` rewrites it to `sslmode=verify-full`. A new place that
+opens a `pg` connection from a deployment's URL must use it, and a change to
+it must keep `verify-full`: libpq never allows `system` with a weaker mode.
 
 ### 2026-12-17 — Sessions live in Postgres behind an interface
 

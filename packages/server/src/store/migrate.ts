@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { nodePostgresUrl } from "./connection-string";
 
 const MIGRATIONS_DIR = fileURLToPath(new URL("../../migrations/", import.meta.url));
 
@@ -16,7 +17,7 @@ export async function migratePostgres(
 ): Promise<string[]> {
   const directory = options.directory ?? MIGRATIONS_DIR;
   const name = (file: string) => (options.namespace ? `${options.namespace}/${file}` : file);
-  const client = new pg.Client({ connectionString });
+  const client = new pg.Client({ connectionString: nodePostgresUrl(connectionString) });
   await client.connect();
   const applied: string[] = [];
   try {

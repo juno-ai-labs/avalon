@@ -1,6 +1,7 @@
 import pg from "pg";
 import { RallyError } from "../errors";
 import { mintId } from "../ids";
+import { nodePostgresUrl } from "./connection-string";
 import type {
   AppendInput,
   AppendResult,
@@ -113,7 +114,7 @@ function dbOver(borrow: () => Promise<Borrowed>): Db {
 function sharedPool(connectionString: string): pg.Pool {
   let pool = pools.get(connectionString);
   if (!pool) {
-    pool = new pg.Pool({ connectionString, types, idleTimeoutMillis: NODE_POOL_IDLE_MS, min: NODE_POOL_MIN });
+    pool = new pg.Pool({ connectionString: nodePostgresUrl(connectionString), types, idleTimeoutMillis: NODE_POOL_IDLE_MS, min: NODE_POOL_MIN });
     pools.set(connectionString, pool);
   }
   return pool;
@@ -130,7 +131,7 @@ function sharedPool(connectionString: string): pg.Pool {
 export function openPostgres(connectionString: string, mode: "pool" | "client" = isWorkers() ? "client" : "pool"): Db {
   if (mode === "client") {
     return dbOver(async () => {
-      const client = new pg.Client({ connectionString, types });
+      const client = new pg.Client({ connectionString: nodePostgresUrl(connectionString), types });
       await client.connect();
       // Not awaited: the caller's answer does not wait on the goodbye.
       return { client, release: () => void client.end().catch(() => undefined) };
@@ -159,7 +160,7 @@ export interface RequestDb extends Db {
  */
 export function openRequestPostgres(connectionString: string, mode: "pool" | "client" = isWorkers() ? "client" : "pool"): RequestDb {
   if (mode === "pool") return { ...openPostgres(connectionString, "pool"), close: async () => undefined };
-  const pool = new pg.Pool({ connectionString, types, max: 1, idleTimeoutMillis: 0 });
+  const pool = new pg.Pool({ connectionString: nodePostgresUrl(connectionString), types, max: 1, idleTimeoutMillis: 0 });
   return {
     ...dbOver(async () => {
       const client = await pool.connect();
