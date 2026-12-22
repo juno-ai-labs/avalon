@@ -19,7 +19,7 @@ OPENAI_API_KEY=<your rally key>
 Two things differ from OpenAI:
 
 - **Model names are OpenRouter's**, with the provider first:
-  `openai/gpt-4o-mini`, `anthropic/claude-haiku-4.5`.
+  `deepseek/deepseek-v4.1-flash-1214`, `anthropic/claude-haiku-4.5`.
 - **The endpoint stores nothing.** `store: true` and `previous_response_id`
   are refused by name. Send the conversation in `input`, as most apps
   already do, or move to a session (step 6).
@@ -33,7 +33,7 @@ The author must be one of the participants; Rally refuses anything else with
 ```ts
 history.push({ role: "user", content: text, author: "p_maya" });
 const response = await client.responses.create({
-  model: "openai/gpt-4o-mini",
+  model: "deepseek/deepseek-v4.1-flash-1214",
   input: history,
   participants: [
     { id: "p_maya", name: "Maya" },

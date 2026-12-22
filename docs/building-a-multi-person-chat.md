@@ -35,7 +35,7 @@ const rally = new Rally(); // RALLY_BASE_URL, RALLY_API_KEY
 
 // 1. A room.
 const session = await rally.sessions.create({
-  agent: { model: "openai/gpt-4o-mini", addressing: { agent_name: "Atlas" } },
+  agent: { model: "deepseek/deepseek-v4.1-flash-1214", addressing: { agent_name: "Atlas" } },
 });
 
 // 2. People.

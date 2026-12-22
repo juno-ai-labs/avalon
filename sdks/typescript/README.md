@@ -58,7 +58,7 @@ You hold the transcript and send it each time.
 
 ```ts
 const response = await rally.responses.create({
-  model: "openai/gpt-4o-mini",
+  model: "deepseek/deepseek-v4.1-flash-1214",
   input: "Name three uses for a paperclip.",
 });
 console.log(response.output_text);
@@ -72,7 +72,7 @@ cost.
 
 ```ts
 const stream = await rally.responses.create({
-  model: "openai/gpt-4o-mini",
+  model: "deepseek/deepseek-v4.1-flash-1214",
   input: "Write a haiku about Postgres.",
   stream: true,
 });
@@ -106,7 +106,7 @@ let transcript: InputItem[] = [
 ];
 
 const response = await rally.responses.create({
-  model: "openai/gpt-4o-mini",
+  model: "deepseek/deepseek-v4.1-flash-1214",
   participants,
   addressing: { agent_name: "Atlas" },
   input: transcript,
@@ -137,7 +137,7 @@ unchanged, and its output:
 const call = response.output.find((item) => item.type === "function_call");
 if (call?.type === "function_call") {
   const next = await rally.responses.create({
-    model: "openai/gpt-4o-mini",
+    model: "deepseek/deepseek-v4.1-flash-1214",
     participants,
     input: [...transcript, ...response.output, { type: "function_call_output", call_id: call.call_id, output: "Free from 12:00 to 13:30." }],
   });
@@ -149,7 +149,7 @@ Compact a long transcript into one `compaction` item, then keep sending the
 compacted items in place of what they replace:
 
 ```ts
-const compacted = await rally.responses.compact({ model: "openai/gpt-4o-mini", participants, input: transcript });
+const compacted = await rally.responses.compact({ model: "deepseek/deepseek-v4.1-flash-1214", participants, input: transcript });
 transcript = compacted.output;
 ```
 
@@ -162,7 +162,7 @@ turn waits for the result.
 ```ts
 const session = await rally.sessions.create({
   agent: {
-    model: "openai/gpt-4o-mini",
+    model: "deepseek/deepseek-v4.1-flash-1214",
     instructions: "You help a small team plan their week.",
     tools: [{ type: "function", name: "create_ticket", parameters: { type: "object", properties: { title: { type: "string" } } } }],
   },

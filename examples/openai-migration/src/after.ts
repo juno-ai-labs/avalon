@@ -20,7 +20,7 @@ import type {
 
 const client = new OpenAI();
 // CHANGED: Rally reaches models through OpenRouter, so names carry the provider.
-const model = process.env.MODEL ?? "openai/gpt-4o-mini";
+const model = process.env.MODEL ?? "deepseek/deepseek-v4.1-flash-1214";
 const history: ResponseInputItem[] = [];
 
 // CHANGED: the people in the conversation, and what they call the agent. A
