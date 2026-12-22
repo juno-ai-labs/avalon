@@ -170,7 +170,7 @@ request.
 ### Wire format
 
 ```json
-{"model":"openai/gpt-4o-mini",
+{"model":"deepseek/deepseek-v4.1-flash-1214",
  "input":[{"type":"message","role":"user","content":[{"type":"input_text","text":"Weather in SF?"}]},
           {"type":"function_call","call_id":"call-abc123","name":"get_weather","arguments":"{\"location\":\"San Francisco\"}"},
           {"type":"function_call_output","call_id":"call-abc123","output":"{\"temperature\":72}"}],
