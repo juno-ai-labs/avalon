@@ -631,7 +631,6 @@ html[data-view="settings"] #landing {
 .settings main {
   max-width: 760px;
   overflow-x: auto;
-  /* Long unbroken text, such as an email, wraps. Table cells inherit it. */
   overflow-wrap: anywhere;
   container: settings / inline-size;
 }

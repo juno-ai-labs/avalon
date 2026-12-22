@@ -207,15 +207,17 @@ function render() {
       revoke.textContent = "Revoke";
       revoke.addEventListener("click", async () => {
         if (!confirm(`Revoke ${key.name}? Requests with it will be refused.`)) return;
-        $("keys-error").textContent = "";
+        let failed = null;
         try {
           await api(`/keys/${encodeURIComponent(key.id)}`, { method: "DELETE" });
         } catch (error) {
-          // A lost answer may still have revoked it, so this claims neither.
-          $("keys-error").textContent = `Rally did not confirm that ${key.name} is revoked, so it may still work. ${error.message}`;
+          failed = error;
         }
         await refresh();
-        if (account?.keys.find(({ id }) => id === key.id)?.revoked_at) $("keys-error").textContent = "";
+        // A lost answer may still have revoked it, so the list decides.
+        if (failed && !account?.keys.find(({ id }) => id === key.id)?.revoked_at) {
+          alert(`Rally did not confirm that ${key.name} is revoked, so it may still work. ${failed.message}`);
+        }
       });
       action.append(revoke);
     }
@@ -237,7 +239,7 @@ function render() {
       cell(describeUsage(row)),
       cell(count.format(row.detail.input_tokens ?? 0), "number"),
       cell(count.format(row.detail.output_tokens ?? 0), "number"),
-      cell(row.detail.cost_missing ? "Not reported" : precise.format(Math.abs(row.amount_usd)), "number"),
+      cell(row.detail.cost_missing && row.amount_usd === 0 ? "Not reported" : precise.format(Math.abs(row.amount_usd)), "number"),
     );
     usageRows.append(tr);
   }
@@ -470,7 +472,11 @@ $("new-key").addEventListener("submit", async (event) => {
   try {
     created = await api("/keys", { body: { name } });
   } catch (error) {
-    $("new-key-error").textContent = error.message;
+    // With no answer the key may exist, and nobody can see its value now.
+    $("new-key-error").textContent = error.status
+      ? error.message
+      : `Rally did not confirm the key was made. If it is in your list, revoke it and make another. ${error.message}`;
+    if (error.status !== 401) await refresh();
     return;
   } finally {
     event.submitter.disabled = false;
