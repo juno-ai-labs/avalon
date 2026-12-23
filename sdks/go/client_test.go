@@ -137,8 +137,9 @@ func TestRequestsCarryTheirHeadersAndAPathPrefix(t *testing.T) {
 	if first.header.Get("Accept") != "application/json" || first.header.Get("Content-Type") != "" || first.body != "" {
 		t.Errorf("a GET sent Accept %q, Content-Type %q and body %q", first.header.Get("Accept"), first.header.Get("Content-Type"), first.body)
 	}
-	if ua := second.header.Get("User-Agent"); ua != "rally-go" {
-		t.Errorf("User-Agent = %q, want rally-go", ua)
+	// The prefix only, so a release changes version.go and nothing else.
+	if ua := second.header.Get("User-Agent"); !strings.HasPrefix(ua, "rally-sdk-go/2.") {
+		t.Errorf("User-Agent = %q, want rally-sdk-go/ and a version", ua)
 	}
 }
 
