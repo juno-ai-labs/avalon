@@ -1,6 +1,6 @@
 {
   "name": "@juno-ai-labs/rally",
-  "version": "1.1.0",
+  "version": "2.0.0",
   "description": "The TypeScript client for Rally, the multi-person inference and agent API.",
   "license": "MIT",
   "homepage": "https://github.com/juno-ai-labs/avalon/tree/main/sdks/typescript",

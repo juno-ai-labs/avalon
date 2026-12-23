@@ -267,6 +267,11 @@ A failure that never reached Rally (`Connection`, `Timeout`) has no status.
 An error never holds the API key, an MCP token or a request body, and the
 client's and an MCP tool's `Debug` output redact them, so both are safe to log.
 
+## Upgrading from 1.x
+
+`Client::new()` is gone. `Client::from_env()` does what it did: it reads
+`RALLY_BASE_URL` and `RALLY_API_KEY` and returns a `Result`.
+
 ## Development
 
 ```sh

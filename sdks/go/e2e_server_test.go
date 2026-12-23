@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 // testServer is packages/server/scripts/sdk-test-server.ts: the real Rally

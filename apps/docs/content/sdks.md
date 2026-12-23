@@ -27,7 +27,7 @@ pip install rallywithai
 Go 1.24 or newer.
 
 ```bash title="Terminal"
-go get github.com/juno-ai-labs/avalon/sdks/go
+go get github.com/juno-ai-labs/avalon/sdks/go/v2
 ```
 
 ### Rust

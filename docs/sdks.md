@@ -14,7 +14,7 @@ source of truth; an SDK adds no behavior the server does not have.
 | --- | --- |
 | `sdks/typescript` | `@juno-ai-labs/rally`, a pnpm workspace package. Zero runtime dependencies; uses the platform `fetch`. |
 | `sdks/python` | The `rallywithai` distribution, imported as `rally`. Built with `uv`. |
-| `sdks/go` | Module `github.com/juno-ai-labs/avalon/sdks/go`, package `rally`. Standard library only. |
+| `sdks/go` | Module `github.com/juno-ai-labs/avalon/sdks/go/v2`, package `rally`. Standard library only. |
 | `sdks/rust` | Crate `rallywithai`, library `rally`. |
 | `sdks/ruby` | Gem `rallywithai`, required as `rally`, module `Rally`. Standard library only. |
 | `packages/server/scripts/sdk-test-server.ts` | The server every SDK's end-to-end tests run against. |
@@ -155,7 +155,7 @@ where they say what happened.
 | Python | [`rallywithai`](https://pypi.org/project/rallywithai/) on PyPI | `pyproject.toml` and `uv.lock` (`uv version <version>` sets both) |
 | Rust | [`rallywithai`](https://crates.io/crates/rallywithai) on crates.io | `Cargo.toml` and `Cargo.lock` |
 | Ruby | [`rallywithai`](https://rubygems.org/gems/rallywithai) on RubyGems | `lib/rally/version.rb` |
-| Go | `github.com/juno-ai-labs/avalon/sdks/go`, served by the Go proxy | the tag alone |
+| Go | `github.com/juno-ai-labs/avalon/sdks/go/v2`, served by the Go proxy | the tag, and its major version in `go.mod`'s module path |
 
 **To release one SDK**, change its version, merge that to `main`, then tag the
 merged commit `sdks/<language>/v<version>` and push the tag:
@@ -167,7 +167,9 @@ git tag sdks/python/v0.2.0 origin/main && git push origin sdks/python/v0.2.0
 `.github/workflows/publish-sdks.yml` runs every CI check on that commit,
 fails if the tag and the package's version differ, and publishes. The five are
 versioned apart. A Go tag is live as soon as it is pushed, before the checks
-finish, because Go reads the repository itself. No registry lets a version be
+finish, because Go reads the repository itself. A new Go major version also
+changes the module path's `/v2` ending: in `go.mod`, in every import, and in
+the workflow's `go list` line. No registry lets a version be
 replaced, so a bad release is fixed by the next version.
 
 **The workflow holds no registry token.** Each registry is set to trust this
@@ -283,15 +285,15 @@ typecheck` and `pnpm test` build it first; the two chat examples under
 
 **What changed:** Each SDK gained the forms its language's developers reach
 for first, listed under
-[Where the five differ on purpose](#where-the-five-differ-on-purpose). Python
-and TypeScript raise subclasses of `RallyError` (Python one for each status,
-TypeScript four by where the call failed). All five read the whole event log
-through the language's iterator. Go streams and logs work with `range`, a cut
-stream wraps `io.ErrUnexpectedEOF`, and item types and session statuses have
-constants. Rust builds a client from the environment with
-`Client::from_env()`, and `Client::new()` is deprecated. Ruby's streamed calls
-take a block and its models answer `?` methods. Every SDK but Go is at 1.1.0
-in its version file; Go's version is its tag.
+[Where the five differ on purpose](#where-the-five-differ-on-purpose), and
+all five moved to 2.0.0. Python and TypeScript raise subclasses of
+`RallyError` (Python one for each status, TypeScript four by where the call
+failed). All five read the whole event log through the language's iterator.
+Go streams and logs work with `range`, a cut stream wraps
+`io.ErrUnexpectedEOF`, and item types and session statuses have constants.
+Rust builds a client from the environment with `Client::from_env()`, and
+`Client::new()` is gone. Ruby's streamed calls take a block and its models
+answer `?` methods. The Go module path now ends in `/v2`.
 
 **Why:** An audit of the five against their languages' own libraries found
 them hand-written and mostly native, but three parts were one design copied
@@ -302,30 +304,36 @@ the caller as an `after` and `has_more` loop, the wire's shape, where each
 language has a standard way to walk a long list. Streams read one way in Go
 and Ruby, without the `range` and block forms those languages added or have
 always had. Rust's `Client::new()` read environment variables and could fail,
-which no Rust reader expects of a `new` with no arguments.
+which no Rust reader expects of a `new` with no arguments. The change shipped
+as 2.0.0 because the team asked for a major version; its reasoning beyond the
+breaks below was not recorded. Three parts can break a 1.0.0 caller: `Client::new()` removed in Rust, `error.name` in TypeScript,
+and a cut stream's error text in Go. Python and Ruby break nothing and moved
+with the rest so one number names this surface in every language.
 
-**Considered and rejected:** Renaming or removing what 1.0.0 shipped
-(`Client::new`, Go's `New` and `NewStreaming`, `participants.put`, the paged
-`list`). All five were published the day before, a Go module cannot break
-without a `/v2` import path, and each of those names has precedent in its
-language, so every change here is an addition. A class for each status in
-TypeScript: see the table's note. Typed errors in Go (`rally.NotFoundError`),
-which would break `errors.As(err, &rallyErr)` for callers who already have it.
-Turning wire fields into the language's own case, or Unix seconds into date
-types: a developer reads the API reference and the SDK side by side, and
+**Considered and rejected:** Keeping `Client::new()` as a deprecated alias:
+1.0.0 had been out one day, and a major version is the one time it can go.
+Renaming what has precedent in its language (Go's `New` and `NewStreaming`,
+as `openai-go` names them; `participants.put`; Rust's `retrieve`) or dropping
+the paged `list`: a major version allows it, but none of them was wrong. A
+class for each status in TypeScript: see the table's note. Typed errors in Go
+(`rally.NotFoundError`), where one struct found with `errors.As` is the
+norm. Turning wire fields into the language's own case, or Unix seconds into
+date types: a developer reads the API reference and the SDK side by side, and
 "Convenience is thin" is why a new server field works in an old client.
 `Symbol.asyncDispose` on TypeScript streams: leaving a `for await` already
-closes the connection and `AbortSignal` already cancels it.
+closes the connection and `AbortSignal` already cancels it. Leaving Go at
+1.x while the others moved: the Go change is additive but for an error's
+text, yet a Go developer reading "Rally SDK 2" docs would find no v2 module.
 
 **Consequences:** `RallyError` in Python and TypeScript, `*rally.Error` in Go
 and `Rally::Error` in Ruby stay the type every failure is, so a new failure
-is a subclass or a wrapped cause, never a sibling. In TypeScript `error.name`
-is now the subclass's name, so code that compared it with `"RallyError"` must
-use `instanceof`. In Go a cut stream's `Error()` text now ends with
-`: unexpected EOF`. A new list route gets the same pair in every SDK: a call
-for one page and the language's iterator over all of them; the iterator must
-stay lazy, because a session's log has no upper size. `Client::new()` in Rust
-can be removed only in 2.0.
+is a subclass or a wrapped cause, never a sibling. A new list route gets the
+same pair in every SDK: a call for one page and the language's iterator over
+all of them; the iterator must stay lazy, because a session's log has no
+upper size. Go 1.x callers stay on `.../sdks/go` until they change their
+import to `.../sdks/go/v2`; `go get -u` will not move them, and whether 1.x
+gets fixes is not decided. Each README has an "Upgrading from 1.x" section to keep
+true until 1.x no longer matters.
 
 ### 2026-12-22 — Published packages, under MIT
 

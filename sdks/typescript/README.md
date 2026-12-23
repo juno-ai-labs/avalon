@@ -276,6 +276,15 @@ Aborting with your own `signal` throws the signal's reason unchanged. No error
 message, and nothing printed from the client, contains your API key or an MCP
 token.
 
+## Upgrading from 1.x
+
+- `error.name` is the subclass's name (`"APIStatusError"`,
+  `"APIConnectionError"`, `"APITimeoutError"`, `"StreamError"`), where 1.x
+  always said `"RallyError"`. Test with `instanceof RallyError`, which still
+  matches every one.
+- `events.list()` still resolves to one page when awaited. Nothing else
+  changed shape.
+
 ## Types
 
 Items and events are discriminated unions on `type`, so a `switch` narrows

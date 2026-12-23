@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 // buildArguments does what an accumulator does: it starts from the added

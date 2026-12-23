@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 // The end-to-end suite: the eleven behaviors docs/sdks.md lists, each run

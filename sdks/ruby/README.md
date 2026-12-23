@@ -272,6 +272,11 @@ client that cannot be made, with no API key or base URL, raises
 `Rally::ConfigurationError`. No error message, and no `inspect` of the client,
 contains your API key or an MCP token.
 
+## Upgrading from 1.x
+
+Nothing you wrote for 1.x breaks. A streamed call without a block still
+returns the stream, and `events.list` still returns one page.
+
 ## Types
 
 Every object Rally returns is a `Rally::Model`: declared fields are methods

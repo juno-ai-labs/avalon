@@ -7,11 +7,11 @@ Go 1.24 or newer.
 ## Install
 
 ```bash
-go get github.com/juno-ai-labs/avalon/sdks/go
+go get github.com/juno-ai-labs/avalon/sdks/go/v2
 ```
 
 ```go
-import rally "github.com/juno-ai-labs/avalon/sdks/go"
+import rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 ```
 
 ## Configure
@@ -243,6 +243,14 @@ if errors.As(err, &rerr) {
 
 Error messages never hold the API key, an MCP token or the request body, so
 they are safe to log.
+
+## Upgrading from 1.x
+
+- The import path ends in `/v2`:
+  `github.com/juno-ai-labs/avalon/sdks/go/v2`. `go get -u` does not cross a
+  major version, so change the import and run `go mod tidy`.
+- The text of a cut stream's error now ends with `: unexpected EOF`. Match it
+  with `errors.Is(err, io.ErrUnexpectedEOF)`, not by its text.
 
 ## Development
 

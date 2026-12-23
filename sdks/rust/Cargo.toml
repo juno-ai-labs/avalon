@@ -1,6 +1,6 @@
 [package]
 name = "rallywithai"
-version = "1.1.0"
+version = "2.0.0"
 edition = "2024"
 rust-version = "1.85"
 description = "The Rust client for Rally, an open source inference and agent API for conversations with two or more people and one agent."

@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 // recorded is one request a test server received.

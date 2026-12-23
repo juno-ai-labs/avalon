@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 func main() {

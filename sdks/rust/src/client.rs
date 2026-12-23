@@ -374,19 +374,6 @@ impl Client {
         Self::builder().build()
     }
 
-    /// A client configured from `RALLY_BASE_URL` and `RALLY_API_KEY`.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::Config`] when either is unset or cannot be used.
-    #[deprecated(
-        since = "1.1.0",
-        note = "use `Client::from_env`, which says where the settings come from"
-    )]
-    pub fn new() -> Result<Self, Error> {
-        Self::from_env()
-    }
-
     /// Configures a client.
     pub fn builder() -> ClientBuilder {
         ClientBuilder::default()
