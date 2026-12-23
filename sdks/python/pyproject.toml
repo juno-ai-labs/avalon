@@ -1,6 +1,6 @@
 [project]
 name = "rallywithai"
-version = "0.1.0"
+version = "1.0.0"
 description = "The Python client for Rally, the multi-person inference and agent API."
 readme = "README.md"
 license = "MIT"
