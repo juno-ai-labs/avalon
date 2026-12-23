@@ -278,12 +278,6 @@ ends with a `SessionErrorEvent` carrying its `error.code` and
 `error.message`. Neither the API key nor an MCP token is ever part of an
 error.
 
-## Upgrading from 1.x
-
-Nothing you wrote for 1.x breaks. Every new exception is a `RallyError`, so
-`except RallyError` still catches them all, and `events.list` still returns
-one page.
-
 ## Async
 
 `AsyncRally` has the same methods, awaited. A streamed call returns an

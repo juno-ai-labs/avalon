@@ -718,6 +718,7 @@ func (s *EventService) List(ctx context.Context, sessionID string, params EventL
 //	}
 func (s *EventService) All(ctx context.Context, sessionID string, params EventListParams, opts ...Option) iter.Seq2[SessionEvent, error] {
 	return func(yield func(SessionEvent, error) bool) {
+		params := params // each range starts at the caller's After
 		for {
 			page, err := s.List(ctx, sessionID, params, opts...)
 			if err != nil {

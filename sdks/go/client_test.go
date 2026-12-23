@@ -520,6 +520,23 @@ func TestEventsAllReadsToTheEndOfTheLogAPageAtATime(t *testing.T) {
 	}
 }
 
+func TestEventsAllStartsOverEachTimeItIsRanged(t *testing.T) {
+	f := newFakeRally(t, eventLog(0))
+	all := f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{After: rally.Ptr[int64](1), Limit: rally.Ptr[int64](2)})
+	var passes [2][]int64
+	for pass := range passes {
+		for event, err := range all {
+			if err != nil {
+				t.Fatal(err)
+			}
+			passes[pass] = append(passes[pass], event.Sequence)
+		}
+	}
+	if fmt.Sprint(passes) != "[[2 3 4 5] [2 3 4 5]]" {
+		t.Errorf("two passes over one iterator = %v, want [[2 3 4 5] [2 3 4 5]]", passes)
+	}
+}
+
 func TestEventsAllFetchesAPageOnlyWhenTheLoopReachesIt(t *testing.T) {
 	f := newFakeRally(t, eventLog(0))
 	for event, err := range f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{}) {

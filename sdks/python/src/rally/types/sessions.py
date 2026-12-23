@@ -330,6 +330,9 @@ class EventPage(EventList):
 
         for event in client.sessions.events.list(session.id).auto_paging_iter():
             print(event.sequence, event.type)
+
+    A page holds the call that fetches the next one, so it cannot be
+    pickled. Pickle ``page.to_dict()`` or its events.
     """
 
     last_sequence: int

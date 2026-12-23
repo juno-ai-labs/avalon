@@ -17,12 +17,15 @@ module Rally
       # (+temperature+, +reasoning+ and the rest).
       #
       # Returns a +Rally::Response+, or with +stream: true+ a +Rally::Stream+
-      # of +Rally::ResponseEvent+s (see +stream+).
+      # of +Rally::ResponseEvent+s (see +stream+). A block reads a stream, so
+      # one given without +stream: true+ raises +ArgumentError+ before
+      # anything is sent.
       #
       # +request_options:+ is not sent: its +timeout+, +max_retries+,
       # +retry_delay+ and +headers+ override the client's for this call.
       def create(model:, request_options: nil, **params, &)
         return stream(model: model, request_options: request_options, **params, &) if params[:stream] == true
+        raise ArgumentError, "A block reads a stream. Pass stream: true, or call responses.stream." if block_given?
 
         Response.new(@transport.request("POST", "/v1/responses", body: { model: model, **params }, options: request_options))
       end
