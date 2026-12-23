@@ -9,7 +9,7 @@ conversations with two or more people and one agent. It is async, built on
 
 ```toml
 [dependencies]
-rallywithai = "0.1"
+rallywithai = "1.0"
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
