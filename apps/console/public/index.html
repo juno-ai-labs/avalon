@@ -341,8 +341,10 @@
               </select>
             </label>
             <label>API key <select name="key_id"></select></label>
-            <label>From <input name="from" type="date" /></label>
-            <label>To <input name="to" type="date" /></label>
+            <div class="dates">
+              <label>From <input name="from" type="date" /></label>
+              <label>To <input name="to" type="date" /></label>
+            </div>
             <button class="ghost" type="button" id="activity-clear">Clear</button>
           </form>
           <p class="error" id="activity-error" role="alert"></p>

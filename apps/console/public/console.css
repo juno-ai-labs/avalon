@@ -885,6 +885,15 @@ table[aria-busy="true"] tbody {
   margin: 0;
 }
 
+/* From and To share a row, or stack when a date no longer fits in half of it.
+   The width is in rem, so larger text stacks them sooner. */
+.dates {
+  grid-column: span 2;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5rem), 1fr));
+  gap: 0.75rem;
+}
+
 .filters select,
 .filters input {
   width: 100%;
@@ -944,7 +953,7 @@ td.wrap {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .filters label:first-child {
+  .filters > label:first-child {
     grid-column: 1 / -1;
   }
 
