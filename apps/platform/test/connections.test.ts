@@ -56,7 +56,7 @@ describe("the hosted platform on Workers", () => {
     expect([turn.connects, turn.ends]).toEqual([1, 1]);
   });
 
-  it("asks for and finishes a sign-in, credits a purchase and reads the account overview in one statement each", async () => {
+  it("asks for and finishes a sign-in, credits a purchase and reads the account overview and its activity in one statement each", async () => {
     const email = `one-${randomUUID()}@example.test`;
     const asked = await onWire(() => platform.ask(email));
     expect(asked.statements).toEqual(["WITH"]);
@@ -75,5 +75,8 @@ describe("the hosted platform on Workers", () => {
 
     const overview = await onWire(() => platform.call("/console/api/account", { token }));
     expect([overview.result.status, overview.result.body.balance_usd, overview.statements, overview.connects]).toEqual([200, 92, ["SELECT"], 1]);
+
+    const activity = await onWire(() => platform.call("/console/api/activity", { token }));
+    expect([activity.result.status, activity.statements, activity.connects]).toEqual([200, ["WITH"], 1]);
   });
 });

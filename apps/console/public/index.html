@@ -329,13 +329,41 @@
 
         <section data-panel="activity" hidden>
           <h1>Activity</h1>
-          <p class="hint">Your most recent model calls: tokens in and out, and what each one cost.</p>
-          <p class="empty" id="no-activity" hidden>Nothing yet. Model calls appear here as they happen.</p>
-          <table id="activity">
-            <thead><tr><th>Time</th><th>Model</th><th>Kind</th><th class="number">Input</th><th class="number">Output</th><th class="number">Cost</th></tr></thead>
+          <p class="hint">Your model calls: tokens in and out, and what each one cost.</p>
+          <form class="filters" id="activity-filters" hidden>
+            <label>Model <select name="model"></select></label>
+            <label>Kind
+              <select name="kind">
+                <option value="">All kinds</option>
+                <option value="inference">Conversation</option>
+                <option value="decision">Addressing</option>
+                <option value="compaction">Compaction</option>
+              </select>
+            </label>
+            <label>API key <select name="key_id"></select></label>
+            <label>From <input name="from" type="date" /></label>
+            <label>To <input name="to" type="date" /></label>
+            <button class="ghost" type="button" id="activity-clear">Clear</button>
+          </form>
+          <p class="error" id="activity-error" role="alert"></p>
+          <p class="empty" id="no-activity" role="status" hidden></p>
+          <table id="activity" hidden>
+            <thead><tr>
+              <th data-sort="time"><button type="button">Time</button></th>
+              <th>Model</th>
+              <th>Kind</th>
+              <th class="number" data-sort="input"><button type="button">Input</button></th>
+              <th class="number" data-sort="output"><button type="button">Output</button></th>
+              <th class="number" data-sort="cost"><button type="button">Cost</button></th>
+            </tr></thead>
             <tbody></tbody>
-            <tfoot><tr><td colspan="5">Total shown</td><td class="number" id="activity-total"></td></tr></tfoot>
+            <tfoot><tr><td colspan="5" id="activity-count"></td><td class="number" id="activity-total"></td></tr></tfoot>
           </table>
+          <nav class="pager" id="activity-pager" aria-label="Pages of model calls" hidden>
+            <span id="activity-range" role="status"></span>
+            <button class="ghost" type="button" id="activity-previous">Previous</button>
+            <button class="ghost" type="button" id="activity-next">Next</button>
+          </nav>
         </section>
 
         <section data-panel="account" hidden>
