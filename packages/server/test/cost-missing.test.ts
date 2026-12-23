@@ -14,7 +14,7 @@ beforeEach(() => {
   errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
 });
 afterEach(async () => {
-  errors.mockRestore();
+  vi.restoreAllMocks();
   for (const thing of running.splice(0)) await thing.stop();
 });
 
@@ -58,4 +58,31 @@ it("reports a session call and a decision the upstream gave no cost for as missi
   });
   expect(recorded.at(-1)).toMatchObject({ kind: "inference", cost: 0.02, costMissing: false });
   expect(costMissingLines()).toHaveLength(2);
+});
+
+it("meters nothing and logs no missing cost for a call the upstream failed before serving", async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const upstream = await new FakeUpstream().start();
+  const recorded: UsageEvent[] = [];
+  const rally = await startRally({ upstream, config: { usage: { record: (event) => void recorded.push(event) } } });
+  running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
+  const unserved = { fail: { code: "server_error", message: "Provider returned error" }, failUnmetered: true };
+  upstream.queue(unserved, unserved);
+
+  const stateless = await rally.request("/v1/responses", {
+    body: { model: "google/gemini-2.5-flash-lite", input: "Hello", addressing: { mode: "always" } },
+  });
+  expect(stateless.status).toBe(502);
+
+  const created = await rally.json<{ id: string }>("/v1/sessions", {
+    body: { agent: { model: "google/gemini-2.5-flash-lite" }, participants: [{ id: "p_maya", name: "Maya" }] },
+  });
+  const turn = await rally.json<{ data: { type: string }[] }>(`/v1/sessions/${created.body.id}/events`, {
+    body: { events: [{ type: "session.input.message", author: "p_maya", content: "Atlas, go.", reply: "always" }] },
+  });
+  expect(turn.body.data.map((event) => event.type)).toContain("session.turn.failed");
+
+  expect(upstream.responses).toHaveLength(2);
+  expect(recorded.filter((event) => event.kind === "inference")).toEqual([]);
+  expect(costMissingLines()).toEqual([]);
 });

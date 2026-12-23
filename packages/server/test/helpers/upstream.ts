@@ -18,6 +18,8 @@ export interface Step {
   usage?: Record<string, unknown>;
   /** End with `response.failed` carrying this error, and the step's usage, instead of `response.completed`. */
   fail?: { code: string; message: string };
+  /** With `fail`, send the failed response with no usage at all, as OpenRouter does when the provider failed before serving. */
+  failUnmetered?: boolean;
   /** End the stream after the output with no final response at all. */
   cutOff?: boolean;
   /** End with `response.incomplete` and this reason instead of `response.completed`. */
@@ -199,7 +201,7 @@ export class FakeUpstream {
     if (step.cutOff) return;
     const usage = { input_tokens: 10, output_tokens: 5, total_tokens: 15, cost: step.cost ?? 0.001, ...step.usage };
     if (step.fail) {
-      yield send("response.failed", { response: { id, model: body.model, status: "failed", output, error: step.fail, usage } });
+      yield send("response.failed", { response: { id, model: body.model, status: "failed", output, error: step.fail, ...(step.failUnmetered ? {} : { usage }) } });
     } else if (step.incomplete) {
       yield send("response.incomplete", { response: { id, model: body.model, status: "incomplete", output, incomplete_details: step.incomplete, usage } });
     } else {

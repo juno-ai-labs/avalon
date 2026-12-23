@@ -118,7 +118,7 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
     });
     // Final: the call answered, completed or incomplete, and called no tool.
     const answered = calls.length === 0 && (call.status === "completed" || call.status === "incomplete");
-    const verdict = call.response === null ? "continue" : await input.hooks.afterModelCall({ ...call.usage, model: call.model }, { final: answered });
+    const verdict = !call.metered ? "continue" : await input.hooks.afterModelCall({ ...call.usage, model: call.model }, { final: answered });
     addUsage(usage, call.usage);
     if (read.failure) throw read.failure.error;
     input.signal.throwIfAborted();

@@ -173,8 +173,15 @@ export interface ModelCall {
   status: "completed" | "incomplete" | "failed" | "ended";
   /** The upstream's final response object, when it sent one. */
   response: Record<string, unknown> | null;
-  /** What the call cost, from the final response; zero when there was none. */
+  /** What the call cost, from the final response; zero when it was not metered. */
   usage: UpstreamUsage;
+  /**
+   * The call is one to meter: it ended with a final response, and a failed
+   * one reported a cost or a token. A `response.failed` with neither
+   * (OpenRouter sends one when the provider failed before serving) charged
+   * nothing, so it is not metered and is not logged as a missing cost.
+   */
+  metered: boolean;
   /** The model the upstream reported, or the one asked for. */
   model: string;
   /** Why the call did not complete; null when it completed or was incomplete. */
@@ -217,10 +224,13 @@ export async function readModelCall(
   }
   if (status === "ended") error = new UpstreamError(502, "stream_ended", "The upstream stream ended before the response completed.");
   if (status === "completed" || status === "incomplete") error = null;
+  const reported = readUsage(response?.usage);
+  const metered = response !== null && (status !== "failed" || !reported.cost_missing || reported.input_tokens + reported.output_tokens > 0);
   return {
     status,
     response,
-    usage: readUsage(response?.usage),
+    usage: metered ? reported : emptyUsage(),
+    metered,
     model: typeof response?.model === "string" ? response.model : input.model,
     error,
   };

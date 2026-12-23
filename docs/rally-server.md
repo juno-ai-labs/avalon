@@ -378,6 +378,9 @@ with `costMissing: true` on the usage event, and Rally logs
 `{"event":"rally_cost_missing",...}` with the usage id, kind, model, account,
 session, turn or response id and token counts, never what the model or the
 provider wrote. What to charge for such a call is the usage port's decision.
+A `response.failed` that reports neither a cost nor a token, which OpenRouter
+sends when the provider failed before serving, charged nothing: it is not
+metered at all and logs no missing cost.
 
 ## Invariants
 
@@ -617,6 +620,19 @@ does not reject clients or origins that cannot do post-quantum key exchange:
 developers' MCP servers are any host, and many cannot yet.
 
 ## Changelog
+
+### 2026-12-23 — A call the provider failed before serving is not metered
+
+Production logged `rally_cost_missing` at error level for every OpenRouter
+`server_error` (a provider 502), with zero tokens: the `response.failed` event
+carried no usage, so it read as a charged call with an unreported cost, and
+the platform wrote a zero ledger row flagged for settlement. Each upstream
+outage therefore doubled as a false billing alarm. `readModelCall` now says
+whether a call is `metered`: a failed call that reported no cost and no token
+is not, and neither the loop nor compaction sends it to the usage port.
+Rejected: treating any `response.failed` as unmetered, which would let a
+stream that failed after serving tokens pass as free. A future change must
+keep a failure that reported usage metered.
 
 ### 2026-12-17 — The server is a fetch handler with ports
 
