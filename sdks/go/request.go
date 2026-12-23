@@ -149,7 +149,7 @@ func (c *config) attempt(ctx context.Context, r request, payload []byte, accept 
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Authorization", "Bearer "+string(c.apiKey))
-	req.Header.Set("User-Agent", "rally-go")
+	req.Header.Set("User-Agent", "rally-sdk-go/"+Version)
 	for name, values := range c.headers {
 		req.Header[name] = values
 	}

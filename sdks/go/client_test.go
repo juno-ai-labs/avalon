@@ -137,8 +137,8 @@ func TestRequestsCarryTheirHeadersAndAPathPrefix(t *testing.T) {
 	if first.header.Get("Accept") != "application/json" || first.header.Get("Content-Type") != "" || first.body != "" {
 		t.Errorf("a GET sent Accept %q, Content-Type %q and body %q", first.header.Get("Accept"), first.header.Get("Content-Type"), first.body)
 	}
-	if ua := second.header.Get("User-Agent"); ua != "rally-go" {
-		t.Errorf("User-Agent = %q, want rally-go", ua)
+	if ua := second.header.Get("User-Agent"); ua != "rally-sdk-go/2.0.0" {
+		t.Errorf("User-Agent = %q, want rally-sdk-go/2.0.0", ua)
 	}
 }
 

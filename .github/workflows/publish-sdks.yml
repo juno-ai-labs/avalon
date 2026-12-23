@@ -1,33 +1,86 @@
 name: Publish SDKs
 
-# Publishes one SDK when its tag, sdks/<language>/v<version>, is pushed. The
-# registries trust this file's name and the `registries` environment, so
-# renaming either breaks publishing: docs/sdks.md#publishing.
+# Publishes each SDK whose version has no tag yet, when a change under sdks/
+# reaches main. The version file is the release switch: a merge that leaves an
+# SDK's version alone publishes nothing for it. The tag
+# sdks/<language>/v<version> is pushed after the registry takes the package,
+# so it records what is published. The registries trust this file's name and
+# the `registries` environment, so renaming either breaks publishing:
+# docs/sdks.md#publishing.
 #
 # Actions are pinned to commits here, unlike in ci.yml, because these jobs can
 # ask a registry for a token that publishes under our name.
 
 on:
   push:
-    tags:
-      - "sdks/typescript/v*"
-      - "sdks/python/v*"
-      - "sdks/rust/v*"
-      - "sdks/ruby/v*"
-      - "sdks/go/v*"
+    branches: [main]
+    paths:
+      - "sdks/**"
+      - ".github/workflows/publish-sdks.yml"
+  # To try again without a new commit, after fixing a registry's settings.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# One run at a time. A run that waited reads the tags afresh, so it does not
+# publish what the run before it just did.
+concurrency:
+  group: publish-sdks
+  cancel-in-progress: false
+
 jobs:
+  # Sets one output for each SDK to release: its version, when that version
+  # has no tag, and `any` when there is at least one. Only main releases,
+  # however the run was started.
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      typescript: ${{ steps.pending.outputs.typescript }}
+      python: ${{ steps.pending.outputs.python }}
+      rust: ${{ steps.pending.outputs.rust }}
+      ruby: ${{ steps.pending.outputs.ruby }}
+      go: ${{ steps.pending.outputs.go }}
+      any: ${{ steps.pending.outputs.any }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - id: pending
+        shell: bash
+        run: |
+          tags=$(git ls-remote --tags origin 'refs/tags/sdks/*' | cut -f2)
+          quoted() { grep -m1 "$1" "$2" | cut -d'"' -f2 || true; }
+          for sdk in typescript python rust ruby go; do
+            case $sdk in
+              typescript) version=$(jq -r .version sdks/typescript/package.json) ;;
+              python) version=$(quoted '^version = ' sdks/python/pyproject.toml) ;;
+              rust) version=$(quoted '^version = ' sdks/rust/Cargo.toml) ;;
+              ruby) version=$(quoted 'VERSION = ' sdks/ruby/lib/rally/version.rb) ;;
+              go) version=$(quoted 'Version = ' sdks/go/version.go) ;;
+            esac
+            # A version that was not read must not pass as "nothing to release".
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::no version found for $sdk"; exit 1; }
+            if grep -qxF "refs/tags/sdks/$sdk/v$version" <<<"$tags"; then
+              echo "$sdk $version is already tagged"
+            else
+              echo "$sdk $version will be released"
+              echo "$sdk=$version" >> "$GITHUB_OUTPUT"
+              echo "any=true" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
   checks:
+    needs: plan
+    if: needs.plan.outputs.any
     uses: ./.github/workflows/ci.yml
 
   typescript:
-    if: startsWith(github.ref_name, 'sdks/typescript/')
-    needs: checks
+    needs: [plan, checks]
+    if: needs.plan.outputs.typescript
     runs-on: ubuntu-latest
     environment: registries
+    env:
+      VERSION: ${{ needs.plan.outputs.typescript }}
     permissions:
       contents: read
       id-token: write
@@ -46,18 +99,18 @@ jobs:
           node-version: "24"
           registry-url: https://registry.npmjs.org
       - run: pnpm install --frozen-lockfile --filter @juno-ai-labs/rally...
-      - name: Check the tag matches the package version
-        run: test "$(node -p 'require("./package.json").version')" = "${GITHUB_REF_NAME##*/v}"
       # pnpm packs, because it replaces `catalog:` with real versions; npm
       # publishes, because it exchanges the job's identity for a token.
       - run: pnpm pack --out "$RUNNER_TEMP/rally.tgz"
       - run: npm publish "$RUNNER_TEMP/rally.tgz"
 
   python:
-    if: startsWith(github.ref_name, 'sdks/python/')
-    needs: checks
+    needs: [plan, checks]
+    if: needs.plan.outputs.python
     runs-on: ubuntu-latest
     environment: registries
+    env:
+      VERSION: ${{ needs.plan.outputs.python }}
     permissions:
       contents: read
       id-token: write
@@ -67,16 +120,18 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
-      - name: Check the tag matches the package version
-        run: test "$(uv version --short)" = "${GITHUB_REF_NAME##*/v}"
+      - name: Check uv reads the version the plan read
+        run: test "$(uv version --short)" = "$VERSION"
       - run: uv build
       - run: uv publish --trusted-publishing always
 
   rust:
-    if: startsWith(github.ref_name, 'sdks/rust/')
-    needs: checks
+    needs: [plan, checks]
+    if: needs.plan.outputs.rust
     runs-on: ubuntu-latest
     environment: registries
+    env:
+      VERSION: ${{ needs.plan.outputs.rust }}
     permissions:
       contents: read
       id-token: write
@@ -86,8 +141,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: Check the tag matches the crate version
-        run: test "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "${GITHUB_REF_NAME##*/v}"
+      - name: Check cargo reads the version the plan read
+        run: test "$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')" = "$VERSION"
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
       - run: cargo publish --locked
@@ -95,10 +150,12 @@ jobs:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
 
   ruby:
-    if: startsWith(github.ref_name, 'sdks/ruby/')
-    needs: checks
+    needs: [plan, checks]
+    if: needs.plan.outputs.ruby
     runs-on: ubuntu-latest
     environment: registries
+    env:
+      VERSION: ${{ needs.plan.outputs.ruby }}
     permissions:
       contents: read
       id-token: write
@@ -110,8 +167,8 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1.349.0
         with:
           ruby-version: "3.3"
-      - name: Check the tag matches the gem version
-        run: test "$(ruby -r ./lib/rally/version -e 'puts Rally::VERSION')" = "${GITHUB_REF_NAME##*/v}"
+      - name: Check ruby reads the version the plan read
+        run: test "$(ruby -r ./lib/rally/version -e 'puts Rally::VERSION')" = "$VERSION"
       - uses: rubygems/configure-rubygems-credentials@c6ca7f4bac0e29c9bde8eeae0a0a986b27efa05f # v2.2.0
         with:
           # The RubyGems account that owns the gem. RubyGems rejects the first
@@ -120,15 +177,52 @@ jobs:
       - run: gem build rallywithai.gemspec --output rallywithai.gem
       - run: gem push rallywithai.gem
 
-  # A Go module has no upload: the pushed tag is the release. This asks the
-  # public proxy for it, which puts the version on pkg.go.dev.
-  go:
-    if: startsWith(github.ref_name, 'sdks/go/')
-    needs: checks
+  # Tags each SDK whose publish job passed. Pushing a tag that already points
+  # at this commit changes nothing, so a rerun after another SDK failed is safe.
+  tag:
+    needs: [plan, typescript, python, rust, ruby]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - shell: bash
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          for sdk in typescript python rust ruby; do
+            [ "$(jq -r ".$sdk.result" <<<"$NEEDS")" = success ] || continue
+            git push origin "$GITHUB_SHA:refs/tags/sdks/$sdk/v$(jq -r ".plan.outputs.$sdk" <<<"$NEEDS")"
+          done
+
+  # A Go module has no upload: the pushed tag is the release, live at once.
+  # Asking the public proxy for it puts the version on pkg.go.dev.
+  go:
+    needs: [plan, checks]
+    if: needs.plan.outputs.go
+    runs-on: ubuntu-latest
+    environment: registries
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.plan.outputs.go }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
           go-version: stable
           cache: false
-      - run: GOPROXY=https://proxy.golang.org go list -m "github.com/juno-ai-labs/avalon/sdks/go/v2@v${GITHUB_REF_NAME##*/v}"
+      # Go only serves v2 and later from a module path that ends in the major.
+      - name: Check the module path carries the version's major
+        working-directory: sdks/go
+        shell: bash
+        run: |
+          major=${VERSION%%.*}
+          path=github.com/juno-ai-labs/avalon/sdks/go
+          if [ "$major" -ge 2 ]; then path=$path/v$major; fi
+          test "$(go list -m)" = "$path"
+          echo "MODULE=$path" >> "$GITHUB_ENV"
+      - run: git push origin "$GITHUB_SHA:refs/tags/sdks/go/v$VERSION"
+      - working-directory: ${{ runner.temp }}
+        run: GOPROXY=https://proxy.golang.org go list -m "$MODULE@v$VERSION"
