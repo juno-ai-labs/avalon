@@ -309,6 +309,8 @@ so review it as one. The tag is pushed after the publish, never before, or a
 failed publish would look done. The workflow's file name and the `registries`
 environment are still what the registries trust.
 
+Shipped in [#1781](https://github.com/juno-ai-labs/avalon/pull/1781).
+
 ### 2026-12-23 — Each SDK reads as its language's own library
 
 **What changed:** Each SDK gained the forms under
