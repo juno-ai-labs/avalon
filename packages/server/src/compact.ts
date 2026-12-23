@@ -129,7 +129,7 @@ export async function writeSummary(input: {
       },
     },
   );
-  if (call.response) await input.meter(call.usage, call.model);
+  if (call.metered) await input.meter(call.usage, call.model);
   if (call.error) throw call.error;
   if (call.status === "incomplete") {
     throw new UpstreamError(502, "summary_incomplete", "The upstream stopped before the summary was finished.");

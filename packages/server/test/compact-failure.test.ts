@@ -41,6 +41,14 @@ it("refuses to compact with a summary whose call failed part way, and meters the
   expect(recorded.map(({ kind, cost }) => ({ kind, cost }))).toEqual([{ kind: "compaction", cost: 0.002 }]);
 });
 
+it("refuses to compact with a summary whose call the upstream failed before serving, and meters nothing", async () => {
+  const { response, recorded } = await compact({ fail: { code: "server_error", message: "Provider returned error" }, failUnmetered: true });
+
+  expect(response.status).toBe(502);
+  expect(response.body).toMatchObject({ error: { code: "upstream_error", message: "The upstream failed (server_error)." } });
+  expect(recorded).toEqual([]);
+});
+
 it("refuses to compact with a summary whose stream was cut off", async () => {
   const { response } = await compact({ text: "The team asked for", cutOff: true });
 

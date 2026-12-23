@@ -175,6 +175,8 @@ export interface ModelCall {
   response: Record<string, unknown> | null;
   /** What the call cost, from the final response; zero when there was none. */
   usage: UpstreamUsage;
+  /** Send to the usage port: false only without a final response, or for a failure that served nothing and reported no cost or token. */
+  metered: boolean;
   /** The model the upstream reported, or the one asked for. */
   model: string;
   /** Why the call did not complete; null when it completed or was incomplete. */
@@ -193,6 +195,7 @@ export async function readModelCall(
   let status: ModelCall["status"] = "ended";
   let response: Record<string, unknown> | null = null;
   let error: UpstreamError | null = null;
+  let served = false;
   for await (const event of events) {
     switch (event.type) {
       case "response.completed":
@@ -212,15 +215,19 @@ export async function readModelCall(
         error ??= upstreamError(502, event.code, "stream_error", typeof event.message === "string" ? event.message : null);
         break;
       default:
+        if (event.type.startsWith("response.output_") || event.type.startsWith("response.function_call_arguments")) served = true;
         if (input.onEvent) await input.onEvent(event);
     }
   }
   if (status === "ended") error = new UpstreamError(502, "stream_ended", "The upstream stream ended before the response completed.");
   if (status === "completed" || status === "incomplete") error = null;
+  const usage = readUsage(response?.usage);
+  const charged = served || usage.cost > 0 || usage.input_tokens + usage.output_tokens > 0;
   return {
     status,
     response,
-    usage: readUsage(response?.usage),
+    usage,
+    metered: response !== null && (status !== "failed" || charged),
     model: typeof response?.model === "string" ? response.model : input.model,
     error,
   };
