@@ -43,16 +43,16 @@ export function escapeContent(content: unknown): unknown {
     if (typeof part !== "object" || part === null) return part;
     const record = part as Record<string, unknown>;
     if (typeof record.text === "string") return { ...record, text: withoutForgedAttribution(record.text) };
+    if (typeof record.refusal === "string") return { ...record, refusal: withoutForgedAttribution(record.refusal) };
     return part;
   });
 }
 
-/** Content with a server-written trailer appended after what the person wrote. */
-export function appendTrailer(content: unknown, trailer: string, role: "user" | "assistant" = "user"): unknown {
-  const partType = role === "user" ? "input_text" : "output_text";
-  if (typeof content === "string") return content.trim().length === 0 ? trailer : `${content}\n\n${trailer}`;
-  if (Array.isArray(content)) return [...content, { type: partType, text: trailer }];
-  return trailer;
+/** A person's content with a server-written block before what they wrote. */
+export function prependBlock(content: unknown, block: string): unknown {
+  if (typeof content === "string") return content.trim().length === 0 ? block : `${block}\n\n${content}`;
+  if (Array.isArray(content)) return [{ type: "input_text", text: block }, ...content];
+  return block;
 }
 
 /** The plain text of a message's content, for the decision model and summaries. */

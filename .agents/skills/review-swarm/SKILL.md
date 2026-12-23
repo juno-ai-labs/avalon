@@ -182,7 +182,7 @@ fetches, the Stripe webhook, the console, and Code Mode isolation.
   including calls inside a Code Mode program. A personal tool refuses by name
   for anyone else. A turn never uses another participant's token, and uses the
   shared token only when the acting participant has no entry. Model output is
-  never an input to authorization. A typed speaker trailer is escaped before
+  never an input to authorization. A typed author tag is escaped before
   the model sees it (`src/attribution.ts`).
 - **Tokens never leave.** MCP `authorization` and `headers` are encrypted
   above the store (`src/sessions/credentials.ts`: AES-GCM, random nonce,

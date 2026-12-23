@@ -711,8 +711,19 @@ export function storeGuarantees(makeStore: (clock?: () => number) => SessionStor
         const loaded = await store.load(accountId, sessionId);
         const turns = (loaded?.items ?? []).map((item) => item.turn_id ?? null);
         assert(JSON.stringify(turns) === JSON.stringify([null, turnId]), `load read turn ids ${JSON.stringify(turns)}`);
-        assert(JSON.stringify(loaded?.turnStarts) === JSON.stringify([created.sequence]), `load read turn starts ${JSON.stringify(loaded?.turnStarts)}, not [${created.sequence}]`);
-        assert(JSON.stringify(loaded?.requeued) === JSON.stringify([requeued.message_id]), `load read requeued ${JSON.stringify(loaded?.requeued)}`);
+        const starts = loaded?.turnStarts ?? [];
+        assert(starts.length === 1 && starts[0]!.sequence === created.sequence && starts[0]!.turnId === turnId && starts[0]!.messageId === asked.turn!.messageId && starts[0]!.messageSequence === loaded!.items[0]!.sequence, `load read turn starts ${JSON.stringify(starts)}, not turn ${turnId} at ${created.sequence} for ${String(asked.turn!.messageId)}`);
+        // A respond names a message already stored, and is told from the message's own turn by its later sequence.
+        const again: AppendEntry = { events: [], turn: { ...asked.turn!, id: mintId("turn") } };
+        await store.append(accountId, sessionId, { entries: [again], schedule: false });
+        const waiting = (await store.load(accountId, sessionId))?.queued ?? [];
+        assert(waiting.length === 1 && waiting[0]!.messageSequence > loaded!.items[0]!.sequence, `a respond was queued at ${waiting[0]?.messageSequence}, not after its message at ${loaded!.items[0]!.sequence}`);
+        // Once it starts, the same position tells it: with the first turn over, the write below hands it the session.
+        await store.releaseTurn(accountId, sessionId, started.granted!, done);
+        await store.append(accountId, sessionId, { entries: [], schedule: true });
+        const respond = (await store.load(accountId, sessionId))?.turnStarts.find((start) => start.turnId === again.turn!.id);
+        assert(respond?.messageSequence === waiting[0]!.messageSequence, `the respond started at ${respond?.messageSequence}, not ${waiting[0]!.messageSequence}`);
+        assert(loaded?.requeued.length === 1 && loaded.requeued[0]!.messageId === asked.turn!.messageId && loaded.requeued[0]!.turnId === turnId, `load read requeued ${JSON.stringify(loaded?.requeued)}`);
       },
     },
   ];

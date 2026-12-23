@@ -50,7 +50,7 @@ function textOf(content: unknown): string {
   return content.map((part: { text?: unknown }) => (typeof part.text === "string" ? part.text : "")).join("");
 }
 
-/** The newest user message's words, without the blocks Rally adds (the author trailer, a person's instructions). */
+/** The newest user message's words, without the blocks Rally adds (the author tag, a person's instructions). */
 function newestUserText(input: InputItem[]): string {
   const message = input.findLast((item) => (item.type ?? "message") === "message" && item.role === "user");
   return textOf(message?.content).replace(/<(rally_\w+)>[\s\S]*?<\/\1>/gu, "").trim();

@@ -182,7 +182,8 @@ its terminal event raises rather than returning a partial result.
 
 A session stream has no terminal event: it closes when the request's work is
 done, after `session.idle`, `session.requires_action`, a queued turn or a
-`rally:no_reply`. A stream cut between two events therefore looks complete to
+`rally:no_reply`. Read it to the end, past a `session.turn.cancelled` too: it
+can carry the next person's turn, and closing it stops that turn. A stream cut between two events therefore looks complete to
 every SDK; one cut inside an event raises. Closing that gap needs a final
 event from the server, which is not decided. Streamed failures carry only
 `code` and `message`, not `type` or `param`.

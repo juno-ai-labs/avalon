@@ -1,4 +1,5 @@
 import type { Item } from "@rally/contracts";
+import { escapeContent } from "./attribution";
 import type { Upstream, UpstreamEvent, UpstreamUsage } from "./upstream";
 import { addUsage, emptyUsage, readModelCall } from "./upstream";
 
@@ -41,7 +42,8 @@ export interface LoopHooks {
   onCallAdded?(item: Item): void;
   /**
    * After each model call the upstream reported a final response for, whether
-   * it completed, was incomplete or failed: the one place a call is metered.
+   * it completed, was incomplete or failed. It meters every call but one a
+   * cancel cut short, which comes back as `LoopResult.unread`.
    * `stop` ends the loop (a budget or zero credit). `final` is set when the
    * call answered (completed or incomplete) without calling a tool, so no
    * step follows it: its verdict could change only how the answer reads.
@@ -59,7 +61,14 @@ export interface LoopInput {
   body: Record<string, unknown>;
   input: Record<string, unknown>[];
   hooks: LoopHooks;
+  /** Whether the conversation has a roster: the agent's own text then goes back to the model with Rally's tags escaped, as `renderForModel` sends it. */
+  multiParty: boolean;
   signal: AbortSignal;
+  /**
+   * Aborts when the turn is cancelled. The model call in flight ends the loop
+   * at once as `stopped`, and is read to its end behind it (`unread`).
+   */
+  cancel?: AbortSignal;
 }
 
 export type LoopStatus = "completed" | "requires_action" | "stopped" | "incomplete";
@@ -77,6 +86,11 @@ export interface LoopResult {
    * stop no longer applies may settle the answer as complete.
    */
   answered?: true;
+  /**
+   * Set when a cancel cut a model call short: settles when the upstream has
+   * finished it, with what it used, or null when it reported nothing.
+   */
+  unread?: Promise<(UpstreamUsage & { model: string }) | null>;
 }
 
 /**
@@ -95,6 +109,7 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
   const usage = emptyUsage();
   for (let step = 0; ; step += 1) {
     input.signal.throwIfAborted();
+    if (input.cancel?.aborted) return { status: "stopped", output, pending: [], usage };
     if (step > 0 && input.hooks.beforeStep) {
       const before = await input.hooks.beforeStep();
       if (before.stop) return { status: "stopped", output, pending: [], usage };
@@ -103,8 +118,8 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
     const calls: LoopCall[] = [];
     const read = { failure: null as { error: unknown } | null };
     const onEvent = async (event: UpstreamEvent): Promise<void> => {
-      // The caller is gone or a hook failed: read on for the usage, send nothing.
-      if (read.failure || input.signal.aborted) return;
+      // The caller is gone, the turn was cancelled or a hook failed: read on for the usage, send nothing.
+      if (read.failure || input.signal.aborted || input.cancel?.aborted) return;
       try {
         await deliver(event, calls, output, input.hooks);
       } catch (error) {
@@ -112,10 +127,15 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
       }
     };
     const opened = input.hooks.onModelCallStarted ? { onOpen: () => input.hooks.onModelCallStarted!() } : {};
-    const call = await readModelCall(input.upstream.responses({ ...input.body, input: upstreamInput }, opened), {
+    const reading = readModelCall(input.upstream.responses({ ...input.body, input: upstreamInput }, opened), {
       model: String(input.body.model),
       onEvent,
     });
+    const call = await unlessCancelled(reading, input.cancel);
+    if (call === null) {
+      const unread = reading.then((ended) => (ended.response === null ? null : { ...ended.usage, model: ended.model }));
+      return { status: "stopped", output, pending: [], usage, unread };
+    }
     // Final: the call answered, completed or incomplete, and called no tool.
     const answered = calls.length === 0 && (call.status === "completed" || call.status === "incomplete");
     const verdict = call.response === null ? "continue" : await input.hooks.afterModelCall({ ...call.usage, model: call.model }, { final: answered });
@@ -125,7 +145,7 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
     if (call.error) throw call.error;
     const final = call.response!;
     const finalOutput = Array.isArray(final.output) ? (final.output as Record<string, unknown>[]) : [];
-    upstreamInput.push(...finalOutput);
+    upstreamInput.push(...finalOutput.map((item) => (input.multiParty && item.role === "assistant" ? { ...item, content: escapeContent(item.content) } : item)));
 
     if (verdict === "stop") {
       return {
@@ -162,6 +182,21 @@ export async function runLoop(input: LoopInput): Promise<LoopResult> {
     }
     if (input.hooks.onItemsDone) await input.hooks.onItemsDone(visible);
     if (pending.length > 0) return { status: "requires_action", output, pending, usage };
+  }
+}
+
+/** What `reading` resolves to, or null as soon as `cancel` aborts. */
+async function unlessCancelled<T>(reading: Promise<T>, cancel: AbortSignal | undefined): Promise<T | null> {
+  if (!cancel) return reading;
+  let stop = () => {};
+  const cancelled = new Promise<null>((resolve) => {
+    stop = () => resolve(null);
+    cancel.addEventListener("abort", stop, { once: true });
+  });
+  try {
+    return await Promise.race([reading, cancelled]);
+  } finally {
+    cancel.removeEventListener("abort", stop);
   }
 }
 

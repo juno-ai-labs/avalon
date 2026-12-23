@@ -46,6 +46,6 @@ describe("a steer the turn read but never gave the model", () => {
     expect(completed.map((event) => event.incomplete_details ?? null)).toEqual([{ reason: "max_output_tokens" }, null]);
     expect(upstream.responses).toHaveLength(2);
     const input = upstream.responses[1]!.input as Record<string, unknown>[];
-    expect(input.some((item) => item.role === "user" && String(item.content).startsWith("Make it two."))).toBe(true);
+    expect(input.some((item) => item.role === "user" && String(item.content).endsWith("Make it two."))).toBe(true);
   });
 });

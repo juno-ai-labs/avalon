@@ -141,12 +141,32 @@ export interface StoredEvent {
   [field: string]: unknown;
 }
 
+/** Where a turn started: its `session.turn.created` event. */
+export interface TurnStart {
+  turnId: string;
+  sequence: number;
+  /** The message the turn answers, or null when none. */
+  messageId: string | null;
+  /** The turn's `TurnRecord.messageSequence`. */
+  messageSequence: number;
+}
+
+/** A steer its turn never read, and the turn queued to read it: its `session.message.requeued` event. */
+export interface RequeuedSteer {
+  messageId: string;
+  turnId: string;
+}
+
 export interface TurnRecord {
   id: string;
   status: TurnStatus;
   onBehalfOf: string | null;
   messageId: string | null;
-  /** The sequence of the message that started it; queued turns run in this order. */
+  /**
+   * Queued turns run in this order. The sequence of the message that started
+   * it; for a `session.input.respond`, which names a message already stored,
+   * the last sequence when it was written.
+   */
   messageSequence: number;
   agent: Record<string, unknown>;
   usage: { cost: number; input_tokens: number; output_tokens: number };
@@ -236,17 +256,17 @@ export interface LoadedSession {
    */
   items: (Item & { sequence: number })[];
   /**
-   * The sequence of each `session.turn.created` event in the same window as
-   * `items`, ascending: a turn reads the session when it starts, so a message
+   * Each `session.turn.created` event in the same window as `items`, in
+   * sequence order: a turn reads the session when it starts, so a message
    * stored while an earlier turn ran is read after that turn's answer.
    */
-  turnStarts: number[];
+  turnStarts: TurnStart[];
   /**
-   * The message id of each `session.message.requeued` event in the same
+   * Each `session.message.requeued` event in the same
    * window: a steer its turn never read, which the requeued turn reads when
    * it starts. Every other steer was read by the turn it joined.
    */
-  requeued: string[];
+  requeued: RequeuedSteer[];
   /** The turn that holds the session, if any. */
   holder: TurnRecord | null;
   /** Queued turns in message order. */

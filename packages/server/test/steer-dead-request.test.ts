@@ -68,8 +68,27 @@ describe("a steer that joined a turn whose request is gone", () => {
       "session.turn.completed",
     ]);
     const input = upstream.responses[1]!.input as Record<string, unknown>[];
-    expect(input.some((item) => item.role === "user" && String(item.content).startsWith("Make it two."))).toBe(true);
+    expect(input.some((item) => item.role === "user" && String(item.content).endsWith("Make it two."))).toBe(true);
 
+    stalled.open();
+    await first;
+  });
+
+  it("is not read by a turn that queued before it, which the same request starts", async () => {
+    const { clock, upstream, rally, id } = await setUp();
+    const stalled = latch();
+    upstream.queue({ text: "Here is one.", hold: stalled.promise }, { text: "42." }, { text: "Here are two." });
+    const first = post(rally, id, [ask]);
+    await until(() => upstream.responses.length === 1, "Maya's turn called the model");
+    await post(rally, id, [{ type: "session.input.message", author: "p_theo", content: "Atlas, 6 times 7?", reply: "always" }]);
+    await post(rally, id, [steerIt]);
+
+    clock.skew = 3_600_000;
+    await post(rally, id, [theoAsks]);
+    const read = (call: number) => JSON.stringify(upstream.responses[call]!.input);
+    expect(read(1)).toContain("6 times 7?");
+    expect(read(1)).not.toContain("Make it two.");
+    expect(read(2)).toContain("Make it two.");
     stalled.open();
     await first;
   });

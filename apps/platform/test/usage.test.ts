@@ -122,6 +122,24 @@ describe("the platform's usage adapter", () => {
     expect(await usageRows(ada.token)).toEqual([expect.objectContaining({ amount_usd: -0.2 })]);
   });
 
+  it("answers one more queued turn after an answer takes the balance below zero, and leaves the rest waiting", async () => {
+    const ada = await platform.signUp("ada");
+    await platform.credit(ada.token, 100);
+    const id = await openSession(ada);
+    let open!: () => void;
+    const answering = new Promise<void>((resolve) => { open = resolve; });
+    // $0.92 of credit, and each answer costs $1.
+    platform.upstream.queue({ text: "Done.", cost: 1, hold: answering }, { text: "Done.", cost: 1 });
+    const first = say(ada, id, "p_maya");
+    await expect.poll(async () => (await platform.api<{ status: string }>(ada.key, `/v1/sessions/${id}`)).body.status).toBe("in_progress");
+    for (let asked = 0; asked < 4; asked += 1) {
+      expect((await say(ada, id, "p_theo")).body.data.map((event) => event.type)).toContain("session.turn.queued");
+    }
+    open();
+    expect((await first).body.data.filter((event) => event.type === "session.turn.completed")).toHaveLength(2);
+    expect((await platform.call("/console/api/account", { token: ada.token })).body.balance_usd).toBe(-1.08);
+  });
+
   it("stops a running turn when a call takes the balance below zero, then refuses the session's next request with 402 before the model", async () => {
     const ada = await platform.signUp("ada");
     await platform.credit(ada.token, 100);

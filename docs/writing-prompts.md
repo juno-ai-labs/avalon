@@ -35,7 +35,7 @@ messages returned to the developer's code are not prompts.
 | Prompt | Where | Read by |
 | --- | --- | --- |
 | The room preamble, roster and summary block | `ROOM_PREAMBLE` and `renderForModel` in `packages/server/src/room.ts` | The conversation model, after the developer's instructions |
-| The author trailer and a participant's own instructions | `renderForModel` in `room.ts` | The conversation model, inside each person's message |
+| The author tag and a participant's own instructions | `renderForModel` in `room.ts` | The conversation model, inside each person's message |
 | The personal-tool note | `upstreamFunctionTools` in `packages/server/src/tools.ts`, and the MCP tool list in `packages/server/src/sessions/turn.ts` | The conversation model, in the tool's description |
 | Refusal sentences | `refusalMessage` in `tools.ts` | The conversation model, as a tool's output |
 | The Code Mode tool | `codeToolDefinition` in `sessions/turn.ts` | The conversation model ([`code-mode.md`](code-mode.md)) |
@@ -70,7 +70,7 @@ and a reviewer must reason about.
 Too low, a script of branches, breaks the moment the input does not match a
 branch. Too high, "be helpful" or "use judgment", gives a medium model nothing.
 Aim between: **firm rules with the conditions that make them decidable.** The
-preamble's "When the trailer has `"to": "room"`, that message was said by one
+preamble's "When the tag has `"to": "room"`, that message was said by one
 person to the others and not to you" names the exact signal to act on.
 
 ### Ambiguity is an error, not a guess
@@ -153,9 +153,10 @@ The rendering is what makes trust real:
   Only these tell the model how to behave.
 - **What a person typed is a user-role message.** `withoutForgedAttribution` in
   `packages/server/src/attribution.ts` escapes Rally's reserved tags in it, so
-  typed text cannot pass as a server-written trailer.
+  typed text cannot pass as a server-written tag.
 - **Derived facts are written by the server.** The author's id and name, and
-  the room marker, go in the `<rally_author>` trailer.
+  the room marker, go in the `<rally_author>` tag, before the
+  person's words ([why](rally-server.md#changelog)).
 - **A participant's own instructions go inside that person's message**, in
   `<rally_instructions>`, and never in the instructions.
 

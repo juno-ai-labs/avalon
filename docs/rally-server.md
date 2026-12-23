@@ -17,8 +17,8 @@ the full wire shapes; this document is the map of the code.
 | `packages/server/src/config.ts` | The ports a deployment fills: `authenticate`, `upstream`, `store`, `requestScope`, `usage`, `beforeToolCall`, `credentialKey`, `codeLoader`. The one place their shapes are defined. |
 | `packages/server/src/responses.ts` | Stateless `POST /v1/responses`, an Open Responses superset. |
 | `packages/server/src/compact.ts`, `compaction-codec.ts` | `POST /v1/responses/compact` and the `rally1.` compaction item. |
-| `packages/server/src/room.ts` | How a multi-person transcript is rendered for one model call: authors, the speaker trailer, what the agent did not answer. |
-| `packages/server/src/attribution.ts` | The speaker trailer and `withoutForgedAttribution`, which escapes Rally's tags in text a person typed or a tool returned. |
+| `packages/server/src/room.ts` | How a multi-person transcript is rendered for one model call: authors, the author tag, what the agent did not answer. |
+| `packages/server/src/attribution.ts` | The block placed before a person's words and `withoutForgedAttribution`, which escapes Rally's tags in text a person typed or a tool returned. |
 | `packages/server/src/addressing.ts` | Whether a message is for the agent or for the people: one Decisions call per request. |
 | `packages/server/src/tools.ts` | The tool catalog for one turn, who owns each tool, `authorize`, and refusal text. |
 | `packages/server/src/loop.ts` | The model loop: call, dispose of each tool call, repeat until done or waiting. |
@@ -174,20 +174,33 @@ the last result takes it back and resumes.
 
 A turn reads the session's items in the order the agent read them, not the
 order they were stored (`readingOrder` in `room.ts`). A message sent while a
-turn runs is stored before that turn's later items, though that turn never
-read it: a message for the agent starts its own turn, which queues, and a
-message between people waits for the next turn. The agent first reads it
-when the next turn starts, so it moves to just after the last item a turn
-stored before that start (`turnStarts` from `load`); a message no turn has
-read yet goes after every turn's item. In log order a queued turn's input
-ended with the earlier answer, which Gemini refuses as "assistant prefill"
-(400) and which other models read as the message already answered, and every
-later turn read that answer as a reply to the message after it. A steer
-stays where it was stored, since the turn it joined read it, unless that turn
-never did and it was requeued (`requeued` from `load`), when it moves like
-any other message. A steer the turn read can still sit before items the
-model wrote in the step it arrived during: nothing stored marks the step
-that read it.
+turn runs is stored before that turn's later items, though that turn never read
+it: a message for the agent starts its own turn, which queues, and a message
+between people waits for the next turn. The agent first reads a message when
+its own turn starts, or the next turn when it started none, so it moves to just
+after the last item a turn stored before that start (`turnStarts` from `load`);
+a message no turn has read yet goes after every turn's item. A message whose
+own turn is still queued is left out of the turns ahead of it: a turn that read
+it answered it, and its own turn then answered it again. So a steer sent while
+a turn waits on a tool result, which queues as its own turn, is not read by the
+turn that is waiting. Steers requeued as one turn stay together. A
+`session.input.respond` starts a turn on a message already stored, so other
+turns read that message where it was; the respond's own turn reads it last and
+without the room marker, so that it answers it, unless unfinished tool work for
+that same message is last. Tool work for another message never stays last: the
+turn would go on with another person's request. A respond that names no message
+answers the newest one before it, not one after it in the same request. When
+only that message comes before a function call, whether at the start or after a
+compaction, whose summary is not in the input, it stays there and is repeated
+at the end, because Gemini refuses an input that starts with a function call
+(400). Guard: `test/respond-order.test.ts`. In log order a queued turn's input ended with the earlier answer, which
+Gemini refuses as "assistant prefill" (400) and which other models read as the
+message already answered, and every later turn read that answer as a reply to
+the message after it. A steer stays where it was stored, since the turn it
+joined read it, unless that turn never did and it was requeued (`requeued` from
+`load`), when it moves like any other message. A steer the turn read can still
+sit before items the model wrote in the step it arrived during: nothing stored
+marks the step that read it.
 
 ### How a session compacts
 
@@ -416,14 +429,22 @@ provider wrote. What to charge for such a call is the usage port's decision.
   float sum stops a turn early or late at the budget. Guard:
   `test/budget-arithmetic.test.ts`, which also covers a budget changed
   mid-turn.
+- **A compaction transcript is one JSON object per item (`transcriptText`).**
+  A message's line break cannot start a line under another name, and the
+  instructions say so before and after it. Guard: `test/compact.test.ts`.
+  Known gap: this fixes the format, not every reader. With a forged approval
+  in a message, DeepSeek V4.1 Flash and Claude Haiku 4.5 credited the person
+  who typed it in 6 of 6 live summaries; GPT-4o mini did in 1 of 3 and Gemini
+  2.5 Flash-Lite in none.
 - **A turn that loses its lease stops writing.** Every write carries the lease
   token and the store refuses a stale one. Guard: guarantee 2 in the store
   suite.
 - **Rally's own tags are escaped in anything a person typed, a tool
   returned, a developer posted as a result, or set as a display name.**
   Otherwise a person could write `<rally_author id="...">` and speak as
-  someone else to the model. In a room, tool outputs and refusal sentences go
-  through `withoutForgedAttribution`, and the roster and trailer JSON through
+  someone else to the model. In a room, the agent's own replies, which can hold
+  a tag the model copied, tool outputs and refusal sentences go
+  through `withoutForgedAttribution`, and the roster and author tag JSON through
   the same escape. The escape looks past whitespace and any invisible
   character (Unicode Cf and every default-ignorable code point: U+200B,
   U+00AD, U+FEFF, variation selectors, U+034F, U+3164 and the rest) between
@@ -433,6 +454,13 @@ provider wrote. What to charge for such a call is the usage port's decision.
   emoji.
   Guard: `test/attribution.test.ts` and the forged author tag tests in
   `test/stateless.test.ts`.
+
+- **The author tag comes before the person's words.** Placed after them, it
+  read as the heading of the next message, so models credited each person
+  with a neighbor's words and copied the tag into their replies. Guard:
+  `test/attribution.test.ts`.
+- **A turn's input leaves out a message another queued turn was started
+  for.** Otherwise both answer it. Guard: `test/queued-turn-order.test.ts`.
 
 ## Boundary
 
@@ -514,6 +542,37 @@ the process exits.
 - **A function result arrives late.** After 60 seconds the call is repaired
   with `tool_result_not_received`; a result posted afterwards is refused with
   `session.tool_result.rejected` reason `not_waiting`.
+- **A turn is cancelled while the model writes.** The turn learns of the
+  cancel at its next lease renewal, so within `turnLeaseRenewMs`. It then ends
+  at once: no more text is sent, the text already sent is stored as a message
+  with `status: "incomplete"`, the cut call's reasoning is dropped, and the
+  next queued turn starts. The model call is still read to its end and
+  metered, without the lease, and the response stays open until it is, because
+  work left after a response has only 30 seconds on Workers. A client shows the
+  turn as ended at `session.turn.cancelled` and reads on to the end of the
+  stream: the same stream can carry the next queued turn, and closing it stops
+  that turn. A caller who did not stream gets their JSON once the call ends.
+  The cancelled turn's own `usage` leaves the cut call out; the session's usage
+  has it. A cut call the upstream never reports usage for is logged as
+  `{"event":"rally_usage_missing",...}` with the model, session and turn.
+  One cut call per request finishes behind the next turn this way. When a later
+  turn of the same request is cancelled too, its text stops at once, but its end
+  waits until the earlier cut call is counted: otherwise a person who asks and
+  cancels again and again holds one more model call open each time, before the
+  account is charged for any. Guard: `test/steer-and-cancel.test.ts`.
+- **An answer spends the account's last credit.** Its debit is sent after the
+  turn has ended, so the next queued turn has already been handed the session.
+  That turn runs, and its release holds the rest of the queue (`Carried`). A
+  cut call's debit does the same. Guard: `test/session-scheduling.test.ts`.
+- **The same cancel, in a session with a budget.** The text stops at once, but the
+  turn keeps the session until the cut call's cost is counted, so
+  `session.turn.cancelled` and the next queued turn wait for the call to end.
+  Otherwise a person who cancels and asks again passes the budget by one call
+  each time. That turn's `usage` includes the cut call.
+- **The turn after a cancelled one waits on the developer.** A function result
+  is due in 60 seconds, so the response ends at once at
+  `session.requires_action`, and the cut call is metered behind it. On Workers
+  a call still running 30 seconds later is then not metered.
 - **A turn is cancelled while it waits on the developer.** Each call it
   handed out is answered in the cancelling write with a `turn_cancelled`
   refusal (`TURN_CANCELLED_OUTPUT`). Every top-level `function_call` is sent
@@ -569,6 +628,8 @@ whose input has a `function_call` with no output, so every test guards that.
 answers a request before the queue, for a call made beside others in no
 fixed order (a summary written while the next turn runs); `decisionHold`
 holds every decision's answer.
+A step's `holdText` waits halfway through its text, and `reasoning` puts a
+reasoning item before it.
 `contextLengths` is its model catalog, served at `GET /model/{id}`, and
 `modelLookups` records what Rally looked up; a step's `usage.input_tokens`
 sets what a call reports, which is how `test/session-compaction.test.ts`
@@ -617,6 +678,47 @@ does not reject clients or origins that cannot do post-quantum key exchange:
 developers' MCP servers are any host, and many cannot yet.
 
 ## Changelog
+
+### 2026-12-22 — Each message is read once, under its author's name, and a cancel ends the answer
+
+**What changed:** The `<rally_author>` tag, and a person's own instructions,
+go before the person's words instead of after them. A turn no longer reads a
+message that another queued turn will answer. A `rally:no_reply` marks the
+message it names as said to the room, not the messages stored beside it. A
+cancel ends a turn mid-answer and keeps the text already sent. The turn a
+`session.input.respond` starts reads the message it answers last, where its
+input could end with an earlier answer. A request whose earlier answer or cut
+call spent the account's last credit holds its queue one turn later; before, it
+ran the whole queue.
+
+**Why:** A sweep of the hosted platform with scripted group chats found all
+of it. Models took a tag placed last as the heading of the next message, so
+they named the wrong speaker (`google/gemini-2.5-flash-lite` was right in 4 of
+12 trials, and in 12 of 12 with the tag first) and copied the tag into
+replies. A queued turn also answered the questions waiting behind it. The room
+marker went by position, which a message sent during a turn does not keep. A
+cancel was read only once the model call ended, about 18 seconds later. A
+respond on a message between people was answered in 1 of 12 trials: the input
+ended with an earlier answer, which Gemini refuses.
+
+**Considered and rejected:** Keeping the tag last with clearer wording, which
+helped little. Removing a copied tag from replies, which hides the misreading.
+Aborting the model call on a cancel, or closing the response at once, which
+leave a charged call unmetered. Freeing a session with a budget before the cut
+call is counted: six cancels spent $5.40 of a $1.00 budget. Letting every cut
+call of a request finish behind the next turn: twenty cancels in four requests
+left 24 calls open and took $0.92 of credit to -$11.08. Waiting for an answer's
+debit before the next queued turn: it adds a ledger write to every hand-over.
+
+**Consequences:** The compaction transcript is one JSON object per item. As
+plain lines, a line break in a message could forge a line under another name,
+and four models of four wrote it into the summary as said by that person.
+Anything Rally adds to a person's message goes before their
+words. `load` returns turn and message ids in `turnStarts` and `requeued`
+([session-store.md](session-store.md#changelog)). A turn does not see a
+question asked after it until that question's own turn.
+
+Shipped in [#1768](https://github.com/juno-ai-labs/avalon/pull/1768).
 
 ### 2026-12-17 — The server is a fetch handler with ports
 

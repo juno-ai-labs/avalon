@@ -261,10 +261,14 @@ The eighteen guarantees, each a check in `suite.ts`:
 17. A compaction appended with `ifLatestCompaction` is written only if the
     session's latest compaction is still the one named, its cost included.
 18. `load` returns each item with its event's `turn_id`, null for a person's
-    message, and, from the same window, the sequence of each
-    `session.turn.created` event (`turnStarts`) and the message id of each
-    `session.message.requeued` event (`requeued`). A turn reads by them where
-    the agent first read each message (`readingOrder` in `rally-server.md`).
+    message, and, from the same window, the turn id, message id and sequence of
+    each `session.turn.created` event with its turn's `messageSequence`
+    (`turnStarts`), which for a respond is later than its message's, or
+    equal when that message was the last event stored, as a steer that joined
+    a turn can be, and the
+    message and turn ids of each `session.message.requeued` event (`requeued`).
+    A turn reads by them where the agent first read each message
+    (`readingOrder` in `rally-server.md`).
 
 Breaking any of them breaks a user-visible rule: a lost turn, an unanswered steer, two agents
 answering at once, a duplicate message, one account reading another's
@@ -341,6 +345,26 @@ package runs do not drop each other's database.
 | `rally_migrations` | Applied migrations, namespaced so the platform's share the table. |
 
 ## Changelog
+
+### 2026-12-22 — `load` says which message each turn is for
+
+**What changed:** `turnStarts` holds each turn's id, start, message id and
+queue position (`messageSequence`), where it held only the start, and
+`requeued` holds the turn id beside the message id (guarantee 18).
+
+**Why:** A turn has to leave out the messages other queued turns will answer,
+and place each message where its own turn read it.
+
+**Considered and rejected:** A second read for the queue, which every turn
+would pay for: `load` joins the turns to the events it already reads, in one
+scan. A field
+on the public `session.turn.created` event that marks a respond, when a turn's
+queue position already tells it from the message's own turn.
+
+**Consequences:** An adapter written against the earlier shapes must change.
+The reasons are in [rally-server.md](rally-server.md#changelog).
+
+Shipped in [#1768](https://github.com/juno-ai-labs/avalon/pull/1768).
 
 ### 2026-12-17 — Sessions live in Postgres behind an interface
 

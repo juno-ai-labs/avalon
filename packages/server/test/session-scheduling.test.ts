@@ -238,6 +238,29 @@ describe("an account out of credit", () => {
     expect(upstream.responses).toHaveLength(2);
   });
 
+  it("runs one more queued turn after an answer spends the last credit, then leaves the queue waiting", async () => {
+    let refuse = true;
+    const { rally, upstream } = await setUp({ usage: () => (refuse ? { refuse: "insufficient_credits" } : undefined) });
+    const id = await createSession(rally);
+    const ask = (author: string, content: string) => post(rally, id, [{ type: "session.input.message", author, content, reply: "always" }]);
+    const answering = latch();
+    upstream.queue({ text: "One.", hold: answering.promise }, { text: "Two." }, { text: "Three." });
+    const first = ask("p_maya", "Atlas, one.");
+    await until(() => upstream.responses.length === 1, "Maya's turn called the model");
+    await ask("p_theo", "Atlas, two.");
+    const third = (await ask("p_maya", "Atlas, three.")).find((event) => event.type === "session.turn.queued")!.turn_id;
+    answering.open();
+
+    const carried = await first;
+    expect(carried.filter((event) => event.type === "session.turn.completed")).toHaveLength(2);
+    expect(types(carried).at(-1)).toBe("session.idle");
+    expect(upstream.responses).toHaveLength(2);
+
+    refuse = false;
+    const resumed = await post(rally, id, [{ type: "session.input.message", author: "p_maya", content: "Topped up.", reply: "never" }]);
+    expect(resumed.filter((event) => event.type === "session.turn.completed").map((event) => event.turn_id)).toEqual([third]);
+  });
+
   it("starts no turn when the addressing decision spends the last credit", async () => {
     const { rally, upstream } = await setUp({ usage: (event) => (event.kind === "decision" ? { refuse: "insufficient_credits" } : undefined) });
     const id = await createSession(rally);

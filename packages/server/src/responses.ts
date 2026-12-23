@@ -197,6 +197,7 @@ export async function handleResponses(request: Request, context: RequestContext)
       upstream: context.upstream,
       body: upstreamBody,
       input: rendered.input,
+      multiParty,
       signal: context.signal,
       hooks: {
         dispose: async (calls) => Promise.all(calls.map((call) => disposeCall(call, { context, catalog, names, acting, multiParty }))),
