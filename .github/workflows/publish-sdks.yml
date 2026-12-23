@@ -1,10 +1,7 @@
 name: Publish SDKs
 
 # Publishes each SDK whose version has no tag yet, when a change under sdks/
-# reaches main. The version file is the release switch: a merge that leaves an
-# SDK's version alone publishes nothing for it. The tag
-# sdks/<language>/v<version> is pushed after the registry takes the package,
-# so it records what is published. The registries trust this file's name and
+# reaches main, then pushes the tag. The registries trust this file's name and
 # the `registries` environment, so renaming either breaks publishing:
 # docs/sdks.md#publishing.
 #
@@ -23,10 +20,12 @@ on:
 permissions:
   contents: read
 
-# One run at a time. A run that waited reads the tags afresh, so it does not
-# publish what the run before it just did.
+# One run at a time on a ref. A run that waited reads the tags afresh, so it
+# does not publish what the run before it just did. The ref is in the group so
+# that a run started by hand from a branch cannot take a waiting main run's
+# place.
 concurrency:
-  group: publish-sdks
+  group: publish-sdks-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -59,7 +58,7 @@ jobs:
               go) version=$(quoted 'Version = ' sdks/go/version.go) ;;
             esac
             # A version that was not read must not pass as "nothing to release".
-            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || { echo "::error::no version found for $sdk"; exit 1; }
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]*$ ]] || { echo "::error::no version found for $sdk"; exit 1; }
             if grep -qxF "refs/tags/sdks/$sdk/v$version" <<<"$tags"; then
               echo "$sdk $version is already tagged"
             else
@@ -181,7 +180,7 @@ jobs:
   # at this commit changes nothing, so a rerun after another SDK failed is safe.
   tag:
     needs: [plan, typescript, python, rust, ruby]
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ !cancelled() && needs.plan.outputs.any }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
