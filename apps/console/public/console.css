@@ -848,7 +848,7 @@ th button {
 
 th button::after {
   content: "↓";
-  opacity: 0;
+  visibility: hidden;
 }
 
 /* The arrow goes on the inside, so the label stays over its numbers. */
@@ -862,7 +862,7 @@ th[aria-sort] button {
 }
 
 th[aria-sort] button::after {
-  opacity: 1;
+  visibility: visible;
 }
 
 th[aria-sort="ascending"] button::after {
@@ -979,7 +979,11 @@ td.wrap {
   }
 
   #activity th:not([data-sort]) {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   tr {
