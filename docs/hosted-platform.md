@@ -478,6 +478,8 @@ to give up first; an index alone does not help while they are there.
 `/console/api/account` still answers the latest 50 calls, which this console no
 longer reads, so that a tab opened before the deploy still works.
 
+Shipped in [#1780](https://github.com/juno-ai-labs/avalon/pull/1780).
+
 ### 2026-12-22 — The console's pages have paths
 
 **What changed:** The settings pages moved from `#/settings/<tab>` to
