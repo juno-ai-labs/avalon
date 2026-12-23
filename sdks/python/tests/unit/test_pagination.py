@@ -94,3 +94,22 @@ async def test_the_async_page_reads_to_the_end_with_async_for() -> None:
     assert isinstance(page, AsyncEventPage)
     assert sequences == [1, 2, 3, 4, 5]
     assert len(recorder.requests) == 2
+
+
+def test_auto_paging_iter_ends_on_an_empty_page_that_says_there_is_more() -> None:
+    recorder = Recorder(log)
+
+    events = list(recorder.client().sessions.events.list("sess_1", limit=0).auto_paging_iter())
+
+    assert events == []
+    assert [str(request.url.query, "ascii") for request in recorder.requests] == ["limit=0"]
+
+
+async def test_the_async_page_ends_on_an_empty_page_that_says_there_is_more() -> None:
+    recorder = Recorder(log)
+
+    page = await recorder.async_client().sessions.events.list("sess_1", limit=0)
+    events = [event async for event in page.auto_paging_iter()]
+
+    assert events == []
+    assert len(recorder.requests) == 1

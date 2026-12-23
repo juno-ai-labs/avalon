@@ -537,6 +537,20 @@ func TestEventsAllStartsOverEachTimeItIsRanged(t *testing.T) {
 	}
 }
 
+func TestEventsAllEndsOnAnEmptyPageThatSaysThereIsMore(t *testing.T) {
+	f := newFakeRally(t, eventLog(0))
+	yielded := 0
+	for _, err := range f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{Limit: rally.Ptr[int64](0)}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		yielded++
+	}
+	if yielded != 0 || len(f.requests) != 1 {
+		t.Errorf("events = %d, requests = %d; want no events from one request", yielded, len(f.requests))
+	}
+}
+
 func TestEventsAllFetchesAPageOnlyWhenTheLoopReachesIt(t *testing.T) {
 	f := newFakeRally(t, eventLog(0))
 	for event, err := range f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{}) {

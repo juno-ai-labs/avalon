@@ -352,7 +352,8 @@ class EventPage(EventList):
         page = self
         while True:
             yield from page.data
-            if not page.has_more:
+            # An empty page has nothing to read on from: with limit=0 it would be asked for again forever.
+            if not page.has_more or not page.data:
                 return
             page = page.next_page()
 
@@ -374,6 +375,6 @@ class AsyncEventPage(EventList):
         while True:
             for event in page.data:
                 yield event
-            if not page.has_more:
+            if not page.has_more or not page.data:
                 return
             page = await page.next_page()

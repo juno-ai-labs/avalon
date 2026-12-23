@@ -69,7 +69,11 @@ class RallyError(Exception):
 
 
 class APIConnectionError(RallyError):
-    """Rally could not be reached, or the connection failed before its answer was read."""
+    """The connection failed: before Rally answered, or while a stream was being read.
+
+    The ``httpx`` exception is ``__cause__``. One raised while reading a
+    stream came after Rally accepted the request, so the turn may have run.
+    """
 
 
 class APITimeoutError(APIConnectionError):
@@ -117,11 +121,13 @@ class InternalServerError(APIStatusError):
 
 
 class StreamError(RallyError):
-    """A stream that failed after Rally accepted the request.
+    """A stream whose content was wrong, on a connection that did not fail.
 
     An ``error`` or ``response.failed`` event, a response stream that ended
-    before its final event, or any stream cut off in the middle of an event.
-    ``status`` is ``None``, because the answer itself was a 200.
+    before its final event, or any stream that ended in the middle of an
+    event. ``status`` is ``None``, because the answer itself was a 200. A
+    connection that drops while a stream is read raises
+    :class:`APIConnectionError`.
     """
 
 

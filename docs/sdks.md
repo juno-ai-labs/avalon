@@ -115,6 +115,8 @@ failing on them, because Rally and OpenRouter add fields over time.
   also reads the log to its end through the language's own iterator, asking
   for the next page (`after` set to the last page's `last_sequence`) only when
   the caller's loop reaches it, so a loop left early makes no more requests.
+  An empty page ends it even when `has_more` is true, as `limit=0` gives:
+  there is no later sequence to ask from.
 - **Convenience is thin.** `output_text` on a response joins its message text,
   as OpenAI's SDKs do. Field names and values are the wire's. Nothing else
   hides the wire shape.

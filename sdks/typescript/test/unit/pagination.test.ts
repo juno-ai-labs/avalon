@@ -76,6 +76,16 @@ describe("listing a session's events", () => {
     expect(thrown).toMatchObject({ name: "APIStatusError", status: 404, code: "session_not_found" });
   });
 
+  it("ends on an empty page that says there is more, as limit 0 gives", async () => {
+    const { rally, queries } = logClient();
+    const seen: number[] = [];
+
+    for await (const event of rally.sessions.events.list("sess_1", { limit: 0 })) seen.push(event.sequence);
+
+    expect(seen).toEqual([]);
+    expect(queries).toEqual(["?limit=0"]);
+  });
+
   it("is still a promise: then, catch and Promise.all work on it", async () => {
     const { rally } = logClient();
 

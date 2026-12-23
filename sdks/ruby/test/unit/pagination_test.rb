@@ -85,4 +85,13 @@ class PaginationTest < Minitest::Test
     assert_equal [false, [], 5], [last.next_page?, following.to_a, following.last_sequence]
     assert_equal "/v1/sessions/sess_1/events?after=5", paths.last
   end
+
+  def test_auto_paging_each_ends_on_an_empty_page_that_says_there_is_more
+    rally = client([200, JSON_HEADERS, '{"object":"list","data":[],"last_sequence":0,"has_more":true}'])
+
+    events = rally.sessions.events.list("sess_1", limit: 0).auto_paging_each.to_a
+
+    assert_empty events
+    assert_equal ["/v1/sessions/sess_1/events?limit=0"], paths
+  end
 end

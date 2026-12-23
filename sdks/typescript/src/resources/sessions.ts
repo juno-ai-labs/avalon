@@ -406,7 +406,8 @@ export class Events {
     return new PagePromise(page(query.after), async function* (first) {
       for (let current = await first; ; current = await page(current.last_sequence)) {
         yield* current.data;
-        if (!current.has_more) return;
+        // An empty page has nothing to read on from: with `limit: 0` it would be asked for again forever.
+        if (!current.has_more || current.data.length === 0) return;
       }
     });
   }

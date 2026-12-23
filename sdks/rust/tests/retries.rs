@@ -442,3 +442,24 @@ async fn list_all_yields_a_later_pages_error_after_the_events_before_it_then_end
     assert!(log.next().await.is_none());
     assert_eq!(server.requests().len(), 2);
 }
+
+#[tokio::test]
+async fn list_all_ends_on_an_empty_page_that_says_there_is_more() {
+    let server = Scripted::start(vec![Reply::json(
+        200,
+        r#"{"object":"list","data":[],"last_sequence":0,"has_more":true}"#,
+    )]);
+    let client = server.client(None);
+    let log = client
+        .sessions()
+        .events("sess_1")
+        .list_all(&ListEventsQuery {
+            after: None,
+            limit: Some(0),
+        });
+
+    let events: Vec<_> = log.try_collect().await.unwrap();
+
+    assert_eq!(events.len(), 0);
+    assert_eq!(targets(&server), ["/v1/sessions/sess_1/events?limit=0"]);
+}

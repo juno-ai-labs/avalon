@@ -248,9 +248,9 @@ RallyError
 │   ├── UnprocessableEntityError  422
 │   ├── RateLimitError            429
 │   └── InternalServerError       500 and above
-├── APIConnectionError        no answer; the httpx exception is its __cause__
+├── APIConnectionError        the connection failed; the httpx exception is its __cause__
 │   └── APITimeoutError       an attempt ran past your timeout
-└── StreamError               a stream failed after it opened
+└── StreamError               Rally sent an error event, or the stream ended early
 ```
 
 ```python
@@ -265,13 +265,16 @@ except rally.BadRequestError as error:
 except rally.RateLimitError:
     ...  # wait, then try again
 except rally.APIConnectionError as error:
-    print("no answer:", error.__cause__)
+    print("connection failed:", error.__cause__)
 ```
 
 An `APIStatusError` carries `status`, `type`, `code`, `param` (the field Rally
 rejected) and `message`. Any other status than those listed is a plain
 `APIStatusError`. A `StreamError` has a `code` and no `status`; a connection
 failure has neither, and a timeout's message names the `timeout` it ran past.
+A connection that drops while you read a stream raises `APIConnectionError`
+too. Rally had accepted that request, so the turn may have run: read the log
+with `events.list` before you send it again.
 A client built with no base URL raises the base `RallyError`. A failure after
 Rally accepted a non-streamed event post is not raised: the returned list
 ends with a `SessionErrorEvent` carrying its `error.code` and

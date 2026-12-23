@@ -42,7 +42,11 @@ export class APIStatusError extends RallyError {
   declare readonly status: number;
 }
 
-/** Rally could not be reached, or the connection failed before its answer was read. The runtime's error is `cause`. */
+/**
+ * The connection failed: before Rally answered, or while a stream was being
+ * read. The runtime's error is `cause`. One thrown while reading a stream
+ * came after Rally accepted the request, so the turn may have run.
+ */
 export class APIConnectionError extends RallyError {
   override readonly name: string = "APIConnectionError";
 }
@@ -53,10 +57,11 @@ export class APITimeoutError extends APIConnectionError {
 }
 
 /**
- * A stream that failed after Rally accepted the request: an `error` or
- * `response.failed` event, a response stream that ended before its final
- * event, or any stream cut off inside an event. `status` is null, because
- * the answer itself was a 200.
+ * A stream whose content was wrong, on a connection that did not fail: an
+ * `error` or `response.failed` event, a response stream that ended before
+ * its final event, or any stream that ended inside an event. `status` is
+ * null, because the answer itself was a 200. A connection that drops while a
+ * stream is read throws `APIConnectionError`.
  */
 export class StreamError extends RallyError {
   override readonly name: string = "StreamError";

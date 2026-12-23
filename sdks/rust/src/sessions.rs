@@ -329,7 +329,9 @@ impl Stream for AllEvents<'_> {
             match page {
                 Ok(page) => {
                     this.query.after = Some(page.last_sequence);
-                    this.done = !page.has_more;
+                    // An empty page has nothing to read on from: with a limit
+                    // of 0 it would be asked for again forever.
+                    this.done = !page.has_more || page.data.is_empty();
                     this.ready = page.data.into();
                 }
                 Err(error) => {

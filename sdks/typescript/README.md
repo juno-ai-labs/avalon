@@ -237,9 +237,9 @@ subclasses say where it failed, and `error.name` is the class's name:
 | Class | When |
 | --- | --- |
 | `APIStatusError` | Rally answered with a status that is not 2xx. `status` is a number. |
-| `APIConnectionError` | The request never got an answer. `cause` is the runtime's error. |
+| `APIConnectionError` | The connection failed, before an answer or while a stream was being read. `cause` is the runtime's error. |
 | `APITimeoutError` | An attempt ran past your `timeout`. It is an `APIConnectionError`. |
-| `StreamError` | A stream failed after it opened. |
+| `StreamError` | Rally sent an `error` or `response.failed` event, or the stream ended early. |
 
 ```ts
 import Rally, { APIConnectionError, APIStatusError } from "@juno-ai-labs/rally";
@@ -250,7 +250,7 @@ try {
   if (error instanceof APIStatusError) {
     console.log(error.status, error.code, error.param); // 400 "invalid_field" "model"
   } else if (error instanceof APIConnectionError) {
-    console.log("no answer:", error.cause);
+    console.log("connection failed:", error.cause);
   } else {
     throw error;
   }
@@ -268,8 +268,10 @@ A failure that never reached Rally, such as a refused connection or a client
 timeout, has `status: null` and keeps the runtime's error as `cause`. A
 streamed `error` or `response.failed` event raises a `StreamError` with its
 `code`, and so does a stream that stops inside an event or a response stream
-that ends before its final event. A stream call answered with something other
-than an event stream raises a `RallyError`. A session stream has no final event, so one closed
+that ends before its final event. A connection that drops while you read a
+stream throws `APIConnectionError`; Rally had accepted that request, so the
+turn may have run, and the log says whether it did. A stream call answered
+with something other than an event stream raises a `RallyError`. A session stream has no final event, so one closed
 cleanly between two events ends the loop without an error; read the stored
 log with `events.list` to see where the session stands.
 Aborting with your own `signal` throws the signal's reason unchanged. No error

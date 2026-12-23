@@ -407,7 +407,9 @@ module Rally
       page = self
       loop do
         page.each(&block)
-        break unless page.next_page?
+        # An empty page has nothing to read on from: with +limit: 0+ it
+        # would be asked for again forever.
+        break if !page.next_page? || page.data.empty?
 
         page = page.next_page
       end

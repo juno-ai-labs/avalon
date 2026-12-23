@@ -730,7 +730,9 @@ func (s *EventService) All(ctx context.Context, sessionID string, params EventLi
 					return
 				}
 			}
-			if !page.HasMore {
+			// An empty page has nothing to read on from: with a Limit of 0
+			// it would be asked for again forever.
+			if !page.HasMore || len(page.Data) == 0 {
 				return
 			}
 			after := page.LastSequence
