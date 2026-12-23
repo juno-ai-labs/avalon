@@ -36,7 +36,7 @@ Rust 1.85 or newer.
 
 ```toml title="Cargo.toml"
 [dependencies]
-rallywithai = "1.0"
+rallywithai = "2.0"
 futures-util = "0.3"   # to read streams
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
