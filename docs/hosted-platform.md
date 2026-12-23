@@ -456,18 +456,6 @@ A client address is kept only as a hash.
 
 ## Changelog
 
-### 2026-12-23 — The account answer holds no model calls
-
-**What changed:** `/console/api/account` answers only the payment rows of the
-ledger. It also held the latest 50 model calls.
-
-**Why:** The Activity page reads `/console/api/activity`, so every open of a
-settings page fetched 50 rows that nothing showed.
-
-**Consequences:** The founder chose not to wait for tabs opened before the
-Activity deploy to close. One still open says "Nothing yet" on Activity until
-it is reloaded.
-
 ### 2026-12-23 — Activity pages, filters and orders every model call
 
 **What changed:** `/console/api/activity` answers one page of an account's

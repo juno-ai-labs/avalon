@@ -195,12 +195,14 @@ describe("the platform's limits", () => {
       const sending = behindBalance(accountId, 5, () =>
         Array.from({ length: 5 }, async () => {
           const response = await platform.respond(ray.key);
-          if (response.status === 429) refused += 1;
+          if (response.status !== 200) refused += 1;
           return response;
         }),
       );
-      await waitFor(async () => refused + platform.upstream.responses.length - before >= 5, "all five were let in or refused").finally(open);
-      const responses = await sending;
+      const [responses] = await Promise.all([
+        sending,
+        waitFor(async () => refused + platform.upstream.responses.length - before >= 5, "all five were let in or refused").finally(open),
+      ]);
       expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 429, 429, 429]);
     } finally {
       await db.query(`UPDATE rally_balances SET holds = '{}'::jsonb WHERE account_id = $1`, [accountId]);
