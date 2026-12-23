@@ -179,12 +179,10 @@ repository, the file name `publish-sdks.yml` and the GitHub environment
 `registries`. Required reviewers on that environment make a person approve
 each publish, Go's included; with none set, a merge publishes on its own.
 
-npm, PyPI and RubyGems have each published through this workflow. crates.io
-has not: its 1.0.0 was published by hand, and the crate's settings need this
-workflow added as a trusted publisher before the first release from here. A
-new package needs the same once: a pending publisher on PyPI or RubyGems, or
-on npm and crates.io a first version published by hand, with its tag, before
-the registry can trust a workflow.
+All four registries have published through this workflow. A new package
+needs its setup once: a pending publisher on PyPI or RubyGems, or on npm and
+crates.io a first version published by hand, with its tag, before the
+registry can trust a workflow.
 
 ## Invariants
 
