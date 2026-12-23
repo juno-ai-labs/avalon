@@ -335,6 +335,8 @@ import to `.../sdks/go/v2`; `go get -u` will not move them, and whether 1.x
 gets fixes is not decided. Each README has an "Upgrading from 1.x" section to keep
 true until 1.x no longer matters.
 
+Shipped in [#1779](https://github.com/juno-ai-labs/avalon/pull/1779).
+
 ### 2026-12-22 — Published packages, under MIT
 
 **What changed:** Each SDK is published to its language's own registry by
