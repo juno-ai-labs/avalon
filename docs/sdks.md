@@ -14,7 +14,7 @@ source of truth; an SDK adds no behavior the server does not have.
 | --- | --- |
 | `sdks/typescript` | `@juno-ai-labs/rally`, a pnpm workspace package. Zero runtime dependencies; uses the platform `fetch`. |
 | `sdks/python` | The `rallywithai` distribution, imported as `rally`. Built with `uv`. |
-| `sdks/go` | Module `github.com/juno-ai-labs/avalon/sdks/go`, package `rally`. Standard library only. |
+| `sdks/go` | Module `github.com/juno-ai-labs/avalon/sdks/go/v2`, package `rally`. Standard library only. |
 | `sdks/rust` | Crate `rallywithai`, library `rally`. |
 | `sdks/ruby` | Gem `rallywithai`, required as `rally`, module `Rally`. Standard library only. |
 | `packages/server/scripts/sdk-test-server.ts` | The server every SDK's end-to-end tests run against. |
@@ -65,13 +65,16 @@ failing on them, because Rally and OpenRouter add fields over time.
   `RALLY_API_KEY` and `RALLY_BASE_URL`. There is no default base URL: Rally is
   self-hosted first, so a client with no base URL fails at construction with
   a message naming both ways to set it.
-- **Errors.** A non-2xx response raises or returns one error type carrying
+- **Errors.** A non-2xx response raises or returns an error carrying
   `status`, `type`, `code`, `param` and `message` from Rally's error body, so a
-  caller can branch on `code` and read which field `param` names.
+  caller can branch on `code` and read which field `param` names. Every
+  failure is one base type, so one handler catches them all; how a caller
+  tells them apart is [the language's](#where-the-five-differ-on-purpose).
 - **Streaming.** One server-sent events parser per SDK, used by both
   streamed routes, yielding typed events through the language's own iterator
   (an async iterator, a generator, an `Iterator`, a `Stream`, an `Enumerator`).
-  A streamed `error` or `response.failed` event raises the same error type. A
+  A streamed `error` or `response.failed` event raises the base error type
+  (its stream subclass where the language has classes). A
   2xx answer to a streamed call that is not `text/event-stream` raises (a
   proxy that drops `Accept` would otherwise look like an empty turn), and so
   does a body that ends inside an event.
@@ -108,8 +111,35 @@ failing on them, because Rally and OpenRouter add fields over time.
   `events` list (`SessionUpdated`, `UpdatedSession` in Rust; the participant
   types). A raised budget or a removal can run a queued turn in that request,
   and its events, and any error that stopped it, are only in that answer.
+- **Lists.** `events.list` returns one page as the server sent it. Each SDK
+  also reads the log to its end through the language's own iterator, asking
+  for the next page (`after` set to the last page's `last_sequence`) only when
+  the caller's loop reaches it, so a loop left early makes no more requests.
+  An empty page ends it even when `has_more` is true, as `limit=0` gives:
+  there is no later sequence to ask from.
 - **Convenience is thin.** `output_text` on a response joins its message text,
-  as OpenAI's SDKs do. Nothing else hides the wire shape.
+  as OpenAI's SDKs do. Field names and values are the wire's. Nothing else
+  hides the wire shape.
+
+### Where the five differ on purpose
+
+The five cover one API, and each does it the way its language's own
+libraries do. When a feature is added to all five, decide its shape once per
+language, from that language's standard library and its most used HTTP
+clients, and not by porting the first one written. Each README shows its
+SDK's forms; this table keeps only the choices that differ for a reason.
+
+| | TypeScript | Python | Go | Rust | Ruby |
+| --- | --- | --- | --- | --- | --- |
+| Telling failures apart | `instanceof` one of four subclasses, then `status` | an exception class for each status | `errors.As` to `*rally.Error`; `errors.Is` for the cause | `match` on the `Error` enum | an exception class for each status |
+| Reading a stream | `for await` | `with` and `for` | `range stream.All()`, or `Next`, `Current`, `Err` | a `Stream` | a block, or an `Enumerable` |
+| The whole event log | `for await` over `events.list()` | `page.auto_paging_iter()` | `range Events.All()` | `events.list_all()` | `page.auto_paging_each` |
+
+TypeScript has no class for each status because a `catch` clause cannot pick
+by class; Python's `except` and Ruby's `rescue` can. Go has no error subtypes:
+one struct found with `errors.As` is what Go callers expect, and the standard
+sentinels (`context.DeadlineExceeded`, `io.ErrUnexpectedEOF`) are wrapped
+where they say what happened.
 
 ### Publishing
 
@@ -117,9 +147,9 @@ failing on them, because Rally and OpenRouter add fields over time.
 | --- | --- | --- |
 | TypeScript | [`@juno-ai-labs/rally`](https://www.npmjs.com/package/@juno-ai-labs/rally) on npm | `package.json` |
 | Python | [`rallywithai`](https://pypi.org/project/rallywithai/) on PyPI | `pyproject.toml` and `uv.lock` (`uv version <version>` sets both) |
-| Rust | [`rallywithai`](https://crates.io/crates/rallywithai) on crates.io | `Cargo.toml` and `Cargo.lock` |
+| Rust | [`rallywithai`](https://crates.io/crates/rallywithai) on crates.io | `Cargo.toml` and `Cargo.lock`; a major version also changes the install line in `README.md` |
 | Ruby | [`rallywithai`](https://rubygems.org/gems/rallywithai) on RubyGems | `lib/rally/version.rb` |
-| Go | `github.com/juno-ai-labs/avalon/sdks/go`, served by the Go proxy | the tag alone |
+| Go | `github.com/juno-ai-labs/avalon/sdks/go/v2`, served by the Go proxy | the tag, and its major version in `go.mod`'s module path |
 
 **To release one SDK**, change its version, merge that to `main`, then tag the
 merged commit `sdks/<language>/v<version>` and push the tag:
@@ -131,7 +161,9 @@ git tag sdks/python/v0.2.0 origin/main && git push origin sdks/python/v0.2.0
 `.github/workflows/publish-sdks.yml` runs every CI check on that commit,
 fails if the tag and the package's version differ, and publishes. The five are
 versioned apart. A Go tag is live as soon as it is pushed, before the checks
-finish, because Go reads the repository itself. No registry lets a version be
+finish, because Go reads the repository itself. A new Go major version also
+changes the module path's `/v2` ending: in `go.mod`, in every import, and in
+the workflow's `go list` line. No registry lets a version be
 replaced, so a bad release is fixed by the next version.
 
 **The workflow holds no registry token.** Each registry is set to trust this
@@ -221,9 +253,11 @@ Every SDK's end-to-end suite proves the same behaviors:
    (`mcp_call` with `on_behalf_of`), then `Result: 5`.
 9. A session turn that hands back a function call (`requires_action`), the
    tool result posted, and the turn completing.
-10. Streamed session events, and listing events after a sequence.
+10. Streamed session events, listing events after a sequence, and reading
+    the rest of the log two events a page through the SDK's iterator.
 11. A wrong key raises the error type with status 401; an invalid field
-    raises it with `param` naming the field.
+    raises it with `param` naming the field. Where the language has a class
+    for each, the test names the class.
 
 The documentation site shows one sample per task in every language, from
 `apps/docs/samples`. They are whole programs, and each SDK's CI lane runs its
@@ -240,6 +274,39 @@ typecheck` and `pnpm test` build it first; the two chat examples under
 `examples/` import it like any app would and run against the same test server.
 
 ## Changelog
+
+### 2026-12-23 — Each SDK reads as its language's own library
+
+**What changed:** Each SDK gained the forms under
+[Where the five differ on purpose](#where-the-five-differ-on-purpose), and
+all five moved to 2.0.0. The Go module path now ends in `/v2`.
+
+**Why:** An audit against each language's own libraries found three parts
+that were one design copied five times: a single error type in Python,
+TypeScript and Go, paging left to the caller as the wire's `after` and
+`has_more` loop, and Go and Ruby streams without `range` and blocks. Rust's
+`Client::new()` also read the environment and could fail, which no Rust
+reader expects of a `new` with no arguments. The team asked for a major
+version in all five. 1.0.0 had no users, so nothing was kept for it:
+`Client::new()` is gone, TypeScript's `error.name` is the subclass's name, a
+cut Go stream's error text changed, and a page of events can no longer be
+pickled in Python or marshalled in Ruby.
+
+**Considered and rejected:** Renaming what has precedent in its language
+(Go's `New` and `NewStreaming`, `participants.put`, Rust's `retrieve`): none
+was wrong. Turning wire fields into the language's own case, or Unix seconds
+into date types: "Convenience is thin" is why a new server field works in an
+old client. `?` methods for Ruby's yes-or-no fields, for the same reason.
+Raising a stream error when a connection drops mid-stream: all five report it
+as a connection error, with the runtime's error as the cause.
+
+**Consequences:** The base error type in each SDK stays the type every
+failure is, so a new failure is a subclass or a wrapped cause, never a
+sibling. A new list route gets a call for one page and the language's
+iterator over all of them, and the iterator must stay lazy, because a
+session's log has no upper size.
+
+Shipped in [#1779](https://github.com/juno-ai-labs/avalon/pull/1779).
 
 ### 2026-12-22 — Published packages, under MIT
 

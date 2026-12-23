@@ -136,6 +136,27 @@ class TransportTest < Minitest::Test
     assert_instance_of Net::HTTPBadResponse, error.cause
   end
 
+  def test_a_streamed_call_given_a_block_yields_its_events_and_returns_once_the_stream_ends
+    done = "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[]}}\n\n"
+    rally = client([[200, { "content-type" => "text/event-stream" }, done]] * 2)
+    types = []
+
+    rally.responses.stream(model: "m", input: "hi") { |event| types << event.type }
+    rally.responses.create(model: "m", input: "hi", stream: true) { |event| types << event.type }
+
+    assert_equal %w[response.completed response.completed], types
+    assert_equal([true, true], @server.requests.map { |request| JSON.parse(request.body)["stream"] })
+  end
+
+  def test_a_block_given_to_a_call_that_is_not_streamed_raises_before_anything_is_sent
+    rally = client([[200, { "content-type" => "application/json" }, '{"id":"resp_1","output":[]}']])
+
+    error = assert_raises(ArgumentError) { rally.responses.create(model: "m", input: "hi") { |event| event } }
+
+    assert_equal "A block reads a stream. Pass stream: true, or call responses.stream.", error.message
+    assert_empty @server.requests
+  end
+
   def test_a_stream_read_on_another_thread_raises_a_rally_error
     idle = "event: session.idle\ndata: {\"type\":\"session.idle\"}\n\n"
     rally = client([[200, { "content-type" => "text/event-stream" }, idle]])

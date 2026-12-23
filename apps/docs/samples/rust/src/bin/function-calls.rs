@@ -7,7 +7,7 @@ use rally::types::{
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
     // docs:start
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
 
     let mut transcript: Vec<Item> =
         vec![Message::user("Atlas, am I free at noon?").with_author("p_theo").into()];

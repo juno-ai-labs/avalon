@@ -135,5 +135,9 @@ describe("sessions", () => {
     const rest = await rally.sessions.events.list(session.id, { after: page.last_sequence });
     expect(rest.data.map((event) => event.type)).toEqual(["session.turn.completed", "session.idle"]);
     expect(rest).toMatchObject({ last_sequence: 6, has_more: false });
+
+    const all: number[] = [];
+    for await (const event of rally.sessions.events.list(session.id, { after: 2, limit: 2 })) all.push(event.sequence);
+    expect(all).toEqual([3, 4, 5, 6]);
   });
 });

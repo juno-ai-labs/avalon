@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 func main() {
@@ -37,18 +37,17 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	defer stream.Close()
 
-	for stream.Next() {
-		switch event := stream.Current(); event.Type {
+	for event, err := range stream.All() {
+		if err != nil {
+			return err
+		}
+		switch event.Type {
 		case rally.EventTurnOutputTextDelta:
 			fmt.Print(event.Delta)
 		case rally.EventTurnCompleted:
 			fmt.Println("\ncost:", event.Usage.Cost)
 		}
-	}
-	if err := stream.Err(); err != nil {
-		return err
 	}
 	// docs:end
 	return nil

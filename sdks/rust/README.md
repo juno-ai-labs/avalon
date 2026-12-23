@@ -9,7 +9,7 @@ conversations with two or more people and one agent. It is async, built on
 
 ```toml
 [dependencies]
-rallywithai = "1.0"
+rallywithai = "2.0"
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -24,7 +24,7 @@ use rally::reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 
 fn main() -> Result<(), rally::Error> {
     // Reads RALLY_BASE_URL and RALLY_API_KEY.
-    let from_env = rally::Client::new()?;
+    let from_env = rally::Client::from_env()?;
 
     // Or set them, the open limits, and headers for every call yourself.
     let mut headers = HeaderMap::new();
@@ -84,7 +84,7 @@ use rally::types::CreateResponseRequest;
 
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
     let request = CreateResponseRequest::new("openai/gpt-5-mini", "Name three uses for a paperclip.");
     let response = client.responses().create(&request).await?;
     println!("{}", response.output_text());
@@ -106,7 +106,7 @@ use rally::types::{CreateResponseRequest, ResponseStreamEvent};
 
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
     let request = CreateResponseRequest::new("openai/gpt-5-mini", "Write a haiku about Postgres.");
     let mut stream = client.responses().create_stream(&request).await?;
     while let Some(event) = stream.next().await {
@@ -123,7 +123,9 @@ async fn main() -> Result<(), rally::Error> {
 `create_stream` returns once Rally accepts the request, so a refused request
 fails there, before the loop. A `response.failed` event comes out of the
 stream as an `Error`, and so does a stream that ends before its final event
-(`Error::StreamEnded`) or in the middle of one (`Error::StreamCutOff`).
+(`Error::StreamEnded`) or in the middle of one (`Error::StreamCutOff`). A
+connection lost while the stream is read is `Error::Connection`; Rally had
+accepted that request, so the turn may have run.
 Dropping the stream closes the connection.
 
 ## Several people, one agent
@@ -139,7 +141,7 @@ use rally::types::{CreateResponseRequest, FunctionTool, Item, Message, Participa
 
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
     let request = CreateResponseRequest {
         participants: Some(vec![
             Participant::new("p_maya", "Maya").with_tools([FunctionTool::new("read_calendar").into()]),
@@ -180,6 +182,7 @@ token; function tools are handed back to you and the turn waits for the
 result.
 
 ```rust,no_run
+use futures_util::TryStreamExt;
 use rally::types::{
     Agent, CreateSessionRequest, FunctionTool, InputMessage, Item, ListEventsQuery, McpTool, Participant,
     SessionEventData, ToolResult,
@@ -187,7 +190,7 @@ use rally::types::{
 
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
     let agent = Agent::new("openai/gpt-5-mini").with_tools([FunctionTool::new("lookup_order").into()]);
     let maya = Participant::new("p_maya", "Maya").with_tools([McpTool::new("calendar", "https://mcp.example.com/calendar")
         .with_authorization(std::env::var("MAYA_CALENDAR_TOKEN").unwrap_or_default())
@@ -215,11 +218,19 @@ async fn main() -> Result<(), rally::Error> {
         }
     }
 
-    let page = events.list(&ListEventsQuery { after: Some(0), limit: Some(50) }).await?;
-    println!("{} events, more: {}", page.data.len(), page.has_more);
+    let mut log = events.list_all(&ListEventsQuery { after: Some(0), ..Default::default() });
+    while let Some(event) = log.try_next().await? {
+        println!("{} {}", event.sequence.unwrap_or_default(), event.type_name());
+    }
     Ok(())
 }
 ```
+
+`events(id).list_all(&query)` is a `Stream` of the log from `after` to its
+end. It asks for a page only when polled past the last one, so `take(10)` or
+dropping it stops the requests. `try_next` comes from
+`futures_util::TryStreamExt`. `events(id).list(&query)` returns one page,
+with `data`, `last_sequence` and `has_more`.
 
 `events(id).create_stream(&request)` posts the same events and streams the
 turn as it runs, live text deltas included (`SessionEventData::OutputTextDelta`).
@@ -241,7 +252,7 @@ use rally::types::CreateResponseRequest;
 
 #[tokio::main]
 async fn main() {
-    let client = rally::Client::new().expect("RALLY_BASE_URL and RALLY_API_KEY");
+    let client = rally::Client::from_env().expect("RALLY_BASE_URL and RALLY_API_KEY");
     match client.responses().create(&CreateResponseRequest::new("", "Hello")).await {
         Ok(response) => println!("{}", response.output_text()),
         Err(error) if error.code() == Some("invalid_field") => {

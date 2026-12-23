@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from typing import Any, Literal
 
 from .._models import RallyModel
 from .items import AddressingResult, Item, Tool
 
 __all__ = [
+    "AsyncEventPage",
     "Budget",
     "CredentialRejectedEvent",
     "EventError",
     "EventList",
+    "EventPage",
     "ItemAddedEvent",
     "ItemDoneEvent",
     "MessageRequeuedEvent",
@@ -301,19 +303,72 @@ class ParticipantDeleted(RallyModel):
 
 
 class EventList(RallyModel):
-    """Session events: what a post stored and ran, or a page of the log.
-
-    ``last_sequence`` and ``has_more`` are set on a page from
-    ``events.list``; pass ``last_sequence`` as ``after`` to read on.
-    """
+    """Session events: what a post stored and ran. A page of the log is an :class:`EventPage`."""
 
     object: str
     data: list[SessionEvent]
-    last_sequence: int | None
-    has_more: bool | None
 
     def __iter__(self) -> Iterator[SessionEvent]:
         return iter(self.data)
 
     def __len__(self) -> int:
         return len(self.data)
+
+
+class EventPage(EventList):
+    """One page of a session's log, from ``events.list``.
+
+    Iterating the page gives its own events. :meth:`auto_paging_iter` gives
+    every event from this page to the end of the log, fetching each further
+    page as the loop reaches it::
+
+        for event in client.sessions.events.list(session.id).auto_paging_iter():
+            print(event.sequence, event.type)
+
+    A page holds the call that fetches the next one, so it cannot be
+    pickled. Pickle ``page.to_dict()`` or its events.
+    """
+
+    last_sequence: int
+    has_more: bool
+    _fetch: Callable[[int], EventPage]
+
+    def next_page(self) -> EventPage:
+        """The page after this one, with the same ``limit``.
+
+        It is empty when ``has_more`` is false and nothing was stored since,
+        so calling it again later reads what the session did in between.
+        """
+        return self._fetch(self.last_sequence)
+
+    def auto_paging_iter(self) -> Iterator[SessionEvent]:
+        """Every event from this page on, across pages, oldest first."""
+        page = self
+        while True:
+            yield from page.data
+            # An empty page has nothing to read on from: with limit=0 it would be asked for again forever.
+            if not page.has_more or not page.data:
+                return
+            page = page.next_page()
+
+
+class AsyncEventPage(EventList):
+    """The async form of :class:`EventPage`: ``async for`` over :meth:`auto_paging_iter`."""
+
+    last_sequence: int
+    has_more: bool
+    _fetch: Callable[[int], Awaitable[AsyncEventPage]]
+
+    async def next_page(self) -> AsyncEventPage:
+        """The page after this one, with the same ``limit``."""
+        return await self._fetch(self.last_sequence)
+
+    async def auto_paging_iter(self) -> AsyncIterator[SessionEvent]:
+        """Every event from this page on, across pages, oldest first."""
+        page = self
+        while True:
+            for event in page.data:
+                yield event
+            if not page.has_more or not page.data:
+                return
+            page = await page.next_page()

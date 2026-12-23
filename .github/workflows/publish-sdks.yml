@@ -131,4 +131,4 @@ jobs:
         with:
           go-version: stable
           cache: false
-      - run: GOPROXY=https://proxy.golang.org go list -m "github.com/juno-ai-labs/avalon/sdks/go@v${GITHUB_REF_NAME##*/v}"
+      - run: GOPROXY=https://proxy.golang.org go list -m "github.com/juno-ai-labs/avalon/sdks/go/v2@v${GITHUB_REF_NAME##*/v}"

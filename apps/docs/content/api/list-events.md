@@ -4,7 +4,7 @@ description: Read the session's log, in order, from any point.
 operation: listEvents
 sample: session-lifecycle#list
 ---
-Keep the last `sequence` you have and pass it as `after`. While `has_more` is `true`, ask again.
+Keep the last `sequence` you have and pass it as `after`. While `has_more` is `true`, ask again. An SDK asks again for you: loop over the list and it fetches each next page as you reach it.
 
 ## Returns
 

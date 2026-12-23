@@ -13,7 +13,7 @@ import codecs
 import re
 from dataclasses import dataclass
 
-from ._errors import RallyError
+from ._errors import StreamError
 
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
@@ -46,7 +46,7 @@ class SSEDecoder:
         """Reads what is left when the stream closes; raises when it closed inside an event."""
         events = self._lines(self._text.decode(b"", final=True), final=True)
         if self._pending or self._event or self._data:
-            raise RallyError("The stream ended in the middle of an event.")
+            raise StreamError("The stream ended in the middle of an event.")
         return events
 
     def _lines(self, text: str, *, final: bool) -> list[ServerSentEvent]:

@@ -30,12 +30,8 @@ console.log("removed:", left.deleted);
 // docs:end
 
 // docs:start list
-let after = 0;
-for (;;) {
-  const page = await rally.sessions.events.list(sessionId, { after, limit: 100 });
-  for (const event of page.data) console.log(event.sequence, event.type);
-  after = page.last_sequence;
-  if (!page.has_more) break;
+for await (const event of rally.sessions.events.list(sessionId, { after: 0, limit: 100 })) {
+  console.log(event.sequence, event.type);
 }
 // docs:end
 

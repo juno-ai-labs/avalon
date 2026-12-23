@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 // recorded is one request a test server received.
@@ -475,5 +475,110 @@ func TestEventListSendsItsQuery(t *testing.T) {
 	}
 	if f.requests[0].uri != "/v1/sessions/s/events" || f.requests[1].uri != "/v1/sessions/s/events?after=0&limit=10" {
 		t.Errorf("uris = %s, %s", f.requests[0].uri, f.requests[1].uri)
+	}
+}
+
+// eventLog serves five stored events, two at a time unless the request
+// asks otherwise, and fails any page after failAfter when it is set.
+func eventLog(failAfter int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		after, limit := 0, 2
+		_, _ = fmt.Sscan(r.URL.Query().Get("after"), &after)
+		_, _ = fmt.Sscan(r.URL.Query().Get("limit"), &limit)
+		if failAfter > 0 && after >= failAfter {
+			answer(404, `{"error":{"code":"session_not_found","message":"No such session."}}`)(w, r)
+			return
+		}
+		var data []string
+		last := after
+		for sequence := after + 1; sequence <= 5 && len(data) < limit; sequence++ {
+			data = append(data, fmt.Sprintf(`{"type":"session.idle","id":"evt_%d","sequence":%d}`, sequence, sequence))
+			last = sequence
+		}
+		answer(200, fmt.Sprintf(`{"object":"list","data":[%s],"last_sequence":%d,"has_more":%t}`, strings.Join(data, ","), last, last < 5))(w, r)
+	}
+}
+
+func TestEventsAllReadsToTheEndOfTheLogAPageAtATime(t *testing.T) {
+	f := newFakeRally(t, eventLog(0))
+	var sequences []int64
+	for event, err := range f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{After: rally.Ptr[int64](1), Limit: rally.Ptr[int64](2)}, rally.WithHeader("X-Trace", "abc")) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		sequences = append(sequences, event.Sequence)
+	}
+	if fmt.Sprint(sequences) != "[2 3 4 5]" {
+		t.Errorf("sequences = %v, want [2 3 4 5]", sequences)
+	}
+	var uris []string
+	for _, request := range f.requests {
+		uris = append(uris, request.uri+" "+request.header.Get("X-Trace"))
+	}
+	if fmt.Sprint(uris) != "[/v1/sessions/s/events?after=1&limit=2 abc /v1/sessions/s/events?after=3&limit=2 abc]" {
+		t.Errorf("requests = %v", uris)
+	}
+}
+
+func TestEventsAllStartsOverEachTimeItIsRanged(t *testing.T) {
+	f := newFakeRally(t, eventLog(0))
+	all := f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{After: rally.Ptr[int64](1), Limit: rally.Ptr[int64](2)})
+	var passes [2][]int64
+	for pass := range passes {
+		for event, err := range all {
+			if err != nil {
+				t.Fatal(err)
+			}
+			passes[pass] = append(passes[pass], event.Sequence)
+		}
+	}
+	if fmt.Sprint(passes) != "[[2 3 4 5] [2 3 4 5]]" {
+		t.Errorf("two passes over one iterator = %v, want [[2 3 4 5] [2 3 4 5]]", passes)
+	}
+}
+
+func TestEventsAllEndsOnAnEmptyPageThatSaysThereIsMore(t *testing.T) {
+	f := newFakeRally(t, eventLog(0))
+	yielded := 0
+	for _, err := range f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{Limit: rally.Ptr[int64](0)}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		yielded++
+	}
+	if yielded != 0 || len(f.requests) != 1 {
+		t.Errorf("events = %d, requests = %d; want no events from one request", yielded, len(f.requests))
+	}
+}
+
+func TestEventsAllFetchesAPageOnlyWhenTheLoopReachesIt(t *testing.T) {
+	f := newFakeRally(t, eventLog(0))
+	for event, err := range f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if event.Sequence == 2 {
+			break
+		}
+	}
+	if len(f.requests) != 1 {
+		t.Errorf("requests = %d, want only the first page", len(f.requests))
+	}
+}
+
+func TestEventsAllYieldsALaterPagesErrorAfterTheEventsBeforeIt(t *testing.T) {
+	f := newFakeRally(t, eventLog(2))
+	var sequences []int64
+	var failed error
+	for event, err := range f.client(t).Sessions.Events.All(context.Background(), "s", rally.EventListParams{}) {
+		if err != nil {
+			failed = err
+			continue
+		}
+		sequences = append(sequences, event.Sequence)
+	}
+	var rerr *rally.Error
+	if fmt.Sprint(sequences) != "[1 2]" || !errors.As(failed, &rerr) || rerr.StatusCode != 404 || rerr.Code != "session_not_found" {
+		t.Errorf("sequences = %v, err = %v; want [1 2] then a 404 session_not_found", sequences, failed)
 	}
 }

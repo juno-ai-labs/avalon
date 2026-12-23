@@ -49,7 +49,7 @@ func (s *sseReader) next() (sseEvent, error) {
 		line, partial, err := s.line()
 		if err != nil {
 			if err == io.EOF && (partial || hasEvent || hasData) {
-				return sseEvent{}, &Error{Message: "the stream ended in the middle of an event"}
+				return sseEvent{}, &Error{Message: "the stream ended in the middle of an event", Err: io.ErrUnexpectedEOF}
 			}
 			return sseEvent{}, err
 		}

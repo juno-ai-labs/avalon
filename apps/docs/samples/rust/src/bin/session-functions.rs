@@ -8,7 +8,7 @@ use rally::types::{
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
     // docs:start
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
 
     let agent = Agent {
         addressing: Some(Addressing { agent_name: Some("Atlas".into()), ..Default::default() }),

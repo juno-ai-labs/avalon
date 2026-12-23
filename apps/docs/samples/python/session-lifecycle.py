@@ -26,14 +26,9 @@ print("removed:", left.deleted)
 # docs:end
 
 # docs:start list
-after = 0
-while True:
-    page = client.sessions.events.list(session_id, after=after, limit=100)
-    for event in page.data:
-        print(event.sequence, event.type)
-    after = page.last_sequence
-    if not page.has_more:
-        break
+page = client.sessions.events.list(session_id, after=0, limit=100)
+for event in page.auto_paging_iter():
+    print(event.sequence, event.type)
 # docs:end
 
 # docs:start delete

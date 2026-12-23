@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Iterator
 import httpx
 import pytest
 
-from rally import AsyncRally, Rally, RallyError
+from rally import APIConnectionError, AsyncRally, Rally, RallyError, StreamError
 
 from .conftest import Recorder
 
@@ -52,6 +52,7 @@ def test_a_connection_lost_mid_stream_raises_a_rally_error_after_the_events_befo
             seen.append(event.type or "")
 
     assert seen == ["response.created"]
+    assert type(raised.value) is APIConnectionError
     assert (raised.value.status, raised.value.message) == (None, CUT_OFF_MESSAGE)
     assert isinstance(raised.value.__cause__, httpx.RemoteProtocolError)
 
@@ -65,7 +66,7 @@ async def test_the_async_stream_raises_a_rally_error_when_the_connection_is_lost
             seen.append(event.type or "")
 
     assert seen == ["response.created"]
-    assert raised.value.message == CUT_OFF_MESSAGE
+    assert (type(raised.value), raised.value.message) == (APIConnectionError, CUT_OFF_MESSAGE)
 
 
 async def test_an_async_response_stream_that_ends_before_its_final_event_raises() -> None:
@@ -75,7 +76,7 @@ async def test_an_async_response_stream_that_ends_before_its_final_event_raises(
     stream = await Recorder(created_only).async_client().responses.create(model="m", stream=True)
     seen: list[str] = []
 
-    with pytest.raises(RallyError, match=r"^The stream ended before the response completed\.$"):  # noqa: PT012
+    with pytest.raises(StreamError, match=r"^The stream ended before the response completed\.$"):  # noqa: PT012
         async for event in stream:
             seen.append(event.type or "")
 

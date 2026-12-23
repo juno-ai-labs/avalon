@@ -7,11 +7,11 @@ Go 1.24 or newer.
 ## Install
 
 ```bash
-go get github.com/juno-ai-labs/avalon/sdks/go
+go get github.com/juno-ai-labs/avalon/sdks/go/v2
 ```
 
 ```go
-import rally "github.com/juno-ai-labs/avalon/sdks/go"
+import rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 ```
 
 ## Configure
@@ -66,20 +66,25 @@ stream, err := client.Responses.NewStreaming(ctx, rally.ResponseNewParams{
 if err != nil {
 	return err
 }
-defer stream.Close()
-for stream.Next() {
-	if event := stream.Current(); event.Type == rally.EventOutputTextDelta {
+for event, err := range stream.All() {
+	if err != nil {
+		return err
+	}
+	if event.Type == rally.EventOutputTextDelta {
 		fmt.Print(event.Delta)
 	}
 }
-if err := stream.Err(); err != nil {
-	return err
-}
 ```
 
-A `response.failed` or `error` event ends the stream with a `*rally.Error`
-from `Err`, and so does a response stream that ends before
-`response.completed`. Closing the stream early ends the call.
+`stream.All()` yields each event with a nil error, then a failure as the last
+pair, and closes the stream when the loop ends, however it ends. A
+`response.failed` or `error` event is such a failure, a `*rally.Error`, and so
+is a response stream that ends before `response.completed`. A stream that
+ends early, in the middle of an event or before its final one, wraps
+`io.ErrUnexpectedEOF`, so `errors.Is(err, io.ErrUnexpectedEOF)` finds it.
+
+To step through a stream by hand, call `Next`, `Current` and `Err` as with a
+`bufio.Scanner`, and `defer stream.Close()`.
 
 ## Several people and one agent
 
@@ -115,12 +120,16 @@ if err != nil {
 for _, item := range resp.Output {
 	transcript = append(transcript, item)
 	switch item.Type {
-	case "rally:no_reply":
+	case rally.ItemNoReply:
 		fmt.Println("The message was for the people, not the agent.")
-	case "rally:refused_call":
+	case rally.ItemRefusedCall:
 		fmt.Println("Refused:", item.Message)
-	case "function_call":
-		fmt.Printf("%s(%s) for %s\n", item.Name, item.Arguments, *item.OnBehalfOf)
+	case rally.ItemFunctionCall:
+		fmt.Printf("%s(%s)", item.Name, item.Arguments)
+		if item.OnBehalfOf != nil { // nil when the call acted for no one
+			fmt.Print(" for ", *item.OnBehalfOf)
+		}
+		fmt.Println()
 		transcript = append(transcript, rally.FunctionCallOutput{CallID: item.CallID, Output: rally.Text(`{"booked":true}`)})
 	}
 }
@@ -168,7 +177,7 @@ if err != nil {
 }
 for _, event := range list.Data {
 	// The turn hands function calls to you and waits for their results.
-	if event.Type == rally.EventItemDone && event.Item.Type == "function_call" {
+	if event.Type == rally.EventItemDone && event.Item.Type == rally.ItemFunctionCall {
 		_, err := client.Sessions.Events.New(ctx, session.ID, rally.EventNewParams{Events: []rally.ClientEvent{
 			rally.ToolResultEvent{CallID: event.Item.CallID, Output: rally.Text(`{"status":"shipped"}`)},
 		}})
@@ -178,9 +187,20 @@ for _, event := range list.Data {
 	}
 }
 
-// Read the log from any sequence on.
-page, err := client.Sessions.Events.List(ctx, session.ID, rally.EventListParams{After: rally.Ptr[int64](0)})
+// Read the log from any sequence on, to its end.
+for event, err := range client.Sessions.Events.All(ctx, session.ID, rally.EventListParams{After: rally.Ptr[int64](0)}) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(event.Sequence, event.Type)
+}
 ```
+
+`Events.All` asks for each next page as the loop reaches it, and stops asking
+when the loop ends. `Events.List` returns one page, with `Data`,
+`LastSequence` and `HasMore`. A session's `Status` is one of the
+`rally.SessionStatus...` constants, and an item's `Type` one of the
+`rally.Item...` constants.
 
 `client.Sessions.Events.NewStreaming` posts the same events and streams the
 turn as it runs, text deltas included. `client.Sessions.Get`, `Update` and
@@ -197,6 +217,8 @@ sending `[redacted]` as the token. Rally never returns a token once stored.
 
 Every failure is a `*rally.Error`: a non-2xx answer, a failed stream, or a
 connection that never reached Rally (`StatusCode` 0, the cause in `Err`).
+`errors.Is` and `errors.As` see through it to the cause: a deadline is
+`context.DeadlineExceeded`, and a stream cut short is `io.ErrUnexpectedEOF`.
 
 ```go
 _, err = client.Responses.New(ctx, rally.ResponseNewParams{Model: ""})

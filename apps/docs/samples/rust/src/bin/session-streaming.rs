@@ -6,7 +6,7 @@ use rally::types::{InputMessage, SessionEventData};
 
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
     let request = CreateSessionRequest::new(Agent::new("deepseek/deepseek-v4.1-flash-1214"))
         .with_participants([Participant::new("p_theo", "Theo")]);
     let session = client.sessions().create(&request).await?;

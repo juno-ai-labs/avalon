@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 // readEvents reads a whole response stream.

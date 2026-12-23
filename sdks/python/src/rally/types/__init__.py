@@ -65,10 +65,12 @@ from .responses import ResponseOutputTextDeltaEvent as ResponseOutputTextDeltaEv
 from .responses import ResponseOutputTextDoneEvent as ResponseOutputTextDoneEvent
 from .responses import ResponseStreamEvent as ResponseStreamEvent
 from .responses import UnknownResponseEvent as UnknownResponseEvent
+from .sessions import AsyncEventPage as AsyncEventPage
 from .sessions import Budget as Budget
 from .sessions import CredentialRejectedEvent as CredentialRejectedEvent
 from .sessions import EventError as EventError
 from .sessions import EventList as EventList
+from .sessions import EventPage as EventPage
 from .sessions import ItemAddedEvent as ItemAddedEvent
 from .sessions import ItemDoneEvent as ItemDoneEvent
 from .sessions import MessageRequeuedEvent as MessageRequeuedEvent

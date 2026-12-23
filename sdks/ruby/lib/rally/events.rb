@@ -349,19 +349,62 @@ module Rally
     field :events, [SessionEvent]
   end
 
-  # A list of session events: what a post stored and ran (+data+ only), or
-  # a page of the log (+data+, +last_sequence+, +has_more+).
+  # A list of session events: what a post stored and ran. A page of the log
+  # is an +EventPage+.
   class EventList < Model
     include Enumerable
 
     field :object
     field :data, [SessionEvent]
+
+    def each(&)
+      Array(data).each(&)
+    end
+  end
+
+  # A page of a session's log, from +sessions.events.list+. +each+ and the
+  # other +Enumerable+ methods read this page; +auto_paging_each+ reads from
+  # it to the end of the log, fetching each further page when it is reached:
+  #
+  #   rally.sessions.events.list(session.id).auto_paging_each do |event|
+  #     puts "#{event.sequence} #{event.type}"
+  #   end
+  class EventPage < EventList
     # The sequence to pass as +after+ for the next page.
     field :last_sequence
     field :has_more
 
-    def each(&)
-      Array(data).each(&)
+    # +next_page+ is called with the sequence to read after.
+    def initialize(data = {}, &next_page)
+      super(data)
+      @next_page = next_page
+    end
+
+    # Whether the page was cut at its limit, so more events follow.
+    def next_page?
+      has_more == true
+    end
+
+    # The page after this one, with the same limit. It is empty when
+    # +next_page?+ is false and nothing was stored since, so calling it
+    # again later reads what the session did in between.
+    def next_page
+      @next_page.call(last_sequence)
+    end
+
+    # Yields every event from this page to the end of the log, or returns
+    # an +Enumerator+ of them without a block.
+    def auto_paging_each(&block)
+      return enum_for(:auto_paging_each) unless block
+
+      # Not +loop+, which would swallow a StopIteration raised by the block.
+      page = self
+      while page
+        page.each(&block)
+        # An empty page has nothing to read on from: with +limit: 0+ it
+        # would be asked for again forever.
+        page = page.next_page? && !page.data.empty? ? page.next_page : nil
+      end
     end
   end
 end

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RallyError, errorFromResponse } from "../../src/error";
+import { APIStatusError, RallyError, errorFromResponse } from "../../src/error";
 
 describe("decoding an error answer", () => {
   it("carries every field of Rally's error body", () => {
@@ -9,7 +9,8 @@ describe("decoding an error answer", () => {
     );
 
     expect(error).toBeInstanceOf(RallyError);
-    expect(error.name).toBe("RallyError");
+    expect(error).toBeInstanceOf(APIStatusError);
+    expect(error.name).toBe("APIStatusError");
     expect({ status: error.status, type: error.type, code: error.code, param: error.param, message: error.message }).toEqual({
       status: 400,
       type: "invalid_request_error",

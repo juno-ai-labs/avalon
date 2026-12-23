@@ -5,7 +5,7 @@ use rally::types::{CompactRequest, CreateResponseRequest, Message, Participant};
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
     // docs:start
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
     let model = "deepseek/deepseek-v4.1-flash-1214";
     let participants = vec![Participant::new("p_maya", "Maya"), Participant::new("p_theo", "Theo")];
 

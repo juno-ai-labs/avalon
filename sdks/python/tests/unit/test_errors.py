@@ -3,6 +3,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+import rally
 from rally import RallyError
 from rally.types import SessionErrorEvent
 
@@ -140,7 +141,7 @@ def test_a_response_stream_that_ends_before_its_final_event_raises() -> None:
     body = 'event: response.created\ndata: {"type":"response.created","sequence_number":0,"response":{"id":"r"}}\n\n'
     stream = Recorder(sse_answer(body)).client().responses.create(model="m", stream=True)
 
-    with pytest.raises(RallyError, match=r"^The stream ended before the response completed\.$"):
+    with pytest.raises(rally.StreamError, match=r"^The stream ended before the response completed\.$"):
         list(stream)
 
 
@@ -224,3 +225,96 @@ def test_an_error_in_a_non_streamed_event_post_is_a_typed_event() -> None:
 
     assert isinstance(event, SessionErrorEvent)
     assert (event.error.code, event.error.message) == ("internal_error", "Rally failed.")
+
+
+@pytest.mark.parametrize(
+    ("status", "kind"),
+    [
+        (400, "BadRequestError"),
+        (401, "AuthenticationError"),
+        (402, "PaymentRequiredError"),
+        (403, "PermissionDeniedError"),
+        (404, "NotFoundError"),
+        (409, "ConflictError"),
+        (422, "UnprocessableEntityError"),
+        (429, "RateLimitError"),
+        (418, "APIStatusError"),
+        (500, "InternalServerError"),
+        (503, "InternalServerError"),
+    ],
+)
+def test_an_answer_outside_2xx_raises_the_class_for_its_status(status: int, kind: str) -> None:
+    client = Recorder(json_answer({"error": {"code": "nope", "message": "No."}}, status=status)).client()
+
+    with pytest.raises(rally.APIStatusError) as raised:
+        client.sessions.retrieve("sess_1")
+
+    assert (type(raised.value).__name__, raised.value.status, raised.value.code) == (kind, status, "nope")
+    assert repr(raised.value) == f"{kind}(status={status}, type=None, code='nope', param=None, message='No.')"
+
+
+def test_a_missing_session_is_caught_by_its_own_except_clause() -> None:
+    client = Recorder(
+        json_answer({"error": {"code": "session_not_found", "message": "No such session."}}, 404)
+    ).client()
+
+    try:
+        client.sessions.retrieve("sess_gone")
+    except rally.NotFoundError as error:
+        caught = f"not found: {error.code}"
+    except rally.APIStatusError:
+        caught = "another status"
+
+    assert caught == "not found: session_not_found"
+
+
+def test_a_refused_connection_is_a_connection_error_and_not_a_timeout() -> None:
+    def refuse(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("connection refused", request=request)
+
+    with pytest.raises(rally.APIConnectionError) as raised:
+        Recorder(refuse).client().sessions.retrieve("sess_1")
+
+    assert type(raised.value) is rally.APIConnectionError
+
+
+def test_a_timeout_is_a_timeout_error_and_a_connection_error() -> None:
+    def stall(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(rally.APIConnectionError) as raised:
+        Recorder(stall).client(timeout=2.0).sessions.retrieve("sess_1")
+
+    assert type(raised.value) is rally.APITimeoutError
+    assert raised.value.message == "Rally did not answer within 2 seconds."
+
+
+def test_the_http_clients_own_timeout_is_a_timeout_error_when_the_client_sets_none() -> None:
+    def stall(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(rally.APIConnectionError) as raised:
+        Recorder(stall).client().sessions.retrieve("sess_1")
+
+    assert type(raised.value) is rally.APITimeoutError
+    assert raised.value.message == "The connection to Rally timed out: ReadTimeout: timed out"
+
+
+def test_a_failure_inside_a_stream_is_a_stream_error() -> None:
+    failed = 'event: error\ndata: {"type":"error","error":{"code":"turn_failed","message":"The turn failed."}}\n\n'
+    cut = 'event: session.item.done\ndata: {"ty'
+    kinds = []
+    for body in (failed, cut):
+        stream = Recorder(sse_answer(body)).client().sessions.events.create("sess_1", events=[], stream=True)
+        with pytest.raises(RallyError) as raised:
+            list(stream)
+        kinds.append((type(raised.value).__name__, raised.value.code))
+
+    assert kinds == [("StreamError", "turn_failed"), ("StreamError", None)]
+
+
+def test_a_client_with_no_base_url_raises_the_base_error() -> None:
+    with pytest.raises(RallyError) as raised:
+        rally.Rally(api_key="rk_unit")
+
+    assert type(raised.value) is RallyError

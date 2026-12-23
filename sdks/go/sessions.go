@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"iter"
 	"maps"
 	"net/http"
 	"net/url"
@@ -132,6 +133,15 @@ func (p SessionUpdateParams) marshalJSON(reveal bool) ([]byte, error) {
 	}
 	return marshalFields(wire(p), extra, reveal, secretField{"agent", p.Agent, p.Agent != nil})
 }
+
+// Session statuses, the values of [Session.Status].
+const (
+	SessionStatusIdle           = "idle"
+	SessionStatusInProgress     = "in_progress"
+	SessionStatusRequiresAction = "requires_action"
+	SessionStatusBudgetReached  = "budget_reached"
+	SessionStatusFailed         = "failed"
+)
 
 // Session is a session as Rally returns it. MCP tokens are never returned.
 type Session struct {
@@ -693,6 +703,42 @@ func (s *EventService) List(ctx context.Context, sessionID string, params EventL
 		return nil, err
 	}
 	return &out, nil
+}
+
+// All returns the stored events after params.After, oldest first, to the end
+// of the log, as an iterator for range. It reads a page of params.Limit
+// events at a time, each when the loop reaches it. An error is the last
+// pair, with a zero event.
+//
+//	for event, err := range client.Sessions.Events.All(ctx, session.ID, rally.EventListParams{}) {
+//		if err != nil {
+//			return err
+//		}
+//		fmt.Println(event.Sequence, event.Type)
+//	}
+func (s *EventService) All(ctx context.Context, sessionID string, params EventListParams, opts ...Option) iter.Seq2[SessionEvent, error] {
+	return func(yield func(SessionEvent, error) bool) {
+		params := params // each range starts at the caller's After
+		for {
+			page, err := s.List(ctx, sessionID, params, opts...)
+			if err != nil {
+				yield(SessionEvent{}, err)
+				return
+			}
+			for _, event := range page.Data {
+				if !yield(event, nil) {
+					return
+				}
+			}
+			// An empty page has nothing to read on from: with a Limit of 0
+			// it would be asked for again forever.
+			if !page.HasMore || len(page.Data) == 0 {
+				return
+			}
+			after := page.LastSequence
+			params.After = &after
+		}
+	}
 }
 
 func decodeSessionEvent(data []byte, eventType string) (SessionEvent, error) {

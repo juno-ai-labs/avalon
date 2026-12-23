@@ -10,7 +10,7 @@ import (
 	"log"
 	"os"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 func ExampleNewClient() {
@@ -95,12 +95,16 @@ func Example_multiPerson() {
 	for _, item := range resp.Output {
 		transcript = append(transcript, item)
 		switch item.Type {
-		case "rally:no_reply":
+		case rally.ItemNoReply:
 			fmt.Println("The message was for the people, not the agent.")
-		case "rally:refused_call":
+		case rally.ItemRefusedCall:
 			fmt.Println("Refused:", item.Message)
-		case "function_call":
-			fmt.Printf("%s(%s) for %s\n", item.Name, item.Arguments, *item.OnBehalfOf)
+		case rally.ItemFunctionCall:
+			fmt.Printf("%s(%s)", item.Name, item.Arguments)
+			if item.OnBehalfOf != nil { // nil when the call acted for no one
+				fmt.Print(" for ", *item.OnBehalfOf)
+			}
+			fmt.Println()
 			transcript = append(transcript, rally.FunctionCallOutput{CallID: item.CallID, Output: rally.Text(`{"booked":true}`)})
 		}
 	}
@@ -142,7 +146,7 @@ func ExampleSessionService_New() {
 	}
 	for _, event := range list.Data {
 		// The turn hands function calls to you and waits for their results.
-		if event.Type == rally.EventItemDone && event.Item.Type == "function_call" {
+		if event.Type == rally.EventItemDone && event.Item.Type == rally.ItemFunctionCall {
 			_, err := client.Sessions.Events.New(ctx, session.ID, rally.EventNewParams{Events: []rally.ClientEvent{
 				rally.ToolResultEvent{CallID: event.Item.CallID, Output: rally.Text(`{"status":"shipped"}`)},
 			}})
@@ -153,11 +157,34 @@ func ExampleSessionService_New() {
 	}
 
 	// Read the log from any sequence on.
-	page, err := client.Sessions.Events.List(ctx, session.ID, rally.EventListParams{After: rally.Ptr[int64](0)})
+	for event, err := range client.Sessions.Events.All(ctx, session.ID, rally.EventListParams{After: rally.Ptr[int64](0)}) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(event.Sequence, event.Type)
+	}
+}
+
+func ExampleStream_All() {
+	client, err := rally.NewClient()
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(len(page.Data), "events")
+	stream, err := client.Responses.NewStreaming(context.Background(), rally.ResponseNewParams{
+		Model: "openai/gpt-5-mini",
+		Input: rally.InputText("Write a haiku about rain."),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for event, err := range stream.All() {
+		if err != nil {
+			log.Fatal(err)
+		}
+		if event.Type == rally.EventOutputTextDelta {
+			fmt.Print(event.Delta)
+		}
+	}
 }
 
 func ExampleError() {

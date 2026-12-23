@@ -148,7 +148,7 @@ describe("retries", () => {
     const { rally, sent } = scripted([new Response("", { status: 503 }), Response.json({ id: "sess_2" })], { maxRetries: 2 });
 
     const error = await failure(rally.sessions.create({ agent: { model: "test/model" } }, { maxRetries: 2 }));
-    expect(error).toMatchObject({ name: "RallyError", status: 503 });
+    expect(error).toMatchObject({ name: "APIStatusError", status: 503 });
     expect(sent).toHaveLength(1);
   });
 });
@@ -359,7 +359,26 @@ describe("streams", () => {
     const seen: ResponseStreamEvent["type"][] = [];
     const error = await failure((async () => { for await (const event of stream) seen.push(event.type); })());
     expect(seen).toEqual(["response.created", "response.output_text.delta"]);
-    expect(error).toMatchObject({ status: null, message: "The stream ended before Rally sent its final event." });
+    expect(error).toMatchObject({ name: "StreamError", status: null, message: "The stream ended before Rally sent its final event." });
+  });
+
+  it("raises APIConnectionError, keeping the cause, when the connection drops while a stream is read", async () => {
+    const dropped = new Error("socket hang up");
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(`event: response.created\ndata: ${JSON.stringify(created)}\n\n`));
+      },
+      pull(controller) {
+        controller.error(dropped);
+      },
+    });
+    const { rally } = scripted([new Response(body, { headers: { "content-type": "text/event-stream" } })]);
+
+    const stream = await rally.responses.create({ model: "test/model", stream: true });
+    const seen: ResponseStreamEvent["type"][] = [];
+    const error = await failure((async () => { for await (const event of stream) seen.push(event.type); })());
+    expect(seen).toEqual(["response.created"]);
+    expect(error).toMatchObject({ name: "APIConnectionError", status: null, cause: dropped });
   });
 
   it("raises when a session stream is cut inside an event, after the whole events", async () => {

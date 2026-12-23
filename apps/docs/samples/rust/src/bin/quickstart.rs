@@ -2,7 +2,7 @@ use rally::types::{Addressing, CreateResponseRequest, Message, Participant};
 
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
-    let client = rally::Client::new()?; // reads RALLY_BASE_URL and RALLY_API_KEY
+    let client = rally::Client::from_env()?; // reads RALLY_BASE_URL and RALLY_API_KEY
 
     let request = CreateResponseRequest {
         participants: Some(vec![Participant::new("p_maya", "Maya"), Participant::new("p_theo", "Theo")]),

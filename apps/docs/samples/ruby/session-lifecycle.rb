@@ -24,13 +24,8 @@ puts "removed: #{left.deleted}"
 # docs:end
 
 # docs:start list
-after = 0
-loop do
-  page = rally.sessions.events.list(session_id, after: after, limit: 100)
-  page.each { |event| puts "#{event.sequence} #{event.type}" }
-  after = page.last_sequence
-  break unless page.has_more
-end
+page = rally.sessions.events.list(session_id, after: 0, limit: 100)
+page.auto_paging_each { |event| puts "#{event.sequence} #{event.type}" }
 # docs:end
 
 # docs:start delete

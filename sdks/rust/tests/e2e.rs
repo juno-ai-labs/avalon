@@ -9,7 +9,7 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use rally::types::{
     AddressingDecision, AddressingSource, Agent, ClientEvent, CompactRequest,
     CreateResponseRequest, CreateSessionRequest, FunctionCallOutput, FunctionTool, InputMessage,
@@ -643,6 +643,21 @@ async fn session_events_stream_as_they_happen_and_list_after_a_sequence() {
     );
     assert!(first_two.has_more);
     assert_eq!(first_two.last_sequence, stored[2]);
+
+    let all: Vec<Option<u64>> = events
+        .list_all(&ListEventsQuery {
+            after: Some(message_sequence),
+            limit: Some(2),
+        })
+        .map_ok(|event| event.sequence)
+        .try_collect()
+        .await
+        .unwrap();
+    assert_eq!(
+        all.into_iter().flatten().collect::<Vec<_>>(),
+        stored[1..],
+        "two at a time, to the end of the log"
+    );
 }
 
 // Retries are safe for session events: a post repeated with the same client

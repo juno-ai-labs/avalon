@@ -6,12 +6,13 @@ use rally::types::{Budget, UpdateSessionRequest};
 use rally::types::PutParticipantRequest;
 // docs:end
 // docs:start list
+use futures_util::TryStreamExt;
 use rally::types::ListEventsQuery;
 // docs:end
 
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
     let request = CreateSessionRequest::new(Agent::new("deepseek/deepseek-v4.1-flash-1214"))
         .with_participants([Participant::new("p_maya", "Maya")]);
     let session_id = client.sessions().create(&request).await?.id;
@@ -47,17 +48,10 @@ async fn main() -> Result<(), rally::Error> {
     // docs:end
 
     // docs:start list
-    let mut after = 0;
-    loop {
-        let query = ListEventsQuery { after: Some(after), limit: Some(100) };
-        let page = client.sessions().events(&session_id).list(&query).await?;
-        for event in &page.data {
-            println!("{} {}", event.sequence.unwrap_or_default(), event.type_name());
-        }
-        after = page.last_sequence;
-        if !page.has_more {
-            break;
-        }
+    let query = ListEventsQuery { after: Some(0), limit: Some(100) };
+    let mut events = client.sessions().events(&session_id).list_all(&query);
+    while let Some(event) = events.try_next().await? {
+        println!("{} {}", event.sequence.unwrap_or_default(), event.type_name());
     }
     // docs:end
 

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"log"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 func main() {
@@ -67,21 +67,12 @@ func run(ctx context.Context) error {
 	// docs:end
 
 	// docs:start list
-	var after int64
-	for {
-		page, err := client.Sessions.Events.List(ctx, sessionID, rally.EventListParams{
-			After: &after, Limit: rally.Ptr[int64](100),
-		})
+	params := rally.EventListParams{After: rally.Ptr[int64](0), Limit: rally.Ptr[int64](100)}
+	for event, err := range client.Sessions.Events.All(ctx, sessionID, params) {
 		if err != nil {
 			return err
 		}
-		for _, event := range page.Data {
-			fmt.Println(event.Sequence, event.Type)
-		}
-		after = page.LastSequence
-		if !page.HasMore {
-			break
-		}
+		fmt.Println(event.Sequence, event.Type)
 	}
 	// docs:end
 

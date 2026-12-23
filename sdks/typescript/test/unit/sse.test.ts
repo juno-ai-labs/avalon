@@ -68,7 +68,7 @@ describe("the server-sent events parser", () => {
         for await (const event of readServerSentEvents(bytes([encoder.encode(`data: whole\n\n${tail}`)]))) events.push(event);
       })().then(() => null, (thrown: unknown) => thrown);
       expect(events).toEqual([{ event: null, data: "whole" }]);
-      expect(error).toMatchObject({ name: "RallyError", status: null, message: "The stream ended in the middle of an event." });
+      expect(error).toMatchObject({ name: "StreamError", status: null, message: "The stream ended in the middle of an event." });
     }
   });
 

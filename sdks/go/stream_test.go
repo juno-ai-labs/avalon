@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"testing"
+	"time"
 
-	rally "github.com/juno-ai-labs/avalon/sdks/go"
+	rally "github.com/juno-ai-labs/avalon/sdks/go/v2"
 )
 
 func readResponseStream(t *testing.T, f *fakeRally) ([]string, error) {
@@ -75,6 +78,9 @@ func TestAResponseStreamCutShortIsAnError(t *testing.T) {
 	var rerr *rally.Error
 	if !errors.As(err, &rerr) || rerr.Message != "the stream ended before Rally sent its final event" {
 		t.Errorf("err = %v after %v, want the stream-ended error", err, types)
+	}
+	if !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Errorf("err = %v, want it to wrap io.ErrUnexpectedEOF", err)
 	}
 }
 
@@ -146,6 +152,9 @@ func TestASessionStreamCutInsideAnEventIsAnError(t *testing.T) {
 	if !errors.As(stream.Err(), &rerr) || rerr.Message != "the stream ended in the middle of an event" {
 		t.Errorf("err = %v, want the cut-short error", stream.Err())
 	}
+	if !errors.Is(stream.Err(), io.ErrUnexpectedEOF) {
+		t.Errorf("err = %v, want it to wrap io.ErrUnexpectedEOF", stream.Err())
+	}
 	if len(events) != 1 || events[0].Behind != "turn_1" {
 		t.Errorf("events = %+v, want the whole queued event first", events)
 	}
@@ -186,5 +195,83 @@ func TestClosingAStreamEarlyEndsIt(t *testing.T) {
 	}
 	if err := stream.Close(); err != nil {
 		t.Errorf("a second Close = %v", err)
+	}
+}
+
+func TestRangingOverAStreamYieldsItsEventsThenItsError(t *testing.T) {
+	f := newFakeRally(t, sse(
+		"data: {\"type\":\"session.turn.queued\",\"sequence\":3,\"behind\":\"turn_1\"}\n\n",
+		"data: {\"type\":\"session.idle\",\"sequence\":4}\n\n",
+		"event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"internal_error\",\"message\":\"Rally failed.\"}}\n\n",
+	))
+	stream, err := f.client(t).Sessions.Events.NewStreaming(context.Background(), "s", rally.EventNewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for event, err := range stream.All() {
+		if err != nil {
+			var rerr *rally.Error
+			if !errors.As(err, &rerr) {
+				t.Fatalf("err = %v, want a *rally.Error", err)
+			}
+			got = append(got, "error "+rerr.Code)
+			continue
+		}
+		got = append(got, event.Type)
+	}
+	want := []string{"session.turn.queued", "session.idle", "error internal_error"}
+	if len(got) != 3 || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Errorf("ranged = %v, want %v", got, want)
+	}
+}
+
+func TestRangingOverACleanStreamYieldsNoError(t *testing.T) {
+	f := newFakeRally(t, sse("data: {\"type\":\"session.idle\",\"sequence\":4}\n\n"))
+	stream, err := f.client(t).Sessions.Events.NewStreaming(context.Background(), "s", rally.EventNewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for event, err := range stream.All() {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, event.Type)
+	}
+	if len(got) != 1 || got[0] != "session.idle" {
+		t.Errorf("ranged = %v, want one session.idle", got)
+	}
+}
+
+func TestLeavingARangeOverAStreamClosesIt(t *testing.T) {
+	released := make(chan struct{})
+	f := newFakeRally(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"session.in_progress\",\"sequence\":1}\n\n")
+		w.(http.Flusher).Flush()
+		// Held open until the client goes away.
+		<-r.Context().Done()
+		close(released)
+	})
+	stream, err := f.client(t).Sessions.Events.NewStreaming(context.Background(), "s", rally.EventNewParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// So a failure prints its message: the fake server waits for the client to go away.
+	t.Cleanup(func() { _ = stream.Close() })
+	for event, err := range stream.All() {
+		if err != nil || event.Type != "session.in_progress" {
+			t.Fatalf("event = %+v, err = %v", event, err)
+		}
+		break
+	}
+	select {
+	case <-released:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server still holds the stream open after the loop was left")
+	}
+	if stream.Next() {
+		t.Error("Next after the range reported an event, want a closed stream")
 	}
 }
