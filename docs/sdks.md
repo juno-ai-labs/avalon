@@ -147,12 +147,11 @@ where they say what happened.
 | --- | --- | --- |
 | TypeScript | [`@juno-ai-labs/rally`](https://www.npmjs.com/package/@juno-ai-labs/rally) on npm | `package.json` |
 | Python | [`rallywithai`](https://pypi.org/project/rallywithai/) on PyPI | `pyproject.toml` and `uv.lock` (`uv version <version>` sets both) |
-| Rust | [`rallywithai`](https://crates.io/crates/rallywithai) on crates.io | `Cargo.toml` and `Cargo.lock`; a major version also changes the install line in `README.md` |
+| Rust | [`rallywithai`](https://crates.io/crates/rallywithai) on crates.io | `Cargo.toml`, `Cargo.lock` and `apps/docs/samples/rust/Cargo.lock`; a major version also changes the install line in `README.md` |
 | Ruby | [`rallywithai`](https://rubygems.org/gems/rallywithai) on RubyGems | `lib/rally/version.rb` |
 | Go | `github.com/juno-ai-labs/avalon/sdks/go/v2`, served by the Go proxy | `version.go`; a major version also changes the module path's `/v2` ending, in `go.mod` and in every import |
 
-**To release one SDK, change its version and merge that to `main`.** Nothing
-else: no tag is pushed by hand.
+**To release one SDK, change its version and merge that to `main`.**
 
 `.github/workflows/publish-sdks.yml` runs when a change under `sdks/` reaches
 `main`. It reads each SDK's version and releases the ones that have no tag
@@ -169,35 +168,23 @@ out. The five are versioned apart.
   module path ends in the version's major.
 - **No registry lets a version be replaced**, so a bad release is fixed by the
   next version.
-- **If a registry took a package and the tag push then failed**, the next run
-  tries that version again and the registry refuses it. Push that one tag by
-  hand.
+- **If a registry took a package and the tag push then failed**, rerun the
+  failed job on that run: it tags the commit that was published. Until the
+  tag exists, every later run tries that version again and the registry
+  refuses it. To tag by hand, tag the commit that run published, not the
+  current `main`.
 
 **The workflow holds no registry token.** Each registry is set to trust this
 repository, the file name `publish-sdks.yml` and the GitHub environment
 `registries`. Required reviewers on that environment make a person approve
-each publish, Go's included; with none set, a merge publishes on its own. The
-first release of each package needs this setup, once:
+each publish, Go's included; with none set, a merge publishes on its own.
 
-- **PyPI.** Add a pending publisher at
-  <https://pypi.org/manage/account/publishing/> for project `rallywithai`, then
-  merge the version. A pending publisher does not reserve the name.
-- **RubyGems.** Add a pending trusted publisher at
-  <https://rubygems.org/profile/oidc/pending_trusted_publishers> for gem
-  `rallywithai`, from the account whose id the workflow passes as `owner`, then
-  merge the version.
-- **npm.** A package must exist before npm can trust a workflow, so publish the
-  first version by hand and push its tag by hand, so the workflow does not try
-  it. An owner of the `juno-ai-labs`
-  npm organization runs `npm login`, then in `sdks/typescript`
-  `pnpm pack --out rally.tgz` and `npm publish rally.tgz`. Then add the trusted
-  publisher in the package's settings and allow `npm publish`. npm drops a
-  trusted publisher that has not published within two days, so add it just
-  before the second release.
-- **crates.io.** The first version is by hand here too, tag included:
-  `cargo login`, then `cargo publish` in `sdks/rust`. Then add the trusted
-  publisher in the crate's settings.
-- **Go.** Nothing to set up.
+npm, PyPI and RubyGems have each published through this workflow. crates.io
+has not: its 1.0.0 was published by hand, and the crate's settings need this
+workflow added as a trusted publisher before the first release from here. A
+new package needs the same once: a pending publisher on PyPI or RubyGems, or
+on npm and crates.io a first version published by hand, with its tag, before
+the registry can trust a workflow.
 
 ## Invariants
 
@@ -289,7 +276,8 @@ typecheck` and `pnpm test` build it first; the two chat examples under
 **What changed:** `publish-sdks.yml` runs when a change under `sdks/` reaches
 `main`, releases each SDK whose version has no tag, and pushes the tag itself
 after the registry takes the package. It no longer runs on a pushed tag. Go
-gained `version.go`, and sends its version in `User-Agent` as the others do.
+gained `version.go`, and sends its version in `User-Agent` as Python, Ruby and
+Rust do.
 
 **Why:** A release was two steps, and the second, a tag pushed by hand, was
 forgotten or out of reach: 2.0.0 was merged while the docs site already

@@ -78,8 +78,6 @@ jobs:
     if: needs.plan.outputs.typescript
     runs-on: ubuntu-latest
     environment: registries
-    env:
-      VERSION: ${{ needs.plan.outputs.typescript }}
     permissions:
       contents: read
       id-token: write
@@ -119,6 +117,9 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          # CI writes that cache from an unpinned action; a publish reads none.
+          enable-cache: false
       - name: Check uv reads the version the plan read
         run: test "$(uv version --short)" = "$VERSION"
       - run: uv build
@@ -176,11 +177,12 @@ jobs:
       - run: gem build rallywithai.gemspec --output rallywithai.gem
       - run: gem push rallywithai.gem
 
-  # Tags each SDK whose publish job passed. Pushing a tag that already points
-  # at this commit changes nothing, so a rerun after another SDK failed is safe.
+  # Tags each SDK whose publish job passed, even in a cancelled run: what a
+  # registry took must be tagged. Pushing a tag that already points at this
+  # commit changes nothing, so a rerun after another SDK failed is safe.
   tag:
     needs: [plan, typescript, python, rust, ruby]
-    if: ${{ !cancelled() && needs.plan.outputs.any }}
+    if: ${{ always() && needs.plan.outputs.any }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -192,8 +194,10 @@ jobs:
         run: |
           for sdk in typescript python rust ruby; do
             [ "$(jq -r ".$sdk.result" <<<"$NEEDS")" = success ] || continue
-            git push origin "$GITHUB_SHA:refs/tags/sdks/$sdk/v$(jq -r ".plan.outputs.$sdk" <<<"$NEEDS")"
+            # One refused tag must not leave the SDKs after it untagged.
+            git push origin "$GITHUB_SHA:refs/tags/sdks/$sdk/v$(jq -r ".plan.outputs.$sdk" <<<"$NEEDS")" || failed=1
           done
+          exit "${failed:-0}"
 
   # A Go module has no upload: the pushed tag is the release, live at once.
   # Asking the public proxy for it puts the version on pkg.go.dev.
