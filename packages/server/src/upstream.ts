@@ -173,13 +173,14 @@ export interface ModelCall {
   status: "completed" | "incomplete" | "failed" | "ended";
   /** The upstream's final response object, when it sent one. */
   response: Record<string, unknown> | null;
-  /** What the call cost, from the final response; zero when it was not metered. */
+  /** What the call cost, from the final response; zero when there was none. */
   usage: UpstreamUsage;
   /**
    * The call is one to meter: it ended with a final response, and a failed
-   * one reported a cost or a token. A `response.failed` with neither
-   * (OpenRouter sends one when the provider failed before serving) charged
-   * nothing, so it is not metered and is not logged as a missing cost.
+   * one served output or reported a cost or a token. A `response.failed`
+   * with none of those (OpenRouter sends one when the provider failed before
+   * serving) charged nothing, so it is not metered and is not logged as a
+   * missing cost.
    */
   metered: boolean;
   /** The model the upstream reported, or the one asked for. */
@@ -200,6 +201,7 @@ export async function readModelCall(
   let status: ModelCall["status"] = "ended";
   let response: Record<string, unknown> | null = null;
   let error: UpstreamError | null = null;
+  let served = false;
   for await (const event of events) {
     switch (event.type) {
       case "response.completed":
@@ -219,18 +221,19 @@ export async function readModelCall(
         error ??= upstreamError(502, event.code, "stream_error", typeof event.message === "string" ? event.message : null);
         break;
       default:
+        if (event.type.startsWith("response.output_") || event.type.startsWith("response.function_call_arguments")) served = true;
         if (input.onEvent) await input.onEvent(event);
     }
   }
   if (status === "ended") error = new UpstreamError(502, "stream_ended", "The upstream stream ended before the response completed.");
   if (status === "completed" || status === "incomplete") error = null;
-  const reported = readUsage(response?.usage);
-  const metered = response !== null && (status !== "failed" || !reported.cost_missing || reported.input_tokens + reported.output_tokens > 0);
+  const usage = readUsage(response?.usage);
+  const charged = served || usage.cost > 0 || usage.input_tokens + usage.output_tokens > 0;
   return {
     status,
     response,
-    usage: metered ? reported : emptyUsage(),
-    metered,
+    usage,
+    metered: response !== null && (status !== "failed" || charged),
     model: typeof response?.model === "string" ? response.model : input.model,
     error,
   };

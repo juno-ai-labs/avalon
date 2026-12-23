@@ -40,8 +40,8 @@ export interface LoopHooks {
   /** When the model starts a function call, before its arguments arrive. Not awaited. */
   onCallAdded?(item: Item): void;
   /**
-   * After each model call the upstream reported a final response for, whether
-   * it completed, was incomplete or failed: the one place a call is metered.
+   * After each metered model call (`ModelCall.metered`), whether it
+   * completed, was incomplete or failed: the one place a call is metered.
    * `stop` ends the loop (a budget or zero credit). `final` is set when the
    * call answered (completed or incomplete) without calling a tool, so no
    * step follows it: its verdict could change only how the answer reads.
@@ -84,9 +84,9 @@ export interface LoopResult {
  * and call it again until it answers, a call must go to the developer, or the
  * turn is stopped. Nothing here survives the request.
  *
- * Every model call is read to its end and metered, even when the caller has
- * gone (`signal` aborted) or a hook failed part way: the upstream charged for
- * it either way. From that moment no hook but `afterModelCall` runs, and once
+ * Every model call is read to its end and, when `metered`, metered even when
+ * the caller has gone (`signal` aborted) or a hook failed part way: the
+ * upstream charged for it either way. From that moment no hook but `afterModelCall` runs, and once
  * the call is metered the loop throws instead of starting another.
  */
 export async function runLoop(input: LoopInput): Promise<LoopResult> {
