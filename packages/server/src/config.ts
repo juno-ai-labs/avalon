@@ -48,7 +48,8 @@ export interface UsagePort {
    * the turn the way a budget does. The call that finished an answer (no tool
    * calls) is recorded after the answer was sent, under `waitUntil`, so its
    * refusal stops nothing: the answer reads completed (founder decision,
-   * 2026-12-17). Every call is still recorded once.
+   * 2026-12-17). Every metered call (`ModelCall.metered`) is still recorded
+   * once; a call the provider failed before serving charged nothing and is not.
    */
   record(event: UsageEvent, env: Env): void | Promise<void | { refuse: "insufficient_credits" }>;
 }

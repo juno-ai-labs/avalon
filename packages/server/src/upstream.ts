@@ -175,13 +175,7 @@ export interface ModelCall {
   response: Record<string, unknown> | null;
   /** What the call cost, from the final response; zero when there was none. */
   usage: UpstreamUsage;
-  /**
-   * The call is one to meter: it ended with a final response, and a failed
-   * one served output or reported a cost or a token. A `response.failed`
-   * with none of those (OpenRouter sends one when the provider failed before
-   * serving) charged nothing, so it is not metered and is not logged as a
-   * missing cost.
-   */
+  /** Send to the usage port: false only without a final response, or for a failure that served nothing and reported no cost or token. */
   metered: boolean;
   /** The model the upstream reported, or the one asked for. */
   model: string;

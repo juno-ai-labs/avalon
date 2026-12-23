@@ -66,7 +66,7 @@ usage: {
 },
 ```
 
-`record` runs once for each model call, addressing decisions and summaries included. `event.id` is unique, and `cost` is in US dollars. When `costMissing` is `true`, OpenRouter did not report the full cost, so `cost` is too low, usually 0. The call was not free.
+`record` runs once for each model call, addressing decisions and summaries included. The exception is a call the provider failed before serving anything, with no output, no tokens and no cost: nothing was charged, so nothing is recorded. `event.id` is unique, and `cost` is in US dollars. When `costMissing` is `true`, OpenRouter did not report the full cost, so `cost` is too low, usually 0. The call was not free.
 
 An error in `record` can fail the turn. If you only track costs, catch it yourself.
 

@@ -414,7 +414,8 @@ nothing: it is not metered at all and logs no missing cost.
   one that failed and one whose caller went away. A call missed gives away
   its cost. Guard: `test/metering.test.ts`. A call whose cost the upstream
   did not report is metered flagged `costMissing` and logged, never as free.
-  Guard: `test/cost-missing.test.ts`.
+  A failed call that served no output and reported no cost and no token was
+  not charged, and is not metered. Guard: `test/cost-missing.test.ts`.
 - **Money that is stored or gates a request is integer micro-dollars.** A
   float sum stops a turn early or late at the budget. Guard:
   `test/budget-arithmetic.test.ts`, which also covers a budget changed
@@ -623,17 +624,30 @@ developers' MCP servers are any host, and many cannot yet.
 
 ### 2026-12-23 — A call the provider failed before serving is not metered
 
-Production logged `rally_cost_missing` at error level for every OpenRouter
-`server_error` (a provider 502), with zero tokens: the `response.failed` event
-carried no usage, so it read as a charged call with an unreported cost, and
-the platform wrote a zero ledger row flagged for settlement. Each upstream
-outage therefore doubled as a false billing alarm. `readModelCall` now says
-whether a call is `metered`: a failed call that streamed no output and
-reported no cost and no token is not, and neither the loop nor compaction
-sends it to the usage port. Rejected: treating any `response.failed` as
-unmetered, or keying on the `usage` object's absence, either of which would
-let a call that failed after serving output pass as free. A future change
-must keep a failure that served output or reported any usage metered.
+**What changed:** A model call that failed without streaming output and
+without reporting a cost or a token is no longer sent to the usage port, so
+it records no usage and logs no `rally_cost_missing`. Every other call,
+failed ones included, is metered as before.
+
+**Why:** Production logged `rally_cost_missing` at error level for every
+OpenRouter `server_error` (a provider 502), 44 in one evening, each with zero
+tokens. The `response.failed` carried no usage, so it read as a charged call
+with an unreported cost, and the platform wrote a zero ledger row flagged for
+settlement. Every upstream outage became a false billing alarm that buried a
+real one.
+
+**Considered and rejected:** Treating any `response.failed` as unmetered, or
+keying on the `usage` object's absence. Either would let a call that failed
+after streaming output, or a BYOK call that reported only OpenRouter's share,
+pass as free.
+
+**Consequences:** `ModelCall.metered` is the one gate; the loop and compaction
+both read it, and a new caller of `readModelCall` must too. A failure that
+served output or reported any usage stays metered. An unserved failure on a
+spent hosted account no longer reaches the usage port's refusal, so its turn
+releases the queue as an ordinary failure would.
+
+Shipped in #1778.
 
 ### 2026-12-17 — The server is a fetch handler with ports
 
