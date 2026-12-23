@@ -34,8 +34,8 @@ export interface LedgerView {
 const ACTIVITY_SORTS = {
   time: "created_at",
   cost: "-amount_micro",
-  input: "coalesce((detail ->> 'input_tokens')::bigint, 0)",
-  output: "coalesce((detail ->> 'output_tokens')::bigint, 0)",
+  input: "coalesce((detail ->> 'input_tokens')::numeric, 0)",
+  output: "coalesce((detail ->> 'output_tokens')::numeric, 0)",
 };
 
 /** Which model calls to list, in what order, and which page of them. An absent filter matches every call. */

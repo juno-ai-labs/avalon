@@ -900,6 +900,10 @@ table[aria-busy="true"] tbody {
   height: 2.5rem;
 }
 
+.filters input:user-invalid {
+  border-color: var(--error);
+}
+
 /* Inside the field: the settings column clips what reaches past its edge. */
 .filters :focus-visible {
   outline-offset: -2px;

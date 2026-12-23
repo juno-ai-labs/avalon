@@ -61,13 +61,13 @@ describe("the console's activity", () => {
     expect((await platform.respond(ada.key, 0.25)).status).toBe(200);
 
     const body = await activity(ada.token);
-    expect(body).toMatchObject({ count: 1, page: 1, total_usd: -0.25, models: ["deepseek/deepseek-v4.1-flash-1214"] });
-    expect(body.calls).toEqual([expect.objectContaining({ kind: "usage", amount_usd: -0.25, detail: expect.objectContaining({ key_id: ada.keyId }) })]);
+    expect(body).toMatchObject({ count: 1, page: 1, page_size: 50, total_usd: -0.25, models: ["deepseek/deepseek-v4.1-flash-1214"] });
+    expect(body.calls).toEqual([expect.objectContaining({ kind: "usage", amount_usd: -0.25, detail: expect.objectContaining({ key_id: ada.keyId, input_tokens: 10, output_tokens: 5 }) })]);
   });
 
   it("pages through every call once, newest first, and answers the last page for one past it", async () => {
-    // Two calls to a time, so a page boundary falls where only the id can order them.
-    const ada = await withCalls(Array.from({ length: 101 }, (_, index) => ({ at: 1_000 + Math.floor((index + 1) / 2), cost: 0.01 })));
+    // Two calls to a time, and each page ends between the two of a pair, where only the id can order them.
+    const ada = await withCalls(Array.from({ length: 101 }, (_, index) => ({ at: 1_000 + Math.floor(index / 2), cost: 0.01 })));
 
     const pages = [await activity(ada.token), await activity(ada.token, "?page=2"), await activity(ada.token, "?page=3")];
     expect(pages.map((body) => [body.page, body.calls.length, body.count, body.total_usd])).toEqual([
@@ -101,6 +101,7 @@ describe("the console's activity", () => {
     expect(await matching("?key_id=key_other")).toEqual([[4_000], 1, -0.4]);
     expect(await matching("?since=2000&until=4000")).toEqual([[3_000, 2_000], 2, -0.5]);
     expect(await matching("?model=b/two&kind=inference")).toEqual([[2_000], 1, -0.2]);
+    expect(await matching("?model=&kind=&key_id=&since=&until=4000&page=")).toEqual([[3_000, 2_000, 1_000], 3, -0.6]);
     expect(await matching("?model=c/three")).toEqual([[], 0, 0]);
   });
 
@@ -108,7 +109,8 @@ describe("the console's activity", () => {
     const ada = await withCalls([
       { at: 1_000, cost: 0.2, input: 9, output: 100 },
       { at: 2_000, cost: 0.3, input: 100, output: 10 },
-      { at: 3_000, cost: 0.1, input: 10, output: 9 },
+      // An upstream's count is stored as it came, whole or not.
+      { at: 3_000, cost: 0.1, input: 10.5, output: 9.5 },
     ]);
     const ordered = async (sort: string) => [times(await activity(ada.token, `?sort=${sort}`)), times(await activity(ada.token, `?sort=${sort}&order=asc`))];
 
@@ -129,7 +131,7 @@ describe("the console's activity", () => {
       expect(await platform.call("/console/api/activity", token ? { token } : {})).toMatchObject({ status: 401, body: { error: { code: "not_signed_in" } } });
     }
     const ada = await platform.signUp("ada");
-    for (const [query, param] of [["page=0", "page"], ["sort=model", "sort"], ["since=monday", "since"]] as const) {
+    for (const [query, param] of [["page=0", "page"], ["sort=model", "sort"], ["since=monday", "since"], ["model=%00", "model"], ["key_id=a%00", "key_id"]] as const) {
       expect(await platform.call(`/console/api/activity?${query}`, { token: ada.token })).toMatchObject({ status: 400, body: { error: { code: "invalid_field", param } } });
     }
   });

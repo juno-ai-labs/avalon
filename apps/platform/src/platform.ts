@@ -37,10 +37,10 @@ export interface PlatformConfig {
   now?: () => number;
 }
 
-/** How many model calls the console's overview shows, beside every payment. A display choice, not a limit on anything. */
+/** How many model calls `/console/api/account` answers, beside every payment, for a console tab opened before the activity page read its own. */
 const RECENT_USAGE_ROWS = 50;
 
-/** How many model calls one page of the console's activity shows. A display choice too. */
+/** How many model calls one page of the console's activity shows. A display choice, not a limit on anything. */
 const ACTIVITY_PAGE_ROWS = 50;
 
 // `request` is the secret `/sign-in` answers. A browser passes the one it has
@@ -53,10 +53,12 @@ const showCodeBody = z.object({ token: z.string().min(1) });
 const codeBody = z.object({ request: requestSecret, code: z.string().transform((code) => code.replace(/\s/gu, "")).pipe(z.string().regex(/^\d{6}$/u)) });
 const keyBody = z.object({ name: z.string().min(1) });
 const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
+// Postgres has no NUL in its text.
+const textParam = z.string().refine((value) => !value.includes("\0"));
 const activityParams = z.object({
-  model: z.string().optional(),
+  model: textParam.optional(),
   kind: z.enum(["inference", "decision", "compaction"]).optional(),
-  key_id: z.string().optional(),
+  key_id: textParam.optional(),
   since: z.coerce.number().int().optional(),
   until: z.coerce.number().int().optional(),
   sort: z.enum(["time", "cost", "input", "output"]).default("time"),
@@ -248,7 +250,9 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     }
     if (route === "/activity" && request.method === "GET") {
       if (!token) throw notSignedIn();
-      const { key_id: keyId, ...query } = checked(activityParams, Object.fromEntries(url.searchParams), "query");
+      // An empty parameter is an absent one.
+      const given = [...url.searchParams].filter(([, value]) => value !== "");
+      const { key_id: keyId, ...query } = checked(activityParams, Object.fromEntries(given), "query");
       const activity = await accounts.activity(token, { ...query, keyId }, ACTIVITY_PAGE_ROWS);
       if (!activity) throw notSignedIn();
       return json({

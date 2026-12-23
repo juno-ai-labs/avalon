@@ -118,7 +118,8 @@ function route() {
   const match = location.pathname.match(/^\/settings(?:\/([^/]+))?/);
   const tab = match ? (TABS.includes(match[1]) ? match[1] : "credits") : null;
   if (match && !account) {
-    localStorage.setItem(NEXT, `/settings/${tab}${onActivity() ? location.search : ""}`);
+    // A link opened signed out keeps its filters. A tab signed out while open does not: the next account may be another.
+    localStorage.setItem(NEXT, `/settings/${tab}${onActivity() && routed === null ? location.search : ""}`);
     openAuth("ask");
     history.replaceState(null, "", "/");
   }
@@ -313,9 +314,9 @@ function changeActivity(changes) {
 function activityQuery() {
   const query = new URLSearchParams(location.search);
   const midnight = (date, daysOn) => {
-    const at = new Date(`${date}T00:00`);
-    at.setDate(at.getDate() + daysOn);
-    return String(at.getTime());
+    // Each day from its own date: where clocks change at midnight, a day added to another is an hour out.
+    const [year, month, day] = date.split("-").map(Number);
+    return String(new Date(year, month - 1, day + daysOn).getTime());
   };
   const [from, to] = [query.get("from"), query.get("to")];
   query.delete("from");
@@ -336,7 +337,10 @@ function renderActivityControls(models) {
   const { elements } = $("activity-filters");
   choices(elements.model, "All models", models.map((model) => [model, model]), query.get("model"));
   choices(elements.key_id, "All keys", account.keys.map((key) => [key.id, `${key.name} (…${key.hint})`]), query.get("key_id"));
-  for (const name of FILTERS) elements[name].value = query.get(name) ?? "";
+  for (const name of FILTERS) {
+    // A date still being typed is not in the address bar yet, and is kept.
+    if (!elements[name].validity.badInput) elements[name].value = query.get(name) ?? "";
+  }
   $("activity-clear").hidden = !FILTERS.some((name) => query.get(name));
   for (const th of document.querySelectorAll("[data-sort]")) {
     if (th.dataset.sort !== (query.get("sort") ?? "time")) th.removeAttribute("aria-sort");
@@ -412,6 +416,7 @@ async function showActivity() {
     renderActivity(answer);
   } else if (activityShown?.query !== wanted) {
     // The calls on screen answer another question. The filters stay, to change or clear.
+    activityShown = null;
     renderActivityControls([]);
     for (const id of ["activity", "activity-pager", "no-activity"]) $(id).hidden = true;
     $("activity-filters").hidden = false;
@@ -419,15 +424,26 @@ async function showActivity() {
 }
 
 $("activity-filters").addEventListener("submit", (event) => event.preventDefault());
-$("activity-filters").addEventListener("change", (event) => changeActivity({ [event.target.name]: event.target.value }));
-$("activity-clear").addEventListener("click", () => changeActivity(Object.fromEntries(FILTERS.map((name) => [name, ""]))));
+$("activity-filters").addEventListener("change", ({ target }) => {
+  // A year is typed a digit at a time, and 0002 is a date too. The fields' `min` refuses those.
+  if (target.validity.valid) changeActivity({ [target.name]: target.value });
+});
+$("activity-clear").addEventListener("click", () => {
+  $("activity-filters").reset();
+  changeActivity(Object.fromEntries(FILTERS.map((name) => [name, ""])));
+});
 for (const th of document.querySelectorAll("[data-sort]")) {
   th.firstElementChild.addEventListener("click", () => {
-    changeActivity({ sort: th.dataset.sort, order: th.getAttribute("aria-sort") === "descending" ? "asc" : "" });
+    // From the address bar, which a click changes before its answer arrives.
+    const query = new URLSearchParams(location.search);
+    const chosen = (query.get("sort") ?? "time") === th.dataset.sort;
+    changeActivity({ sort: th.dataset.sort, order: chosen && query.get("order") !== "asc" ? "asc" : "" });
   });
 }
 for (const id of ["activity-previous", "activity-next"]) {
   $(id).addEventListener("click", async () => {
+    // The next page of the calls on screen, which are about to be replaced.
+    if ($("activity").hasAttribute("aria-busy")) return;
     await changeActivity({ page: $(id).dataset.page });
     window.scrollTo(0, 0);
   });
