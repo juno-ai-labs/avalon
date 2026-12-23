@@ -291,10 +291,13 @@ const KINDS = { inference: "Conversation", decision: "Addressing", compaction: "
 const FILTERS = ["model", "kind", "key_id", "from", "to"];
 
 let activityRead = 0;
-// Whose calls are on screen and which, so they are never left up for others.
+// Whose calls are on screen (a sign-in token) and which (a query), so they are never left up for others.
 let activityShown = null;
 
-/** Opens the activity page with these changes to its query. An empty value takes a parameter out. */
+/**
+ * Changes the activity page's query and reads its calls, not the account,
+ * which a filter does not change. An empty value takes a parameter out.
+ */
 function changeActivity(changes) {
   const query = new URLSearchParams(location.search);
   // Another filter or order is another list, read from its start.
@@ -302,7 +305,8 @@ function changeActivity(changes) {
     if (value) query.set(name, value);
     else query.delete(name);
   }
-  return go(`/settings/activity${query.size > 0 ? `?${query}` : ""}`);
+  history.pushState(null, "", `/settings/activity${query.size > 0 ? `?${query}` : ""}`);
+  return showActivity();
 }
 
 /** What to ask the server for: the address bar's query, with its days as times where this browser is. */
@@ -374,8 +378,14 @@ function renderActivity({ calls, page, page_size: size, count: matching, total_u
 async function showActivity() {
   if (!account || !onActivity()) return;
   const token = localStorage.getItem(TOKEN);
-  const wanted = `${token} ${location.search}`;
+  const wanted = location.search;
   const read = ++activityRead;
+  // Another account's calls go before this one's are asked for, however long they take.
+  if (activityShown?.token !== token) {
+    activityShown = null;
+    $("activity-error").textContent = "";
+    for (const id of ["activity-filters", "activity", "activity-pager", "no-activity"]) $(id).hidden = true;
+  }
   $("activity").setAttribute("aria-busy", "true");
   let answer = null;
   let failed = null;
@@ -387,11 +397,20 @@ async function showActivity() {
   // A newer read is under way, or this one is for someone who has signed out.
   if (read !== activityRead || !account || localStorage.getItem(TOKEN) !== token) return;
   $("activity").removeAttribute("aria-busy");
+  if (failed?.status === 401) {
+    // The sign-in has ended. Reading the account finds that out and asks for another.
+    try {
+      await load();
+      return;
+    } catch (error) {
+      failed = error;
+    }
+  }
   $("activity-error").textContent = failed ? `These calls did not load. ${failed.message}` : "";
   if (answer) {
-    activityShown = wanted;
+    activityShown = { token, query: wanted };
     renderActivity(answer);
-  } else if (activityShown !== wanted) {
+  } else if (activityShown?.query !== wanted) {
     // The calls on screen answer another question. The filters stay, to change or clear.
     renderActivityControls([]);
     for (const id of ["activity", "activity-pager", "no-activity"]) $(id).hidden = true;

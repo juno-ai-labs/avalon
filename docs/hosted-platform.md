@@ -259,10 +259,9 @@ are final, under Delaware law; the text needs legal review before launch.
 `/console/api/account` reads the token's account, balance, keys, every payment
 row of the ledger and the latest 50 model calls in one statement, each part
 scoped to the token's own account in the SQL. `/console/api/activity` answers
-one page of model calls, also in one statement: `model`, `kind`, `key_id`,
-`since` and `until` (milliseconds, `until` excluded) filter, `sort` (`time`,
-`cost`, `input`, `output`) and `order` order, and `page` counts from 1. A page
-past the end answers the last one.
+one page of model calls, also in one statement; `activityParams` in
+`platform.ts` lists its filters and orders. A page past the end answers the
+last one.
 
 **The documentation site.** The platform serves `/docs/` from its own assets.
 The console links to it from every header and footer, and its two self-host
@@ -476,7 +475,8 @@ moves the later rows down by one.
 that becomes slow for a large account, the count, total and model list are what
 to give up first; an index alone does not help while they are there.
 `/console/api/account` still answers the latest 50 calls, which this console no
-longer reads, so that a tab opened before the deploy still works.
+longer reads, so that a tab opened before the deploy still works. Once those tabs
+are gone, a day or so after the deploy, take them out with `RECENT_USAGE_ROWS`.
 
 Shipped in [#1780](https://github.com/juno-ai-labs/avalon/pull/1780).
 
