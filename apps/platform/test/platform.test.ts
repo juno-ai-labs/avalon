@@ -55,7 +55,7 @@ describe("the hosted platform", () => {
     expect(((await paid.json()) as { usage: { cost: number } }).usage.cost).toBe(0.25);
     account = await call("/console/api/account", { token: maya.token });
     expect(account.body.balance_usd).toBe(91.75);
-    expect(account.body.ledger[0]).toMatchObject({ kind: "usage", amount_usd: -0.25, detail: { model: "deepseek/deepseek-v4.1-flash-1214" } });
+    expect((await call("/console/api/activity", { token: maya.token })).body.calls[0]).toMatchObject({ kind: "usage", amount_usd: -0.25, detail: { model: "deepseek/deepseek-v4.1-flash-1214" } });
 
     // A call that spends the rest leaves the balance at zero, and the next request is refused.
     expect((await respond(maya.key, 91.75)).status).toBe(200);

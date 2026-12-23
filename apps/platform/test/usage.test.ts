@@ -15,8 +15,7 @@ afterAll(async () => {
 type Event = Record<string, unknown> & { type: string };
 
 async function usageRows(token: string) {
-  const account = await platform.call("/console/api/account", { token });
-  return account.body.ledger.filter((row) => row.kind === "usage");
+  return (await platform.call("/console/api/activity", { token })).body.calls;
 }
 
 async function openSession(account: Account): Promise<string> {
@@ -48,20 +47,17 @@ describe("the platform's usage adapter", () => {
     expect((await platform.call("/console/api/account", { token: ada.token })).body.balance_usd).toBe(8.9);
   });
 
-  it("lists the latest 50 model calls in the console's ledger, and the purchase before them", async () => {
+  it("answers the account's payments without its model calls", async () => {
     const ada = await platform.signUp("ada");
     await platform.credit(ada.token, 1_000);
     expect((await platform.respond(ada.key, 0.02)).status).toBe(200);
-    // The debit lands after the answer; wait, so this call's row is the oldest.
-    await platform.settled();
-    for (let call = 0; call < 50; call += 1) expect((await platform.respond(ada.key, 0.01)).status).toBe(200);
 
-    const { ledger } = (await platform.call("/console/api/account", { token: ada.token })).body;
-    expect(ledger.slice(0, 50).map((row) => [row.kind, row.amount_usd])).toEqual(Array(50).fill(["usage", -0.01]));
-    expect(ledger.slice(50).map((row) => [row.kind, row.amount_usd])).toEqual([
+    const { ledger, balance_usd: balance } = (await platform.call("/console/api/account", { token: ada.token })).body;
+    expect(ledger.map((row) => [row.kind, row.amount_usd])).toEqual([
       ["fee", -0.8],
       ["purchase", 10],
     ]);
+    expect(balance).toBe(9.18);
   });
 
   it("marks a call the upstream reported no cost for on its ledger row, debiting nothing", async () => {

@@ -256,12 +256,11 @@ terms, privacy and refund
 policies are three static pages beside it (`terms.html`, `privacy.html`,
 `refunds.html`), linked from the footer and the sign-in dialog. Purchases
 are final, under Delaware law; the text needs legal review before launch.
-`/console/api/account` reads the token's account, balance, keys, every payment
-row of the ledger and the latest 50 model calls in one statement, each part
-scoped to the token's own account in the SQL. `/console/api/activity` answers
-one page of model calls, also in one statement; `activityParams` in
-`platform.ts` lists its filters and orders. A page past the end answers the
-last one.
+`/console/api/account` reads the token's account, balance, keys, and every
+payment row of the ledger in one statement, each part scoped to the token's own
+account in the SQL. `/console/api/activity` answers one page of model calls,
+also in one statement; `activityParams` in `platform.ts` lists its filters and
+orders. A page past the end answers the last one.
 
 **The documentation site.** The platform serves `/docs/` from its own assets.
 The console links to it from every header and footer, and its two self-host
@@ -456,6 +455,18 @@ A client address is kept only as a hash.
 | `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
+
+### 2026-12-23 — The account answer holds no model calls
+
+**What changed:** `/console/api/account` answers only the payment rows of the
+ledger. It also held the latest 50 model calls.
+
+**Why:** The Activity page reads `/console/api/activity`, so every open of a
+settings page fetched 50 rows that nothing showed.
+
+**Consequences:** The founder chose not to wait for tabs opened before the
+Activity deploy to close. One still open says "Nothing yet" on Activity until
+it is reloaded.
 
 ### 2026-12-23 — Activity pages, filters and orders every model call
 
