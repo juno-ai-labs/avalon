@@ -7,7 +7,7 @@ use rally::types::{
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
     // docs:start
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
 
     let token = std::env::var("MAYA_CALENDAR_TOKEN").expect("MAYA_CALENDAR_TOKEN");
     let calendar = McpTool::new("calendar", "https://mcp.example.com/calendar").with_authorization(token);

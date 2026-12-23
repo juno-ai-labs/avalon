@@ -1,5 +1,5 @@
 import type { RequestOptions, Stream, Transport } from "../core.js";
-import { requestJSON, requestStream, retriesFor, route } from "../core.js";
+import { PagePromise, requestJSON, requestStream, retriesFor, route } from "../core.js";
 import type {
   AddressingMode,
   AddressingParam,
@@ -392,9 +392,23 @@ export class Events {
     );
   }
 
-  /** Lists stored events after a sequence, oldest first. */
-  list(sessionId: string, query: EventListParams = {}, options?: RequestOptions): Promise<EventPage> {
-    return requestJSON(this.transport, { method: "GET", path: route`/v1/sessions/${sessionId}/events`, query: { after: query.after, limit: query.limit }, options });
+  /**
+   * Lists stored events after a sequence, oldest first. Await it for one
+   * page, or read it with `for await` for every event to the end of the log:
+   *
+   * ```ts
+   * for await (const event of rally.sessions.events.list(session.id)) console.log(event.sequence, event.type);
+   * ```
+   */
+  list(sessionId: string, query: EventListParams = {}, options?: RequestOptions): PagePromise<EventPage, StoredEvent> {
+    const page = (after: number | undefined): Promise<EventPage> =>
+      requestJSON(this.transport, { method: "GET", path: route`/v1/sessions/${sessionId}/events`, query: { after, limit: query.limit }, options });
+    return new PagePromise(page(query.after), async function* (first) {
+      for (let current = await first; ; current = await page(current.last_sequence)) {
+        yield* current.data;
+        if (!current.has_more) return;
+      }
+    });
   }
 
   private body(body: EventCreateParams, options: RequestOptions | undefined): EventCreateParams {

@@ -496,6 +496,21 @@ func TestStreamedSessionEventsAndListAfterSequence(t *testing.T) {
 	if len(limited.Data) != 2 || !limited.HasMore || limited.LastSequence != after+2 {
 		t.Errorf("limited page = %s, has_more %v, last %d; want two events, more to come, last %d", eventTypes(limited.Data), limited.HasMore, limited.LastSequence, after+2)
 	}
+
+	var ranged []string
+	for event, err := range client.Sessions.Events.All(ctx, session.ID, rally.EventListParams{After: rally.Ptr(after), Limit: rally.Ptr[int64](2)}) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		ranged = append(ranged, event.ID)
+	}
+	var want []string
+	for _, event := range stored[1:] {
+		want = append(want, event.ID)
+	}
+	if !slices.Equal(ranged, want) {
+		t.Errorf("ranged over the log two at a time = %v, want every stored event after %d: %v", ranged, after, want)
+	}
 }
 
 // 11. A wrong key raises the error type with status 401; an invalid field

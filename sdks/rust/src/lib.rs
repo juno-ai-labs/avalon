@@ -12,7 +12,7 @@
 //! use rally::types::CreateResponseRequest;
 //!
 //! // Reads RALLY_BASE_URL and RALLY_API_KEY.
-//! let client = rally::Client::new()?;
+//! let client = rally::Client::from_env()?;
 //! let response = client.responses().create(&CreateResponseRequest::new("openai/gpt-5-mini", "Hello")).await?;
 //! println!("{}", response.output_text());
 //! # Ok(())
@@ -40,7 +40,7 @@ pub use reqwest;
 pub use client::{Client, ClientBuilder, RequestOptions};
 pub use error::{ApiError, Error};
 pub use responses::Responses;
-pub use sessions::{Events, Participants, Sessions};
+pub use sessions::{AllEvents, Events, Participants, Sessions};
 pub use stream::{EventStream, ResponseStream, SessionEventStream};
 
 /// Compiles the README's examples, so they keep matching the library.
@@ -67,6 +67,7 @@ mod tests {
         let events = client.sessions().events("sess_1");
         assert_send(&events.create_stream(&PostEventsRequest::default()));
         assert_send(&events.list(&ListEventsQuery::default()));
+        assert_send(&events.list_all(&ListEventsQuery::default()));
         fn sync_and_send<T: Send + Sync>() {}
         sync_and_send::<crate::Client>();
         sync_and_send::<crate::Error>();

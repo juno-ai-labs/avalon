@@ -132,6 +132,18 @@ func (o FunctionCallOutput) MarshalJSON() ([]byte, error) {
 	}{"function_call_output", plain(o)}, o.Extra)
 }
 
+// Item types, the values of [OutputItem.Type].
+const (
+	ItemMessage            = "message"
+	ItemFunctionCall       = "function_call"
+	ItemFunctionCallOutput = "function_call_output"
+	ItemMCPCall            = "mcp_call"
+	ItemNoReply            = "rally:no_reply"
+	ItemRefusedCall        = "rally:refused_call"
+	ItemCodeCall           = "rally:code_call"
+	ItemCompaction         = "compaction"
+)
+
 // OutputItem is one item Rally returned: in a response's output, a
 // compaction's output, or a session event. Which fields are set depends on
 // Type:

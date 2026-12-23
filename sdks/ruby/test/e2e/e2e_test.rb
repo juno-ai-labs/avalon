@@ -243,6 +243,20 @@ class EndToEndTest < Minitest::Test
     rest = rally.sessions.events.list(session.id, after: page.last_sequence)
 
     assert_equal stored.drop(3).map(&:type), rest.map(&:type)
+    assert_equal stored.drop(1).map(&:id), page.auto_paging_each.map(&:id)
+  end
+
+  # 10, with a block: the events are yielded, and the turn has finished when the call returns
+  def test_a_session_stream_given_a_block_yields_each_event
+    session = rally.sessions.create(agent: { model: MODEL })
+    deltas = []
+
+    rally.sessions.events.stream(session.id, events: [{ type: "session.input.message", content: "good evening" }]) do |event|
+      deltas << event.delta if event.is_a?(Rally::SessionEvents::OutputTextDelta)
+    end
+
+    assert_equal "Echo: good evening", deltas.join
+    assert_equal "idle", rally.sessions.retrieve(session.id).status
   end
 
   # 11

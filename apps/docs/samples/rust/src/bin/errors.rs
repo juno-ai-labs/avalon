@@ -5,7 +5,7 @@ use rally::types::CreateResponseRequest;
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
     // docs:start
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
 
     let request = CreateResponseRequest::new("", "Hello");
     if let Err(error) = client.responses().create(&request).await {

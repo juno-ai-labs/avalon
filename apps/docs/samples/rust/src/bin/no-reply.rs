@@ -5,7 +5,7 @@ use rally::types::{Addressing, CreateResponseRequest, Item, Message, Participant
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
     // docs:start
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
 
     let request = CreateResponseRequest {
         participants: Some(vec![Participant::new("p_maya", "Maya"), Participant::new("p_theo", "Theo")]),

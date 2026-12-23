@@ -5,10 +5,25 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"iter"
 )
 
-// Stream is the events of one streamed call. Read it like a bufio.Scanner,
-// and close it when done, which also ends the call early:
+// Stream is the events of one streamed call. Range over [Stream.All], which
+// closes the stream when the loop ends:
+//
+//	stream, err := client.Responses.NewStreaming(ctx, params)
+//	if err != nil {
+//		return err
+//	}
+//	for event, err := range stream.All() {
+//		if err != nil {
+//			return err
+//		}
+//		...
+//	}
+//
+// Or read it like a bufio.Scanner, and close it when done, which also ends
+// the call early:
 //
 //	stream, err := client.Responses.NewStreaming(ctx, params)
 //	if err != nil {
@@ -25,7 +40,7 @@ import (
 //
 // A streamed "error" or "response.failed" event ends the stream with an
 // [*Error] from Err, and so does a stream that ends before its final event
-// or partway through an event.
+// or partway through an event; that error wraps [io.ErrUnexpectedEOF].
 // A Stream is not safe for concurrent use.
 type Stream[T any] struct {
 	ctx     context.Context
@@ -97,6 +112,25 @@ func (s *Stream[T]) Next() bool {
 	return true
 }
 
+// All returns the stream's remaining events as an iterator, for range. The
+// error that ended the stream, if any, is the last pair, with a zero event.
+// The stream is closed when the loop ends, however it ends, so a loop left
+// early ends the call.
+func (s *Stream[T]) All() iter.Seq2[T, error] {
+	return func(yield func(T, error) bool) {
+		defer func() { _ = s.Close() }()
+		for s.Next() {
+			if !yield(s.current, nil) {
+				return
+			}
+		}
+		if s.err != nil {
+			var zero T
+			yield(zero, s.err)
+		}
+	}
+}
+
 // Current returns the event the last successful Next read.
 func (s *Stream[T]) Current() T { return s.current }
 
@@ -117,7 +151,7 @@ func (s *Stream[T]) finish(err error) {
 	switch {
 	case errors.Is(err, io.EOF):
 		if s.final != nil && !s.sawEnd {
-			s.err = &Error{Message: "the stream ended before Rally sent its final event"}
+			s.err = &Error{Message: "the stream ended before Rally sent its final event", Err: io.ErrUnexpectedEOF}
 		}
 	case s.ctx.Err() != nil:
 		s.err = &Error{Message: "the stream was cancelled", Err: s.ctx.Err()}

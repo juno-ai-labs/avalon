@@ -91,8 +91,7 @@ keyword is sent as written, so fields Rally passes to the model
 ## Streaming
 
 ```ruby
-stream = rally.responses.stream(model: "openai/gpt-5-mini", input: "Write a haiku about Postgres.")
-stream.each do |event|
+rally.responses.stream(model: "openai/gpt-5-mini", input: "Write a haiku about Postgres.") do |event|
   case event
   when Rally::ResponseEvents::OutputTextDelta then print event.delta
   when Rally::ResponseEvents::Completed then puts "\ncost: #{event.response.usage.cost}"
@@ -100,9 +99,11 @@ stream.each do |event|
 end
 ```
 
-`responses.create(..., stream: true)` does the same. The call returns once
-Rally accepts the request, so a refused request raises before the loop. A
-stream is an `Enumerable`: `stream.each` without a block is an `Enumerator`
+With a block, the call yields each event and closes the connection when the
+block is done, as `File.open` does. `responses.create(..., stream: true)`
+takes the same block. Without one, the call returns the stream once Rally
+accepts the request, so a refused request raises before any loop. A stream is
+an `Enumerable`: `stream.each` without a block is an `Enumerator`
 (`stream.each.lazy`, `enum.next`), and leaving the loop early or calling
 `stream.close` closes the connection. Read a stream on the thread that made
 the call; reading it from another thread raises `Rally::Error`.
@@ -213,21 +214,22 @@ tool without its `authorization` or `headers`.
 Stream a turn as it happens, and read the stored log later by sequence:
 
 ```ruby
-rally.sessions.events.stream(session.id, events: [
-  { type: "session.input.message", author: "p_theo", content: "Atlas, summarize the plan." }
-]).each do |event|
+message = { type: "session.input.message", author: "p_theo", content: "Atlas, summarize the plan." }
+rally.sessions.events.stream(session.id, events: [message]) do |event|
   print event.delta if event.is_a?(Rally::SessionEvents::OutputTextDelta)
 end
 
-after = 0
-loop do
-  page = rally.sessions.events.list(session.id, after: after, limit: 100)
-  page.each { |event| puts "#{event.sequence} #{event.type}" }
-  break unless page.has_more
-
-  after = page.last_sequence
+rally.sessions.events.list(session.id, after: 0).auto_paging_each do |event|
+  puts "#{event.sequence} #{event.type}"
 end
 ```
+
+`events.list` returns one page, an `Enumerable` of its own events with
+`last_sequence` and `has_more`. `page.auto_paging_each` reads from that page
+to the end of the log and asks for each next page as the loop reaches it;
+without a block it is an `Enumerator`, so `auto_paging_each.lazy.first(10)`
+stops asking after ten. `page.next_page?` and `page.next_page` step one page
+at a time.
 
 Only stored events have a `sequence`; `session.item.added` and text deltas
 are sent while streaming and not stored.
@@ -286,6 +288,10 @@ in { type: "message", content: [{ text: }, *] } then puts text
 else nil
 end
 ```
+
+Yes-or-no fields also read as predicates: `output.error?` on a function
+call's output, `call.error?` on a code call, `deleted.deleted?` on what a
+delete returns, and `page.next_page?`.
 
 Items and events are typed by `type`. A newer server may send an item or
 event type this version does not name; it arrives as a plain `Rally::Item`,

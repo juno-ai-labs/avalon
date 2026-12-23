@@ -1,4 +1,4 @@
-import { RallyError, errorFromResponse, readErrorBody } from "./error.js";
+import { APIConnectionError, APITimeoutError, RallyError, StreamError, errorFromResponse, readErrorBody } from "./error.js";
 import { readServerSentEvents } from "./sse.js";
 
 /** Options for one call. Each overrides the client's option of the same name. */
@@ -173,9 +173,9 @@ class Attempt {
     this.settle();
     if (this.callerSignal?.aborted) return this.callerSignal.reason;
     if (this.timeoutController?.signal.aborted) {
-      return new RallyError(`Rally did not answer within ${this.timeout} ms.`, { cause: this.timeoutController.signal.reason });
+      return new APITimeoutError(`Rally did not answer within ${this.timeout} ms.`, { cause: this.timeoutController.signal.reason });
     }
-    return new RallyError("The connection to Rally failed.", { cause: error });
+    return new APIConnectionError("The connection to Rally failed.", { cause: error });
   }
 }
 
@@ -274,10 +274,10 @@ async function* decodeEvents<Event>(body: ReadableStream<Uint8Array>, shape: Str
       try {
         data = JSON.parse(next.value.data);
       } catch (error) {
-        throw new RallyError("Rally sent a stream event that is not JSON.", { cause: error });
+        throw new StreamError("Rally sent a stream event that is not JSON.", { cause: error });
       }
       if (typeof data !== "object" || data === null || Array.isArray(data)) {
-        throw new RallyError("Rally sent a stream event that is not a JSON object.");
+        throw new StreamError("Rally sent a stream event that is not a JSON object.");
       }
       const event = data as { type?: unknown };
       if (typeof event.type !== "string" && next.value.event !== null) event.type = next.value.event;
@@ -289,13 +289,13 @@ async function* decodeEvents<Event>(body: ReadableStream<Uint8Array>, shape: Str
   } finally {
     await frames.return(undefined);
   }
-  if (terminal && !ended) throw new RallyError("The stream ended before Rally sent its final event.");
+  if (terminal && !ended) throw new StreamError("The stream ended before Rally sent its final event.");
 }
 
 /** A streamed `error` event: `{"type":"error","error":{code,message}}`, or the fields at the top level. */
-function streamedError(event: Record<string, unknown>): RallyError {
+function streamedError(event: Record<string, unknown>): StreamError {
   const fields = readErrorBody(event) ?? readErrorBody({ error: event });
-  return new RallyError(fields?.message ?? "Rally reported an error in the stream.", {
+  return new StreamError(fields?.message ?? "Rally reported an error in the stream.", {
     type: fields?.type === "error" ? null : fields?.type ?? null,
     code: fields?.code ?? null,
     param: fields?.param ?? null,
@@ -303,9 +303,40 @@ function streamedError(event: Record<string, unknown>): RallyError {
 }
 
 /** A `response.failed` event, whose response carries `error: {code, message}`. */
-function failedResponseError(event: Record<string, unknown>): RallyError {
+function failedResponseError(event: Record<string, unknown>): StreamError {
   const fields = readErrorBody(event.response);
-  return new RallyError(fields?.message ?? "Rally could not finish the response.", { code: fields?.code ?? null, type: fields?.type ?? null });
+  return new StreamError(fields?.message ?? "Rally could not finish the response.", { code: fields?.code ?? null, type: fields?.type ?? null });
+}
+
+/**
+ * What a list call returns. Await it for one page, or read it with `for await`
+ * for every item from that page to the end of the list; each further page is
+ * fetched when the loop reaches it.
+ *
+ * ```ts
+ * const page = await rally.sessions.events.list(session.id, { limit: 100 });
+ * for await (const event of rally.sessions.events.list(session.id)) console.log(event.type);
+ * ```
+ */
+export class PagePromise<Page, Item> extends Promise<Page> implements AsyncIterable<Item> {
+  readonly #items: (first: Promise<Page>) => AsyncGenerator<Item>;
+
+  /** @internal */
+  constructor(first: Promise<Page>, items: (first: Promise<Page>) => AsyncGenerator<Item>) {
+    super((resolve, reject) => {
+      first.then(resolve, reject);
+    });
+    this.#items = items;
+  }
+
+  /** `then`, `catch` and `finally` return plain promises: only the list call itself is iterable. */
+  static override get [Symbol.species](): PromiseConstructor {
+    return Promise;
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<Item> {
+    return this.#items(this);
+  }
 }
 
 /**

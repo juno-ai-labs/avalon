@@ -6,7 +6,7 @@ use rally::types::{CreateResponseRequest, ResponseStreamEvent};
 #[tokio::main]
 async fn main() -> Result<(), rally::Error> {
     // docs:start
-    let client = rally::Client::new()?;
+    let client = rally::Client::from_env()?;
 
     let request =
         CreateResponseRequest::new("deepseek/deepseek-v4.1-flash-1214", "Write a haiku about Postgres.");

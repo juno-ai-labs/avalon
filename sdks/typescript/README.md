@@ -203,13 +203,17 @@ for await (const event of stream) {
   if (event.type === "session.turn.output_text.delta") process.stdout.write(event.delta);
 }
 
-let after = 0;
-for (;;) {
-  const page = await rally.sessions.events.list(session.id, { after, limit: 100 });
-  for (const event of page.data) console.log(event.sequence, event.type);
-  if (!page.has_more) break;
-  after = page.last_sequence;
+for await (const event of rally.sessions.events.list(session.id, { after: 0 })) {
+  console.log(event.sequence, event.type);
 }
+```
+
+`events.list` is both a promise and an async iterable. `for await` reads the
+log to its end and asks for each next page as the loop reaches it. `await` it
+for one page, with `data`, `last_sequence` and `has_more`:
+
+```ts
+const page = await rally.sessions.events.list(session.id, { after: 0, limit: 100 });
 ```
 
 Only stored events have a `sequence`; `session.item.added` and text deltas
@@ -227,19 +231,34 @@ await rally.sessions.delete(session.id);
 ## Errors
 
 Every failure is a `RallyError` carrying Rally's `status`, `type`, `code`,
-`param` and `message`. `param` names the field Rally rejected.
+`param` and `message`. `param` names the field Rally rejected. Four
+subclasses say where it failed, and `error.name` is the class's name:
+
+| Class | When |
+| --- | --- |
+| `APIStatusError` | Rally answered with a status that is not 2xx. `status` is a number. |
+| `APIConnectionError` | The request never got an answer. `cause` is the runtime's error. |
+| `APITimeoutError` | An attempt ran past your `timeout`. It is an `APIConnectionError`. |
+| `StreamError` | A stream failed after it opened. |
 
 ```ts
-import Rally, { RallyError } from "@juno-ai-labs/rally";
+import Rally, { APIConnectionError, APIStatusError } from "@juno-ai-labs/rally";
 
 try {
   await rally.responses.create({ model: "", input: "Hello" });
 } catch (error) {
-  if (error instanceof RallyError) {
+  if (error instanceof APIStatusError) {
     console.log(error.status, error.code, error.param); // 400 "invalid_field" "model"
+  } else if (error instanceof APIConnectionError) {
+    console.log("no answer:", error.cause);
+  } else {
+    throw error;
   }
 }
 ```
+
+There is no class for each status: a `catch` takes every error, so branch on
+`error.status` or `error.code`.
 
 A failure after Rally accepted a session post, such as the model's provider
 failing, comes back in a non-streamed post's `data` as an event of type
@@ -247,10 +266,10 @@ failing, comes back in a non-streamed post's `data` as an event of type
 
 A failure that never reached Rally, such as a refused connection or a client
 timeout, has `status: null` and keeps the runtime's error as `cause`. A
-streamed `error` or `response.failed` event raises a `RallyError` with its
-`code`. A stream that stops inside an event, a response stream that ends
-before its final event, and a stream call answered with something other than
-an event stream raise too. A session stream has no final event, so one closed
+streamed `error` or `response.failed` event raises a `StreamError` with its
+`code`, and so does a stream that stops inside an event or a response stream
+that ends before its final event. A stream call answered with something other
+than an event stream raises a `RallyError`. A session stream has no final event, so one closed
 cleanly between two events ends the loop without an error; read the stored
 log with `events.list` to see where the session stands.
 Aborting with your own `signal` throws the signal's reason unchanged. No error

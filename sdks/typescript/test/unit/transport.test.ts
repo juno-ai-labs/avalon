@@ -148,7 +148,7 @@ describe("retries", () => {
     const { rally, sent } = scripted([new Response("", { status: 503 }), Response.json({ id: "sess_2" })], { maxRetries: 2 });
 
     const error = await failure(rally.sessions.create({ agent: { model: "test/model" } }, { maxRetries: 2 }));
-    expect(error).toMatchObject({ name: "RallyError", status: 503 });
+    expect(error).toMatchObject({ name: "APIStatusError", status: 503 });
     expect(sent).toHaveLength(1);
   });
 });

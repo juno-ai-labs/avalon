@@ -28,6 +28,15 @@ module Rally
       @read = false
     end
 
+    # A stream over +source+, as +File.open+ gives a file: with a block, it
+    # yields each event and closes the connection when the block is done or
+    # raises, and returns the stream; without one, it returns the stream to
+    # read with +each+.
+    def self.open(source, event_class:, terminal: nil, &block)
+      stream = new(source, event_class: event_class, terminal: terminal)
+      block ? stream.each(&block) : stream
+    end
+
     # Yields each event, or returns an +Enumerator+ without a block. The
     # connection is opened by the call that made the stream and read only
     # here, so the enumerator holds it open until it is read or closed.

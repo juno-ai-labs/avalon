@@ -113,20 +113,28 @@ module Rally
 
       # Posts events and streams the turn as it runs: stored events, plus
       # live +session.item.added+ and +session.turn.output_text.delta+.
-      # Returns a +Rally::Stream+ of +Rally::SessionEvent+s.
-      def stream(session_id, events:, request_options: nil)
+      # With a block, yields each +Rally::SessionEvent+ and closes the
+      # connection when the block is done or raises; without one, returns a
+      # +Rally::Stream+ of them.
+      #
+      #   rally.sessions.events.stream(session.id, events: [message]) do |event|
+      #     print event.delta if event.is_a?(Rally::SessionEvents::OutputTextDelta)
+      #   end
+      def stream(session_id, events:, request_options: nil, &)
         settings = @transport.settings(request_options)
         source = @transport.stream("POST", "#{session_path(session_id)}/events",
                                    body: { events: with_ids(events, settings) }, options: settings)
-        Stream.new(source, event_class: SessionEvent)
+        Stream.open(source, event_class: SessionEvent, &)
       end
 
-      # Stored events with a sequence above +after+, at most +limit+ of
-      # them (500 when left out). Read the next page with +after: page.last_sequence+ while
-      # +page.has_more+.
+      # A page of the log, as a +Rally::EventPage+: the stored events with a
+      # sequence above +after+, at most +limit+ of them (500 when left out).
+      # +page.each+ reads the page; +page.auto_paging_each+ reads on to the
+      # end of the log, a page at a time.
       def list(session_id, after: nil, limit: nil, request_options: nil)
-        EventList.new(@transport.request("GET", "#{session_path(session_id)}/events", query: { after: after, limit: limit },
-                                                                                      options: request_options))
+        answer = @transport.request("GET", "#{session_path(session_id)}/events", query: { after: after, limit: limit },
+                                                                                 options: request_options)
+        EventPage.new(answer) { |last| list(session_id, after: last, limit: limit, request_options: request_options) }
       end
 
       def inspect

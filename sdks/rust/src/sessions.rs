@@ -1,11 +1,17 @@
 //! `/v1/sessions`: the stateful shape, its participants and its events.
 
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::collections::hash_map::RandomState;
+use std::fmt;
+use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use futures_core::Stream;
 use reqwest::Method;
 
 use crate::client::{Client, RequestOptions, path_id};
@@ -14,7 +20,7 @@ use crate::stream::SessionEventStream;
 use crate::types::{
     CreateSessionRequest, DeletedParticipant, DeletedSession, EventList, EventPage,
     ListEventsQuery, PostEventsRequest, PutParticipantRequest, PutParticipantResponse, Session,
-    UpdateSessionRequest, UpdatedSession,
+    SessionEvent, UpdateSessionRequest, UpdatedSession,
 };
 
 /// The stateful shape: Rally keeps the conversation. Get it with
@@ -168,7 +174,7 @@ pub struct Events<'c> {
     session_id: String,
 }
 
-impl Events<'_> {
+impl<'c> Events<'c> {
     /// `POST /v1/sessions/{session_id}/events`: posts events, runs any turn
     /// the request takes, and returns every event it wrote once it is done.
     ///
@@ -227,6 +233,35 @@ impl Events<'_> {
             .await
     }
 
+    /// Every stored event after `query.after`, oldest first, to the end of
+    /// the log, as a [`Stream`]. It reads a page of `query.limit` events at a
+    /// time, each when the stream reaches it.
+    ///
+    /// ```no_run
+    /// # async fn run(client: rally::Client) -> Result<(), rally::Error> {
+    /// use futures_util::TryStreamExt;
+    /// use rally::types::ListEventsQuery;
+    ///
+    /// let mut log = client.sessions().events("sess_123").list_all(&ListEventsQuery::default());
+    /// while let Some(event) = log.try_next().await? {
+    ///     println!("{:?} {}", event.sequence, event.type_name());
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// A page that fails comes out of the stream as its [`Error`], after the
+    /// events before it, and ends the stream.
+    pub fn list_all(&self, query: &ListEventsQuery) -> AllEvents<'c> {
+        AllEvents {
+            events: self.clone(),
+            query: *query,
+            ready: VecDeque::new(),
+            fetching: None,
+            done: false,
+        }
+    }
+
     fn url(&self, query: &[(&str, u64)]) -> Result<reqwest::Url, Error> {
         Ok(self.client.url(
             &[
@@ -243,6 +278,66 @@ impl Events<'_> {
     /// one, so a retried post is stored once.
     fn body<'r>(&self, request: &'r PostEventsRequest) -> Cow<'r, PostEventsRequest> {
         with_client_ids(request, self.client.retries_enabled())
+    }
+}
+
+type PageFuture<'c> = Pin<Box<dyn Future<Output = Result<EventPage, Error>> + Send + 'c>>;
+
+/// A session's stored events across pages, from [`Events::list_all`].
+pub struct AllEvents<'c> {
+    events: Events<'c>,
+    /// The next page to ask for.
+    query: ListEventsQuery,
+    ready: VecDeque<SessionEvent>,
+    fetching: Option<PageFuture<'c>>,
+    /// Set once the last page is read or a page failed, so nothing is asked for after it.
+    done: bool,
+}
+
+impl fmt::Debug for AllEvents<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AllEvents")
+            .field("query", &self.query)
+            .field("buffered", &self.ready.len())
+            .field("done", &self.done)
+            .finish()
+    }
+}
+
+impl Stream for AllEvents<'_> {
+    type Item = Result<SessionEvent, Error>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = &mut *self;
+        loop {
+            if let Some(event) = this.ready.pop_front() {
+                return Poll::Ready(Some(Ok(event)));
+            }
+            if this.done {
+                return Poll::Ready(None);
+            }
+            let fetching = this.fetching.get_or_insert_with(|| {
+                let events = this.events.clone();
+                let query = this.query;
+                Box::pin(async move { events.list(&query).await })
+            });
+            let page = match fetching.as_mut().poll(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(page) => page,
+            };
+            this.fetching = None;
+            match page {
+                Ok(page) => {
+                    this.query.after = Some(page.last_sequence);
+                    this.done = !page.has_more;
+                    this.ready = page.data.into();
+                }
+                Err(error) => {
+                    this.done = true;
+                    return Poll::Ready(Some(Err(error)));
+                }
+            }
+        }
     }
 }
 

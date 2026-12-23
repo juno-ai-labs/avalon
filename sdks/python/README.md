@@ -103,8 +103,8 @@ with client.responses.create(model="openai/gpt-5-mini", input="Tell me a short s
             print(f"\ncost: {event.response.usage.cost}")
 ```
 
-A `response.failed` or `error` event raises `RallyError`, and so does a stream
-that ends before `response.completed` or `response.incomplete`.
+A `response.failed` or `error` event raises `rally.StreamError`, and so does a
+stream that ends before `response.completed` or `response.incomplete`.
 
 ## Several people
 
@@ -202,7 +202,7 @@ if any(isinstance(event, RequiresActionEvent) for event in events):
 Stream a turn with `stream=True`: the same events arrive as they happen, plus
 `ItemAddedEvent` and `TurnOutputTextDeltaEvent`, which are not stored. A
 session stream has no final event and ends when the request's work is done; a
-stream cut off in the middle of an event raises `RallyError`.
+stream cut off in the middle of an event raises `rally.StreamError`.
 
 ```python
 from rally.types import TurnOutputTextDeltaEvent
@@ -216,10 +216,14 @@ with client.sessions.events.create(
         if isinstance(event, TurnOutputTextDeltaEvent):
             print(event.delta, end="", flush=True)
 
-page = client.sessions.events.list(session.id, after=0, limit=50)
-while page.has_more:
-    page = client.sessions.events.list(session.id, after=page.last_sequence, limit=50)
+for event in client.sessions.events.list(session.id, after=0).auto_paging_iter():
+    print(event.sequence, event.type)
 ```
+
+`events.list` returns one page, with `data`, `last_sequence` and `has_more`.
+`page.auto_paging_iter()` reads from that page to the end of the log and asks
+for each next page as the loop reaches it; `page.next_page()` fetches one.
+With `AsyncRally` the same two are `async for` and `await`.
 
 The rest of a session's life: `client.sessions.retrieve(id)`,
 `client.sessions.update(id, metadata=..., budget={"limit": 5})` (`budget=None`
@@ -229,25 +233,50 @@ and `client.sessions.delete(id)`. Rally never returns an MCP token.
 
 ## Errors
 
-Every failure raises `rally.RallyError`. An answer from Rally carries
-`status`, `type`, `code`, `param` (the field Rally rejected) and `message`. A
-failure inside a stream has a `code` and no `status`, and a connection
-failure has neither and keeps the `httpx` exception as its `__cause__`. A
-timeout has neither either; its message names the `timeout` it ran past. A failure after Rally accepted a non-streamed event post is not
-raised: the returned list ends with a `SessionErrorEvent` carrying its
-`error.code` and `error.message`. Neither
-the API key nor an MCP token is ever part of an error.
+Every failure raises a `rally.RallyError`, and its class says what failed, so
+an `except` clause picks the ones you can handle:
+
+```text
+RallyError
+├── APIStatusError            Rally answered, and not with a 2xx
+│   ├── BadRequestError           400
+│   ├── AuthenticationError       401
+│   ├── PaymentRequiredError      402
+│   ├── PermissionDeniedError     403
+│   ├── NotFoundError             404
+│   ├── ConflictError             409
+│   ├── UnprocessableEntityError  422
+│   ├── RateLimitError            429
+│   └── InternalServerError       500 and above
+├── APIConnectionError        no answer; the httpx exception is its __cause__
+│   └── APITimeoutError       an attempt ran past your timeout
+└── StreamError               a stream failed after it opened
+```
 
 ```python
-from rally import RallyError
+import rally
 
 try:
     client.sessions.events.create(
         session.id, events=[{"type": "session.input.message", "author": "p_nobody", "content": "Hi"}]
     )
-except RallyError as error:
+except rally.BadRequestError as error:
     print(error.status, error.code, error.param)  # 400 unknown_participant events[0].author
+except rally.RateLimitError:
+    ...  # wait, then try again
+except rally.APIConnectionError as error:
+    print("no answer:", error.__cause__)
 ```
+
+An `APIStatusError` carries `status`, `type`, `code`, `param` (the field Rally
+rejected) and `message`. Any other status than those listed is a plain
+`APIStatusError`. A `StreamError` has a `code` and no `status`; a connection
+failure has neither, and a timeout's message names the `timeout` it ran past.
+A client built with no base URL raises the base `RallyError`. A failure after
+Rally accepted a non-streamed event post is not raised: the returned list
+ends with a `SessionErrorEvent` carrying its `error.code` and
+`error.message`. Neither the API key nor an MCP token is ever part of an
+error.
 
 ## Async
 

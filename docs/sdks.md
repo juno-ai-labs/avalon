@@ -65,13 +65,16 @@ failing on them, because Rally and OpenRouter add fields over time.
   `RALLY_API_KEY` and `RALLY_BASE_URL`. There is no default base URL: Rally is
   self-hosted first, so a client with no base URL fails at construction with
   a message naming both ways to set it.
-- **Errors.** A non-2xx response raises or returns one error type carrying
+- **Errors.** A non-2xx response raises or returns an error carrying
   `status`, `type`, `code`, `param` and `message` from Rally's error body, so a
-  caller can branch on `code` and read which field `param` names.
+  caller can branch on `code` and read which field `param` names. Every
+  failure is one base type, so one handler catches them all; how a caller
+  tells them apart is [the language's](#where-the-five-differ-on-purpose).
 - **Streaming.** One server-sent events parser per SDK, used by both
   streamed routes, yielding typed events through the language's own iterator
   (an async iterator, a generator, an `Iterator`, a `Stream`, an `Enumerator`).
-  A streamed `error` or `response.failed` event raises the same error type. A
+  A streamed `error` or `response.failed` event raises the base error type
+  (its stream subclass where the language has classes). A
   2xx answer to a streamed call that is not `text/event-stream` raises (a
   proxy that drops `Accept` would otherwise look like an empty turn), and so
   does a body that ends inside an event.
@@ -108,8 +111,41 @@ failing on them, because Rally and OpenRouter add fields over time.
   `events` list (`SessionUpdated`, `UpdatedSession` in Rust; the participant
   types). A raised budget or a removal can run a queued turn in that request,
   and its events, and any error that stopped it, are only in that answer.
+- **Lists.** `events.list` returns one page as the server sent it. Each SDK
+  also reads the log to its end through the language's own iterator, asking
+  for the next page (`after` set to the last page's `last_sequence`) only when
+  the caller's loop reaches it, so a loop left early makes no more requests.
 - **Convenience is thin.** `output_text` on a response joins its message text,
-  as OpenAI's SDKs do. Nothing else hides the wire shape.
+  as OpenAI's SDKs do. Field names and values are the wire's. Nothing else
+  hides the wire shape.
+
+### Where the five differ on purpose
+
+The five cover one API, and each does it the way its language's own
+libraries do. A developer should not be able to tell that four other SDKs
+exist. When a feature is added to all five, decide its shape once per
+language, from that language's standard library and its most used HTTP
+clients, and not by porting the first one written.
+
+| | TypeScript | Python | Go | Rust | Ruby |
+| --- | --- | --- | --- | --- | --- |
+| Client from the environment | `new Rally()` | `Rally()` | `rally.NewClient()` | `Client::from_env()` | `Rally::Client.new` |
+| Telling failures apart | `instanceof` one of four subclasses, then `status` | an exception class for each status, for `except` | `errors.As` to `*rally.Error`; `errors.Is` for the cause | `match` on the `Error` enum | an exception class for each status, for `rescue` |
+| A stream cut short | `StreamError` | `StreamError` | wraps `io.ErrUnexpectedEOF` | `Error::StreamCutOff`, `Error::StreamEnded` | `Rally::StreamError` |
+| Reading a stream | `for await` | `with` and `for`, or `async with` and `async for` | `Next`, `Current`, `Err`, or `range stream.All()` | a `Stream`, with `StreamExt` | a block, or an `Enumerable` |
+| Releasing a stream | leaving the loop | the `with` block | `defer stream.Close()`, or the end of the `range` | dropping it | the end of the block |
+| The whole event log | `for await` over `events.list()`, which is also a promise of one page | `page.auto_paging_iter()` | `range Events.All()` (`iter.Seq2`) | `events.list_all()`, a `Stream` | `page.auto_paging_each`, an `Enumerator` without a block |
+| Yes-or-no fields | the field | the field | the field | the field | a `?` method too (`error?`, `deleted?`, `next_page?`) |
+| Known string values | string literal unions | `Literal` types | untyped constants (`rally.ItemFunctionCall`, `rally.SessionStatusIdle`) | enums with a catch-all | plain strings, matched with `case`/`in` |
+
+Two differences need their reason kept. TypeScript has no class for each
+status because a `catch` clause cannot pick by class, so such classes only
+add `instanceof` chains over a `status` the caller can already branch on;
+Python and Ruby have them because `except` and `rescue` do pick by class.
+Go has neither error subtypes nor sentinel errors for a status: one struct
+found with `errors.As` is what `net/http` callers expect, and the standard
+sentinels (`context.DeadlineExceeded`, `io.ErrUnexpectedEOF`) are wrapped
+where they say what happened.
 
 ### Publishing
 
@@ -221,9 +257,11 @@ Every SDK's end-to-end suite proves the same behaviors:
    (`mcp_call` with `on_behalf_of`), then `Result: 5`.
 9. A session turn that hands back a function call (`requires_action`), the
    tool result posted, and the turn completing.
-10. Streamed session events, and listing events after a sequence.
+10. Streamed session events, listing events after a sequence, and reading
+    the rest of the log two events a page through the SDK's iterator.
 11. A wrong key raises the error type with status 401; an invalid field
-    raises it with `param` naming the field.
+    raises it with `param` naming the field. Where the language has a class
+    for each, the test names the class.
 
 The documentation site shows one sample per task in every language, from
 `apps/docs/samples`. They are whole programs, and each SDK's CI lane runs its
@@ -240,6 +278,54 @@ typecheck` and `pnpm test` build it first; the two chat examples under
 `examples/` import it like any app would and run against the same test server.
 
 ## Changelog
+
+### 2026-12-23 — Each SDK reads as its language's own library
+
+**What changed:** Each SDK gained the forms its language's developers reach
+for first, listed under
+[Where the five differ on purpose](#where-the-five-differ-on-purpose). Python
+and TypeScript raise subclasses of `RallyError` (Python one for each status,
+TypeScript four by where the call failed). All five read the whole event log
+through the language's iterator. Go streams and logs work with `range`, a cut
+stream wraps `io.ErrUnexpectedEOF`, and item types and session statuses have
+constants. Rust builds a client from the environment with
+`Client::from_env()`, and `Client::new()` is deprecated. Ruby's streamed calls
+take a block and its models answer `?` methods. Every SDK but Go is at 1.1.0
+in its version file; Go's version is its tag.
+
+**Why:** An audit of the five against their languages' own libraries found
+them hand-written and mostly native, but three parts were one design copied
+five times. Python, TypeScript and Go had a single error type, so a Python
+caller wrote `if error.status == 404` inside `except RallyError` where every
+other Python client lets `except NotFoundError` do it. All five left paging to
+the caller as an `after` and `has_more` loop, the wire's shape, where each
+language has a standard way to walk a long list. Streams read one way in Go
+and Ruby, without the `range` and block forms those languages added or have
+always had. Rust's `Client::new()` read environment variables and could fail,
+which no Rust reader expects of a `new` with no arguments.
+
+**Considered and rejected:** Renaming or removing what 1.0.0 shipped
+(`Client::new`, Go's `New` and `NewStreaming`, `participants.put`, the paged
+`list`). All five were published the day before, a Go module cannot break
+without a `/v2` import path, and each of those names has precedent in its
+language, so every change here is an addition. A class for each status in
+TypeScript: see the table's note. Typed errors in Go (`rally.NotFoundError`),
+which would break `errors.As(err, &rallyErr)` for callers who already have it.
+Turning wire fields into the language's own case, or Unix seconds into date
+types: a developer reads the API reference and the SDK side by side, and
+"Convenience is thin" is why a new server field works in an old client.
+`Symbol.asyncDispose` on TypeScript streams: leaving a `for await` already
+closes the connection and `AbortSignal` already cancels it.
+
+**Consequences:** `RallyError` in Python and TypeScript, `*rally.Error` in Go
+and `Rally::Error` in Ruby stay the type every failure is, so a new failure
+is a subclass or a wrapped cause, never a sibling. In TypeScript `error.name`
+is now the subclass's name, so code that compared it with `"RallyError"` must
+use `instanceof`. In Go a cut stream's `Error()` text now ends with
+`: unexpected EOF`. A new list route gets the same pair in every SDK: a call
+for one page and the language's iterator over all of them; the iterator must
+stay lazy, because a session's log has no upper size. `Client::new()` in Rust
+can be removed only in 2.0.
 
 ### 2026-12-22 — Published packages, under MIT
 

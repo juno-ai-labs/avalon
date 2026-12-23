@@ -20,7 +20,7 @@ from urllib.parse import quote
 
 import httpx
 
-from ._errors import RallyError
+from ._errors import APIConnectionError, APITimeoutError, RallyError, StreamError, status_error
 from ._models import RallyModel, model_converter
 from ._sse import ServerSentEvent
 from ._version import __version__
@@ -211,12 +211,12 @@ class ClientConfig:
     def _transport_error(self, error: httpx.RequestError) -> RallyError:
         """A failure before Rally answered, as a :class:`RallyError` that cannot contain the API key."""
         message = f"{type(error).__name__}: {error}".replace(self.api_key, "********")
-        return RallyError(f"The connection to Rally failed: {message}")
+        return APIConnectionError(f"The connection to Rally failed: {message}")
 
     def _attempt_error(self, error: httpx.TransportError | _Expired) -> RallyError:
         """An attempt that failed before Rally's answer was read: a timeout, or a connection failure."""
         if isinstance(error, _Expired) or (self.timeout is not None and isinstance(error, httpx.TimeoutException)):
-            return RallyError(f"Rally did not answer within {self.timeout:g} seconds.")
+            return APITimeoutError(f"Rally did not answer within {self.timeout:g} seconds.")
         return self._transport_error(error)
 
     def _build(self, http: httpx.Client | httpx.AsyncClient, spec: RequestSpec) -> httpx.Request:
@@ -327,7 +327,9 @@ def error_from_response(response: httpx.Response, content: bytes) -> RallyError:
         body = None
     error = body.get("error") if isinstance(body, dict) else None
     if not isinstance(error, dict):
-        return RallyError(f"Rally answered {status} {response.reason_phrase} without an error body.", status=status)
+        return status_error(status)(
+            f"Rally answered {status} {response.reason_phrase} without an error body.", status=status
+        )
     return _error_from_body(error, status=status, fallback=f"Rally answered {status}.")
 
 
@@ -338,7 +340,8 @@ def _error_from_body(error: object, *, status: int | None, fallback: str) -> Ral
         value = fields.get(name)
         return value if isinstance(value, str) else None
 
-    return RallyError(
+    kind: type[RallyError] = StreamError if status is None else status_error(status)
+    return kind(
         text("message") or fallback,
         status=status,
         type=text("type"),
@@ -373,9 +376,9 @@ def _event_data(event: ServerSentEvent) -> dict[str, Any]:
     try:
         data = json.loads(event.data)
     except ValueError as error:
-        raise RallyError(f"Rally sent a {event.event!r} event whose data is not JSON.") from error
+        raise StreamError(f"Rally sent a {event.event!r} event whose data is not JSON.") from error
     if not isinstance(data, dict):
-        raise RallyError(f"Rally sent a {event.event!r} event whose data is not a JSON object.")
+        raise StreamError(f"Rally sent a {event.event!r} event whose data is not a JSON object.")
     if "type" not in data:
         data = {"type": event.event, **data}
     return data
@@ -403,7 +406,7 @@ class ResponseEventReader(EventReader[ResponseStreamEvent]):
 
     def end(self) -> None:
         if not self.done:
-            raise RallyError("The stream ended before the response completed.")
+            raise StreamError("The stream ended before the response completed.")
 
 
 class SessionEventReader(EventReader[SessionEvent]):

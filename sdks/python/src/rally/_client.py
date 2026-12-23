@@ -16,7 +16,9 @@ from ._models import RallyModel
 from ._streaming import AsyncStream, Stream
 from .types.responses import CompactionResponse, Response, ResponseStreamEvent
 from .types.sessions import (
+    AsyncEventPage,
     EventList,
+    EventPage,
     ParticipantDeleted,
     ParticipantResult,
     Session,
@@ -340,9 +342,15 @@ class Events:
             return self._client._stream(spec, _base.SessionEventReader())
         return self._client._call(spec, EventList)
 
-    def list(self, session_id: str, *, after: int | None = None, limit: int | None = None) -> EventList:
-        """The events after sequence ``after``, oldest first, at most ``limit`` of them (500 when left out)."""
-        return self._client._call(_base.list_events(session_id, after, limit), EventList)
+    def list(self, session_id: str, *, after: int | None = None, limit: int | None = None) -> EventPage:
+        """A page of the log: the events after sequence ``after``, oldest first, at most ``limit`` (500 when left out).
+
+        Iterate the page for its own events, or ``page.auto_paging_iter()``
+        for every event to the end of the log, fetched a page at a time.
+        """
+        page = self._client._call(_base.list_events(session_id, after, limit), EventPage)
+        page._fetch = lambda after: self.list(session_id, after=after, limit=limit)
+        return page
 
 
 class AsyncRally(ClientConfig):
@@ -600,5 +608,7 @@ class AsyncEvents:
             return await self._client._stream(spec, _base.SessionEventReader())
         return await self._client._call(spec, EventList)
 
-    async def list(self, session_id: str, *, after: int | None = None, limit: int | None = None) -> EventList:
-        return await self._client._call(_base.list_events(session_id, after, limit), EventList)
+    async def list(self, session_id: str, *, after: int | None = None, limit: int | None = None) -> AsyncEventPage:
+        page = await self._client._call(_base.list_events(session_id, after, limit), AsyncEventPage)
+        page._fetch = lambda after: self.list(session_id, after=after, limit=limit)
+        return page

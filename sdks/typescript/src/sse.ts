@@ -1,4 +1,4 @@
-import { RallyError } from "./error.js";
+import { StreamError } from "./error.js";
 
 /** One server-sent event: its `event` field, when it had one, and its joined `data` lines. */
 export interface ServerSentEvent {
@@ -26,7 +26,7 @@ export async function* readServerSentEvents(body: ReadableStream<Uint8Array>): A
     yield* parser.push(decoder.decode());
     // The standard drops an event with no closing blank line. Rally ends every
     // event with one, so a body that stops inside an event was cut short.
-    if (parser.midEvent) throw new RallyError("The stream ended in the middle of an event.");
+    if (parser.midEvent) throw new StreamError("The stream ended in the middle of an event.");
   } finally {
     // Stops the download when the caller leaves the loop early.
     await reader.cancel().catch(() => undefined);

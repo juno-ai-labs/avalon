@@ -64,9 +64,27 @@ There is no default address. A client with none fails when you create it and nam
 
 ## Handle errors
 
-Every answer that is not a 2xx raises one error type with `status`, `type`, `code`, `param` and `message`. Branch on `code`. In a stream, a failure raises the same type.
+Every answer that is not a 2xx raises an error with `status`, `type`, `code`, `param` and `message`. Branch on `code`.
 
 @sample errors
+
+Each SDK names its errors the way its language does, and every one of them is still the base type, so code that catches that keeps working.
+
+| SDK | Base type | How to tell failures apart |
+| --- | --- | --- |
+| TypeScript | `RallyError` | `instanceof APIStatusError`, `APIConnectionError`, `APITimeoutError` or `StreamError`. For a status, branch on `error.status`. |
+| Python | `RallyError` | One class for each status, such as `AuthenticationError`, `NotFoundError` and `RateLimitError`, under `APIStatusError`. Also `APIConnectionError`, `APITimeoutError` and `StreamError`. |
+| Go | `*rally.Error` | `errors.As`, then `StatusCode` and `Code`. A stream cut short matches `errors.Is(err, io.ErrUnexpectedEOF)`. |
+| Rust | `rally::Error` | `match` on the enum: `Api`, `Connection`, `Timeout`, `StreamCutOff` and the rest. |
+| Ruby | `Rally::Error` | `rescue` one class for each status, such as `Rally::NotFoundError` and `Rally::RateLimitError`, under `Rally::APIStatusError`. Also `Rally::APIConnectionError`, `Rally::APITimeoutError` and `Rally::StreamError`. |
+
+## Read a long list
+
+A session's log comes a page at a time. Each SDK can read it to the end for you and asks for the next page only when your loop gets there.
+
+@sample session-lifecycle#list
+
+The page is still there when you want one: `list` answers with `data`, `last_sequence` and `has_more`.
 
 [Errors](/docs/api/errors) lists the codes.
 

@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from rally import AsyncRally, Rally, RallyError
+from rally import AsyncRally, AuthenticationError, BadRequestError, Rally, RallyError
 from rally.types import (
     Compaction,
     FunctionCall,
@@ -130,6 +130,7 @@ def test_a_wrong_key_raises_with_status_401(server: RallyServer) -> None:
         wrong.responses.create(model="test/model", input="hello")
 
     assert (raised.value.status, raised.value.type) == (401, "authentication_error")
+    assert type(raised.value) is AuthenticationError
     assert "rk_wrong" not in str(raised.value)
     assert "rk_wrong" not in repr(raised.value)
 
@@ -139,6 +140,7 @@ def test_an_invalid_field_raises_naming_it_in_param(client: Rally) -> None:
         client.responses.create(model="", input="hello")
 
     assert (raised.value.status, raised.value.code, raised.value.param) == (400, "invalid_field", "model")
+    assert type(raised.value) is BadRequestError
 
 
 async def test_the_async_client_replies_and_streams(async_client: AsyncRally) -> None:

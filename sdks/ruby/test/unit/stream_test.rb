@@ -84,6 +84,36 @@ class StreamTest < Minitest::Test
     assert chunks.closed
   end
 
+  def test_open_with_a_block_yields_each_event_then_closes_the_connection
+    chunks = Chunks.new(frame("session.in_progress", {}), frame("session.idle", {}))
+    types = []
+
+    Rally::Stream.open(chunks, event_class: Rally::SessionEvent) { |event| types << event.type }
+
+    assert_equal %w[session.in_progress session.idle], types
+    assert chunks.closed
+  end
+
+  def test_open_with_a_block_that_raises_still_closes_the_connection
+    chunks = Chunks.new(frame("session.in_progress", {}), frame("session.idle", {}))
+
+    error = assert_raises(RuntimeError) do
+      Rally::Stream.open(chunks, event_class: Rally::SessionEvent) { |event| raise "stopped at #{event.type}" }
+    end
+
+    assert_equal "stopped at session.in_progress", error.message
+    assert chunks.closed
+  end
+
+  def test_open_without_a_block_returns_the_stream_unread
+    chunks = Chunks.new(frame("session.idle", {}))
+
+    stream = Rally::Stream.open(chunks, event_class: Rally::SessionEvent)
+
+    refute chunks.closed
+    assert_equal ["session.idle"], stream.map(&:type)
+  end
+
   def test_a_stream_is_read_once
     stream = Rally::Stream.new(Chunks.new(frame("session.idle", {})), event_class: Rally::SessionEvent)
     stream.to_a

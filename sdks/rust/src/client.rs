@@ -364,13 +364,27 @@ enum Answer {
 }
 
 impl Client {
+    /// A client configured from the `RALLY_BASE_URL` and `RALLY_API_KEY`
+    /// environment variables. To set either in code, use [`Client::builder`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Config`] when either is unset or cannot be used.
+    pub fn from_env() -> Result<Self, Error> {
+        Self::builder().build()
+    }
+
     /// A client configured from `RALLY_BASE_URL` and `RALLY_API_KEY`.
     ///
     /// # Errors
     ///
     /// [`Error::Config`] when either is unset or cannot be used.
+    #[deprecated(
+        since = "1.1.0",
+        note = "use `Client::from_env`, which says where the settings come from"
+    )]
     pub fn new() -> Result<Self, Error> {
-        Self::builder().build()
+        Self::from_env()
     }
 
     /// Configures a client.

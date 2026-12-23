@@ -339,6 +339,10 @@ module Rally
     field :id
     field :object
     field :deleted
+
+    def deleted?
+      deleted == true
+    end
   end
 
   # The answer of +participants.delete+, with the events it stored.
@@ -347,6 +351,10 @@ module Rally
     field :object
     field :deleted
     field :events, [SessionEvent]
+
+    def deleted?
+      deleted == true
+    end
   end
 
   # A list of session events: what a post stored and ran (+data+ only), or
@@ -362,6 +370,47 @@ module Rally
 
     def each(&)
       Array(data).each(&)
+    end
+  end
+
+  # A page of a session's log, from +sessions.events.list+. +each+ and the
+  # other +Enumerable+ methods read this page; +auto_paging_each+ reads from
+  # it to the end of the log, fetching each further page when it is reached:
+  #
+  #   rally.sessions.events.list(session.id).auto_paging_each do |event|
+  #     puts "#{event.sequence} #{event.type}"
+  #   end
+  class EventPage < EventList
+    # +next_page+ is called with the sequence to read after.
+    def initialize(data = {}, &next_page)
+      super(data)
+      @next_page = next_page
+    end
+
+    # Whether the page was cut at its limit, so more events follow.
+    def next_page?
+      has_more == true
+    end
+
+    # The page after this one, with the same limit. It is empty when
+    # +next_page?+ is false and nothing was stored since, so calling it
+    # again later reads what the session did in between.
+    def next_page
+      @next_page.call(last_sequence)
+    end
+
+    # Yields every event from this page to the end of the log, or returns
+    # an +Enumerator+ of them without a block.
+    def auto_paging_each(&block)
+      return enum_for(:auto_paging_each) unless block
+
+      page = self
+      loop do
+        page.each(&block)
+        break unless page.next_page?
+
+        page = page.next_page
+      end
     end
   end
 end

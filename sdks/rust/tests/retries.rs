@@ -8,9 +8,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-use futures_util::StreamExt;
+use futures_util::{StreamExt, TryStreamExt};
 use rally::reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use rally::types::{Agent, CreateSessionRequest, InputMessage, PostEventsRequest};
+use rally::types::{Agent, CreateSessionRequest, InputMessage, ListEventsQuery, PostEventsRequest};
 use rally::{Client, Error, RequestOptions};
 use serde_json::Value;
 
@@ -45,9 +45,11 @@ impl Reply {
     }
 }
 
-/// What the server was sent: each request's headers, lowercased, and body.
+/// What the server was sent: each request's path and query, its headers,
+/// lowercased, and body.
 #[derive(Clone, Debug)]
 struct Request {
+    target: String,
     headers: Vec<(String, String)>,
     body: Value,
 }
@@ -114,6 +116,7 @@ fn answer(connection: TcpStream, reply: &Reply, recorded: &Mutex<Vec<Request>>) 
     let mut length = 0;
     let mut headers = Vec::new();
     let mut first = true;
+    let mut target = String::new();
     loop {
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();
@@ -122,6 +125,7 @@ fn answer(connection: TcpStream, reply: &Reply, recorded: &Mutex<Vec<Request>>) 
             break;
         }
         if std::mem::take(&mut first) {
+            target = line.split(' ').nth(1).unwrap_or_default().to_owned();
             continue;
         }
         if let Some((name, value)) = line.split_once(':') {
@@ -136,6 +140,7 @@ fn answer(connection: TcpStream, reply: &Reply, recorded: &Mutex<Vec<Request>>) 
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
     recorded.lock().unwrap().push(Request {
+        target,
         headers,
         body: serde_json::from_slice(&body).unwrap_or(Value::Null),
     });
@@ -344,4 +349,96 @@ async fn a_session_stream_cut_off_inside_an_event_ends_in_an_error() {
     let error = stream.next().await.unwrap().unwrap_err();
     assert!(matches!(error, Error::StreamCutOff), "{error:?}");
     assert!(stream.next().await.is_none());
+}
+
+const FIRST_PAGE: Reply = Reply::json(
+    200,
+    r#"{"object":"list","data":[{"type":"session.in_progress","id":"evt_2","sequence":2},{"type":"session.idle","id":"evt_3","sequence":3}],"last_sequence":3,"has_more":true}"#,
+);
+const LAST_PAGE: Reply = Reply::json(
+    200,
+    r#"{"object":"list","data":[{"type":"session.idle","id":"evt_4","sequence":4}],"last_sequence":4,"has_more":false}"#,
+);
+const GONE: Reply = Reply::json(
+    404,
+    r#"{"error":{"type":"not_found_error","code":"session_not_found","param":null,"message":"No such session."}}"#,
+);
+
+fn targets(server: &Scripted) -> Vec<String> {
+    server
+        .requests()
+        .into_iter()
+        .map(|request| request.target)
+        .collect()
+}
+
+#[tokio::test]
+async fn list_all_reads_to_the_end_of_the_log_a_page_at_a_time() {
+    let server = Scripted::start(vec![FIRST_PAGE, LAST_PAGE]);
+    let client = server.client(None);
+    let log = client
+        .sessions()
+        .events("sess_1")
+        .list_all(&ListEventsQuery {
+            after: Some(1),
+            limit: Some(2),
+        });
+
+    let sequences: Vec<Option<u64>> = log
+        .map_ok(|event| event.sequence)
+        .try_collect()
+        .await
+        .unwrap();
+
+    assert_eq!(sequences, [Some(2), Some(3), Some(4)]);
+    assert_eq!(
+        targets(&server),
+        [
+            "/v1/sessions/sess_1/events?after=1&limit=2",
+            "/v1/sessions/sess_1/events?after=3&limit=2"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn list_all_asks_for_a_page_only_when_the_stream_reaches_it() {
+    let server = Scripted::start(vec![FIRST_PAGE, LAST_PAGE]);
+    let client = server.client(None);
+    let mut log = client
+        .sessions()
+        .events("sess_1")
+        .list_all(&ListEventsQuery::default());
+    assert_eq!(targets(&server), Vec::<String>::new());
+
+    let first = log.try_next().await.unwrap().unwrap();
+    let second = log.try_next().await.unwrap().unwrap();
+
+    assert_eq!((first.sequence, second.sequence), (Some(2), Some(3)));
+    assert_eq!(targets(&server), ["/v1/sessions/sess_1/events"]);
+}
+
+#[tokio::test]
+async fn list_all_yields_a_later_pages_error_after_the_events_before_it_then_ends() {
+    let server = Scripted::start(vec![FIRST_PAGE, GONE]);
+    let client = server.client(None);
+    let mut log = client
+        .sessions()
+        .events("sess_1")
+        .list_all(&ListEventsQuery::default());
+
+    let mut seen = Vec::new();
+    let error = loop {
+        match log.next().await.expect("the error comes before the end") {
+            Ok(event) => seen.push(event.sequence),
+            Err(error) => break error,
+        }
+    };
+
+    assert_eq!(seen, [Some(2), Some(3)]);
+    assert_eq!(
+        (error.status(), error.code()),
+        (Some(404), Some("session_not_found"))
+    );
+    assert!(log.next().await.is_none());
+    assert_eq!(server.requests().len(), 2);
 }

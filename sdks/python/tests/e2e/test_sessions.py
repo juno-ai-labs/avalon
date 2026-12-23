@@ -162,6 +162,7 @@ def test_session_events_stream_as_they_happen_and_list_after_a_sequence(client: 
     assert page.has_more is True
     assert [event.id for event in [*page, *rest]] == [event.id for event in stored[1:]]
     assert rest.has_more is False
+    assert [event.id for event in page.auto_paging_iter()] == [event.id for event in stored[1:]]
     final = rest.data[-1]
     assert isinstance(final, SessionStatusEvent)
     assert final.status == "idle"

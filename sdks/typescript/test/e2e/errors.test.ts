@@ -19,7 +19,7 @@ describe("errors", () => {
     const wrongKey = "rk_wrong_key_for_test";
     const error = await failure(testClient(wrongKey).responses.create({ model: MODEL, input: "hello" }));
 
-    expect(error).toMatchObject({ status: 401, type: "authentication_error", code: "invalid_api_key", param: null });
+    expect(error).toMatchObject({ name: "APIStatusError", status: 401, type: "authentication_error", code: "invalid_api_key", param: null });
     expect(`${error.message} ${inspect(error)} ${JSON.stringify(error)}`).not.toContain(wrongKey);
   });
 
@@ -59,6 +59,7 @@ describe("errors", () => {
     const error = await failure(rally.sessions.retrieve("sess_none"));
 
     expect(error.status).toBeNull();
+    expect(error.name).toBe("APIConnectionError");
     expect(error.message).toBe("The connection to Rally failed.");
     expect(error.cause).toBeInstanceOf(TypeError);
   });
