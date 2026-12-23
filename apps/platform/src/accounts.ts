@@ -350,13 +350,11 @@ export class Accounts {
   /**
    * The console's overview for a sign-in token, in one statement: the account
    * the token belongs to, its balance, its keys, and every payment row of its
-   * ledger with its `recentUsage` latest model calls. Null when
-   * `consoleAccount` would be. Every read is scoped to the token's own
-   * account in the SQL.
+   * ledger. `activity` has its model calls. Null when `consoleAccount` would
+   * be. Every read is scoped to the token's own account in the SQL.
    */
   async overview(
     token: string,
-    recentUsage: number,
   ): Promise<{ accountId: string; email: string; balanceMicro: number; keys: KeyView[]; ledger: LedgerView[] } | null> {
     const tokenHash = await sha256Hex(token);
     const [row] = await this.db.run((query) =>
@@ -366,14 +364,11 @@ export class Accounts {
               SELECT id, name, hint, created_at, revoked_at FROM rally_api_keys WHERE account_id = a.id) k) AS keys,
            (SELECT coalesce(json_agg(l ORDER BY l.id DESC), '[]') FROM (
               SELECT id, kind, amount_micro, reference, detail, created_at FROM rally_credit_ledger
-              WHERE account_id = a.id AND kind <> 'usage'
-              UNION ALL
-              (SELECT id, kind, amount_micro, reference, detail, created_at FROM rally_credit_ledger
-              WHERE account_id = a.id AND kind = 'usage' ORDER BY id DESC LIMIT $2)) l) AS ledger
+              WHERE account_id = a.id AND kind <> 'usage') l) AS ledger
          FROM rally_console_tokens t JOIN rally_accounts a ON a.id = t.account_id
          LEFT JOIN rally_balances b ON b.account_id = a.id
-         WHERE t.token_hash = $1 AND t.created_at > $3 AND a.email_verified_at IS NOT NULL`,
-        [tokenHash, recentUsage, this.now() - CONSOLE_SIGN_IN_MS],
+         WHERE t.token_hash = $1 AND t.created_at > $2 AND a.email_verified_at IS NOT NULL`,
+        [tokenHash, this.now() - CONSOLE_SIGN_IN_MS],
       ),
     );
     return row

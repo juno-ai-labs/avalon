@@ -32,12 +32,14 @@ describe("one account's console", () => {
 
     const own = await platform.call("/console/api/account", { token: ada.token });
     expect(own.body.keys.map((key) => key.id)).toEqual([ada.keyId]);
-    expect(own.body.ledger.map((row) => row.kind)).toEqual(["usage", "fee", "purchase"]);
+    expect(own.body.ledger.map((row) => row.kind)).toEqual(["fee", "purchase"]);
+    expect((await platform.call("/console/api/activity", { token: ada.token })).body.count).toBe(1);
 
     const other = await platform.call("/console/api/account", { token: ben.token });
     expect(other.body.balance_usd).toBe(0);
     expect(other.body.keys.map((key) => key.id)).toEqual([ben.keyId]);
     expect(other.body.ledger).toEqual([]);
+    expect((await platform.call("/console/api/activity", { token: ben.token })).body.count).toBe(0);
   });
 });
 

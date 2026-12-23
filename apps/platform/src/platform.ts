@@ -37,9 +37,6 @@ export interface PlatformConfig {
   now?: () => number;
 }
 
-/** How many model calls `/console/api/account` answers, beside every payment, for a console tab opened before the activity page read its own. */
-const RECENT_USAGE_ROWS = 50;
-
 /** How many model calls one page of the console's activity shows. A display choice, not a limit on anything. */
 const ACTIVITY_PAGE_ROWS = 50;
 
@@ -235,8 +232,8 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
     const token = bearerToken(request);
     const notSignedIn = () => new RallyError(401, "not_signed_in", "Sign in to the console first.");
     if (route === "/account" && request.method === "GET") {
-      // The token's account, balance, keys and ledger in one read.
-      const overview = token ? await accounts.overview(token, RECENT_USAGE_ROWS) : null;
+      // The token's account, balance, keys and payments in one read.
+      const overview = token ? await accounts.overview(token) : null;
       if (!overview) throw notSignedIn();
       const stripe = config.stripe(env);
       return json({

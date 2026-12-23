@@ -256,12 +256,11 @@ terms, privacy and refund
 policies are three static pages beside it (`terms.html`, `privacy.html`,
 `refunds.html`), linked from the footer and the sign-in dialog. Purchases
 are final, under Delaware law; the text needs legal review before launch.
-`/console/api/account` reads the token's account, balance, keys, every payment
-row of the ledger and the latest 50 model calls in one statement, each part
-scoped to the token's own account in the SQL. `/console/api/activity` answers
-one page of model calls, also in one statement; `activityParams` in
-`platform.ts` lists its filters and orders. A page past the end answers the
-last one.
+`/console/api/account` reads the token's account, balance, keys, and every
+payment row of the ledger in one statement, each part scoped to the token's own
+account in the SQL. `/console/api/activity` answers one page of model calls,
+also in one statement; `activityParams` in `platform.ts` lists its filters and
+orders. A page past the end answers the last one.
 
 **The documentation site.** The platform serves `/docs/` from its own assets.
 The console links to it from every header and footer, and its two self-host

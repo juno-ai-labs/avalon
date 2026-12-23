@@ -185,8 +185,24 @@ describe("the platform's limits", () => {
     const accountId = await platform.accountIdOf(ray.token);
     const taken = Object.fromEntries(Array.from({ length: REQUESTS_IN_FLIGHT - 2 }, (_, index) => [`hold_${index}`, clock]));
     await db.query(`UPDATE rally_balances SET holds = $2::jsonb WHERE account_id = $1`, [accountId, JSON.stringify(taken)]);
+    // The two let in stay in flight until all five were checked, or one could end and rightly leave its hold to another.
+    let open!: () => void;
+    const latch = new Promise<void>((resolve) => (open = resolve));
+    for (let index = 0; index < 2; index += 1) platform.upstream.queue({ text: "Hello.", cost: 0.01, hold: latch });
+    const before = platform.upstream.responses.length;
+    let refused = 0;
     try {
-      const responses = await behindBalance(accountId, 5, () => Array.from({ length: 5 }, () => platform.respond(ray.key)));
+      const sending = behindBalance(accountId, 5, () =>
+        Array.from({ length: 5 }, async () => {
+          const response = await platform.respond(ray.key);
+          if (response.status !== 200) refused += 1;
+          return response;
+        }),
+      );
+      const [responses] = await Promise.all([
+        sending,
+        waitFor(async () => refused + platform.upstream.responses.length - before >= 5, "all five were let in or refused").finally(open),
+      ]);
       expect(responses.map((response) => response.status).sort()).toEqual([200, 200, 429, 429, 429]);
     } finally {
       await db.query(`UPDATE rally_balances SET holds = '{}'::jsonb WHERE account_id = $1`, [accountId]);
