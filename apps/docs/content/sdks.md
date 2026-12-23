@@ -6,18 +6,12 @@ Anything that speaks HTTP works with Rally, and so does an [OpenAI SDK](/docs/op
 
 ## Install
 
-::: note
-The SDKs are not on the package registries yet. These commands install them from the public repository.
-:::
-
 ### TypeScript
 
-Node 22 or newer. Build the package from a checkout, then install it in your app.
+Node 22.20 or newer.
 
 ```bash title="Terminal"
-git clone https://github.com/juno-ai-labs/avalon
-cd avalon && pnpm install --frozen-lockfile && pnpm --filter @juno-ai-labs/rally build
-cd ../your-app && npm install ../avalon/sdks/typescript
+npm install @juno-ai-labs/rally
 ```
 
 ### Python
@@ -25,7 +19,7 @@ cd ../your-app && npm install ../avalon/sdks/typescript
 Python 3.10 or newer.
 
 ```bash title="Terminal"
-uv pip install "rallywithai @ git+https://github.com/juno-ai-labs/avalon#subdirectory=sdks/python"
+pip install rallywithai
 ```
 
 ### Go
@@ -42,7 +36,7 @@ Rust 1.85 or newer.
 
 ```toml title="Cargo.toml"
 [dependencies]
-rallywithai = { git = "https://github.com/juno-ai-labs/avalon" }
+rallywithai = "1.0"
 futures-util = "0.3"   # to read streams
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -52,7 +46,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 Ruby 3.3 or newer.
 
 ```ruby title="Gemfile"
-gem "rallywithai", git: "https://github.com/juno-ai-labs/avalon", glob: "sdks/ruby/*.gemspec"
+gem "rallywithai"
 ```
 
 ## Configure
