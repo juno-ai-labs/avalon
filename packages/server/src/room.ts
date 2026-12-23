@@ -124,11 +124,13 @@ export function readingOrder<T extends Item & { sequence: number }>(
   const message = out[asked]!;
   const own = out.findIndex((item) => item.sequence > start && item.type !== "compaction");
   const before = own === -1 ? out : out.slice(0, own);
-  const last = before.findLast(isRead);
+  // A compaction replaces everything before it, so the input starts after the last one.
+  const input = before.slice(before.findLastIndex((item) => item.type === "compaction") + 1);
+  const last = input.findLast(isRead);
   if (last && isToolWork(last)) {
     // An imported item has no turn: its work is for the last message before it.
     const isFor = typeof last.turn_id !== "string"
-      ? before.findLast(isUserMessage) === message
+      ? input.findLast(isUserMessage) === message
       : turns.turnStarts.some((turn) => turn.turnId === last.turn_id && turn.messageId === message.id)
         || (message.delivery === "steer" && turns.turnStarts[firstAbove(starts, message.sequence) - 1]?.turnId === last.turn_id);
     if (isFor) return out;
@@ -136,8 +138,8 @@ export function readingOrder<T extends Item & { sequence: number }>(
   const rest = before.filter((_, index) => index !== asked);
   // Gemini refuses an input that starts with a function call, so a message
   // that alone comes before one stays there and is repeated at the end.
-  const next = rest.find(isRead);
-  const opens = before.find(isRead) === message && next !== undefined && isToolWork(next);
+  const [first, next] = input.filter(isRead);
+  const opens = first === message && next !== undefined && isToolWork(next);
   return [...(opens ? before : rest), message, ...out.slice(before.length)];
 }
 
@@ -146,9 +148,9 @@ function isRead(item: Item): boolean {
   return item.type !== "rally:no_reply" && item.parent_id === undefined && !(item.type === "rally:code_call" && item.status === "in_progress");
 }
 
-/** A call, its output, or the reasoning before one: neither a message nor a summary. */
+/** A call, its output, or the reasoning before one: not a message. */
 function isToolWork(item: Item): boolean {
-  return item.role === undefined && item.type !== "compaction";
+  return item.role === undefined;
 }
 
 /** The index of the first value in ascending `sorted` above `value`: its length when there is none. */

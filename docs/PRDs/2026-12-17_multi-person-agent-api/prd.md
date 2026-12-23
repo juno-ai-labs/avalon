@@ -438,7 +438,8 @@ moves it.
 the turn reads it (within `turnLeaseRenewMs`), not at the turn's next step. The
 text already sent is kept as an `incomplete` message. The model call still runs
 to its end and is charged. In a session with a budget the next turn waits for
-that charge. The response can stay open after `session.idle` until the charge
+that charge. With no budget, one cut call per request may finish behind the next
+turn; a second cancel in that request waits for the first's charge. The response can stay open after `session.idle` until the charge
 is known, except when the session waits on the developer. The author reaches
 the model in a tag before a person's words, not in a trailer after them.
 

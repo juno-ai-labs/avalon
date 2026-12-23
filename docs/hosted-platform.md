@@ -59,9 +59,10 @@ the balance in the same statement. If the balance is then at or below zero it
 answers `{refuse: "insufficient_credits"}`, and the server stops the turn the
 way a budget does. The call that finished an answer, one that made no tool
 call, is the exception (founder decision, 2026-12-17): the server debits it
-under `waitUntil` once the answer has been sent, so its refusal stops
-nothing, the answer reads `completed`, and the account's next request is
-refused at authentication. The balance can go below zero, by the cost of the call that
+under `waitUntil` once the answer has been sent, so its refusal comes too
+late for the answer, which reads `completed`, and for the queued turn the
+session was handed to. That turn runs, and the queue behind it is held at its
+end. The account's next request is refused at authentication. The balance can go below zero, by the cost of the call that
 crossed it: the call already happened. The cost is converted to micro-dollars
 with the server's `costToMicro` (nearest micro-dollar, half up), the
 conversion a session's usage and budget use, so a session's usage equals the
@@ -77,12 +78,14 @@ credit for a call that has not finished. So requests that run at the same
 time can each pass the check while the balance is still positive and each
 spend past zero. The design accepts this overspend: each request in flight
 when the balance crosses zero finishes the model call it has under way, plus
-the addressing decision before it when it made one. A cancel adds to this: in a
-session with no budget the cut call finishes behind the next turn's, so one
-request can have several calls under way, one for each cancel. The next model call it
-would make is refused, and every request after that gets 402. Closing the
-gap would need credit reserved before each call: a write before every model
-call, to save at most one call per concurrent request.
+the addressing decision before it when it made one. Two things add to this.
+When the call that crossed zero finished an answer, the next queued turn still
+runs, until its first call that asks for a tool or its end. After a cancel in a
+session with no budget, the cut call finishes behind the next turn's, so one
+request can have two calls under way; a second cancel waits for the first cut
+call to be counted. After that the request's queue is held, and every later
+request gets 402. Closing the gap would need credit reserved before each call:
+a write before every model call, to save a call or two per concurrent request.
 
 **A purchase.** The console asks `/console/api/checkout` for a Checkout
 session for an amount in cents; Stripe takes the payment. Stripe then posts
@@ -365,8 +368,10 @@ seconds and closes idle connections after 10 minutes.
   (`signature_mismatch`, `signature_expired`). The tolerance is 300 seconds,
   Stripe's own default.
 - **A turn stopped for credits holds the queue.** Turns queued behind it wait,
-  the same as at a budget, so one request makes one refused call, not one per
-  queued turn. The next message after a top-up starts the oldest queued turn.
+  the same as at a budget, so one request does not go on to a refused call for
+  each. A turn that finished its answer hears of it too late to hold the queue,
+  so the turn after it does (`Carried` in `sessions/turn.ts`). Guard:
+  `test/usage.test.ts`. The next message after a top-up starts the oldest queued turn.
 - **Known gap: a caller who leaves can cost the platform a call it never
   debits.** The server hands a departed caller's work to `ctx.waitUntil`, and
   Workers keeps that work alive at most 30 seconds after the disconnect. A

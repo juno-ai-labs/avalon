@@ -190,7 +190,8 @@ without the room marker, so that it answers it, unless unfinished tool work for
 that same message is last. Tool work for another message never stays last: the
 turn would go on with another person's request. A respond that names no message
 answers the newest one before it, not one after it in the same request. When
-only that message comes before a function call, it stays there and is repeated
+only that message comes before a function call, whether at the start or after a
+compaction, whose summary is not in the input, it stays there and is repeated
 at the end, because Gemini refuses an input that starts with a function call
 (400). Guard: `test/respond-order.test.ts`. In log order a queued turn's input ended with the earlier answer, which
 Gemini refuses as "assistant prefill" (400) and which other models read as the
@@ -554,8 +555,16 @@ the process exits.
   The cancelled turn's own `usage` leaves the cut call out; the session's usage
   has it. A cut call the upstream never reports usage for is logged as
   `{"event":"rally_usage_missing",...}` with the model, session and turn.
-  Guard: `test/steer-and-cancel.test.ts`.
-- **The same, in a session with a budget.** The text stops at once, but the
+  One cut call per request finishes behind the next turn this way. When a later
+  turn of the same request is cancelled too, its text stops at once, but its end
+  waits until the earlier cut call is counted: otherwise a person who asks and
+  cancels again and again holds one more model call open each time, before the
+  account is charged for any. Guard: `test/steer-and-cancel.test.ts`.
+- **An answer spends the account's last credit.** Its debit is sent after the
+  turn has ended, so the next queued turn has already been handed the session.
+  That turn runs, and its release holds the rest of the queue (`Carried`). A
+  cut call's debit does the same. Guard: `test/session-scheduling.test.ts`.
+- **The same cancel, in a session with a budget.** The text stops at once, but the
   turn keeps the session until the cut call's cost is counted, so
   `session.turn.cancelled` and the next queued turn wait for the call to end.
   Otherwise a person who cancels and asks again passes the budget by one call
@@ -678,7 +687,9 @@ message that another queued turn will answer. A `rally:no_reply` marks the
 message it names as said to the room, not the messages stored beside it. A
 cancel ends a turn mid-answer and keeps the text already sent. The turn a
 `session.input.respond` starts reads the message it answers last, where its
-input could end with an earlier answer.
+input could end with an earlier answer. A request whose earlier answer or cut
+call spent the account's last credit holds its queue one turn later; before, it
+ran the whole queue.
 
 **Why:** A sweep of the hosted platform with scripted group chats found all
 of it. Models took a tag placed last as the heading of the next message, so
@@ -694,7 +705,10 @@ ended with an earlier answer, which Gemini refuses.
 helped little. Removing a copied tag from replies, which hides the misreading.
 Aborting the model call on a cancel, or closing the response at once, which
 leave a charged call unmetered. Freeing a session with a budget before the cut
-call is counted: six cancels spent $5.40 of a $1.00 budget.
+call is counted: six cancels spent $5.40 of a $1.00 budget. Letting every cut
+call of a request finish behind the next turn: twenty cancels in four requests
+left 24 calls open and took $0.92 of credit to -$11.08. Waiting for an answer's
+debit before the next queued turn: it adds a ledger write to every hand-over.
 
 **Consequences:** The compaction transcript is one JSON object per item. As
 plain lines, a line break in a message could forge a line under another name,

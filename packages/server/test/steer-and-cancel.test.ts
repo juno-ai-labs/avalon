@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RallyServerConfig, UsageEvent } from "../src/config";
 import { EchoMcpServer } from "./helpers/mcp";
 import type { RunningRally } from "./helpers/rally";
-import { API_KEY, startRally } from "./helpers/rally";
+import { API_KEY, startRally, testStore } from "./helpers/rally";
 import { latch, until } from "./helpers/staging";
 import { FakeUpstream } from "./helpers/upstream";
+import type { SessionStore } from "../src/store/types";
 
 type Event = Record<string, unknown> & { type: string; item?: Record<string, unknown> };
 
@@ -13,9 +14,9 @@ afterEach(async () => {
   for (const thing of running.splice(0)) await thing.stop();
 });
 
-async function setUp(config: Partial<RallyServerConfig> = {}, { tools, ...session }: Record<string, unknown> = {}) {
+async function setUp(config: Partial<RallyServerConfig> = {}, { tools, ...session }: Record<string, unknown> = {}, store: SessionStore = testStore()) {
   const upstream = await new FakeUpstream().start();
-  const rally = await startRally({ upstream, config });
+  const rally = await startRally({ upstream, config, store });
   running.push({ stop: () => rally.close() }, { stop: () => upstream.stop() });
   const created = await rally.json<{ id: string }>("/v1/sessions", {
     body: { ...session, agent: { model: "deepseek/deepseek-v4.1-flash-1214", ...(tools ? { tools } : {}) }, participants: [{ id: "p_maya", name: "Maya" }, { id: "p_theo", name: "Theo" }] },
@@ -95,13 +96,36 @@ async function stream(rally: RunningRally, id: string, events: Record<string, un
 const ask = (author: string, content: string) => ({ type: "session.input.message", author, content, reply: "always" });
 const CANCEL = { type: "session.input.cancel" };
 
-/** A room with 20 ms lease renewals, and what its usage port was told. */
-async function meteredRoom(session: Record<string, unknown> = {}) {
+type Verdict = { refuse: "insufficient_credits" } | void;
+
+/** A room with 20 ms lease renewals, what its usage port was told, and what its turns read of the store. */
+async function meteredRoom(session: Record<string, unknown> = {}, verdict: () => Verdict = () => undefined) {
   const recorded: UsageEvent[] = [];
-  const room = await setUp({ turnLeaseRenewMs: 20, usage: { record: (event) => void recorded.push(event) } }, session);
+  let skew = 0;
+  const inner = testStore({ clock: () => Date.now() + skew });
+  /** The renewals each turn has had since it read its cancel, by turn, in the order the cancels were read. */
+  const cancelled = new Map<string, number>();
+  const renewTurn: SessionStore["renewTurn"] = async (...args) => {
+    const renewal = await inner.renewTurn(...args);
+    if (renewal.held && renewal.cancelRequested) cancelled.set(args[2].turnId, (cancelled.get(args[2].turnId) ?? 0) + 1);
+    return renewal;
+  };
+  const store = Object.create(inner, { renewTurn: { value: renewTurn } }) as SessionStore;
+  const record = (event: UsageEvent) => {
+    recorded.push(event);
+    return Promise.resolve(verdict());
+  };
+  const room = await setUp({ turnLeaseRenewMs: 20, usage: { record } }, session, store);
+  const cancelsRead = (count: number) => until(() => cancelled.size === count, `${count} turns read their cancel`);
+  /** The last cancelled turn still renews its lease: two more renewals, so one of them began after this call. */
+  const staysHeld = async () => {
+    const [turnId, before] = [...cancelled].at(-1)!;
+    await until(() => cancelled.get(turnId)! >= before + 2, "the cancelled turn renewed its lease");
+  };
+  const advance = (ms: number) => { skew += ms; };
   const log = async () => (await room.rally.json<{ data: Event[] }>(`/v1/sessions/${room.id}/events`)).body.data;
   const spent = async () => (await room.rally.json<{ usage: { cost: number } }>(`/v1/sessions/${room.id}`)).body.usage.cost;
-  return { ...room, recorded, log, spent };
+  return { ...room, recorded, log, spent, cancelsRead, staysHeld, advance };
 }
 
 describe("a cancel while the model is writing", () => {
@@ -170,15 +194,15 @@ describe("a cancel while the model is writing", () => {
   });
 
   it("starts no queued turn under a budget until the cut call is counted against it", async () => {
-    const { rally, upstream, id, recorded, log, spent } = await meteredRoom({ budget: { limit: 1 } });
+    const { rally, upstream, id, recorded, log, spent, cancelsRead, staysHeld } = await meteredRoom({ budget: { limit: 1 } });
     const rest = latch();
     upstream.queue({ text: "Rivers start small, then widen.", holdText: rest.promise, cost: 1.5 });
     const maya = await stream(rally, id, [ask("p_maya", "Atlas, on rivers.")]);
     await maya.sees("session.turn.output_text.delta");
     await post(rally, id, [ask("p_theo", "Atlas, 6 times 7?")]);
     await post(rally, id, [CANCEL]);
-    // Several renewals pass, so the turn has read its cancel.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await cancelsRead(1);
+    await staysHeld();
     expect((await log()).map((event) => event.type)).not.toContain("session.turn.cancelled");
     expect(upstream.responses).toHaveLength(1);
     rest.open();
@@ -189,6 +213,76 @@ describe("a cancel while the model is writing", () => {
     expect(recorded.map((event) => [event.cost, event.participant])).toEqual([[1.5, "p_maya"]]);
     expect((await log()).find((event) => event.type === "session.turn.cancelled")!.usage).toMatchObject({ cost: 1.5 });
     expect(await spent()).toBe(1.5);
+  });
+
+  it("keeps the session past the lease's length while a cut call is counted against a budget", async () => {
+    const { rally, upstream, id, log, cancelsRead, staysHeld, advance } = await meteredRoom({ budget: { limit: 1 } });
+    const rest = latch();
+    upstream.queue({ text: "Rivers start small, then widen.", holdText: rest.promise, cost: 0.25 });
+    const maya = await stream(rally, id, [ask("p_maya", "Atlas, on rivers.")]);
+    await maya.sees("session.turn.output_text.delta");
+    await post(rally, id, [CANCEL]);
+    await cancelsRead(1);
+    // Two steps of 20 seconds, past a lease of 30. The next write would report a lapsed turn interrupted.
+    for (let step = 0; step < 2; step += 1) {
+      advance(20_000);
+      await staysHeld();
+    }
+    await post(rally, id, [{ ...ask("p_theo", "Maya, lunch?"), reply: "never" }]);
+    expect((await log()).map((event) => event.type).filter((type) => type.startsWith("session.turn."))).toEqual(["session.turn.created"]);
+    rest.open();
+    await until(() => maya.ended, "Maya's response ended");
+    expect((await log()).filter((event) => event.type.startsWith("session.turn.")).map((event) => event.type)).toEqual(["session.turn.created", "session.turn.cancelled"]);
+  });
+
+  it("leaves one cut call per request to finish behind the next turn: a second cancel waits for the first to be counted", async () => {
+    const { rally, upstream, id, recorded, log, spent, cancelsRead, staysHeld } = await meteredRoom();
+    const [first, second] = [latch(), latch()];
+    upstream.queue(
+      { text: "Rivers start small, then widen.", holdText: first.promise, cost: 0.25 },
+      { text: "Lakes stay where they are.", holdText: second.promise, cost: 0.5 },
+      { text: "42.", cost: 1 },
+    );
+    const maya = await stream(rally, id, [ask("p_maya", "Atlas, on rivers.")]);
+    await maya.sees("session.turn.output_text.delta");
+    await post(rally, id, [ask("p_theo", "Atlas, on lakes.")]);
+    await post(rally, id, [CANCEL]);
+    await until(() => maya.text.includes("Lakes"), "Theo's turn began to answer");
+    await post(rally, id, [ask("p_maya", "Atlas, 6 times 7?")]);
+    await post(rally, id, [CANCEL]);
+    await cancelsRead(2);
+    await staysHeld();
+    expect(upstream.responses).toHaveLength(2);
+    expect((await log()).filter((event) => event.type === "session.turn.cancelled")).toHaveLength(1);
+
+    // The second cut call goes on behind the third turn.
+    first.open();
+    await until(() => maya.text.includes("42."), "the third turn answered");
+    expect(recorded.map((event) => event.cost)).not.toContain(0.5);
+    second.open();
+    await until(() => maya.ended, "Maya's response ended");
+    expect(maya.text).not.toContain("where they are");
+    expect(recorded.map((event) => event.cost).sort()).toEqual([0.25, 0.5, 1]);
+    expect(await spent()).toBe(1.75);
+  });
+
+  it("holds the queue at the next release once a cut call has spent the last credit", async () => {
+    const { rally, upstream, id, log, cancelsRead } = await meteredRoom({}, () => ({ refuse: "insufficient_credits" }));
+    const [first, second] = [latch(), latch()];
+    upstream.queue({ text: "Rivers start small, then widen.", holdText: first.promise, cost: 0.25 }, { text: "Lakes stay where they are.", holdText: second.promise, cost: 0.5 });
+    const maya = await stream(rally, id, [ask("p_maya", "Atlas, on rivers.")]);
+    await maya.sees("session.turn.output_text.delta");
+    await post(rally, id, [ask("p_theo", "Atlas, on lakes.")]);
+    await post(rally, id, [CANCEL]);
+    await until(() => maya.text.includes("Lakes"), "Theo's turn began to answer");
+    await post(rally, id, [ask("p_maya", "Atlas, 6 times 7?")]);
+    await post(rally, id, [CANCEL]);
+    await cancelsRead(2);
+    first.open();
+    second.open();
+    await until(() => maya.ended, "Maya's response ended");
+    expect(upstream.responses).toHaveLength(2);
+    expect((await log()).at(-1)!.type).toBe("session.idle");
   });
 
   it("hands the next turn's function call out at once, streamed or not, while the cut call goes on", async () => {
@@ -252,14 +346,13 @@ it("calls no model for a turn cancelled while its tools are listed", async () =>
   running.push({ stop: () => mcp.stop() });
   const listing = latch();
   mcp.hold = { "tools/list": listing.promise };
-  const { rally, upstream, id, log } = await meteredRoom({ tools: [{ type: "mcp", server_label: "docs", server_url: mcp.url, authorization: "tok_docs" }] });
+  const { rally, upstream, id, log, cancelsRead } = await meteredRoom({ tools: [{ type: "mcp", server_label: "docs", server_url: mcp.url, authorization: "tok_docs" }] });
   const maya = post(rally, id, [ask("p_maya", "Atlas, search.")]);
   await until(() => (mcp.open["tools/list"] ?? 0) > 0, "a tool listing is open");
   let types: string[] = [];
   while (!types.includes("session.turn.created")) types = (await log()).map((event) => event.type);
   await post(rally, id, [CANCEL]);
-  // Not an ordering the test can see: several renewals pass, so the turn has read its cancel.
-  await new Promise((resolve) => setTimeout(resolve, 200));
+  await cancelsRead(1);
   listing.open();
   expect((await maya).map((event) => event.type).slice(-2)).toEqual(["session.turn.cancelled", "session.idle"]);
   expect(upstream.responses).toHaveLength(0);

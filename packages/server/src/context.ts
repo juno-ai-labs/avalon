@@ -69,11 +69,17 @@ export async function recordUsage(
 
 /**
  * Sends a call's cost to the `usage` port after the answer, under
- * `waitUntil`, for a call whose verdict nothing reads any more: the answer
+ * `waitUntil`, for a call whose verdict can no longer change the answer: it
  * is complete (founder decision, 2026-12-17: the final debit after done). It
  * is still sent once; a port that fails is logged by name, since nobody is
- * left to answer.
+ * left to answer. The promise is the verdict, for a request that goes on to
+ * another turn; it never rejects.
  */
-export function recordUsageLater(context: RequestContext, event: Omit<UsageEvent, "accountId" | "keyId" | "id">): void {
-  context.waitUntil(recordUsage(context, event).catch((error: unknown) => logIfUnexpected(error)));
+export function recordUsageLater(context: RequestContext, event: Omit<UsageEvent, "accountId" | "keyId" | "id">): Promise<"continue" | "stop"> {
+  const verdict = recordUsage(context, event).catch((error: unknown) => {
+    logIfUnexpected(error);
+    return "continue" as const;
+  });
+  context.waitUntil(verdict);
+  return verdict;
 }

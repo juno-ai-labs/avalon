@@ -86,6 +86,16 @@ export type CodeOutcome =
   | { status: "returned"; output: string; isError: boolean }
   | { status: "waiting"; calls: { callId: string; name: string; arguments: string }[] };
 
+/** What one request's turns share: the money the turns before this one spent. */
+interface Carried {
+  /** Settles once the latest cut call left to finish behind its turn is counted. */
+  counted: Promise<void>;
+  /** Settles once the usage port has answered every debit sent after a turn's end. */
+  debited: Promise<unknown>;
+  /** The usage port's latest verdict: the account has no credit left. */
+  outOfCredit: boolean;
+}
+
 class LostLease extends Error {
   constructor() {
     super("The turn lost its lease.");
@@ -108,8 +118,9 @@ export async function carryTurns(run: TurnRun, lease: Lease, state: TurnState, c
   let current: { lease: Lease; state: TurnState } | null = { lease, state };
   // The request's own listing serves its first turn; a turn handed over after it lists what its load still lacks.
   let prelisted = listing;
+  const carried: Carried = { counted: Promise.resolve(), debited: Promise.resolve(), outOfCredit: false };
   while (current) {
-    const next = await runTurn(run, current.lease, current.state, codeRunner, prelisted);
+    const next = await runTurn(run, current.lease, current.state, codeRunner, prelisted, carried);
     prelisted = null;
     if (!next) return;
     const loaded = await run.store.load(run.context.caller.accountId, run.sessionId);
@@ -135,7 +146,7 @@ export function stateFromLoaded(loaded: LoadedSession, turn: TurnRecord): TurnSt
 }
 
 /** Runs one turn and releases it. Returns the next turn's lease when the release handed one over. */
-async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner: CodeRunner | null, prelisted: ToolListing | null): Promise<Lease | null> {
+async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner: CodeRunner | null, prelisted: ToolListing | null, carried: Carried): Promise<Lease | null> {
   const { context, store, sessionId, sink } = run;
   const accountId = context.caller.accountId;
   const { turn } = state;
@@ -300,15 +311,25 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
 
   /**
    * A stop the store's own checks would leave unanswered: a spent credit holds
-   * the queue. A caller who has gone holds it too: a turn handed to this
-   * request would run for nobody and stop at once, so it stays queued for the
-   * next request instead. A spent budget needs no flag: the store marks the
-   * session from its usage and its limit as they are at the release, so a
-   * budget raised after this turn's last append still frees it.
+   * the queue. So does credit an earlier turn's answer or cut call spent: that
+   * verdict came after the hand-over to this turn, so it stops the queue here.
+   * A caller who has gone holds it too: a turn handed to this request would
+   * run for nobody and stop at once, so it stays queued for the next request
+   * instead. A spent budget needs no flag: the store marks the session from its
+   * usage and its limit as they are at the release, so a budget raised after
+   * this turn's last append still frees it.
    */
-  const stopFlags = () => ({
-    ...(stopReason === "insufficient_credits" || context.signal.aborted ? { holdQueue: true } : {}),
-  });
+  const stopFlags = async () => {
+    await carried.debited;
+    return stopReason === "insufficient_credits" || carried.outOfCredit || context.signal.aborted ? { holdQueue: true } : {};
+  };
+  /** Sends a debit that the turn's end does not wait for; its verdict holds the queue at the request's next release. */
+  const debitLater = (event: Parameters<typeof recordUsageLater>[1]) => {
+    const heard = recordUsageLater(context, event).then((verdict) => {
+      carried.outOfCredit = verdict === "stop";
+    });
+    carried.debited = Promise.all([carried.debited, heard]);
+  };
   /**
    * The cost of calls read to their end is owed whether or not the turn still
    * holds its lease, so a turn that lost it adds the cost to the session's
@@ -360,11 +381,12 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   const meterUnread = (unread: NonNullable<LoopResult["unread"]>) => {
     const work = usedBy(unread).then(async (used) => {
       if (used === null) return;
-      recordUsageLater(context, usageEvent(used));
+      debitLater(usageEvent(used));
       const costMicro = costToMicro(used.cost);
       // A budget set since the cancel can be reached here.
       if (costMicro > 0) await sink.stored((await store.append(accountId, sessionId, { entries: [], addCost: { costMicro, participant: acting } })).events);
     }).catch((error: unknown) => logIfUnexpected(error));
+    carried.counted = work;
     sink.keepOpen(work);
     context.waitUntil(work);
   };
@@ -850,6 +872,16 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       }
       if (lost) throw new LostLease();
     }
+    // With no budget, one cut call per request finishes behind the next turn.
+    // A second waits here for the first: else a person who asks and cancels
+    // again and again holds a call open each time, under one request in flight
+    // and before the account is charged for any of them.
+    if (unread) {
+      const earlier = carried.counted;
+      meterUnread(unread);
+      await earlier;
+      if (lost) throw new LostLease();
+    }
     // Only a turn that answered compacts: not one that failed, was cancelled,
     // waits on the developer, or stopped at the budget or out of credit. It
     // runs after the release, under `waitUntil`, so neither the turn's end
@@ -860,7 +892,6 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
     clearInterval(timer);
     const turnUsage = { ...usage, participant: acting };
     const addCost = unflushedMicro > 0 ? { costMicro: unflushedMicro, participant: acting } : undefined;
-    if (unread) meterUnread(unread);
     if (result.unread) {
       // What the caller saw is what the turn said. The cut call's reasoning
       // goes: an upstream refuses reasoning whose message never followed.
@@ -891,7 +922,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         // A turn the store settles cancelled here instead of waiting frees
         // the session; with its caller gone it must not hand the queue over.
         // A turn that does wait keeps the session, and the flag is moot.
-        ...stopFlags(),
+        ...(await stopFlags()),
         ...(addCost ? { addCost } : {}),
       });
     } else {
@@ -901,7 +932,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
         readThrough: readThrough(),
         usage,
         events: [...answer, { type: `session.turn.${ended.status}`, turn_id: turn.id, usage: turnUsage, ...ended.extra }],
-        ...stopFlags(),
+        ...(await stopFlags()),
         ...(addCost ? { addCost } : {}),
       });
     }
@@ -910,7 +941,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       return null;
     }
     unflushedMicro = 0;
-    if (compacts) {
+    if (compacts && !carried.outOfCredit) {
       context.waitUntil(compactIfDue({
         context,
         store,
@@ -949,7 +980,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
       usage,
       events: [...held.splice(0).map(itemDone), { type: "session.turn.failed", turn_id: turn.id, usage: { ...usage, participant: acting }, error: failure }],
       // A failed call can still be the one that spent the last credit or the budget.
-      ...stopFlags(),
+      ...(await stopFlags()),
       ...(unflushedMicro > 0 ? { addCost: { costMicro: unflushedMicro, participant: acting } } : {}),
     });
     if (!release.released) {
@@ -961,7 +992,7 @@ async function runTurn(run: TurnRun, lease: Lease, state: TurnState, codeRunner:
   } finally {
     clearInterval(timer);
     context.signal.removeEventListener("abort", onCallerGone);
-    for (const event of debits.splice(0)) recordUsageLater(context, event);
+    for (const event of debits.splice(0)) debitLater(event);
   }
 }
 

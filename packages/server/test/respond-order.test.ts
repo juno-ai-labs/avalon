@@ -1,4 +1,5 @@
 import { afterEach, expect, it } from "vitest";
+import { encodeCompaction } from "../src/compaction-codec";
 import type { RallyServerConfig } from "../src/config";
 import { startRally } from "./helpers/rally";
 import { latch, until } from "./helpers/staging";
@@ -110,6 +111,22 @@ it("does not start the input with a function call when a respond answers the fir
   await post({ type: "session.input.tool_result", call_id: callOf(asked), output: "heron" });
   await post({ type: "session.input.respond" });
   expect(read(2)).toEqual(["Atlas, look it up.", "function_call", "function_call_output", "Heron.", "Atlas, look it up."]);
+});
+
+it("does not start the input with a function call when a respond answers the first message after a summary", async () => {
+  const asked = { type: "message", role: "user", id: "msg_look", author: "p_maya", content: "Atlas, look it up." };
+  const work = [
+    { type: "function_call", call_id: "call_1", name: "look_up", arguments: "{}" },
+    { type: "function_call_output", call_id: "call_1", output: "heron" },
+  ];
+  const heron = { type: "message", role: "assistant", content: "Heron." };
+  const summary = { type: "compaction", encrypted_content: encodeCompaction("They spoke of birds.") };
+  const earlier = { type: "message", role: "user", id: "msg_birds", author: "p_theo", content: "Atlas, on birds." };
+  for (const items of [[summary, asked, ...work, heron], [earlier, heron, summary, asked, ...work, heron]]) {
+    const { post, read } = await room({ items });
+    await post({ type: "session.input.respond" });
+    expect(read(0)).toEqual(["Atlas, look it up.", "function_call", "function_call_output", "Heron.", "Atlas, look it up."]);
+  }
 });
 
 it("sends the same instructions to a respond on the only message said to the room as to the next turn", async () => {

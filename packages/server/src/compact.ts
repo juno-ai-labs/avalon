@@ -155,8 +155,8 @@ export async function handleCompact(request: Request, context: RequestContext): 
     promptCacheKey: body.prompt_cache_key,
     // Nothing reads the usage port's verdict here: the summary is the whole
     // answer, so its debit runs after the response, under `waitUntil`.
-    meter: async (usage, model) =>
-      recordUsageLater(context, {
+    meter: async (usage, model) => {
+      void recordUsageLater(context, {
         kind: "compaction",
         model,
         cost: usage.cost,
@@ -165,7 +165,8 @@ export async function handleCompact(request: Request, context: RequestContext): 
         outputTokens: usage.output_tokens,
         participant: null,
         responseId,
-      }),
+      });
+    },
   });
   return jsonResponse({
     id: responseId,
