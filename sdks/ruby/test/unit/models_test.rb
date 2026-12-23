@@ -164,15 +164,6 @@ class ModelsTest < Minitest::Test
     assert_equal "agent", matched
   end
 
-  def test_boolean_fields_have_predicates
-    failed = Rally::Item.coerce({ "type" => "function_call_output", "call_id" => "c1", "output" => "boom", "is_error" => true })
-    fine = Rally::Item.coerce({ "type" => "function_call_output", "call_id" => "c2", "output" => "ok" })
-    deleted = Rally::SessionDeleted.new({ "id" => "sess_1", "deleted" => true })
-    removed = Rally::ParticipantDeleted.new({ "id" => "p_ines", "deleted" => true, "events" => [] })
-
-    assert_equal [true, false, true, true], [failed.error?, fine.error?, deleted.deleted?, removed.deleted?]
-  end
-
   def test_event_lists_with_the_same_events_are_equal
     page = { "object" => "list", "data" => [{ "type" => "session.idle", "sequence" => 1 }], "has_more" => false }
 

@@ -258,6 +258,8 @@ func TestLeavingARangeOverAStreamClosesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// So a failure prints its message: the fake server waits for the client to go away.
+	t.Cleanup(func() { _ = stream.Close() })
 	for event, err := range stream.All() {
 		if err != nil || event.Type != "session.in_progress" {
 			t.Fatalf("event = %+v, err = %v", event, err)

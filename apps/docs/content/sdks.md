@@ -74,9 +74,13 @@ Each SDK names its errors the way its language does, and every one of them is st
 | --- | --- | --- |
 | TypeScript | `RallyError` | `instanceof APIStatusError`, `APIConnectionError`, `APITimeoutError` or `StreamError`. For a status, branch on `error.status`. |
 | Python | `RallyError` | One class for each status, such as `AuthenticationError`, `NotFoundError` and `RateLimitError`, under `APIStatusError`. Also `APIConnectionError`, `APITimeoutError` and `StreamError`. |
-| Go | `*rally.Error` | `errors.As`, then `StatusCode` and `Code`. A stream cut short matches `errors.Is(err, io.ErrUnexpectedEOF)`. |
+| Go | `*rally.Error` | `errors.As`, then `StatusCode` and `Code`. A stream that ends early matches `errors.Is(err, io.ErrUnexpectedEOF)`. |
 | Rust | `rally::Error` | `match` on the enum: `Api`, `Connection`, `Timeout`, `StreamCutOff` and the rest. |
 | Ruby | `Rally::Error` | `rescue` one class for each status, such as `Rally::NotFoundError` and `Rally::RateLimitError`, under `Rally::APIStatusError`. Also `Rally::APIConnectionError`, `Rally::APITimeoutError` and `Rally::StreamError`. |
+
+A connection that drops while you read a stream is a connection error in every SDK, not a stream error. Rally had accepted that request, so the turn may have run: read the log before you send it again.
+
+[Errors](/docs/api/errors) lists the codes.
 
 ## Read a long list
 
@@ -85,8 +89,6 @@ A session's log comes a page at a time. Each SDK can read it to the end for you 
 @sample session-lifecycle#list
 
 The page is still there when you want one: `list` answers with `data`, `last_sequence` and `has_more`.
-
-[Errors](/docs/api/errors) lists the codes.
 
 ## Retries and timeouts
 

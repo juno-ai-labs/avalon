@@ -22,11 +22,8 @@ class RallyError(Exception):
     """Every failure the client raises, so ``except RallyError`` catches them all.
 
     A subclass says what kind of failure it was, so an ``except`` clause can
-    name the one it handles: :class:`APIStatusError` and its subclasses for an
-    answer outside 2xx, :class:`APIConnectionError` and :class:`APITimeoutError`
-    for a call that never got an answer, :class:`StreamError` for a stream
-    that failed after Rally accepted it. A misconfigured client raises
-    ``RallyError`` itself.
+    name the one it handles. A misconfigured client raises ``RallyError``
+    itself.
 
     A non-2xx answer carries Rally's error body: ``status``, ``type``,
     ``code``, ``param`` (the field Rally rejected) and ``message``. A failure
@@ -93,7 +90,7 @@ class AuthenticationError(APIStatusError):
 
 
 class PaymentRequiredError(APIStatusError):
-    """402: the account or the session's budget has nothing left to spend."""
+    """402: the account has no credit."""
 
 
 class PermissionDeniedError(APIStatusError):

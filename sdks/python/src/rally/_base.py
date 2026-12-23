@@ -211,6 +211,9 @@ class ClientConfig:
     def _transport_error(self, error: httpx.RequestError) -> RallyError:
         """A failure before Rally answered, as a :class:`RallyError` that cannot contain the API key."""
         message = f"{type(error).__name__}: {error}".replace(self.api_key, "********")
+        if isinstance(error, httpx.TimeoutException):
+            # The caller's own http_client timed out; the client's `timeout` is reported by _attempt_error.
+            return APITimeoutError(f"The connection to Rally timed out: {message}")
         return APIConnectionError(f"The connection to Rally failed: {message}")
 
     def _attempt_error(self, error: httpx.TransportError | _Expired) -> RallyError:

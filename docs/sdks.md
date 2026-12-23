@@ -132,7 +132,7 @@ SDK's forms; this table keeps only the choices that differ for a reason.
 | | TypeScript | Python | Go | Rust | Ruby |
 | --- | --- | --- | --- | --- | --- |
 | Telling failures apart | `instanceof` one of four subclasses, then `status` | an exception class for each status | `errors.As` to `*rally.Error`; `errors.Is` for the cause | `match` on the `Error` enum | an exception class for each status |
-| Reading a stream | `for await` | `with` and `for` | `Next`, `Current`, `Err`, or `range stream.All()` | a `Stream` | a block, or an `Enumerable` |
+| Reading a stream | `for await` | `with` and `for` | `range stream.All()`, or `Next`, `Current`, `Err` | a `Stream` | a block, or an `Enumerable` |
 | The whole event log | `for await` over `events.list()` | `page.auto_paging_iter()` | `range Events.All()` | `events.list_all()` | `page.auto_paging_each` |
 
 TypeScript has no class for each status because a `catch` clause cannot pick
@@ -140,6 +140,55 @@ by class; Python's `except` and Ruby's `rescue` can. Go has no error subtypes:
 one struct found with `errors.As` is what Go callers expect, and the standard
 sentinels (`context.DeadlineExceeded`, `io.ErrUnexpectedEOF`) are wrapped
 where they say what happened.
+
+### Publishing
+
+| SDK | Published as | Version lives in |
+| --- | --- | --- |
+| TypeScript | [`@juno-ai-labs/rally`](https://www.npmjs.com/package/@juno-ai-labs/rally) on npm | `package.json` |
+| Python | [`rallywithai`](https://pypi.org/project/rallywithai/) on PyPI | `pyproject.toml` and `uv.lock` (`uv version <version>` sets both) |
+| Rust | [`rallywithai`](https://crates.io/crates/rallywithai) on crates.io | `Cargo.toml` and `Cargo.lock`; a major version also changes the install line in `README.md` |
+| Ruby | [`rallywithai`](https://rubygems.org/gems/rallywithai) on RubyGems | `lib/rally/version.rb` |
+| Go | `github.com/juno-ai-labs/avalon/sdks/go/v2`, served by the Go proxy | the tag, and its major version in `go.mod`'s module path |
+
+**To release one SDK**, change its version, merge that to `main`, then tag the
+merged commit `sdks/<language>/v<version>` and push the tag:
+
+```bash
+git tag sdks/python/v0.2.0 origin/main && git push origin sdks/python/v0.2.0
+```
+
+`.github/workflows/publish-sdks.yml` runs every CI check on that commit,
+fails if the tag and the package's version differ, and publishes. The five are
+versioned apart. A Go tag is live as soon as it is pushed, before the checks
+finish, because Go reads the repository itself. A new Go major version also
+changes the module path's `/v2` ending: in `go.mod`, in every import, and in
+the workflow's `go list` line. No registry lets a version be
+replaced, so a bad release is fixed by the next version.
+
+**The workflow holds no registry token.** Each registry is set to trust this
+repository, the file name `publish-sdks.yml` and the GitHub environment
+`registries`. Required reviewers on that environment make a person approve
+each publish. The first release of each package needs this setup, once:
+
+- **PyPI.** Add a pending publisher at
+  <https://pypi.org/manage/account/publishing/> for project `rallywithai`, then
+  push the tag. A pending publisher does not reserve the name.
+- **RubyGems.** Add a pending trusted publisher at
+  <https://rubygems.org/profile/oidc/pending_trusted_publishers> for gem
+  `rallywithai`, from the account whose id the workflow passes as `owner`, then
+  push the tag.
+- **npm.** A package must exist before npm can trust a workflow, so publish the
+  first version by hand and push no tag for it. An owner of the `juno-ai-labs`
+  npm organization runs `npm login`, then in `sdks/typescript`
+  `pnpm pack --out rally.tgz` and `npm publish rally.tgz`. Then add the trusted
+  publisher in the package's settings and allow `npm publish`. npm drops a
+  trusted publisher that has not published within two days, so add it just
+  before the second release.
+- **crates.io.** The first version is by hand here too, with no tag:
+  `cargo login`, then `cargo publish` in `sdks/rust`. Then add the trusted
+  publisher in the crate's settings.
+- **Go.** Nothing to set up.
 
 ## Invariants
 
@@ -228,39 +277,34 @@ typecheck` and `pnpm test` build it first; the two chat examples under
 
 ### 2026-12-23 — Each SDK reads as its language's own library
 
-**What changed:** Each SDK gained the forms listed under
-[Where the five differ on purpose](#where-the-five-differ-on-purpose):
-error subclasses in Python and TypeScript, an iterator over the whole event
-log in all five, `range` over Go streams, `Client::from_env()` in Rust, and
-blocks and `?` methods in Ruby. All five moved to 2.0.0, and the Go module
-path now ends in `/v2`.
+**What changed:** Each SDK gained the forms under
+[Where the five differ on purpose](#where-the-five-differ-on-purpose), and
+all five moved to 2.0.0. The Go module path now ends in `/v2`.
 
 **Why:** An audit against each language's own libraries found three parts
-that were one design copied five times. Python, TypeScript and Go had a
-single error type, so a Python caller tested `error.status == 404` inside
-`except RallyError`. All five left paging to the caller as the wire's `after`
-and `has_more` loop. Go and Ruby streams lacked the `range` and block forms,
-and Rust's `Client::new()` read the environment and could fail, which no Rust
+that were one design copied five times: a single error type in Python,
+TypeScript and Go, paging left to the caller as the wire's `after` and
+`has_more` loop, and Go and Ruby streams without `range` and blocks. Rust's
+`Client::new()` also read the environment and could fail, which no Rust
 reader expects of a `new` with no arguments. The team asked for a major
-version in all five; why was not recorded. Four things break a 1.0.0 caller:
-`Client::new()` is removed in Rust, `error.name` is the subclass's name in
-TypeScript, and in Go the import path changes and a cut stream's error text
-ends with `: unexpected EOF`. Python and Ruby break nothing.
+version in all five. 1.0.0 had no users, so nothing was kept for it:
+`Client::new()` is gone, TypeScript's `error.name` is the subclass's name, a
+cut Go stream's error text changed, and a page of events can no longer be
+pickled in Python or marshalled in Ruby.
 
-**Considered and rejected:** Keeping `Client::new()` as a deprecated alias:
-1.0.0 had been out one day. Renaming what has precedent in its language (Go's
-`New` and `NewStreaming`, `participants.put`, Rust's `retrieve`): a major
-version allows it, but none was wrong. Turning wire fields into the
-language's own case or Unix seconds into date types: "Convenience is thin" is
-why a new server field works in an old client.
+**Considered and rejected:** Renaming what has precedent in its language
+(Go's `New` and `NewStreaming`, `participants.put`, Rust's `retrieve`): none
+was wrong. Turning wire fields into the language's own case, or Unix seconds
+into date types: "Convenience is thin" is why a new server field works in an
+old client. `?` methods for Ruby's yes-or-no fields, for the same reason.
+Raising a stream error when a connection drops mid-stream: all five report it
+as a connection error, with the runtime's error as the cause.
 
 **Consequences:** The base error type in each SDK stays the type every
 failure is, so a new failure is a subclass or a wrapped cause, never a
 sibling. A new list route gets a call for one page and the language's
 iterator over all of them, and the iterator must stay lazy, because a
-session's log has no upper size. Go 1.x callers stay on `.../sdks/go` until
-they change their import; `go get -u` will not move them, and whether 1.x
-gets fixes is not decided.
+session's log has no upper size.
 
 Shipped in [#1779](https://github.com/juno-ai-labs/avalon/pull/1779).
 

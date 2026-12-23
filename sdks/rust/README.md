@@ -9,7 +9,7 @@ conversations with two or more people and one agent. It is async, built on
 
 ```toml
 [dependencies]
-rallywithai = "1.0"
+rallywithai = "2.0"
 futures-util = "0.3"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
@@ -123,7 +123,9 @@ async fn main() -> Result<(), rally::Error> {
 `create_stream` returns once Rally accepts the request, so a refused request
 fails there, before the loop. A `response.failed` event comes out of the
 stream as an `Error`, and so does a stream that ends before its final event
-(`Error::StreamEnded`) or in the middle of one (`Error::StreamCutOff`).
+(`Error::StreamEnded`) or in the middle of one (`Error::StreamCutOff`). A
+connection lost while the stream is read is `Error::Connection`; Rally had
+accepted that request, so the turn may have run.
 Dropping the stream closes the connection.
 
 ## Several people, one agent
@@ -266,11 +268,6 @@ async fn main() {
 A failure that never reached Rally (`Connection`, `Timeout`) has no status.
 An error never holds the API key, an MCP token or a request body, and the
 client's and an MCP tool's `Debug` output redact them, so both are safe to log.
-
-## Upgrading from 1.x
-
-`Client::new()` is gone. `Client::from_env()` does what it did: it reads
-`RALLY_BASE_URL` and `RALLY_API_KEY` and returns a `Result`.
 
 ## Development
 

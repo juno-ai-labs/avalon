@@ -339,10 +339,6 @@ module Rally
     field :id
     field :object
     field :deleted
-
-    def deleted?
-      deleted == true
-    end
   end
 
   # The answer of +participants.delete+, with the events it stored.
@@ -351,22 +347,15 @@ module Rally
     field :object
     field :deleted
     field :events, [SessionEvent]
-
-    def deleted?
-      deleted == true
-    end
   end
 
-  # A list of session events: what a post stored and ran (+data+ only), or
-  # a page of the log (+data+, +last_sequence+, +has_more+).
+  # A list of session events: what a post stored and ran. A page of the log
+  # is an +EventPage+.
   class EventList < Model
     include Enumerable
 
     field :object
     field :data, [SessionEvent]
-    # The sequence to pass as +after+ for the next page.
-    field :last_sequence
-    field :has_more
 
     def each(&)
       Array(data).each(&)
@@ -381,6 +370,10 @@ module Rally
   #     puts "#{event.sequence} #{event.type}"
   #   end
   class EventPage < EventList
+    # The sequence to pass as +after+ for the next page.
+    field :last_sequence
+    field :has_more
+
     # +next_page+ is called with the sequence to read after.
     def initialize(data = {}, &next_page)
       super(data)
@@ -404,14 +397,13 @@ module Rally
     def auto_paging_each(&block)
       return enum_for(:auto_paging_each) unless block
 
+      # Not +loop+, which would swallow a StopIteration raised by the block.
       page = self
-      loop do
+      while page
         page.each(&block)
         # An empty page has nothing to read on from: with +limit: 0+ it
         # would be asked for again forever.
-        break if !page.next_page? || page.data.empty?
-
-        page = page.next_page
+        page = page.next_page? && !page.data.empty? ? page.next_page : nil
       end
     end
   end

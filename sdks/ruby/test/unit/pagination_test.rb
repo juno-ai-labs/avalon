@@ -94,4 +94,18 @@ class PaginationTest < Minitest::Test
     assert_empty events
     assert_equal ["/v1/sessions/sess_1/events?limit=0"], paths
   end
+
+  def test_a_stop_iteration_raised_by_the_block_reaches_the_caller
+    rally = client(page([1, 2], has_more: true), page([3], has_more: false))
+    seen = []
+
+    assert_raises(StopIteration) do
+      rally.sessions.events.list("sess_1").auto_paging_each do |event|
+        seen << event.sequence
+        raise StopIteration if event.sequence == 2
+      end
+    end
+
+    assert_equal [1, 2], seen
+  end
 end

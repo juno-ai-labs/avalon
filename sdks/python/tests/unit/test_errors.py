@@ -141,7 +141,7 @@ def test_a_response_stream_that_ends_before_its_final_event_raises() -> None:
     body = 'event: response.created\ndata: {"type":"response.created","sequence_number":0,"response":{"id":"r"}}\n\n'
     stream = Recorder(sse_answer(body)).client().responses.create(model="m", stream=True)
 
-    with pytest.raises(RallyError, match=r"^The stream ended before the response completed\.$"):
+    with pytest.raises(rally.StreamError, match=r"^The stream ended before the response completed\.$"):
         list(stream)
 
 
@@ -287,6 +287,17 @@ def test_a_timeout_is_a_timeout_error_and_a_connection_error() -> None:
 
     assert type(raised.value) is rally.APITimeoutError
     assert raised.value.message == "Rally did not answer within 2 seconds."
+
+
+def test_the_http_clients_own_timeout_is_a_timeout_error_when_the_client_sets_none() -> None:
+    def stall(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with pytest.raises(rally.APIConnectionError) as raised:
+        Recorder(stall).client().sessions.retrieve("sess_1")
+
+    assert type(raised.value) is rally.APITimeoutError
+    assert raised.value.message == "The connection to Rally timed out: ReadTimeout: timed out"
 
 
 def test_a_failure_inside_a_stream_is_a_stream_error() -> None:

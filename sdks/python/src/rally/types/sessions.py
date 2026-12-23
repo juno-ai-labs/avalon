@@ -303,16 +303,10 @@ class ParticipantDeleted(RallyModel):
 
 
 class EventList(RallyModel):
-    """Session events: what a post stored and ran, or a page of the log.
-
-    ``last_sequence`` and ``has_more`` are set on a page from
-    ``events.list``; pass ``last_sequence`` as ``after`` to read on.
-    """
+    """Session events: what a post stored and ran. A page of the log is an :class:`EventPage`."""
 
     object: str
     data: list[SessionEvent]
-    last_sequence: int | None
-    has_more: bool | None
 
     def __iter__(self) -> Iterator[SessionEvent]:
         return iter(self.data)

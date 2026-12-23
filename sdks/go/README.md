@@ -66,26 +66,6 @@ stream, err := client.Responses.NewStreaming(ctx, rally.ResponseNewParams{
 if err != nil {
 	return err
 }
-defer stream.Close()
-for stream.Next() {
-	if event := stream.Current(); event.Type == rally.EventOutputTextDelta {
-		fmt.Print(event.Delta)
-	}
-}
-if err := stream.Err(); err != nil {
-	return err
-}
-```
-
-A `response.failed` or `error` event ends the stream with a `*rally.Error`
-from `Err`, and so does a response stream that ends before
-`response.completed`. Closing the stream early ends the call.
-
-`stream.All()` reads the same stream with `range`. It yields each event with
-a nil error, then a failure as the last pair, and closes the stream when the
-loop ends, however it ends:
-
-```go
 for event, err := range stream.All() {
 	if err != nil {
 		return err
@@ -96,8 +76,15 @@ for event, err := range stream.All() {
 }
 ```
 
-A stream cut short, in the middle of an event or before its final one, wraps
+`stream.All()` yields each event with a nil error, then a failure as the last
+pair, and closes the stream when the loop ends, however it ends. A
+`response.failed` or `error` event is such a failure, a `*rally.Error`, and so
+is a response stream that ends before `response.completed`. A stream that
+ends early, in the middle of an event or before its final one, wraps
 `io.ErrUnexpectedEOF`, so `errors.Is(err, io.ErrUnexpectedEOF)` finds it.
+
+To step through a stream by hand, call `Next`, `Current` and `Err` as with a
+`bufio.Scanner`, and `defer stream.Close()`.
 
 ## Several people and one agent
 
@@ -243,14 +230,6 @@ if errors.As(err, &rerr) {
 
 Error messages never hold the API key, an MCP token or the request body, so
 they are safe to log.
-
-## Upgrading from 1.x
-
-- The import path ends in `/v2`:
-  `github.com/juno-ai-labs/avalon/sdks/go/v2`. `go get -u` does not cross a
-  major version, so change the import and run `go mod tidy`.
-- The text of a cut stream's error now ends with `: unexpected EOF`. Match it
-  with `errors.Is(err, io.ErrUnexpectedEOF)`, not by its text.
 
 ## Development
 

@@ -10,9 +10,16 @@ afterEach(() => {
 describe("configuring a client", () => {
   it("fails without a base URL, naming the option and the environment variable", () => {
     vi.stubEnv("RALLY_BASE_URL", "");
-    expect(() => new Rally({ apiKey: "rk_test" })).toThrow(
-      new RallyError("No Rally base URL. Pass `baseURL` to `new Rally()`, or set the RALLY_BASE_URL environment variable."),
-    );
+    let thrown: unknown;
+    try {
+      new Rally({ apiKey: "rk_test" });
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      name: "RallyError",
+      message: "No Rally base URL. Pass `baseURL` to `new Rally()`, or set the RALLY_BASE_URL environment variable.",
+    });
   });
 
   it("fails at construction on a base URL that is not an absolute http or https URL", () => {

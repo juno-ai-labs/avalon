@@ -3,7 +3,9 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+import pytest
 
+from rally import NotFoundError
 from rally.types import AsyncEventPage, EventPage
 
 from .conftest import Recorder
@@ -93,7 +95,7 @@ async def test_the_async_page_reads_to_the_end_with_async_for() -> None:
 
     assert isinstance(page, AsyncEventPage)
     assert sequences == [1, 2, 3, 4, 5]
-    assert len(recorder.requests) == 2
+    assert [str(request.url.query, "ascii") for request in recorder.requests] == ["limit=3", "after=3&limit=3"]
 
 
 def test_auto_paging_iter_ends_on_an_empty_page_that_says_there_is_more() -> None:
@@ -113,3 +115,20 @@ async def test_the_async_page_ends_on_an_empty_page_that_says_there_is_more() ->
 
     assert events == []
     assert len(recorder.requests) == 1
+
+
+def test_auto_paging_iter_raises_a_later_pages_failure_after_the_events_before_it() -> None:
+    def gone_after_the_first_page(request: httpx.Request) -> httpx.Response:
+        if "after" in request.url.params:
+            return httpx.Response(404, json={"error": {"code": "session_not_found", "message": "No such session."}})
+        return log(request)
+
+    events = Recorder(gone_after_the_first_page).client().sessions.events.list("sess_1").auto_paging_iter()
+    seen: list[int | None] = []
+
+    with pytest.raises(NotFoundError) as raised:  # noqa: PT012 - the events before the failure are read first
+        for event in events:
+            seen.append(event.sequence)
+
+    assert seen == [1, 2]
+    assert (raised.value.status, raised.value.code) == (404, "session_not_found")

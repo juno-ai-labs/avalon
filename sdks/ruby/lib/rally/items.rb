@@ -68,11 +68,6 @@ module Rally
       field :output
       field :is_error
       field :parent_id
-
-      # Whether the function failed.
-      def error?
-        is_error == true
-      end
     end
 
     # An MCP tool call Rally ran for +on_behalf_of+. +credential+ says whose
@@ -128,11 +123,6 @@ module Rally
       field :output
       field :is_error
       field :on_behalf_of
-
-      # Whether the program failed.
-      def error?
-        is_error == true
-      end
     end
   end
 end

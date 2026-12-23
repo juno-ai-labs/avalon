@@ -75,16 +75,4 @@ describe("which error class a failure raises", () => {
       ["StreamError", "RallyError", "StreamError"],
     ]);
   });
-
-  it("raises the base RallyError for a client with no base URL", () => {
-    let thrown: unknown;
-    try {
-      new Rally({ apiKey: "rk_unit_test" });
-    } catch (error) {
-      thrown = error;
-    }
-
-    expect(thrown).toBeInstanceOf(RallyError);
-    expect((thrown as RallyError).name).toBe("RallyError");
-  });
 });

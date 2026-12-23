@@ -267,8 +267,10 @@ timeout, raises `Rally::APIConnectionError` (or its subclass
 `Rally::APITimeoutError`) with a `nil` status and the runtime's exception as
 `cause`. A streamed `error` or `response.failed` event raises
 `Rally::StreamError` with its `code`; so does a response stream that ends
-before its final event, and any stream cut off in the middle of an event. A
-client that cannot be made, with no API key or base URL, raises
+before its final event, and any stream that ends in the middle of an event. A
+connection that drops while you read a stream raises
+`Rally::APIConnectionError` too; Rally had accepted that request, so the turn
+may have run, and the log says whether it did. A client that cannot be made, with no API key or base URL, raises
 `Rally::ConfigurationError`. No error message, and no `inspect` of the client,
 contains your API key or an MCP token.
 
@@ -288,10 +290,6 @@ in { type: "message", content: [{ text: }, *] } then puts text
 else nil
 end
 ```
-
-Yes-or-no fields also read as predicates: `output.error?` on a function
-call's output, `call.error?` on a code call, `deleted.deleted?` on what a
-delete returns, and `page.next_page?`.
 
 Items and events are typed by `type`. A newer server may send an item or
 event type this version does not name; it arrives as a plain `Rally::Item`,
