@@ -81,6 +81,12 @@ export interface Body {
   email: string;
   balance_usd: number;
   ledger: { kind: string; amount_usd: number; reference: string; detail: Record<string, unknown> }[];
+  calls: { amount_usd: number; created_at: number; detail: Record<string, unknown> }[];
+  page: number;
+  page_size: number;
+  count: number;
+  total_usd: number;
+  models: string[];
   keys: { id: string; revoked_at: number | null }[];
   purchase: unknown;
   request: string;

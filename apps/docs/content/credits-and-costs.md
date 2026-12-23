@@ -25,7 +25,7 @@ Every response carries it in US dollars.
 
 `addressing_cost` is the decision that a message was for the agent. `participant` is the person the answer acted for, so you can split costs by person. A session adds up each person's turns in `usage.by_participant`. Addressing decisions belong to no one there, nor do turns no person started, so they are only in `usage.cost`.
 
-On the hosted platform, [Activity](/#/settings/activity) in the console lists your latest model calls and what each one cost. "Not reported" means the upstream sent no cost for that call, not that the call was free. No credit was taken for it, and "Total shown" leaves it out.
+On the hosted platform, [Activity](/#/settings/activity) in the console lists your model calls and what each one cost. Filter them by model, kind, API key or date, and pick a column heading to order them by time, tokens or cost. The total at the foot covers every call that matches, on all pages. "Not reported" means the upstream sent no cost for that call, not that the call was free. No credit was taken for it, and the total leaves it out.
 
 ## Give a session a budget
 

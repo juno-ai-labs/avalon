@@ -11,7 +11,10 @@ const cents = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD
 const precise = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 6 });
 const count = new Intl.NumberFormat("en-US");
 const day = (ms) => new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
-const moment = (ms) => new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const moment = (ms) => {
+  const year = new Date(ms).getFullYear() === new Date().getFullYear() ? {} : { year: "numeric" };
+  return new Date(ms).toLocaleString(undefined, { ...year, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+};
 
 // The sign-in this browser asked for and has not finished (its secret, and the
 // email last mailed), and where to go after. Kept in localStorage because the mailed link opens in a new tab.
@@ -105,7 +108,8 @@ async function openLink() {
   return true;
 }
 
-const here = () => location.pathname + location.hash;
+const here = () => location.pathname + location.search + location.hash;
+const onActivity = () => /^\/settings\/activity\/?$/.test(location.pathname);
 
 function route() {
   // Settings pages were at "#/settings/<tab>" until 2026-12, and those links still open.
@@ -114,7 +118,8 @@ function route() {
   const match = location.pathname.match(/^\/settings(?:\/([^/]+))?/);
   const tab = match ? (TABS.includes(match[1]) ? match[1] : "credits") : null;
   if (match && !account) {
-    localStorage.setItem(NEXT, `/settings/${tab}`);
+    // A link opened signed out keeps its filters. A tab signed out while open does not: the next account may be another.
+    localStorage.setItem(NEXT, `/settings/${tab}${onActivity() && routed === null ? location.search : ""}`);
     openAuth("ask");
     history.replaceState(null, "", "/");
   }
@@ -128,8 +133,10 @@ function route() {
   for (const panel of document.querySelectorAll("[data-panel]")) {
     panel.hidden = panel.dataset.panel !== tab;
   }
-  if (routed === here()) return;
-  routed = here();
+  // The query only filters the page on screen, so it leaves the scroll alone too.
+  const shown = location.pathname + location.hash;
+  if (routed === shown) return;
+  routed = shown;
   if (!inSettings && location.hash) {
     document.getElementById(location.hash.slice(1))?.scrollIntoView();
   } else {
@@ -175,10 +182,6 @@ function showNav() {
     $("nav-balance").textContent = cents.format(account.balance_usd);
     $("nav-avatar").textContent = account.email.slice(0, 1).toUpperCase();
   }
-}
-
-function describeUsage(row) {
-  return { decision: "Addressing", compaction: "Compaction" }[row.detail.kind] ?? "Conversation";
 }
 
 function render() {
@@ -242,27 +245,6 @@ function render() {
     keyRows.append(tr);
   }
   $("keys").hidden = account.keys.length === 0;
-
-  const usage = account.ledger.filter((row) => row.kind === "usage");
-  const usageRows = $("activity").querySelector("tbody");
-  usageRows.replaceChildren();
-  let total = 0;
-  for (const row of usage) {
-    total += row.amount_usd;
-    const tr = document.createElement("tr");
-    tr.append(
-      cell(moment(row.created_at)),
-      cell(row.detail.model ?? "", "mono wrap"),
-      cell(describeUsage(row)),
-      cell(count.format(row.detail.input_tokens ?? 0), "number"),
-      cell(count.format(row.detail.output_tokens ?? 0), "number"),
-      cell(row.detail.cost_missing && row.amount_usd === 0 ? "Not reported" : precise.format(Math.abs(row.amount_usd)), "number"),
-    );
-    usageRows.append(tr);
-  }
-  $("activity-total").textContent = precise.format(Math.abs(total));
-  $("activity").hidden = usage.length === 0;
-  $("no-activity").hidden = usage.length > 0;
 }
 
 async function load() {
@@ -292,12 +274,179 @@ async function load() {
 /** Reads the account again for the settings page on screen, and says so there if that fails. */
 async function refresh() {
   if (!account || $("settings").hidden) return;
+  const activity = showActivity();
   try {
     await load();
   } catch (error) {
     console.error(error);
     $("out-of-date").hidden = false;
   }
+  await activity;
+}
+
+// --- Activity --------------------------------------------------------------
+
+// The address bar holds the filters, order and page, so a reload, the back
+// button and a copied link all show the same calls.
+const KINDS = { inference: "Conversation", decision: "Addressing", compaction: "Compaction" };
+const FILTERS = ["model", "kind", "key_id", "from", "to"];
+
+let activityRead = 0;
+// Whose calls are on screen (a sign-in token) and which (a query), so they are never left up for others.
+let activityShown = null;
+
+/**
+ * Changes the activity page's query and reads its calls, not the account,
+ * which a filter does not change. An empty value takes a parameter out.
+ */
+function changeActivity(changes) {
+  const query = new URLSearchParams(location.search);
+  // Another filter or order is another list, read from its start.
+  for (const [name, value] of Object.entries({ page: "", ...changes })) {
+    if (value) query.set(name, value);
+    else query.delete(name);
+  }
+  history.pushState(null, "", `/settings/activity${query.size > 0 ? `?${query}` : ""}`);
+  return showActivity();
+}
+
+/** What to ask the server for: the address bar's query, with its days as times where this browser is. */
+function activityQuery() {
+  const query = new URLSearchParams(location.search);
+  const midnight = (date, daysOn) => {
+    // Each day from its own date: where clocks change at midnight, a day added to another is an hour out.
+    const [year, month, day] = date.split("-").map(Number);
+    return String(new Date(year, month - 1, day + daysOn).getTime());
+  };
+  const [from, to] = [query.get("from"), query.get("to")];
+  query.delete("from");
+  query.delete("to");
+  if (from) query.set("since", midnight(from, 0));
+  if (to) query.set("until", midnight(to, 1));
+  return query;
+}
+
+function choices(select, all, options, chosen) {
+  // A link can name a model or key this account does not have. Show it, since it filters.
+  if (chosen && !options.some(([value]) => value === chosen)) options.push([chosen, chosen]);
+  select.replaceChildren(new Option(all, ""), ...options.map(([value, label]) => new Option(label, value)));
+}
+
+function renderActivityControls(models) {
+  const query = new URLSearchParams(location.search);
+  const { elements } = $("activity-filters");
+  choices(elements.model, "All models", models.map((model) => [model, model]), query.get("model"));
+  choices(elements.key_id, "All keys", account.keys.map((key) => [key.id, `${key.name} (…${key.hint})`]), query.get("key_id"));
+  for (const name of FILTERS) {
+    // A date still being typed is not in the address bar yet, and is kept.
+    if (!elements[name].validity.badInput) elements[name].value = query.get(name) ?? "";
+  }
+  $("activity-clear").hidden = !FILTERS.some((name) => query.get(name));
+  for (const th of document.querySelectorAll("[data-sort]")) {
+    if (th.dataset.sort !== (query.get("sort") ?? "time")) th.removeAttribute("aria-sort");
+    else th.setAttribute("aria-sort", query.get("order") === "asc" ? "ascending" : "descending");
+  }
+}
+
+function renderActivity({ calls, page, page_size: size, count: matching, total_usd: total, models }) {
+  renderActivityControls(models);
+  const rows = calls.map((row) => {
+    const tr = document.createElement("tr");
+    tr.append(
+      cell(moment(row.created_at)),
+      cell(row.detail.model ?? "", "mono wrap"),
+      cell(KINDS[row.detail.kind] ?? "Conversation"),
+      cell(count.format(row.detail.input_tokens ?? 0), "number"),
+      cell(count.format(row.detail.output_tokens ?? 0), "number"),
+      cell(row.detail.cost_missing && row.amount_usd === 0 ? "Not reported" : precise.format(Math.abs(row.amount_usd)), "number"),
+    );
+    return tr;
+  });
+  $("activity").querySelector("tbody").replaceChildren(...rows);
+  $("activity-count").textContent = matching === 1 ? "Total for 1 call" : `Total for ${count.format(matching)} calls`;
+  $("activity-total").textContent = precise.format(Math.abs(total));
+  const first = (page - 1) * size + 1;
+  $("activity-range").textContent = `${count.format(first)}–${count.format(first + calls.length - 1)} of ${count.format(matching)}`;
+  $("activity-previous").disabled = page === 1;
+  $("activity-previous").dataset.page = page - 1;
+  $("activity-next").disabled = page * size >= matching;
+  $("activity-next").dataset.page = page + 1;
+  $("activity-filters").hidden = models.length === 0;
+  $("activity").hidden = matching === 0;
+  $("activity-pager").hidden = matching <= size;
+  $("no-activity").hidden = matching > 0;
+  $("no-activity").textContent = models.length === 0 ? "Nothing yet. Model calls appear here as they happen." : "No model calls match these filters.";
+}
+
+/** Reads the calls the address bar asks for, when the activity page is on screen. */
+async function showActivity() {
+  if (!account || !onActivity()) return;
+  const token = localStorage.getItem(TOKEN);
+  const wanted = location.search;
+  const read = ++activityRead;
+  // Another account's calls go before this one's are asked for, however long they take.
+  if (activityShown?.token !== token) {
+    activityShown = null;
+    $("activity-error").textContent = "";
+    for (const id of ["activity-filters", "activity", "activity-pager", "no-activity"]) $(id).hidden = true;
+  }
+  $("activity").setAttribute("aria-busy", "true");
+  let answer = null;
+  let failed = null;
+  try {
+    answer = await api(`/activity?${activityQuery()}`);
+  } catch (error) {
+    failed = error;
+  }
+  // A newer read is under way, or this one is for someone who has signed out.
+  if (read !== activityRead || !account || localStorage.getItem(TOKEN) !== token) return;
+  $("activity").removeAttribute("aria-busy");
+  if (failed?.status === 401) {
+    // The sign-in has ended. Reading the account finds that out and asks for another.
+    try {
+      await load();
+      return;
+    } catch (error) {
+      failed = error;
+    }
+  }
+  $("activity-error").textContent = failed ? `These calls did not load. ${failed.message}` : "";
+  if (answer) {
+    activityShown = { token, query: wanted };
+    renderActivity(answer);
+  } else if (activityShown?.query !== wanted) {
+    // The calls on screen answer another question. The filters stay, to change or clear.
+    activityShown = null;
+    renderActivityControls([]);
+    for (const id of ["activity", "activity-pager", "no-activity"]) $(id).hidden = true;
+    $("activity-filters").hidden = false;
+  }
+}
+
+$("activity-filters").addEventListener("submit", (event) => event.preventDefault());
+$("activity-filters").addEventListener("change", ({ target }) => {
+  // A year is typed a digit at a time, and 0002 is a date too. The fields' `min` refuses those.
+  if (target.validity.valid) changeActivity({ [target.name]: target.value });
+});
+$("activity-clear").addEventListener("click", () => {
+  $("activity-filters").reset();
+  changeActivity(Object.fromEntries(FILTERS.map((name) => [name, ""])));
+});
+for (const th of document.querySelectorAll("[data-sort]")) {
+  th.firstElementChild.addEventListener("click", () => {
+    // From the address bar, which a click changes before its answer arrives.
+    const query = new URLSearchParams(location.search);
+    const chosen = (query.get("sort") ?? "time") === th.dataset.sort;
+    changeActivity({ sort: th.dataset.sort, order: chosen && query.get("order") !== "asc" ? "asc" : "" });
+  });
+}
+for (const id of ["activity-previous", "activity-next"]) {
+  $(id).addEventListener("click", async () => {
+    // The next page of the calls on screen, which are about to be replaced.
+    if ($("activity").hasAttribute("aria-busy")) return;
+    await changeActivity({ page: $(id).dataset.page });
+    window.scrollTo(0, 0);
+  });
 }
 
 // --- Sign in ---------------------------------------------------------------
@@ -361,6 +510,7 @@ function openAuth(step, { code = "", error = "" } = {}) {
 function goOn() {
   history.pushState(null, "", localStorage.getItem(NEXT) ?? "/settings/credits");
   route();
+  showActivity();
 }
 
 /** Keeps a finished sign-in and goes on to where the person was headed. */
@@ -393,6 +543,7 @@ window.addEventListener("storage", async (event) => {
     openAuth("ask", { error: "Another tab changed who is signed in, and the console did not load. Reload the page." });
     return;
   }
+  if (!waiting) showActivity();
   if (!waiting || !account) return;
   $("auth-dialog").close();
   goOn();
@@ -556,7 +707,7 @@ $("buy").addEventListener("submit", async (event) => {
 $("landing-request").textContent = request(location.origin);
 $("first-request").textContent = request(location.origin);
 
-if (location.search) history.replaceState(null, "", here());
+if (location.search && !onActivity()) history.replaceState(null, "", location.pathname + location.hash);
 let loadFailed = false;
 try {
   if (localStorage.getItem(TOKEN)) await load();
@@ -567,4 +718,5 @@ if (!account) {
   render();
   route();
 }
+showActivity();
 if (!(await openLink()) && loadFailed) openAuth("ask", { error: "The console did not load. Reload the page." });

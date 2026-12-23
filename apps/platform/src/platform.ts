@@ -37,8 +37,11 @@ export interface PlatformConfig {
   now?: () => number;
 }
 
-/** How many model calls the console's overview shows, beside every payment. A display choice, not a limit on anything. */
+/** How many model calls `/console/api/account` answers, beside every payment, for a console tab opened before the activity page read its own. */
 const RECENT_USAGE_ROWS = 50;
+
+/** How many model calls one page of the console's activity shows. A display choice, not a limit on anything. */
+const ACTIVITY_PAGE_ROWS = 50;
 
 // `request` is the secret `/sign-in` answers. A browser passes the one it has
 // when it asks again, so the link in either mail to one address works there.
@@ -50,6 +53,18 @@ const showCodeBody = z.object({ token: z.string().min(1) });
 const codeBody = z.object({ request: requestSecret, code: z.string().transform((code) => code.replace(/\s/gu, "")).pipe(z.string().regex(/^\d{6}$/u)) });
 const keyBody = z.object({ name: z.string().min(1) });
 const checkoutBody = z.object({ amount_cents: z.number().int().positive() });
+// Postgres has no NUL in its text.
+const textParam = z.string().refine((value) => !value.includes("\0"));
+const activityParams = z.object({
+  model: textParam.optional(),
+  kind: z.enum(["inference", "decision", "compaction"]).optional(),
+  key_id: textParam.optional(),
+  since: z.coerce.number().int().optional(),
+  until: z.coerce.number().int().optional(),
+  sort: z.enum(["time", "cost", "input", "output"]).default("time"),
+  order: z.enum(["asc", "desc"]).default("desc"),
+  page: z.coerce.number().int().positive().default(1),
+});
 
 /**
  * The hosted platform: the open source server with Juno's adapters for keys
@@ -233,6 +248,22 @@ export function createPlatform(config: PlatformConfig): { fetch(request: Request
         purchase: stripe ? { available: true } : { available: false, reason: "stripe_not_configured" },
       });
     }
+    if (route === "/activity" && request.method === "GET") {
+      if (!token) throw notSignedIn();
+      // An empty parameter is an absent one.
+      const given = [...url.searchParams].filter(([, value]) => value !== "");
+      const { key_id: keyId, ...query } = checked(activityParams, Object.fromEntries(given), "query");
+      const activity = await accounts.activity(token, { ...query, keyId }, ACTIVITY_PAGE_ROWS);
+      if (!activity) throw notSignedIn();
+      return json({
+        calls: activity.calls.map((row) => ({ ...row, amount_usd: microToDollars(row.amount_micro) })),
+        page: activity.page,
+        page_size: ACTIVITY_PAGE_ROWS,
+        count: activity.count,
+        total_usd: microToDollars(activity.totalMicro),
+        models: activity.models,
+      });
+    }
     const account = token ? await accounts.consoleAccount(token) : null;
     if (!token || !account) throw notSignedIn();
 
@@ -384,11 +415,16 @@ async function parse<T>(request: Request, schema: z.ZodType<T>): Promise<T> {
   } catch {
     throw new RallyError(400, "invalid_json", "The request body is not valid JSON.");
   }
-  const result = schema.safeParse(body);
+  return checked(schema, body, "body");
+}
+
+/** The value as the schema reads it, or a 400 that names the field it rejected, or `whole` when it is none. */
+function checked<T>(schema: z.ZodType<T>, value: unknown, whole: string): T {
+  const result = schema.safeParse(value);
   if (!result.success) {
     const first = result.error.issues[0];
     const param = first && first.path.length > 0 ? describeZodPath(first.path) : null;
-    throw new RallyError(400, "invalid_field", `${param ?? "body"}: ${describeZodIssues(result.error)}`, param);
+    throw new RallyError(400, "invalid_field", `${param ?? whole}: ${describeZodIssues(result.error)}`, param);
   }
   return result.data;
 }

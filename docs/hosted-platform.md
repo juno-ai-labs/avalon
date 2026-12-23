@@ -234,8 +234,11 @@ signed out opens the sign-in dialog. Its layout is a nod to OpenRouter's
 landing and settings pages, in Rally's own words, mark and colours. Credits
 shows the balance, preset amounts with the fee worked out before you pay, and
 purchases; keys creates a key in a dialog that shows it once; activity lists
-recent model calls from the ledger with tokens and cost, or "Not reported" for
-a call with `cost_missing` that debited nothing. Every open of a
+the ledger's model calls, 50 to a page, with tokens and cost, or "Not reported"
+for a call with `cost_missing` that debited nothing. It filters by model, kind,
+key and day, orders by time, tokens or cost, and totals every call that
+matches; the address bar's query holds all of that, with days in the browser's
+time zone. Every open of a
 settings page, and every return to its browser tab, reads the account again;
 the last numbers stay up until the new ones arrive, and a notice appears if
 that read fails. Checkout returns to
@@ -255,7 +258,10 @@ policies are three static pages beside it (`terms.html`, `privacy.html`,
 are final, under Delaware law; the text needs legal review before launch.
 `/console/api/account` reads the token's account, balance, keys, every payment
 row of the ledger and the latest 50 model calls in one statement, each part
-scoped to the token's own account in the SQL.
+scoped to the token's own account in the SQL. `/console/api/activity` answers
+one page of model calls, also in one statement; `activityParams` in
+`platform.ts` lists its filters and orders. A page past the end answers the
+last one.
 
 **The documentation site.** The platform serves `/docs/` from its own assets.
 The console links to it from every header and footer, and its two self-host
@@ -295,9 +301,9 @@ one knows what to tell its person.
   is shown once. Guard: by construction in `accounts.ts`; no test reads the
   table.
 - **One account never sees or changes another's.** A console token revokes
-  and lists only its own account's keys and ledger, and an API key gets 404,
+  and lists only its own account's keys, ledger and activity, and an API key gets 404,
   never 403, for another account's session on every route. Guard:
-  `cross-account.test.ts`.
+  `cross-account.test.ts` and `activity.test.ts`.
 - **Each model call is debited once, for the participant it acted for, and a
   refusal stops the turn**, unless the call finished the answer, which is
   debited after it is sent. Guard: `usage.test.ts`, for a session turn and a
@@ -398,7 +404,7 @@ fresh database with both sets of migrations. `startPlatform` in
 API, and the server's `FakeUpstream` for OpenRouter. Webhooks are signed with
 `signWebhook`, which signs the way Stripe does. The files are
 `platform.test.ts` (acceptance 10 and the console), `cross-account.test.ts`,
-`usage.test.ts`, `stripe-webhook.test.ts`, `stripe-checkout-errors.test.ts`,
+`usage.test.ts`, `activity.test.ts`, `stripe-webhook.test.ts`, `stripe-checkout-errors.test.ts`,
 `private-mcp.test.ts`, `platform-errors.test.ts`, `connections.test.ts` (runs
 as Workers, by its user agent, and counts one connection per request and one
 statement per console read, sign-in step and credit), `sign-in.test.ts`,
@@ -450,6 +456,29 @@ A client address is kept only as a hash.
 | `rally_balances` | The ledger's sum per account, so a request reads one row, and the account's in-flight holds. |
 
 ## Changelog
+
+### 2026-12-23 — Activity pages, filters and orders every model call
+
+**What changed:** `/console/api/activity` answers one page of an account's
+model calls, filtered and ordered, with the count and total of all that match.
+The console's Activity page reads it.
+
+**Why:** Activity showed the latest 50 calls and nothing older, so an owner
+could not see what a model, a key or a week had cost.
+
+**Considered and rejected:** A cursor in place of a page number. The count and
+total read every matching row anyway, so it would save no work, and each order
+would need its own cursor. The cost is that a call made while someone pages
+moves the later rows down by one.
+
+**Consequences:** Each read goes through all of the account's model calls. If
+that becomes slow for a large account, the count, total and model list are what
+to give up first; an index alone does not help while they are there.
+`/console/api/account` still answers the latest 50 calls, which this console no
+longer reads, so that a tab opened before the deploy still works. Once those tabs
+are gone, a day or so after the deploy, take them out with `RECENT_USAGE_ROWS`.
+
+Shipped in [#1780](https://github.com/juno-ai-labs/avalon/pull/1780).
 
 ### 2026-12-22 — The console's pages have paths
 

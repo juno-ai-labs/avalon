@@ -30,6 +30,38 @@ export interface LedgerView {
   created_at: number;
 }
 
+/** What each order of the console's activity sorts by. A debit is negative, so cost is its opposite. */
+const ACTIVITY_SORTS = {
+  time: "created_at",
+  cost: "-amount_micro",
+  input: "coalesce((detail ->> 'input_tokens')::numeric, 0)",
+  output: "coalesce((detail ->> 'output_tokens')::numeric, 0)",
+};
+
+/** Which model calls to list, in what order, and which page of them. An absent filter matches every call. */
+export interface ActivityQuery {
+  model?: string | undefined;
+  kind?: string | undefined;
+  keyId?: string | undefined;
+  /** Milliseconds since the epoch: from `since`, up to but not including `until`. */
+  since?: number | undefined;
+  until?: number | undefined;
+  sort: keyof typeof ACTIVITY_SORTS;
+  order: "asc" | "desc";
+  page: number;
+}
+
+export interface ActivityView {
+  calls: LedgerView[];
+  /** The page answered: the last one when the query asked for a later one. */
+  page: number;
+  /** How many calls match, and the sum of their ledger rows, on every page. */
+  count: number;
+  totalMicro: number;
+  /** Every model the account has called, whatever the filters. */
+  models: string[];
+}
+
 /** A finished sign-in: the console token, and whether it made the account. */
 export interface SignedIn {
   token: string;
@@ -353,6 +385,53 @@ export class Accounts {
           ledger: row.ledger,
         }
       : null;
+  }
+
+  /**
+   * One page of the model calls of a sign-in token's account, in one
+   * statement. Null when `consoleAccount` would be. It reads all of the
+   * account's calls, which the count, the total and the models need anyway.
+   * Calls that tie are ordered by id, so no call is on two pages.
+   */
+  async activity(token: string, query: ActivityQuery, pageSize: number): Promise<ActivityView | null> {
+    const tokenHash = await sha256Hex(token);
+    const order = `${ACTIVITY_SORTS[query.sort]} ${query.order === "asc" ? "ASC" : "DESC"}, id ${query.order === "asc" ? "ASC" : "DESC"}`;
+    const [row] = await this.db.run((run) =>
+      run<{ page: number; count: number; total_micro: number; models: string[]; calls: LedgerView[] }>(
+        `WITH account AS (
+           SELECT a.id FROM rally_console_tokens t JOIN rally_accounts a ON a.id = t.account_id
+           WHERE t.token_hash = $1 AND t.created_at > $2 AND a.email_verified_at IS NOT NULL),
+         calls AS (
+           SELECT id, kind, amount_micro, reference, detail, created_at FROM rally_credit_ledger
+           WHERE account_id = (SELECT id FROM account) AND kind = 'usage'),
+         matched AS (
+           SELECT * FROM calls
+           WHERE ($3::text IS NULL OR detail ->> 'model' = $3) AND ($4::text IS NULL OR detail ->> 'kind' = $4)
+             AND ($5::text IS NULL OR detail ->> 'key_id' = $5)
+             AND ($6::bigint IS NULL OR created_at >= $6) AND ($7::bigint IS NULL OR created_at < $7)),
+         totals AS (
+           SELECT count(*) AS count, coalesce(sum(amount_micro), 0)::bigint AS total_micro,
+             least($8::bigint, greatest(ceil(count(*)::numeric / $9::int), 1))::bigint AS page
+           FROM matched),
+         shown AS (SELECT * FROM matched ORDER BY ${order} LIMIT $9::int OFFSET (SELECT (page - 1) * $9::int FROM totals))
+         SELECT totals.page, totals.count, totals.total_micro,
+           (SELECT coalesce(json_agg(m.model ORDER BY m.model), '[]') FROM (SELECT DISTINCT detail ->> 'model' AS model FROM calls) m) AS models,
+           (SELECT coalesce(json_agg(shown ORDER BY ${order}), '[]') FROM shown) AS calls
+         FROM account, totals`,
+        [
+          tokenHash,
+          this.now() - CONSOLE_SIGN_IN_MS,
+          query.model ?? null,
+          query.kind ?? null,
+          query.keyId ?? null,
+          query.since ?? null,
+          query.until ?? null,
+          query.page,
+          pageSize,
+        ],
+      ),
+    );
+    return row ? { calls: row.calls, page: row.page, count: row.count, totalMicro: row.total_micro, models: row.models } : null;
   }
 
   /**

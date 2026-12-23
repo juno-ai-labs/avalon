@@ -226,9 +226,11 @@ describe("signing in by a mailed link", () => {
     try {
       clock = start + CONSOLE_SIGN_IN_MS - 1;
       expect((await call("/console/api/account", { token })).status).toBe(200);
+      expect((await call("/console/api/activity", { token })).status).toBe(200);
       expect((await call("/console/api/keys", { token, body: { name: "late" } })).status).toBe(201);
       clock = start + CONSOLE_SIGN_IN_MS;
       expect((await call("/console/api/account", { token })).status).toBe(401);
+      expect((await call("/console/api/activity", { token })).status).toBe(401);
       expect((await call("/console/api/keys", { token, body: { name: "too late" } })).status).toBe(401);
     } finally {
       clock = start;
@@ -317,6 +319,7 @@ describe("an account from when a password was enough", () => {
   it("is signed out until its owner opens a link, which then ends its old sign-ins and keys, when its email was not", async () => {
     const old = await oldAccount(false);
     expect((await call("/console/api/account", { token: old.token })).status).toBe(401);
+    expect((await call("/console/api/activity", { token: old.token })).status).toBe(401);
     expect((await call("/console/api/checkout", { token: old.token, body: { amount_cents: 1_000 } })).status).toBe(401);
 
     const token = await platform.signIn(old.email);
