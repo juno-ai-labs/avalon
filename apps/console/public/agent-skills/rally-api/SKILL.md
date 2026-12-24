@@ -5,7 +5,7 @@ description: Use the Rally API for a conversation with two or more people and on
 
 # Use the Rally API
 
-Rally (<https://rallywith.ai>) is an inference and agent API for conversations between two or more people and one agent. `POST /v1/responses` is the OpenAI Responses API plus `participants`, an `author` on each input item, and `addressing`. Full schema: <https://rallywith.ai/openapi.json>.
+Rally ([rallywith.ai](https://rallywith.ai)) is an inference and agent API for conversations between two or more people and one agent. `POST /v1/responses` is the OpenAI Responses API plus `participants`, an `author` on each input item, and `addressing`. Full schema: [rallywith.ai/openapi.json](https://rallywith.ai/openapi.json).
 
 ## 1. Get a key
 
@@ -55,6 +55,6 @@ A message that is not for the agent gets a `rally:no_reply` result instead of an
 
 ## Next
 
-- Keep the conversation on Rally instead of sending it each time: `/v1/sessions` (see <https://rallywith.ai/docs/sessions.md>).
-- Coming from the OpenAI SDK: <https://rallywith.ai/docs/openai-sdk.md>.
-- Self-host instead: <https://rallywith.ai/docs/self-hosting.md>.
+- Keep the conversation on Rally instead of sending it each time: `/v1/sessions` (see [rallywith.ai/docs/sessions.md](https://rallywith.ai/docs/sessions.md)).
+- Coming from the OpenAI SDK: [rallywith.ai/docs/openai-sdk.md](https://rallywith.ai/docs/openai-sdk.md).
+- Self-host instead: [rallywith.ai/docs/self-hosting.md](https://rallywith.ai/docs/self-hosting.md).
