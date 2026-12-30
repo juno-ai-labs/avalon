@@ -270,7 +270,8 @@ buttons open the self-hosting section. [docs-site.md](docs-site.md) owns it.
 credit and call it with no page rendered, so the site is written to be read
 by one. `robots.txt` allows every crawler and states Content Signals
 (`search=yes, ai-input=yes, ai-train=yes`); `sitemap.xml` lists the public
-pages; `llms.txt` summarizes Rally, its pricing and the sign-up steps over
+pages at the paths that answer 200 (`/terms`, not `/terms.html`, which Workers
+assets redirect); `llms.txt` summarizes Rally, its pricing and the sign-up steps over
 HTTP. A request for `/` that prefers `text/markdown` to `text/html` gets
 `llms.txt`, with `Vary: accept`, and every answer for `/` carries Link
 headers to the API catalog, the OpenAPI document and the markdown. The
